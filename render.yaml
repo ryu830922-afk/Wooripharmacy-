@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: woori-pharmacy-claude-mcp
+    runtime: python
+    plan: free
+    region: singapore
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn server:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.6"
+      - key: DELIVERYK_SHOP_ID
+        value: "7537"
+      - key: CACHE_TTL_SECONDS
+        value: "45"
+      # 비워 두면 "로그인 없음"으로 열립니다. 값을 넣으면 Claude 커넥터에서
+      # Authorization: Bearer <값> 헤더가 있어야 /mcp 가 동작합니다.
+      - key: MCP_AUTH_TOKEN
+        sync: false
