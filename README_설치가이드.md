@@ -44,13 +44,15 @@ woori-pharmacy-claude-mcp/
 ## 1단계. Render에 1클릭 배포하기 (5~10분)
 
 코드는 이미 GitHub 공개 저장소에 올려 두었습니다:
-<https://github.com/ryu830922-afk/woori-pharmacy-claude-mcp>
+
+- GitHub: <https://github.com/ryu830922-afk/Wooripharmacy-> *(저장소 이름 끝에 하이픈 `-` 이 꼭 붙습니다)*
+- 1클릭 배포: <https://render.com/deploy?repo=https://github.com/ryu830922-afk/Wooripharmacy->
 
 ### 방법 A — 1클릭 배포 링크 (추천, 폰에서도 가능)
 
 1. 아래 주소를 폰/PC 브라우저에서 엽니다.
 
-   **<https://render.com/deploy?repo=https://github.com/ryu830922-afk/woori-pharmacy-claude-mcp>**
+   **<https://render.com/deploy?repo=https://github.com/ryu830922-afk/Wooripharmacy->**
 
 2. **Get Started / Sign in with GitHub** → GitHub 계정으로 로그인하고 권한을 허용합니다.
 3. Blueprint 이름이 `woori-pharmacy-claude-mcp` 로 보이면 **Apply** 를 누릅니다.
