@@ -744,3 +744,218 @@ def test_order_migration_adds_amount_adjustment_columns_to_existing_db(tmp_path)
         assert updated["history"][-1]["note"] == "약 추가"
     finally:
         store.close()
+
+
+# ---------------------------------------------------------------------------
+# 🛍️ 포장·방문예약 (order_type=pickup) + 방문 날짜·시간 (visit_time)
+# ---------------------------------------------------------------------------
+
+def test_pickup_order_needs_no_address_and_has_zero_delivery_fee_with_visit_datetime(client, tmp_store, stub_dk):
+    resp = _create(client, order_type="pickup", address=None, visit_date="2026-12-22", visit_time="15:30")
+    assert resp.status_code == 201, resp.text
+    data = resp.json()
+    order = data["order"]
+    assert order["order_type"] == "pickup"
+    assert order["order_type_label"] == "🛍️ 포장·방문예약"
+    assert order["visit_time"] == "2026-12-22 15:30"
+    assert order["address"] == "약국 방문 포장"
+    assert order["delivery_fee_vnd"] == 0
+    assert order["delivery_lat"] is None and order["delivery_lng"] is None
+    assert order["delivery_fee_reason"] == ""
+    assert order["subtotal_vnd"] == 120000 and order["total_vnd"] == 120000
+    assert order["status"] == "pending"
+
+    # 고객 폴링과 SQLite 에도 그대로 저장된다
+    polled = client.get(f"/api/orders/{data['order_id']}", params={"token": data["order_token"]}).json()["order"]
+    assert polled["order_type"] == "pickup" and polled["visit_time"] == "2026-12-22 15:30"
+    stored = tmp_store.get_order(data["order_id"])
+    assert stored["order_type"] == "pickup" and stored["visit_time"] == "2026-12-22 15:30"
+
+
+def test_pickup_order_accepts_combined_visit_time_and_korean_type_alias(client, tmp_store, stub_dk):
+    resp = _create(client, order_type="포장·방문예약", address="", visit_time="2026-12-22 16:00")
+    assert resp.status_code == 201, resp.text
+    order = resp.json()["order"]
+    assert order["order_type"] == "pickup" and order["visit_time"] == "2026-12-22 16:00"
+
+
+def test_delivery_order_defaults_to_delivery_with_empty_visit_time(client, tmp_store, stub_dk):
+    resp = _create(client)
+    assert resp.status_code == 201, resp.text
+    order = resp.json()["order"]
+    assert order["order_type"] == "delivery"
+    assert order["visit_time"] == ""
+    assert order["status_label"] == "접수 대기"
+
+
+@pytest.mark.parametrize("overrides, message_part", [
+    ({}, "방문 날짜와 시간"),
+    ({"visit_date": "2026-12-22"}, "방문 시간"),
+    ({"visit_time": "15:30"}, "방문 날짜"),
+    ({"visit_time": "오늘 오후"}, "방문 시간"),
+    ({"visit_time": "2026-02-30 10:00"}, "방문 날짜"),
+    ({"visit_time": "2026-12-27 15:30"}, "일요일"),  # 일요일 정기휴무
+    ({"visit_time": "2026-12-22 23:00"}, "영업시간"),
+    ({"visit_time": "2026-12-22 07:30"}, "영업시간"),
+    ({"visit_date": "2026-12-22", "visit_time": "2026-12-23 15:30"}, "맞지 않습니다"),
+])
+def test_pickup_order_requires_valid_visit_date_and_time(client, tmp_store, stub_dk, overrides, message_part):
+    payload = {"order_type": "pickup", "address": ""}
+    payload.update(overrides)
+    resp = _create(client, **payload)
+    assert resp.status_code == 400, resp.text
+    data = resp.json()
+    assert data["ok"] is False and data["code"] == "invalid_visit_time"
+    assert message_part in data["error"]
+    assert tmp_store.list_orders() == []
+
+
+def test_order_rejects_unknown_order_type(client, tmp_store, stub_dk):
+    resp = _create(client, order_type="drone")
+    assert resp.status_code == 400, resp.text
+    assert resp.json()["code"] == "invalid_order_type"
+    assert tmp_store.list_orders() == []
+
+
+def test_pickup_order_ignores_delivery_coords_and_keeps_fee_zero(client, tmp_store, stub_dk):
+    # 좌표를 함께 보내도 포장·방문예약은 배달비 계산을 하지 않고 0동으로 저장한다.
+    resp = _create(
+        client,
+        order_type="pickup",
+        address="",
+        visit_time="2026-12-22 15:30",
+        delivery_lat=10.7725,
+        delivery_lng=106.6980,
+    )
+    assert resp.status_code == 201, resp.text
+    order = resp.json()["order"]
+    assert order["delivery_fee_vnd"] == 0 and order["total_vnd"] == 120000
+    assert order["delivery_lat"] is None and order["delivery_lng"] is None
+    assert order["delivery_fee_reason"] == ""
+
+
+def test_pickup_order_status_flow_uses_ready_for_pickup(client, tmp_store, stub_dk):
+    login = client.post("/api/admin/login", json={"password": "woori7537"})
+    assert login.status_code == 200
+    created = _create(client, order_type="pickup", address="", visit_date="2026-12-22", visit_time="15:30").json()
+    order_id, token = created["order_id"], created["order_token"]
+
+    r1 = client.post(f"/api/admin/orders/{order_id}/status", json={"status": "preparing"})
+    assert r1.status_code == 200 and r1.json()["order"]["status"] == "preparing"
+
+    # 포장·방문예약 주문은 배달 출발(delivering)로 보낼 수 없다.
+    blocked = client.post(f"/api/admin/orders/{order_id}/status", json={"status": "delivering"})
+    assert blocked.status_code == 409 and blocked.json()["code"] == "invalid_transition"
+
+    # [📦 포장 완료] → ready_for_pickup
+    r2 = client.post(f"/api/admin/orders/{order_id}/status", json={"status": "포장 완료"})
+    assert r2.status_code == 200, r2.text
+    d2 = r2.json()["order"]
+    assert d2["status"] == "ready_for_pickup"
+    assert "포장 완료" in d2["status_label"] and "픽업 대기" in d2["status_label"]
+
+    # 고객 폴링에도 📦 포장 완료(픽업 대기)가 보인다
+    polled = client.get(f"/api/orders/{order_id}", params={"token": token}).json()["order"]
+    assert polled["status"] == "ready_for_pickup" and "픽업 대기" in polled["status_label"]
+
+    # 카운트·필터에도 ready_for_pickup 이 잡힌다
+    listed = client.get("/api/admin/orders", params={"status": "ready_for_pickup"}).json()
+    assert [o["order_id"] for o in listed["orders"]] == [order_id]
+    assert listed["counts"]["ready_for_pickup"] == 1
+    card = listed["orders"][0]
+    assert card["order_type"] == "pickup" and card["visit_time"] == "2026-12-22 15:30"
+
+    # ✅ 수령 완료 → completed (pickup 은 '수령 완료' 라벨)
+    r3 = client.post(f"/api/admin/orders/{order_id}/status", json={"status": "수령 완료"})
+    assert r3.status_code == 200, r3.text
+    d3 = r3.json()["order"]
+    assert d3["status"] == "completed" and d3["status_label"] == "수령 완료"
+    assert [h["status"] for h in d3["history"]] == ["pending", "preparing", "ready_for_pickup", "completed"]
+    assert [h["label"] for h in d3["history"]] == [
+        "접수 대기", "준비 중", "📦 포장 완료 (픽업 대기)", "수령 완료"
+    ]
+
+
+def test_pickup_order_can_be_cancelled_from_ready_for_pickup(tmp_store):
+    validated = orders_mod.validate_order_payload(
+        order_payload(order_type="pickup", address="", visit_time="2026-12-22 15:30")
+    )
+    order, _ = tmp_store.create_order(validated, 0)
+    oid = order["order_id"]
+    assert order["order_type"] == "pickup" and order["visit_time"] == "2026-12-22 15:30"
+    tmp_store.update_status(oid, "preparing")
+    tmp_store.update_status(oid, "ready_for_pickup")
+    cancelled, changed = tmp_store.update_status(oid, "cancelled")
+    assert changed is True and cancelled["status"] == "cancelled"
+    with pytest.raises(orders_mod.OrderError) as exc:
+        tmp_store.update_status(oid, "completed")
+    assert exc.value.status_code == 409
+
+
+def test_delivery_order_cannot_use_ready_for_pickup(tmp_store):
+    validated = orders_mod.validate_order_payload(order_payload())
+    order, _ = tmp_store.create_order(validated, 0)
+    tmp_store.update_status(order["order_id"], "preparing")
+    with pytest.raises(orders_mod.OrderError) as exc:
+        tmp_store.update_status(order["order_id"], "ready_for_pickup")
+    assert exc.value.status_code == 409 and exc.value.code == "invalid_transition"
+
+
+def test_pickup_order_telegram_message_includes_visit_time(client, tmp_store, stub_dk, monkeypatch):
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "bot-token")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "12345")
+    sent: list[str] = []
+    monkeypatch.setattr(server, "send_telegram", lambda text: sent.append(text) or True)
+    resp = _create(client, order_type="pickup", address="", visit_date="2026-12-22", visit_time="15:30")
+    assert resp.status_code == 201, resp.text
+    assert len(sent) == 1
+    message = sent[0]
+    assert "포장·방문예약" in message
+    assert "방문 예정: 2026-12-22 15:30" in message
+    assert "배달비: 0동 (포장·방문예약)" in message
+    assert "120,000동" in message
+
+
+def test_order_migration_adds_order_type_and_visit_time_columns_to_existing_db(tmp_path):
+    db_path = str(tmp_path / "old_orders.db")
+    conn = sqlite3.connect(db_path)
+    conn.executescript(
+        """
+        CREATE TABLE orders (
+            seq INTEGER PRIMARY KEY AUTOINCREMENT,
+            order_id TEXT NOT NULL UNIQUE,
+            token TEXT NOT NULL,
+            customer_name TEXT NOT NULL,
+            phone TEXT NOT NULL,
+            address TEXT NOT NULL,
+            payment_method TEXT NOT NULL,
+            note TEXT NOT NULL DEFAULT '',
+            items_json TEXT NOT NULL,
+            subtotal_vnd INTEGER NOT NULL,
+            delivery_fee_vnd INTEGER NOT NULL DEFAULT 0,
+            total_vnd INTEGER NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        INSERT INTO orders (order_id, token, customer_name, phone, address, payment_method, note,
+                            items_json, subtotal_vnd, total_vnd, status, created_at, updated_at)
+        VALUES ('WR-20261220-001', 'tok', '기존손님', '0901234567', '푸미흥 주소', 'bank_transfer', '',
+                '[]', 150000, 150000, 'pending', '2026-12-20T10:00:00+07:00', '2026-12-20T10:00:00+07:00');
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    store = orders_mod.OrderStore(db_path)
+    try:
+        old = store.get_order("WR-20261220-001")
+        assert old is not None
+        assert old["order_type"] == "delivery" and old["visit_time"] == ""
+        validated = orders_mod.validate_order_payload(
+            order_payload(order_type="pickup", address="", visit_time="2026-12-22 15:30")
+        )
+        created, _ = store.create_order(validated, 0)
+        assert created["order_type"] == "pickup" and created["visit_time"] == "2026-12-22 15:30"
+    finally:
+        store.close()

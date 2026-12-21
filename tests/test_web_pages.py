@@ -6,6 +6,7 @@ from __future__ import annotations
 import pytest
 
 import ai_settings
+import orders as orders_mod
 import server
 from conftest import StubDeliveryK
 from deliveryk import DeliveryKError
@@ -440,3 +441,100 @@ def test_chat_welcome_message_shows_order_method_guide(client):
     assert 'text += "\\n\\n- 최소주문 "' in welcome
     assert "- 영업시간: 월~토 08:00~22:00 · 배달 가능 시간: 08:00~21:40 · 일요일 정기휴무" in welcome
     assert "addMessage(\"assistant\", text, null, welcomeNotice)" in welcome
+
+
+def test_chat_page_has_delivery_pickup_toggle_and_visit_datetime_inputs(client):
+    """/chat 주문서: [🚚 배달 주문] / [🛍️ 포장 · 방문예약] 선택 버튼 + 방문 날짜·시간 입력."""
+    html = client.get("/chat").text
+    assert 'id="fOrderType" name="order_type" type="hidden" value="delivery"' in html
+    assert 'data-order-type="delivery"' in html and "🚚 배달 주문" in html
+    assert 'data-order-type="pickup"' in html and "🛍️ 포장 · 방문예약" in html
+    assert 'id="typeDelivery"' in html and 'id="typePickup"' in html
+    # 배달 주소·배달비 영역과 방문 날짜·시간 영역을 따로 감싼다
+    assert 'id="deliveryAddressField"' in html
+    assert 'id="pickupInfoField"' in html and "hidden" in html
+    assert 'id="fVisitDate" name="visit_date" type="date"' in html
+    assert 'id="fVisitTime" name="visit_time" type="time" min="08:00" max="22:00"' in html
+    assert "영업시간 월~토 08:00~22:00" in html and "일요일 정기휴무" in html
+    assert "수령 장소: 우리약국(호치민)" in html
+    # 버튼 동작 — 포장·방문예약 선택 시 주소 영역 숨기고 방문 입력 보여주며, 합계 배달비 0동
+    assert "function setOrderType(value)" in html
+    assert '$("deliveryAddressField").classList.toggle("hidden", selected === "pickup");' in html
+    assert '$("pickupInfoField").classList.toggle("hidden", selected !== "pickup");' in html
+    assert 'document.querySelectorAll(".type-btn").forEach((btn) => {' in html
+    assert 'if (selected === "pickup") ensureDefaultVisitDate();' in html
+    assert "function isPickupOrder()" in html
+    assert 'pickup ? "0동 (포장·방문예약)" :' in html
+    assert "약국에서 직접 수령하며 배달비가 0동이에요." in html
+    # 제출 payload — order_type·visit_date·visit_time(날짜+시간)을 보내고 포장 주문은 주소·좌표를 보내지 않는다
+    submit_start = html.index("async function submitOrder()")
+    submit_end = html.index("// ---- order tracker ----", submit_start)
+    submit = html[submit_start:submit_end]
+    assert "order_type: orderType," in submit
+    assert 'address: pickup ? "" : address,' in submit
+    assert "payload.visit_date = visitDate;" in submit
+    assert 'payload.visit_time = visitDate + " " + visitTime;' in submit
+    assert "if (!pickup) {" in submit
+    assert "방문 날짜와 시간을 입력해 주세요." in submit
+    assert "일요일은 정기휴무예요. 다른 날짜를 선택해 주세요." in submit
+    assert "방문 시간은 영업시간(월~토 08:00~22:00) 안에서 선택해 주세요." in submit
+    # 주문 완료 말풍선 — 포장·방문예약 안내
+    assert "🛍️ 포장·방문예약 주문이 접수되었어요 · " in submit
+    assert r'"\n방문 예정: " + formatVisitTime(savedVisit)' in submit
+    assert "📦 포장 완료(픽업 대기)로 알려드려요." in submit
+    # 주문 진행 상태 카드 — 📦 포장 완료(픽업 대기) 단계·방문시간 표시, completed 시 기존처럼 자동 닫힘
+    assert 'ready_for_pickup: "📦 포장 완료 (픽업 대기)"' in html
+    assert 'const PICKUP_STEP_FLOW = ["pending", "preparing", "ready_for_pickup", "completed"];' in html
+    assert 'const stepFlow = isPickup ? PICKUP_STEP_FLOW : STEP_FLOW;' in html
+    assert '"🛍️ 포장·방문예약 (방문시간: " + formatVisitTime(order.visit_time) + ")"' in html
+    assert "tfee.appendChild(el(\"span\", null, isPickup ? \"배달비 (포장·방문예약)\" : \"배달비\"));" in html
+    render_start = html.index("function renderTracker()")
+    render_end = html.index("function restoreTracker()", render_start)
+    render = html[render_start:render_end]
+    assert "const isPickup = order.order_type === \"pickup\";" in render
+    assert 'orderStatusLabel(code, order)' in render
+    assert 'const text = status === "completed" ? "🎉 배달이 완료되었습니다!" : "주문이 취소되었습니다.";' in html
+    # 포장·방문예약 주문은 기사 위치 공유 영역을 숨긴다
+    track_start = html.index("function updateTrackerTracking(order)")
+    track = html[track_start:html.index("function handleTrackerFinished(order)", track_start)]
+    assert 'if (order.order_type === "pickup") {' in track
+
+
+def test_admin_page_has_pickup_badge_visit_time_and_ready_for_pickup_button(client):
+    """/admin 주문판: 🛍️ 포장·방문예약 배지·방문 예정 시간 강조, [📦 포장 완료] 버튼 → [✅ 수령 완료], 공유 문구."""
+    html = client.get("/admin").text
+    assert 'ready_for_pickup: "📦 포장 완료 (픽업 대기)"' in html
+    assert "const PICKUP_ACTIONS = {" in html
+    assert '{ status: "ready_for_pickup", label: "📦 포장 완료", cls: "blue" }' in html
+    assert '{ status: "completed", label: "✅ 수령 완료", cls: "green" }' in html
+    assert "function actionsFor(order)" in html
+    assert "function orderStatusLabel(order, code)" in html
+    assert "function formatVisitTime(value)" in html
+    # 카드 배지 · 방문 예정 시간 강조 박스
+    assert "otype-badge pickup" in html and "🛍️ 포장·방문예약" in html
+    assert "pickup-visit-box" in html and '"방문 예정: " + formatVisitTime(order.visit_time)' in html
+    assert "🏪 약국 방문 포장 수령 · 배달 없음 (배달비 0동)" in html
+    # 포장 주문 카드에서는 기사 위치 공유·지도 링크를 붙이지 않는다
+    assert 'if (!isPickup && (status === "preparing" || status === "delivering")) {' in html
+    # 상태 탭/통계에 📦 포장 완료 추가
+    assert 'id="cnt-ready_for_pickup"' in html and 'data-filter="ready_for_pickup"' in html
+    assert '["pending", "preparing", "delivering", "ready_for_pickup", "completed", "cancelled"]' in html
+    assert "const c = { pending: 0, preparing: 0, delivering: 0, ready_for_pickup: 0, completed: 0, cancelled: 0 };" in html
+    # 📤 직원 공유(Zalo) 문구 — 포장·방문예약 여부와 방문 예정 시간 포함
+    share_start = html.index("function buildOrderShareText(order)")
+    share = html[share_start:html.index("async function copyTextToClipboard(text)", share_start)]
+    assert 'const isPickup = order.order_type === "pickup";' in share
+    assert 'lines.push("🛍️ 포장·방문예약 (약국 방문 포장 · 배달 없음)");' in share
+    assert 'lines.push("🕒 방문 예정 시간: " + formatVisitTime(order.visit_time));' in share
+    assert '"배달비: " + (isPickup ? "0동 (포장·방문예약)" :' in share
+
+
+def test_pickup_order_chat_and_admin_pages_share_visit_time_label(client):
+    chat = client.get("/chat").text
+    admin = client.get("/admin").text
+    assert "수령 완료" in chat and "수령 완료" in admin
+    assert orders_mod.ORDER_TYPE_ALIASES["pickup"] == "pickup"
+    assert orders_mod.ORDER_TYPE_ALIASES["포장·방문예약"] == "pickup"
+    assert orders_mod.PICKUP_STATUS_FLOW["preparing"]["next"] == ["ready_for_pickup", "cancelled"]
+    assert orders_mod.PICKUP_STATUS_FLOW["ready_for_pickup"]["next"] == ["completed", "cancelled"]
+

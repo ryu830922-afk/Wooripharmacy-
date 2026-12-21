@@ -3,7 +3,10 @@
 
 - 주문 번호: WR-YYYYMMDD-NNN (호치민 시간 기준, 날짜별 3자리 일련번호)
 - 고객은 주문 생성 시 받은 order_token 으로만 자기 주문 상태를 조회할 수 있다.
+- 수령 방식(order_type): delivery(배달 주문, 기본값) / pickup(포장·방문예약)
+  - pickup 주문은 배달비 0동 · 배달 주소 불필요 · 방문 일시(visit_time, 'YYYY-MM-DD HH:MM') 필수
 - 상태: pending(접수 대기) -> preparing(준비 중) -> delivering(배달 출발) -> completed(배달 완료)
+  - pickup 주문: pending -> preparing -> ready_for_pickup(📦 포장 완료 · 픽업 대기) -> completed(수령 완료)
         언제든 (최종 상태 전까지) cancelled(취소)
 - DB 경로: ORDERS_DB_PATH 환경변수, 기본값은 이 파일과 같은 폴더의 orders.db
 """
@@ -30,30 +33,85 @@ STATUS_FLOW: dict[str, dict[str, Any]] = {
     "pending": {"label": "접수 대기", "next": ["preparing", "cancelled"]},
     "preparing": {"label": "준비 중", "next": ["delivering", "cancelled"]},
     "delivering": {"label": "배달 출발", "next": ["completed"]},
+    "ready_for_pickup": {"label": "📦 포장 완료 (픽업 대기)", "next": ["completed", "cancelled"]},
     "completed": {"label": "배달 완료", "next": []},
     "cancelled": {"label": "취소", "next": []},
 }
-STATUS_ORDER = ["pending", "preparing", "delivering", "completed", "cancelled"]
+# 포장·방문예약(pickup) 주문 전용 상태 전이 — 배달 출발(delivering) 대신 포장 완료(ready_for_pickup)를 거친다.
+PICKUP_STATUS_FLOW: dict[str, dict[str, Any]] = {
+    "pending": {"label": "접수 대기", "next": ["preparing", "cancelled"]},
+    "preparing": {"label": "준비 중", "next": ["ready_for_pickup", "cancelled"]},
+    "ready_for_pickup": {"label": "📦 포장 완료 (픽업 대기)", "next": ["completed", "cancelled"]},
+    "completed": {"label": "수령 완료", "next": []},
+    "cancelled": {"label": "취소", "next": []},
+}
+STATUS_ORDER = ["pending", "preparing", "delivering", "ready_for_pickup", "completed", "cancelled"]
 STATUS_ALIASES = {
     "pending": "pending",
     "접수 대기": "pending",
     "접수대기": "pending",
     "preparing": "preparing",
+    "accepted": "preparing",
+    "accept": "preparing",
     "접수 확인": "preparing",
     "접수확인": "preparing",
+    "주문 확인": "preparing",
+    "주문확인": "preparing",
     "준비 중": "preparing",
     "준비중": "preparing",
     "delivering": "delivering",
     "배달 출발": "delivering",
     "배달출발": "delivering",
+    "ready_for_pickup": "ready_for_pickup",
+    "ready-for-pickup": "ready_for_pickup",
+    "readyforpickup": "ready_for_pickup",
+    "포장 완료": "ready_for_pickup",
+    "포장완료": "ready_for_pickup",
+    "픽업 대기": "ready_for_pickup",
+    "픽업대기": "ready_for_pickup",
+    "포장": "ready_for_pickup",
     "completed": "completed",
     "배달 완료": "completed",
     "배달완료": "completed",
+    "수령 완료": "completed",
+    "수령완료": "completed",
     "완료": "completed",
     "cancelled": "cancelled",
     "canceled": "cancelled",
     "취소": "cancelled",
 }
+
+ORDER_TYPE_DELIVERY = "delivery"
+ORDER_TYPE_PICKUP = "pickup"
+ORDER_TYPE_LABELS: dict[str, str] = {
+    "delivery": "🚚 배달 주문",
+    "pickup": "🛍️ 포장·방문예약",
+}
+ORDER_TYPE_ALIASES = {
+    "delivery": "delivery",
+    "deliver": "delivery",
+    "배달": "delivery",
+    "배달 주문": "delivery",
+    "배달주문": "delivery",
+    "pickup": "pickup",
+    "pick-up": "pickup",
+    "takeout": "pickup",
+    "포장": "pickup",
+    "포장 주문": "pickup",
+    "방문예약": "pickup",
+    "방문 예약": "pickup",
+    "포장·방문예약": "pickup",
+    "포장·방문 예약": "pickup",
+    "포장.방문예약": "pickup",
+    "포장/방문예약": "pickup",
+    "픽업": "pickup",
+}
+PICKUP_ADDRESS_LABEL = "약국 방문 포장"
+VISIT_OPEN_TIME = "08:00"
+VISIT_CLOSE_TIME = "22:00"
+_VISIT_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_VISIT_TIME_RE = re.compile(r"^\d{2}:\d{2}$")
+_VISIT_DATETIME_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})(?::\d{2})?$")
 
 PAYMENT_METHODS: dict[str, str] = {
     "bank_transfer": "계좌이체",
@@ -124,8 +182,14 @@ def _default_db_path() -> str:
     return str(Path(__file__).resolve().parent / "orders.db")
 
 
-def status_label(status: str) -> str:
-    return (STATUS_FLOW.get(status) or {}).get("label", status)
+def status_label(status: str, order_type: str = ORDER_TYPE_DELIVERY) -> str:
+    flow = PICKUP_STATUS_FLOW if order_type == ORDER_TYPE_PICKUP else STATUS_FLOW
+    return (flow.get(status) or STATUS_FLOW.get(status) or {}).get("label", status)
+
+
+def allowed_next_statuses(current: str, order_type: str = ORDER_TYPE_DELIVERY) -> list[str]:
+    flow = PICKUP_STATUS_FLOW if order_type == ORDER_TYPE_PICKUP else STATUS_FLOW
+    return list((flow.get(current) or {}).get("next", []))
 
 
 def normalize_status(value: Any) -> str:
@@ -133,10 +197,75 @@ def normalize_status(value: Any) -> str:
     code = STATUS_ALIASES.get(key) or STATUS_ALIASES.get(key.lower())
     if not code or code not in STATUS_FLOW:
         raise OrderError(
-            f"알 수 없는 주문 상태입니다: '{key}'. 사용 가능: preparing, delivering, completed, cancelled",
+            f"알 수 없는 주문 상태입니다: '{key}'. 사용 가능: preparing, delivering, ready_for_pickup, completed, cancelled",
             code="invalid_status",
         )
     return code
+
+
+def normalize_order_type(value: Any) -> str:
+    """수령 방식(order_type) — 비어 있으면 기본값 delivery(배달 주문)."""
+    key = str(value or "").strip()
+    if not key:
+        return ORDER_TYPE_DELIVERY
+    code = ORDER_TYPE_ALIASES.get(key) or ORDER_TYPE_ALIASES.get(key.lower())
+    if not code:
+        raise OrderError(
+            "수령 방식이 올바르지 않습니다. (delivery: 배달 주문 / pickup: 포장·방문예약)",
+            code="invalid_order_type",
+        )
+    return code
+
+
+def clean_visit_time(visit_time: Any, visit_date: Any = None) -> str:
+    """포장·방문예약 방문 일시를 'YYYY-MM-DD HH:MM' 으로 검증·정규화한다.
+
+    - visit_time 에 'YYYY-MM-DD HH:MM' 이 이미 들어 있어도 되고, visit_date('YYYY-MM-DD') 와
+      visit_time('HH:MM') 을 따로 보내도 된다.
+    - 날짜·시간 중 하나라도 비어 있으면 400(invalid_visit_time).
+    - 일요일 정기휴무 · 영업시간(월~토 08:00~22:00) 밖은 거절한다.
+    """
+    if visit_time is not None and not isinstance(visit_time, str):
+        raise OrderError("방문 시간 형식이 올바르지 않습니다. (예: 2026-12-22 15:30)", code="invalid_visit_time")
+    if visit_date is not None and not isinstance(visit_date, str):
+        raise OrderError("방문 날짜 형식이 올바르지 않습니다. (예: 2026-12-22)", code="invalid_visit_time")
+    raw_time = (visit_time or "").strip()
+    date_part = (visit_date or "").strip()
+    time_part = ""
+    if raw_time:
+        match = _VISIT_DATETIME_RE.fullmatch(raw_time)
+        if match:
+            dt_date, dt_time = match.group(1), match.group(2)
+            if date_part and date_part != dt_date:
+                raise OrderError("방문 날짜와 시간이 서로 맞지 않습니다.", code="invalid_visit_time")
+            date_part, time_part = dt_date, dt_time
+        elif _VISIT_TIME_RE.fullmatch(raw_time):
+            time_part = raw_time
+        else:
+            raise OrderError(
+                "방문 시간은 날짜와 시간을 함께 'YYYY-MM-DD HH:MM' 형식으로 입력해 주세요. (예: 2026-12-22 15:30)",
+                code="invalid_visit_time",
+            )
+    if not date_part and not time_part:
+        raise OrderError("방문 날짜와 시간을 입력해 주세요.", code="invalid_visit_time")
+    if not date_part:
+        raise OrderError("방문 날짜를 입력해 주세요.", code="invalid_visit_time")
+    if not time_part:
+        raise OrderError("방문 시간을 입력해 주세요.", code="invalid_visit_time")
+    if not _VISIT_DATE_RE.fullmatch(date_part):
+        raise OrderError("방문 날짜는 YYYY-MM-DD 형식으로 입력해 주세요. (예: 2026-12-22)", code="invalid_visit_time")
+    try:
+        day = datetime.strptime(date_part, "%Y-%m-%d")
+    except ValueError:
+        raise OrderError("방문 날짜가 올바르지 않습니다.", code="invalid_visit_time") from None
+    hour_text, minute_text = time_part.split(":")
+    if not (0 <= int(hour_text) <= 23 and 0 <= int(minute_text) <= 59):
+        raise OrderError("방문 시간이 올바르지 않습니다.", code="invalid_visit_time")
+    if day.weekday() == 6:
+        raise OrderError("일요일은 정기휴무라 방문예약을 받지 않아요. 다른 날짜를 선택해 주세요.", code="invalid_visit_time")
+    if not (VISIT_OPEN_TIME <= time_part <= VISIT_CLOSE_TIME):
+        raise OrderError("방문 시간은 영업시간(월~토 08:00~22:00) 안에서 선택해 주세요.", code="invalid_visit_time")
+    return f"{date_part} {time_part}"
 
 
 def normalize_payment(value: Any) -> str:
@@ -399,7 +528,16 @@ def validate_order_payload(payload: Any) -> dict:
     if not (8 <= len(digits) <= 15):
         raise OrderError("전화번호를 정확히 입력해 주세요. (예: +84 366 551 106)", code="invalid_phone")
 
-    address = _text(payload.get("address"), field="배달 주소", min_len=5, max_len=300)
+    order_type = normalize_order_type(payload.get("order_type"))
+    if order_type == ORDER_TYPE_PICKUP:
+        # 포장·방문예약은 배달 주소가 필수가 아니고, 방문 날짜·시간이 필수다.
+        address = _text(payload.get("address"), field="배달 주소", max_len=300, required=False)
+        if not address:
+            address = PICKUP_ADDRESS_LABEL
+        visit_time = clean_visit_time(payload.get("visit_time"), payload.get("visit_date"))
+    else:
+        address = _text(payload.get("address"), field="배달 주소", min_len=5, max_len=300)
+        visit_time = ""
     payment_method = normalize_payment(payload.get("payment_method"))
     note = _text(payload.get("note"), field="요청 메모", max_len=500, required=False, multiline=True)
 
@@ -473,6 +611,9 @@ def validate_order_payload(payload: Any) -> dict:
     return {
         "customer_name": customer_name,
         "phone": phone,
+        "order_type": order_type,
+        "order_type_label": ORDER_TYPE_LABELS.get(order_type, order_type),
+        "visit_time": visit_time,
         "address": address,
         "payment_method": payment_method,
         "note": note,
@@ -494,6 +635,8 @@ CREATE TABLE IF NOT EXISTS orders (
     token TEXT NOT NULL,
     customer_name TEXT NOT NULL,
     phone TEXT NOT NULL,
+    order_type TEXT NOT NULL DEFAULT 'delivery',
+    visit_time TEXT NOT NULL DEFAULT '',
     address TEXT NOT NULL,
     payment_method TEXT NOT NULL,
     note TEXT NOT NULL DEFAULT '',
@@ -545,6 +688,8 @@ _ORDER_EXTRA_COLUMNS: tuple[tuple[str, str], ...] = (
     ("driver_lng", "REAL"),
     ("driver_updated_at", "TEXT NOT NULL DEFAULT ''"),
     ("tracking_url", "TEXT NOT NULL DEFAULT ''"),
+    ("order_type", "TEXT NOT NULL DEFAULT 'delivery'"),
+    ("visit_time", "TEXT NOT NULL DEFAULT ''"),
 )
 
 # 기존 order_events 표에도 이력 라벨·메모 열을 더한다 (금액 수정 이력용).
@@ -625,10 +770,17 @@ class OrderStore:
         delivery: 배달 위치·거리·배달비 사유 (선택) — {"lat", "lng", "distance_km", "reason"}
         합계(total_vnd)는 항상 상품 합계 + 배달비로 계산한다.
         """
+        order_type = validated.get("order_type") or ORDER_TYPE_DELIVERY
+        if order_type not in ORDER_TYPE_LABELS:
+            order_type = ORDER_TYPE_DELIVERY
+        visit_time = (validated.get("visit_time") or "") if order_type == ORDER_TYPE_PICKUP else ""
         fee = max(0, int(delivery_fee_vnd or 0))
+        # 포장·방문예약 주문은 배달비 0동 · 배달 위치 없음.
+        geo = delivery if (isinstance(delivery, dict) and order_type != ORDER_TYPE_PICKUP) else {}
+        if order_type == ORDER_TYPE_PICKUP:
+            fee = 0
         subtotal = int(validated["subtotal_vnd"])
         total = subtotal + fee
-        geo = delivery if isinstance(delivery, dict) else {}
         try:
             d_lat = float(geo["lat"]) if geo.get("lat") is not None else None
         except (TypeError, ValueError):
@@ -665,10 +817,11 @@ class OrderStore:
                 conn.execute(
                     """
                     INSERT INTO orders (
-                        order_id, token, driver_token, customer_name, phone, address, payment_method, note, photo_data_url,
+                        order_id, token, driver_token, customer_name, phone, order_type, visit_time,
+                        address, payment_method, note, photo_data_url,
                         session_id, items_json, subtotal_vnd, delivery_fee_vnd, delivery_lat, delivery_lng,
                         delivery_distance_km, delivery_fee_reason, total_vnd, status, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
                     """,
                     (
                         order_id,
@@ -676,6 +829,8 @@ class OrderStore:
                         driver_token,
                         validated["customer_name"],
                         validated["phone"],
+                        order_type,
+                        visit_time,
                         validated["address"],
                         validated["payment_method"],
                         validated.get("note") or "",
@@ -709,6 +864,10 @@ class OrderStore:
             (row["order_id"],),
         ).fetchall()
         status = row["status"]
+        order_type = ((row["order_type"] or ORDER_TYPE_DELIVERY) if "order_type" in row.keys() else ORDER_TYPE_DELIVERY)
+        if order_type not in ORDER_TYPE_LABELS:
+            order_type = ORDER_TYPE_DELIVERY
+        visit_time = (row["visit_time"] or "") if "visit_time" in row.keys() else ""
         try:
             items = json.loads(row["items_json"] or "[]")
         except json.JSONDecodeError:
@@ -721,7 +880,7 @@ class OrderStore:
                 "at": e["at"],
             }
             if not entry["label"]:
-                entry["label"] = status_label(e["status"])
+                entry["label"] = status_label(e["status"], order_type)
             if "note" in e.keys() and e["note"]:
                 entry["note"] = e["note"]
             history.append(entry)
@@ -730,6 +889,9 @@ class OrderStore:
             "order_id": row["order_id"],
             "customer_name": row["customer_name"],
             "phone": row["phone"],
+            "order_type": order_type,
+            "order_type_label": ORDER_TYPE_LABELS.get(order_type, order_type),
+            "visit_time": visit_time,
             "address": row["address"],
             "payment_method": row["payment_method"],
             "payment_label": PAYMENT_METHODS.get(row["payment_method"], row["payment_method"]),
@@ -747,7 +909,7 @@ class OrderStore:
             "original_total_vnd": int(original_total) if original_total is not None else None,
             "amount_adjustment_reason": (row["amount_adjustment_reason"] or "") if "amount_adjustment_reason" in row.keys() else "",
             "status": status,
-            "status_label": status_label(status),
+            "status_label": status_label(status, order_type),
             "driver_token": (row["driver_token"] or "") if "driver_token" in row.keys() else "",
             "driver_lat": row["driver_lat"] if "driver_lat" in row.keys() else None,
             "driver_lng": row["driver_lng"] if "driver_lng" in row.keys() else None,
@@ -918,12 +1080,15 @@ class OrderStore:
             if row is None:
                 raise OrderError("주문을 찾을 수 없습니다.", code="not_found", status_code=404)
             current = row["status"]
+            order_type = ((row["order_type"] or ORDER_TYPE_DELIVERY) if "order_type" in row.keys() else ORDER_TYPE_DELIVERY)
+            if order_type not in ORDER_TYPE_LABELS:
+                order_type = ORDER_TYPE_DELIVERY
             if code == current:
                 return self._row_to_order(conn, row), False
-            allowed = STATUS_FLOW.get(current, {}).get("next", [])
+            allowed = allowed_next_statuses(current, order_type)
             if code not in allowed:
                 raise OrderError(
-                    f"'{status_label(current)}' 주문은 '{status_label(code)}'(으)로 바꿀 수 없습니다.",
+                    f"'{status_label(current, order_type)}' 주문은 '{status_label(code, order_type)}'(으)로 바꿀 수 없습니다.",
                     code="invalid_transition",
                     status_code=409,
                 )
@@ -969,9 +1134,10 @@ class OrderStore:
             if row is None:
                 raise OrderError("주문을 찾을 수 없습니다.", code="not_found", status_code=404)
             current_status = row["status"]
+            order_type = ((row["order_type"] or ORDER_TYPE_DELIVERY) if "order_type" in row.keys() else ORDER_TYPE_DELIVERY)
             if current_status in ("completed", "cancelled"):
                 raise OrderError(
-                    f"'{status_label(current_status)}' 주문은 총 금액을 수정할 수 없습니다.",
+                    f"'{status_label(current_status, order_type)}' 주문은 총 금액을 수정할 수 없습니다.",
                     code="invalid_status_transition",
                     status_code=409,
                 )

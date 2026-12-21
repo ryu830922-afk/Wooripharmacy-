@@ -68,13 +68,23 @@ def item_option_lines(item: dict) -> list[str]:
 
 
 def new_order_message(order: dict) -> str:
-    lines = [
-        f"🛒 새 주문 {order['order_id']}",
-        f"고객: {order['customer_name']} / {order['phone']}",
-        f"주소: {order['address']}",
-        f"결제: {order['payment_label']}",
-        "상품:",
-    ]
+    is_pickup = str(order.get("order_type") or "") == "pickup"
+    if is_pickup:
+        lines = [
+            f"🛍️ 새 포장·방문예약 주문 {order['order_id']}",
+            f"고객: {order['customer_name']} / {order['phone']}",
+            f"방문 예정: {order.get('visit_time') or '-'} (약국 방문 포장)",
+            f"결제: {order['payment_label']}",
+            "상품:",
+        ]
+    else:
+        lines = [
+            f"🛒 새 주문 {order['order_id']}",
+            f"고객: {order['customer_name']} / {order['phone']}",
+            f"주소: {order['address']}",
+            f"결제: {order['payment_label']}",
+            "상품:",
+        ]
     for item in order.get("items") or []:
         option = f" [{item['option_note']}]" if item.get("option_note") else ""
         lines.append(f"- {item['name']}{option} ×{item['qty']} ({item['line_total_vnd']:,}동)")
@@ -85,8 +95,11 @@ def new_order_message(order: dict) -> str:
         for opt_line in item_option_lines(item):
             lines.append(f"    · {opt_line}")
     fee = int(order.get("delivery_fee_vnd") or 0)
-    fee_note = str(order.get("delivery_fee_reason") or "").strip() or shop_policy.DELIVERY_FEE_TEXT
-    lines.append(f"배달비: {fee:,}동 ({fee_note}) / 합계: {order['total_vnd']:,}동")
+    if is_pickup:
+        lines.append(f"배달비: 0동 (포장·방문예약) / 합계: {order['total_vnd']:,}동")
+    else:
+        fee_note = str(order.get("delivery_fee_reason") or "").strip() or shop_policy.DELIVERY_FEE_TEXT
+        lines.append(f"배달비: {fee:,}동 ({fee_note}) / 합계: {order['total_vnd']:,}동")
     if order.get("note"):
         lines.append(f"메모: {order['note']}")
     if order.get("photo_data_url"):

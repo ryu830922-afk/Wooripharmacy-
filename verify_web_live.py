@@ -1040,6 +1040,64 @@ def main() -> int:
         )
         check([c["id"] for c in compounded_cards] == ["1001"], f"상품 카드 매칭: 복용 토막만 겹치는 눈다래끼약 카드 제외 {[c['id'] for c in compounded_cards]}")
 
+        section("7-4. 🛍️ 포장·방문예약 주문 · 📦 포장 완료 버튼 · 방문 날짜·시간")
+        chat_html_now = client.get("/chat").text
+        admin_html_now = admin.get("/admin").text
+        check(
+            'data-order-type="pickup"' in chat_html_now and 'id="fVisitDate"' in chat_html_now
+            and 'id="fVisitTime"' in chat_html_now and 'type="date"' in chat_html_now,
+            "/chat HTML: [🛍️ 포장 · 방문예약] 버튼 + 방문 날짜·시간 입력칸",
+        )
+        check(
+            'status: "ready_for_pickup", label: "📦 포장 완료"' in admin_html_now
+            and "pickup-visit-box" in admin_html_now and 'id="cnt-ready_for_pickup"' in admin_html_now,
+            "/admin HTML: 🛍️ 포장·방문예약 배지·방문 예정 시간 + [📦 포장 완료] 버튼",
+        )
+        pickup_payload = {**payload, "order_type": "pickup", "address": "", "visit_date": "2026-12-22", "visit_time": "15:30"}
+        pickup_resp = client.post("/api/orders", json=pickup_payload)
+        pickup_created = pickup_resp.json()
+        p_order = pickup_created.get("order") or {}
+        p_id, p_token = pickup_created.get("order_id") or "", pickup_created.get("order_token") or ""
+        check(
+            pickup_resp.status_code == 201 and p_order.get("order_type") == "pickup"
+            and p_order.get("visit_time") == "2026-12-22 15:30",
+            f"포장·방문예약 주문 생성 201 ({p_id}, 방문 {p_order.get('visit_time')})",
+        )
+        check(p_order.get("delivery_fee_vnd") == 0 and p_order.get("total_vnd") == p_order.get("subtotal_vnd"), "포장 주문 배달비 0동 · 합계 = 상품 합계")
+        check(p_order.get("address") == "약국 방문 포장", "주소 없이 '약국 방문 포장'으로 저장")
+        bad_pickup = client.post("/api/orders", json={**pickup_payload, "visit_time": ""})
+        check(bad_pickup.status_code == 400 and bad_pickup.json().get("code") == "invalid_visit_time", "방문 날짜·시간 없으면 400 (invalid_visit_time)")
+        bad_sunday = client.post("/api/orders", json={**pickup_payload, "visit_time": "2026-12-27 15:30"})
+        check(bad_sunday.status_code == 400, "일요일 방문예약 → 400 (일요일 정기휴무)")
+        r = admin.post(f"/api/admin/orders/{p_id}/status", json={"status": "preparing"})
+        check(r.status_code == 200 and r.json()["order"]["status"] == "preparing", "포장 주문 접수 확인 → 준비 중")
+        blocked = admin.post(f"/api/admin/orders/{p_id}/status", json={"status": "delivering"})
+        check(blocked.status_code == 409, "포장 주문은 배달 출발로 바꿀 수 없음 → 409")
+        r = admin.post(f"/api/admin/orders/{p_id}/status", json={"status": "포장 완료"})
+        r_order = r.json().get("order") or {}
+        check(
+            r.status_code == 200 and r_order.get("status") == "ready_for_pickup" and "픽업 대기" in str(r_order.get("status_label")),
+            f"📦 포장 완료 → ready_for_pickup ({r_order.get('status_label')})",
+        )
+        p_polled = client.get(f"/api/orders/{p_id}", params={"token": p_token}).json().get("order") or {}
+        check(p_polled.get("status") == "ready_for_pickup" and "포장 완료" in str(p_polled.get("status_label")), "고객 폴링에 📦 포장 완료(픽업 대기) 표시")
+        p_list = admin.get("/api/admin/orders", params={"status": "ready_for_pickup"}).json()
+        check(
+            p_list.get("counts", {}).get("ready_for_pickup", 0) >= 1
+            and any(o.get("order_id") == p_id and o.get("visit_time") == "2026-12-22 15:30" for o in p_list.get("orders", [])),
+            "관리자 목록·카운트에 ready_for_pickup · 방문 예정 시간 포함",
+        )
+        r = admin.post(f"/api/admin/orders/{p_id}/status", json={"status": "수령 완료"})
+        r_order = r.json().get("order") or {}
+        check(
+            r.status_code == 200 and r_order.get("status") == "completed" and r_order.get("status_label") == "수령 완료",
+            "✅ 수령 완료 → completed (수령 완료)",
+        )
+        check(
+            [h.get("status") for h in (r_order.get("history") or [])] == ["pending", "preparing", "ready_for_pickup", "completed"],
+            "포장 주문 상태 이력 4단계 (접수 대기 → 준비 중 → 📦 포장 완료 → 수령 완료)",
+        )
+
         section("8. 서버 재시작 후 SQLite 영속성")
         stop_server(proc)
         proc = None
@@ -1056,6 +1114,12 @@ def main() -> int:
             persisted_amt is not None and persisted_amt.get("total_vnd") == new_total
             and persisted_amt.get("original_total_vnd") == amt_before and persisted_amt.get("amount_adjustment_reason") == "약 추가 +50,000동",
             "재시작 후에도 수정된 총금액·원래 금액·사유 유지",
+        )
+        persisted_pickup = next((o for o in admin.get("/api/admin/orders").json()["orders"] if o["order_id"] == p_id), None)
+        check(
+            persisted_pickup is not None and persisted_pickup.get("order_type") == "pickup"
+            and persisted_pickup.get("visit_time") == "2026-12-22 15:30" and persisted_pickup.get("status") == "completed",
+            "재시작 후에도 포장·방문예약 주문의 수령 방식·방문시간·상태 유지",
         )
         persisted = admin.get("/api/admin/ai-settings").json().get("settings", {})
         check(persisted.get("custom_instructions") == instruction_text and persisted.get("welcome_notice") == notice_text, "재시작 후에도 AI 답변 설정 유지 (같은 SQLite)")

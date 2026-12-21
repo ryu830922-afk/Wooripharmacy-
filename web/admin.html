@@ -70,13 +70,14 @@
   .banner.warn { background: var(--amber-soft); color: #78350f; border: 1px solid #fcd34d; }
   .banner code { background: rgba(255,255,255,.7); padding: 1px 5px; border-radius: 5px; font-size: 12px; }
 
-  .stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-bottom: 10px; }
+  .stats { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin-bottom: 10px; }
   .stat { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 10px 8px; text-align: center; box-shadow: var(--shadow); cursor: pointer; }
   .stat .num { font-size: 22px; font-weight: 800; line-height: 1.15; }
   .stat .lab { font-size: 11.5px; color: var(--muted); font-weight: 600; }
   .stat.pending .num { color: var(--red); }
   .stat.preparing .num { color: var(--amber); }
   .stat.delivering .num { color: var(--blue); }
+  .stat.ready_for_pickup .num { color: #7c3aed; }
   .stat.completed .num { color: var(--green); }
   .stat.cancelled .num { color: #64748b; }
   .stat.active { border-color: var(--teal); box-shadow: 0 0 0 2px rgba(15,118,110,.16); }
@@ -209,6 +210,7 @@
   .order-card.status-pending { border-left-color: var(--red); }
   .order-card.status-preparing { border-left-color: #f59e0b; }
   .order-card.status-delivering { border-left-color: #3b82f6; }
+  .order-card.status-ready_for_pickup { border-left-color: #8b5cf6; }
   .order-card.status-completed { border-left-color: #22c55e; opacity: .86; }
   .order-card.status-cancelled { border-left-color: #94a3b8; opacity: .72; }
   .oc-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
@@ -217,8 +219,19 @@
   .pill.pending { background: var(--red-soft); color: #991b1b; }
   .pill.preparing { background: var(--amber-soft); color: #92400e; }
   .pill.delivering { background: var(--blue-soft); color: #1e40af; }
+  .pill.ready_for_pickup { background: #ede9fe; color: #5b21b6; }
   .pill.completed { background: var(--green-soft); color: #166534; }
   .pill.cancelled { background: #e2e8f0; color: #475569; }
+  /* 🛍️ 포장·방문예약 배지 · 방문 예정 시간 강조 박스 */
+  .otype-badge { display: inline-block; font-size: 11.5px; font-weight: 800; padding: 2px 9px; border-radius: 999px; margin-left: 5px; vertical-align: middle; }
+  .otype-badge.pickup { background: #ede9fe; color: #5b21b6; }
+  .pickup-visit-box {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 10px 12px;
+    border-radius: 12px; background: #f5f3ff; border: 1px solid #ddd6fe; border-left: 4px solid #8b5cf6;
+  }
+  .pickup-visit-box .pickup-badge { font-size: 12.5px; font-weight: 800; color: #5b21b6; }
+  .pickup-visit-box .pickup-visit { font-size: 15px; font-weight: 800; color: #4c1d95; letter-spacing: .2px; }
+  .pickup-visit-box .pickup-note { flex: 1 1 100%; font-size: 11.5px; color: #6d28d9; font-weight: 600; }
   .otime { font-size: 12px; color: var(--muted); white-space: nowrap; }
 
   .kv { display: grid; grid-template-columns: 46px 1fr; gap: 3px 8px; font-size: 13.5px; }
@@ -369,6 +382,7 @@
       <div class="stat pending" data-filter="pending" role="tab" tabindex="0"><div class="num" id="cnt-pending">0</div><div class="lab">접수 대기</div></div>
       <div class="stat preparing" data-filter="preparing" role="tab" tabindex="0"><div class="num" id="cnt-preparing">0</div><div class="lab">준비 중</div></div>
       <div class="stat delivering" data-filter="delivering" role="tab" tabindex="0"><div class="num" id="cnt-delivering">0</div><div class="lab">배달 출발</div></div>
+      <div class="stat ready_for_pickup" data-filter="ready_for_pickup" role="tab" tabindex="0"><div class="num" id="cnt-ready_for_pickup">0</div><div class="lab">📦 포장 완료</div></div>
       <div class="stat completed" data-filter="completed" role="tab" tabindex="0"><div class="num" id="cnt-completed">0</div><div class="lab">배달 완료</div></div>
       <div class="stat cancelled" data-filter="cancelled" role="tab" tabindex="0"><div class="num" id="cnt-cancelled">0</div><div class="lab">취소</div></div>
     </div>
@@ -378,6 +392,7 @@
       <button class="tab" data-filter="pending" type="button">접수 대기</button>
       <button class="tab" data-filter="preparing" type="button">준비 중</button>
       <button class="tab" data-filter="delivering" type="button">배달 출발</button>
+      <button class="tab" data-filter="ready_for_pickup" type="button">📦 포장 완료</button>
       <button class="tab" data-filter="completed" type="button">배달 완료</button>
       <button class="tab" data-filter="cancelled" type="button">취소</button>
       <button class="tab chat-tab" id="chatsTab" type="button">💬 손님 실시간 채팅<span id="chatsBadge" class="tab-badge hidden"></span></button>
@@ -526,7 +541,8 @@
   "use strict";
 
   const STATUS_LABELS = {
-    pending: "접수 대기", preparing: "준비 중", delivering: "배달 출발", completed: "배달 완료", cancelled: "취소"
+    pending: "접수 대기", preparing: "준비 중", delivering: "배달 출발",
+    ready_for_pickup: "📦 포장 완료 (픽업 대기)", completed: "배달 완료", cancelled: "취소"
   };
   const ACTIONS = {
     pending: [
@@ -540,9 +556,39 @@
     delivering: [
       { status: "completed", label: "완료", cls: "green" }
     ],
+    ready_for_pickup: [],
     completed: [],
     cancelled: []
   };
+  // 🛍️ 포장·방문예약(pickup) 주문 버튼 — preparing(접수 확인·준비)에서 [📦 포장 완료] 바로 누르기
+  const PICKUP_ACTIONS = {
+    pending: [
+      { status: "preparing", label: "접수 확인", cls: "primary" },
+      { status: "cancelled", label: "취소", cls: "danger" }
+    ],
+    preparing: [
+      { status: "ready_for_pickup", label: "📦 포장 완료", cls: "blue" },
+      { status: "cancelled", label: "취소", cls: "danger" }
+    ],
+    ready_for_pickup: [
+      { status: "completed", label: "✅ 수령 완료", cls: "green" },
+      { status: "cancelled", label: "취소", cls: "danger" }
+    ],
+    completed: [],
+    cancelled: []
+  };
+  function actionsFor(order) {
+    const status = (order && order.status) || "pending";
+    const map = order && order.order_type === "pickup" ? PICKUP_ACTIONS : ACTIONS;
+    return map[status] || [];
+  }
+  function orderStatusLabel(order, code) {
+    if (code === "completed" && order && order.order_type === "pickup") return "수령 완료";
+    return STATUS_LABELS[code] || code;
+  }
+  function formatVisitTime(value) {
+    return String(value || "").replace("T", " ").slice(0, 16);
+  }
   const SOUND_KEY = "woori_admin_sound_v1";
   // 주소 클릭 시 구글지도 검색/약국 출발 경로 링크에 쓰는 출발지 (정확한 약국 주소)
   const SHOP_MAP_ORIGIN = "996 Đường Nguyễn Văn Linh, Khu đô thị Phú Mỹ Hưng, Tân Hưng, Hồ Chí Minh 729000";
@@ -592,13 +638,19 @@
   // 주문 카드의 최신 정보(수정된 총액·사유 포함)로 직원 Zalo 공유용 텍스트를 만든다.
   function buildOrderShareText(order) {
     const status = order.status || "pending";
+    const isPickup = order.order_type === "pickup";
     const lines = [];
-    lines.push("[우리약국 주문] " + (order.order_id || "") + " (" + (order.status_label || STATUS_LABELS[status] || status) + ")");
+    lines.push("[우리약국 주문] " + (order.order_id || "") + " (" + (order.status_label || orderStatusLabel(order, status)) + ")");
     lines.push("주문자: " + (order.customer_name || "-") + " / 연락처: " + (order.phone || "-"));
-    const address = String(order.address || "").trim();
-    const mapQuery = orderMapQuery(order);
-    if (address) lines.push("배달 주소: " + address);
-    if (mapQuery) lines.push("📍 지도: https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(mapQuery));
+    if (isPickup) {
+      lines.push("🛍️ 포장·방문예약 (약국 방문 포장 · 배달 없음)");
+      lines.push("🕒 방문 예정 시간: " + formatVisitTime(order.visit_time));
+    } else {
+      const address = String(order.address || "").trim();
+      const mapQuery = orderMapQuery(order);
+      if (address) lines.push("배달 주소: " + address);
+      if (mapQuery) lines.push("📍 지도: https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(mapQuery));
+    }
     lines.push("");
     lines.push("📦 주문 품목");
     (order.items || []).forEach((it) => {
@@ -626,7 +678,7 @@
     const feeVnd = Number(order.delivery_fee_vnd || 0);
     lines.push("💳 결제수단: " + (order.payment_label || order.payment_method || "-"));
     lines.push("상품 합계: " + fmtVnd(order.subtotal_vnd));
-    lines.push("배달비: " + (feeVnd > 0 ? fmtVnd(feeVnd) : "무료 (0동)"));
+    lines.push("배달비: " + (isPickup ? "0동 (포장·방문예약)" : (feeVnd > 0 ? fmtVnd(feeVnd) : "무료 (0동)")));
     lines.push("총 결제 금액: " + fmtVnd(order.total_vnd));
     if (order.original_total_vnd != null) {
       let adj = "※ 금액 수정됨 (원래 " + fmtVnd(order.original_total_vnd) + ")";
@@ -1974,7 +2026,7 @@
 
   function renderStats() {
     const c = state.counts || {};
-    ["pending", "preparing", "delivering", "completed", "cancelled"].forEach((code) => {
+    ["pending", "preparing", "delivering", "ready_for_pickup", "completed", "cancelled"].forEach((code) => {
       const node = $("cnt-" + code);
       if (node) node.textContent = String(c[code] || 0);
     });
@@ -1984,7 +2036,7 @@
   }
 
   function recomputeCounts() {
-    const c = { pending: 0, preparing: 0, delivering: 0, completed: 0, cancelled: 0 };
+    const c = { pending: 0, preparing: 0, delivering: 0, ready_for_pickup: 0, completed: 0, cancelled: 0 };
     state.orders.forEach((o) => { if (c[o.status] !== undefined) c[o.status] += 1; });
     state.counts = c;
   }
@@ -2020,6 +2072,7 @@
 
   function buildOrderCard(order) {
     const status = order.status || "pending";
+    const isPickup = order.order_type === "pickup";
     const card = el("article", "order-card status-" + status);
     card.dataset.orderId = order.order_id;
 
@@ -2027,10 +2080,20 @@
     const head = el("div", "oc-head");
     const headLeft = el("div");
     headLeft.appendChild(el("span", "oid", order.order_id));
-    headLeft.appendChild(el("span", "pill " + status, order.status_label || STATUS_LABELS[status] || status));
+    headLeft.appendChild(el("span", "pill " + status, order.status_label || orderStatusLabel(order, status)));
+    if (isPickup) headLeft.appendChild(el("span", "otype-badge pickup", "🛍️ 포장·방문예약"));
     head.appendChild(headLeft);
     head.appendChild(el("span", "otime", shortTime(order.created_at) + " · " + relativeTime(order.created_at)));
     card.appendChild(head);
+
+    // 🛍️ 포장·방문예약 — 방문 예정 날짜·시간을 카드 맨 위에 크게 강조
+    if (isPickup) {
+      const visitBox = el("div", "pickup-visit-box");
+      visitBox.appendChild(el("span", "pickup-badge", "🛍️ 포장·방문예약"));
+      visitBox.appendChild(el("span", "pickup-visit", "방문 예정: " + formatVisitTime(order.visit_time)));
+      visitBox.appendChild(el("div", "pickup-note", "🏪 약국 방문 포장 수령 · 배달 없음 (배달비 0동)"));
+      card.appendChild(visitBox);
+    }
 
     // customer info
     const kv = el("div", "kv");
@@ -2050,7 +2113,12 @@
     const hasDeliveryCoords = order.delivery_lat != null && order.delivery_lng != null
       && order.delivery_lat !== "" && order.delivery_lng !== "";
     const mapQuery = hasDeliveryCoords ? (order.delivery_lat + "," + order.delivery_lng) : address;
-    if (address || hasDeliveryCoords) {
+    if (isPickup) {
+      const pickupWrap = el("span");
+      pickupWrap.appendChild(el("b", null, "🛍️ 약국 방문 포장 (배달 없음)"));
+      pickupWrap.appendChild(document.createTextNode(" · 방문 예정 " + formatVisitTime(order.visit_time)));
+      addKv("수령", pickupWrap);
+    } else if (address || hasDeliveryCoords) {
       const addrWrap = el("span");
       // 주소를 누르면 구글지도에서 바로 위치를 보여준다
       const mapsLink = el("a", "addr-link", address || "지도에서 배달 위치 보기");
@@ -2130,7 +2198,7 @@
     // total — 수정 이력이 있으면 원래 금액은 취소선으로 함께 표시한다
     const totalRow = el("div", "oc-total");
     const feeVnd = Number(order.delivery_fee_vnd || 0);
-    const feeLabel = feeVnd > 0 ? fmtVnd(feeVnd) : "무료 (0동)";
+    const feeLabel = isPickup ? "0동 (포장·방문예약)" : (feeVnd > 0 ? fmtVnd(feeVnd) : "무료 (0동)");
     totalRow.appendChild(el("span", null, "상품 " + fmtVnd(order.subtotal_vnd) + " · 배달비 " + feeLabel + " · 합계"));
     const totalRight = el("span", "oc-total-right");
     if (order.original_total_vnd != null) {
@@ -2223,8 +2291,8 @@
       card.appendChild(info);
     }
 
-    // 🛵 기사 위치 공유 (준비 중 · 배달 출발) — 기사님 링크 복사 + 그랩 추적 링크
-    if (status === "preparing" || status === "delivering") {
+    // 🛵 기사 위치 공유 (배달 주문의 준비 중 · 배달 출발) — 기사님 링크 복사 + 그랩 추적 링크
+    if (!isPickup && (status === "preparing" || status === "delivering")) {
       card.appendChild(buildDriverShareBox(order));
     }
 
@@ -2234,7 +2302,7 @@
       hist.appendChild(el("span", null, "진행: "));
       order.history.forEach((h, idx) => {
         if (idx > 0) hist.appendChild(document.createTextNode(" → "));
-        const span = el("span", null, (h.label || STATUS_LABELS[h.status] || h.status) + " " + String(h.at || "").replace("T", " ").slice(11, 16));
+        const span = el("span", null, (h.label || orderStatusLabel(order, h.status)) + " " + String(h.at || "").replace("T", " ").slice(11, 16));
         hist.appendChild(span);
       });
       card.appendChild(hist);
@@ -2242,9 +2310,12 @@
 
     // actions
     const actions = el("div", "actions");
-    const actionList = ACTIONS[status] || [];
+    const actionList = actionsFor(order);
     if (!actionList.length) {
-      actions.appendChild(el("div", "done-label", status === "completed" ? "✅ 배달 완료된 주문입니다." : "🚫 취소된 주문입니다."));
+      const doneText = status === "completed"
+        ? (isPickup ? "✅ 수령 완료된 주문입니다." : "✅ 배달 완료된 주문입니다.")
+        : "🚫 취소된 주문입니다.";
+      actions.appendChild(el("div", "done-label", doneText));
     } else {
       actionList.forEach((act) => {
         const btn = el("button", "act " + act.cls, act.label);

@@ -1814,7 +1814,8 @@ async def api_create_order(request: Request) -> Response:
     # 서버가 다시 계산해 검증한 값으로 저장한다. (좌표가 없으면 계산할 수 없으므로 0동, 클라이언트가 보낸 값은 믿지 않는다)
     delivery_fee_vnd = 0
     delivery_info: dict | None = None
-    coords = delivery_fee.parse_coords(payload.get("delivery_lat"), payload.get("delivery_lng"))
+    is_pickup_order = clean.get("order_type") == orders.ORDER_TYPE_PICKUP
+    coords = None if is_pickup_order else delivery_fee.parse_coords(payload.get("delivery_lat"), payload.get("delivery_lng"))
     if coords is not None:
         try:
             zones = await run_in_threadpool(delivery_zones_store.get)
@@ -1835,6 +1836,10 @@ async def api_create_order(request: Request) -> Response:
             "distance_km": calc["distance_km"],
             "reason": calc["reason"],
         }
+    # 포장·방문예약 주문은 배달비 0동 (좌표가 와도 무시한다).
+    if is_pickup_order:
+        delivery_fee_vnd = 0
+        delivery_info = None
     min_order = shop_policy.MIN_ORDER_VND
     if clean["subtotal_vnd"] < min_order:
         shortfall = min_order - clean["subtotal_vnd"]

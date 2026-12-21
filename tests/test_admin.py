@@ -162,7 +162,7 @@ def test_admin_order_list_counts_and_filter(client, tmp_store, stub_dk, logged_i
     data = client.get("/api/admin/orders").json()
     assert data["ok"] is True
     assert [o["order_id"] for o in data["orders"]] == [o3, o2, o1]  # 최신순
-    assert data["counts"] == {"pending": 3, "preparing": 0, "delivering": 0, "completed": 0, "cancelled": 0}
+    assert data["counts"] == {"pending": 3, "preparing": 0, "delivering": 0, "ready_for_pickup": 0, "completed": 0, "cancelled": 0}
     first = data["orders"][-1]
     for field in ("customer_name", "phone", "address", "items", "total_vnd", "note", "payment_label", "created_at", "history"):
         assert field in first

@@ -402,6 +402,19 @@
   .pay-btn .pay-reco { font-size: 11px; font-weight: 700; color: var(--muted); }
   .pay-btn.active { border-color: var(--teal); background: var(--teal-soft); color: var(--teal-dark); box-shadow: 0 0 0 2px rgba(15,118,110,.14); }
   .pay-btn.active .pay-reco { color: var(--teal-dark); }
+  /* 수령 방식 선택 (🚚 배달 주문 ↔ 🛍️ 포장 · 방문예약) + 방문 날짜·시간 */
+  .order-type-options { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .type-btn {
+    border: 1.5px solid #cbd5e1; background: #fff; color: #334155; border-radius: 12px;
+    padding: 11px 8px; font-size: 14px; font-weight: 800; line-height: 1.3;
+  }
+  .type-btn.active { border-color: var(--teal); background: var(--teal-soft); color: var(--teal-dark); box-shadow: 0 0 0 2px rgba(15,118,110,.14); }
+  .visit-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .visit-row input { min-width: 0; }
+  .pickup-hint {
+    margin-top: 6px; padding: 8px 10px; border-radius: 10px; background: var(--teal-soft);
+    border: 1px solid #99d5cc; color: #134e4a; font-size: 12px; font-weight: 700; line-height: 1.45;
+  }
   .pay-info { margin-top: 8px; padding: 10px 11px; border-radius: 12px; background: #f0fdfa; border: 1px solid #99d5cc; font-size: 12.5px; line-height: 1.5; color: #134e4a; }
   .pay-info .pay-info-title { font-weight: 800; font-size: 13px; margin-bottom: 6px; }
   .pay-info .pay-qr { display: block; width: min(210px, 76%); height: auto; margin: 2px auto 8px; border-radius: 10px; border: 1px solid #cbd5e1; background: #fff; }
@@ -455,6 +468,10 @@
   .tracker-summary .trow span:first-child { color: var(--muted); flex: 0 0 auto; }
   .tracker-summary .trow span:last-child { text-align: right; font-weight: 600; }
   .tracker-summary .t-opt { font-size: 11.5px; color: #78350f; line-height: 1.45; margin: 1px 0 0 2px; word-break: break-word; overflow-wrap: anywhere; }
+  .tracker-summary .t-pickup {
+    margin: 4px 0 8px; padding: 8px 10px; border-radius: 10px; background: var(--teal-soft);
+    border: 1px solid #99d5cc; color: var(--teal-dark); font-size: 12.5px; font-weight: 800; line-height: 1.45;
+  }
   .tracker-meta { font-size: 11.5px; color: var(--muted); margin-top: 8px; }
   /* 🛵 배달 기사님 실시간 위치 (주문 진행 상태 모달) */
   .tr-tracking { margin-top: 10px; padding: 10px; border: 1px solid #bfdbfe; background: #eff6ff; border-radius: 12px; display: flex; flex-direction: column; gap: 7px; }
@@ -652,6 +669,14 @@
     <div id="cartTotals" class="totals hidden"></div>
 
     <form id="orderForm" class="form-grid" novalidate>
+      <div class="field">
+        <label id="fOrderTypeLabel">수령 방식 *</label>
+        <input id="fOrderType" name="order_type" type="hidden" value="delivery">
+        <div class="order-type-options" role="group" aria-labelledby="fOrderTypeLabel">
+          <button type="button" id="typeDelivery" class="type-btn active" data-order-type="delivery" aria-pressed="true">🚚 배달 주문</button>
+          <button type="button" id="typePickup" class="type-btn" data-order-type="pickup" aria-pressed="false">🛍️ 포장 · 방문예약</button>
+        </div>
+      </div>
       <div class="field-row">
         <div class="field">
           <label for="fName">주문자 이름 *</label>
@@ -664,7 +689,7 @@
           <div class="form-note" id="phoneHint">베트남 번호 권장 (한국 번호 010/+82 입력 시 채팅창 도착 안내)</div>
         </div>
       </div>
-      <div class="field">
+      <div class="field" id="deliveryAddressField">
         <label for="fAddress">배달 주소 (호치민 전역 · 푸미흥) *</label>
         <div class="addr-autocomplete">
           <textarea id="fAddress" name="address" maxlength="300" placeholder="예: 996 Đường Nguyễn Văn Linh, Phú Mỹ Hưng (또는 Happy Valley Block I, B-12-05)" autocomplete="off"></textarea>
@@ -673,6 +698,14 @@
         <button type="button" id="openPinMap" class="fee-btn">📍 지도에서 위치 찍기 / 배달비 계산</button>
         <div id="feeResult" class="fee-result hidden" role="status" aria-live="polite"></div>
         <div class="form-note" id="feePolicyNote">호치민 전역 배달 가능 · 약국(996 Nguyễn Văn Linh)에서 도로거리 2.5km 이내 무료 · 지정 구역 안이면서 상품 합계 500,000동 이상이면 무료 · 그 외 도로거리 2.5km 초과 시 기본 30,000동 + 추가 2km당 10,000동 · 빈홈 그랜드파크 80,000동 · 지정 무료구역 500,000동 미만 시 최대 100,000동 · 최소 주문금액은 100,000동 이상입니다.</div>
+      </div>
+      <div class="field hidden" id="pickupInfoField">
+        <label for="fVisitDate">🛍️ 방문 예정 날짜 · 시간 *</label>
+        <div class="visit-row">
+          <input id="fVisitDate" name="visit_date" type="date" aria-label="방문 예정 날짜">
+          <input id="fVisitTime" name="visit_time" type="time" min="08:00" max="22:00" step="300" aria-label="방문 예정 시간">
+        </div>
+        <div class="pickup-hint" id="pickupHint">🏪 수령 장소: 우리약국(호치민) 996 Đường Nguyễn Văn Linh · 영업시간 월~토 08:00~22:00 · 일요일 정기휴무<br>날짜와 시간을 선택해 주세요. 약국에서 포장이 끝나면 📦 포장 완료(픽업 대기)로 알려드려요.</div>
       </div>
       <div class="field">
         <label id="fPaymentLabel">결제 방법 *</label>
@@ -713,7 +746,7 @@
   </div>
   <div class="drawer-foot">
     <button id="orderSubmit" class="primary-btn" type="button">주문 접수하기</button>
-    <div class="footer-links">주문 접수 후 약국 확인 → 준비 → 배달 출발 → 완료까지 실시간으로 안내드려요.</div>
+    <div class="footer-links">주문 접수 후 약국 확인 → 준비(포장) → 배달/픽업 완료까지 실시간으로 안내드려요.</div>
   </div>
 </aside>
 
@@ -884,10 +917,37 @@
     pending: "접수 대기",
     preparing: "준비 중",
     delivering: "배달 출발",
+    ready_for_pickup: "📦 포장 완료 (픽업 대기)",
     completed: "배달 완료",
     cancelled: "취소"
   };
   const STEP_FLOW = ["pending", "preparing", "delivering", "completed"];
+  const PICKUP_STEP_FLOW = ["pending", "preparing", "ready_for_pickup", "completed"];
+  const PICKUP_COMPLETED_LABEL = "수령 완료";
+  const VISIT_OPEN_TIME = "08:00";
+  const VISIT_CLOSE_TIME = "22:00";
+  function orderStatusLabel(status, order) {
+    if (status === "completed" && order && order.order_type === "pickup") return PICKUP_COMPLETED_LABEL;
+    return STATUS_LABELS[status] || status;
+  }
+  function formatVisitTime(value) {
+    return String(value || "").replace("T", " ").slice(0, 16);
+  }
+  function vnTodayString() {
+    return new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
+  }
+  function isSundayDate(value) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || ""));
+    if (!m) return false;
+    return new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))).getUTCDay() === 0;
+  }
+  function addDaysToDate(value, days) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || ""));
+    if (!m) return value;
+    const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+    dt.setUTCDate(dt.getUTCDate() + days);
+    return dt.toISOString().slice(0, 10);
+  }
   const CART_KEY = "woori_cart_v1";
   const ORDER_KEY = "woori_order_v1";
   // 우리약국 자체 주문 정책 (서버 shop_policy.py 와 같은 내용 — 매장 정보를 못 불러와도 안내한다)
@@ -2525,18 +2585,19 @@
       box.appendChild(row);
     });
 
+    const pickup = isPickupOrder();
     const delivery = (shopInfo && shopInfo.delivery) || {};
     const minOrder = Math.max(MIN_ORDER_VND, Number(delivery.min_order_vnd || 0));
     const subtotal = cartSubtotal();
-    const feeKnown = feeIsKnown();
-    const fee = feeKnown ? currentFee() : 0;   // 주소·지도 핀으로 계산된 배달비 (아직 모르면 0으로 두고 안내)
+    const feeKnown = pickup ? true : feeIsKnown();
+    const fee = pickup ? 0 : (feeKnown ? currentFee() : 0);   // 주소·지도 핀으로 계산된 배달비 (포장·방문예약은 항상 0동)
     const total = subtotal + fee;
     const shortfall = Math.max(0, minOrder - subtotal);
 
     totals.innerHTML = "";
     const row1 = el("div", "row"); row1.appendChild(el("span", null, "상품 합계")); row1.appendChild(el("b", null, fmtVnd(subtotal)));
-    const row2 = el("div", "row"); row2.appendChild(el("span", null, "배달비"));
-    const feeLabel = feeKnown ? (fee > 0 ? fmtVnd(fee) : "0동 (무료)") : "주소 입력·지도 핀으로 계산";
+    const row2 = el("div", "row"); row2.appendChild(el("span", null, pickup ? "배달비 (포장·방문예약)" : "배달비"));
+    const feeLabel = pickup ? "0동 (포장·방문예약)" : (feeKnown ? (fee > 0 ? fmtVnd(fee) : "0동 (무료)") : "주소 입력·지도 핀으로 계산");
     const feeVal = el("b", null, feeLabel);
     if (!feeKnown) feeVal.style.color = "var(--muted)";
     row2.appendChild(feeVal);
@@ -2546,13 +2607,20 @@
     rowMin.appendChild(minVal);
     const row3 = el("div", "row total"); row3.appendChild(el("span", null, "결제 예정 금액")); row3.appendChild(el("span", null, fmtVnd(total)));
     totals.appendChild(row1); totals.appendChild(row2); totals.appendChild(rowMin); totals.appendChild(row3);
-    if (feeKnown && deliveryQuote && deliveryQuote.reason) {
-      totals.appendChild(el("div", "hint", "🚚 " + deliveryQuote.reason));
+    if (pickup) {
+      const visitDate = $("fVisitDate") ? $("fVisitDate").value.trim() : "";
+      const visitTime = $("fVisitTime") ? $("fVisitTime").value.trim() : "";
+      const visitText = visitDate && visitTime ? " · 방문 예정 " + visitDate + " " + visitTime : "";
+      totals.appendChild(el("div", "hint", "🛍️ 포장·방문예약 — 약국에서 직접 수령하며 배달비가 0동이에요." + visitText));
+    } else {
+      if (feeKnown && deliveryQuote && deliveryQuote.reason) {
+        totals.appendChild(el("div", "hint", "🚚 " + deliveryQuote.reason));
+      }
+      const hintParts = [];
+      if (delivery.estimated_time_text) hintParts.push("배달 예상 " + delivery.estimated_time_text);
+      hintParts.push(delivery.delivery_fee_text || DELIVERY_FEE_TEXT);
+      totals.appendChild(el("div", "hint", hintParts.join(" · ")));
     }
-    const hintParts = [];
-    if (delivery.estimated_time_text) hintParts.push("배달 예상 " + delivery.estimated_time_text);
-    hintParts.push(delivery.delivery_fee_text || DELIVERY_FEE_TEXT);
-    totals.appendChild(el("div", "hint", hintParts.join(" · ")));
     totals.classList.remove("hidden");
     scheduleFeeRefresh();
   }
@@ -2565,8 +2633,8 @@
     // 영업시간 외에는 주문서를 열거나 [주문 접수하기]를 누르면 안내하고 접수를 막는다.
     // (영업시간 외·일요일에는 주문 접수는 어렵다고 안내한다)
     showFormError(shopOpen === false ? CLOSED_HOURS_ORDER_MESSAGE : "");
-    // 주소가 이미 적혀 있는데 배달비를 아직 모르면 주소로 한 번 계산해 본다
-    if (!deliveryQuote) {
+    // 주소가 이미 적혀 있는데 배달비를 아직 모르면 주소로 한 번 계산해 본다 (포장·방문예약은 계산하지 않음)
+    if (!deliveryQuote && !isPickupOrder()) {
       const addr = $("fAddress").value.trim();
       if (addr.length >= 5) requestFeeByAddress(addr, { silent: true });
     }
@@ -2637,6 +2705,7 @@
   }
 
   async function requestFeeByAddress(address, opts) {
+    if (isPickupOrder()) return null; // 포장·방문예약은 배달비 0동 (계산하지 않음)
     const text = String(address || "").trim();
     const options = opts || {};
     if (deliveryQuote && deliveryQuote.mode === "pin") return null; // 지도 핀 위치가 우선
@@ -2670,6 +2739,7 @@
   }
 
   function scheduleFeeRefresh() {
+    if (isPickupOrder()) return;
     if (!deliveryQuote || !deliveryQuote.estimated) return;
     if (deliveryQuote.lat == null || deliveryQuote.lng == null) return;
     if (Number(deliveryQuote.subtotal_vnd) === cartSubtotal()) return;
@@ -2678,6 +2748,7 @@
   }
 
   async function refreshFeeForSubtotal() {
+    if (isPickupOrder()) return;
     const q = deliveryQuote;
     if (!q || !q.estimated || q.lat == null || q.lng == null) return;
     const seq = ++feeLookupSeq;
@@ -3089,6 +3160,7 @@
   }
 
   async function requestFeeByCoords(lat, lng, addressText) {
+    if (isPickupOrder()) return null;
     if (deliveryQuote && deliveryQuote.mode === "pin") return null;
     const text = String(addressText || "").trim();
     const seq = ++feeLookupSeq;
@@ -3147,6 +3219,40 @@
 
   $("fPhone").addEventListener("input", updateKoreanPhoneNotice);
 
+  // ---- 수령 방식 버튼 (🚚 배달 주문 ↔ 🛍️ 포장 · 방문예약) ----
+  function currentOrderType() { return $("fOrderType") ? $("fOrderType").value : "delivery"; }
+  function isPickupOrder() { return currentOrderType() === "pickup"; }
+  function ensureDefaultVisitDate() {
+    const dateInput = $("fVisitDate");
+    if (!dateInput) return;
+    const today = vnTodayString();
+    const minDate = isSundayDate(today) ? addDaysToDate(today, 1) : today;
+    dateInput.min = minDate;
+    if (!dateInput.value || dateInput.value < minDate) dateInput.value = minDate;
+  }
+  function setOrderType(value) {
+    const selected = value === "pickup" ? "pickup" : "delivery";
+    $("fOrderType").value = selected;
+    document.querySelectorAll(".type-btn").forEach((btn) => {
+      const on = btn.dataset.orderType === selected;
+      btn.classList.toggle("active", on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+    $("deliveryAddressField").classList.toggle("hidden", selected === "pickup");
+    $("pickupInfoField").classList.toggle("hidden", selected !== "pickup");
+    if (selected === "pickup") ensureDefaultVisitDate();
+    renderCart();
+  }
+  document.querySelectorAll(".type-btn").forEach((btn) => {
+    btn.addEventListener("click", () => setOrderType(btn.dataset.orderType));
+  });
+  ["fVisitDate", "fVisitTime"].forEach((id) => {
+    const node = $(id);
+    if (!node) return;
+    node.addEventListener("input", renderCart);
+    node.addEventListener("change", renderCart);
+  });
+
   // ---- 결제수단 버튼 (계좌이체 ↔ 현금결제) ----
   function setPaymentMethod(value) {
     const isCash = value === "cash";
@@ -3200,36 +3306,57 @@
       showFormError("최소 주문금액은 " + fmtVnd(minOrder) + " 이상이에요. 지금 " + fmtVnd(subtotal) + "으로 " + fmtVnd(minOrder - subtotal) + " 부족해요.");
       return;
     }
+    const orderType = currentOrderType();
+    const pickup = orderType === "pickup";
     const name = $("fName").value.trim();
     const phone = $("fPhone").value.trim();
     const address = $("fAddress").value.trim();
+    const visitDate = $("fVisitDate").value.trim();
+    const visitTime = $("fVisitTime").value.trim();
     const payment = $("fPayment").value;
     const note = $("fNote").value.trim();
 
     if (!name) { showFormError("주문자 이름을 입력해 주세요."); $("fName").focus(); return; }
     if (!phone || phone.replace(/\D/g, "").length < 8) { showFormError("전화번호를 정확히 입력해 주세요. (예: +84 366 551 106)"); $("fPhone").focus(); return; }
     const koreanPhone = isKoreanPhoneNumber(phone);
-    if (address.length < 5) { showFormError("배달 주소를 자세히 입력해 주세요. (동·호수까지)"); $("fAddress").focus(); return; }
+    if (pickup) {
+      if (!visitDate || !visitTime) {
+        showFormError("방문 날짜와 시간을 입력해 주세요.");
+        (visitDate ? $("fVisitTime") : $("fVisitDate")).focus();
+        return;
+      }
+      if (isSundayDate(visitDate)) { showFormError("일요일은 정기휴무예요. 다른 날짜를 선택해 주세요."); $("fVisitDate").focus(); return; }
+      if (visitTime < VISIT_OPEN_TIME || visitTime > VISIT_CLOSE_TIME) {
+        showFormError("방문 시간은 영업시간(월~토 08:00~22:00) 안에서 선택해 주세요.");
+        $("fVisitTime").focus();
+        return;
+      }
+    } else if (address.length < 5) { showFormError("배달 주소를 자세히 입력해 주세요. (동·호수까지)"); $("fAddress").focus(); return; }
 
     // 배달비: 지도 핀 위치가 있으면 그대로, 없으면 현재 주소로 자동 계산을 한 번 더 시도한다.
     // 계산에 실패해도 주문은 막지 않는다 (좌표 없이 보내면 서버가 배달비 0동으로 접수).
-    let quote = activeQuoteFor(address);
-    if (!quote) {
-      await requestFeeByAddress(address, { silent: true });
-      quote = activeQuoteFor(address);
+    // 포장·방문예약 주문은 배달비 0동으로 계산하지 않고 주소·좌표를 보내지 않는다.
+    let deliveryFields = {};
+    if (!pickup) {
+      let quote = activeQuoteFor(address);
+      if (!quote) {
+        await requestFeeByAddress(address, { silent: true });
+        quote = activeQuoteFor(address);
+      }
+      if (quote && Number(quote.subtotal_vnd || 0) !== subtotal) {
+        await refreshFeeForSubtotal();
+        quote = activeQuoteFor(address);
+      }
+      deliveryFields = quote && quote.lat != null && quote.lng != null
+        ? { delivery_lat: quote.lat, delivery_lng: quote.lng, delivery_fee_vnd: Number(quote.delivery_fee_vnd || 0) }
+        : {};
     }
-    if (quote && Number(quote.subtotal_vnd || 0) !== subtotal) {
-      await refreshFeeForSubtotal();
-      quote = activeQuoteFor(address);
-    }
-    const deliveryFields = quote && quote.lat != null && quote.lng != null
-      ? { delivery_lat: quote.lat, delivery_lng: quote.lng, delivery_fee_vnd: Number(quote.delivery_fee_vnd || 0) }
-      : {};
 
     const payload = {
+      order_type: orderType,
       customer_name: name,
       phone: phone,
-      address: address,
+      address: pickup ? "" : address,
       payment_method: payment,
       note: note,
       session_id: sessionId,
@@ -3243,6 +3370,10 @@
         return item;
       })
     };
+    if (pickup) {
+      payload.visit_date = visitDate;
+      payload.visit_time = visitDate + " " + visitTime;
+    }
     Object.assign(payload, deliveryFields);
     if (orderPhoto) payload.photo_data_url = orderPhoto.dataUrl;
 
@@ -3282,6 +3413,15 @@
       if (koreanPhone) {
         addMessage("assistant", KOREAN_PHONE_NOTICE_TEXT);
         history.push({ role: "assistant", content: KOREAN_PHONE_NOTICE_TEXT });
+      }
+      if (pickup) {
+        const savedVisit = (data.order && data.order.visit_time) || (visitDate + " " + visitTime);
+        const pickupText = "🛍️ 포장·방문예약 주문이 접수되었어요 · " + data.order_id +
+          "\n방문 예정: " + formatVisitTime(savedVisit) +
+          "\n약국에서 포장을 완료하면 📦 포장 완료(픽업 대기)로 알려드려요.";
+        addMessage("assistant", pickupText);
+        history.push({ role: "assistant", content: pickupText });
+        $("fVisitTime").value = "";
       }
       startTracker(data.order_id, data.order_token, data.order);
     } catch (err) {
@@ -3378,6 +3518,12 @@
   function updateTrackerTracking(order) {
     const box = $("trTracking");
     if (!box) return;
+    if (order.order_type === "pickup") {
+      // 포장·방문예약 주문은 기사 위치 공유가 없다.
+      box.classList.add("hidden");
+      destroyTrackerMap();
+      return;
+    }
     const status = order.status || "pending";
     const active = status !== "completed" && status !== "cancelled";
     const hasDriverPos = active && order.driver_lat != null && order.driver_lng != null
@@ -3494,13 +3640,14 @@
     $("trOrderId").textContent = tracker.orderId || "-";
     if (!order) return;
     const status = order.status || "pending";
+    const isPickup = order.order_type === "pickup";
     const statusBox = $("trStatus");
     if (status === "cancelled") {
       statusBox.className = "status-cancelled";
       statusBox.textContent = "주문이 취소되었습니다. 궁금한 점은 약국으로 연락해 주세요 (" + ((shopInfo && shopInfo.shop && shopInfo.shop.phone) || "+84 366 551 106") + ")";
     } else {
       statusBox.className = "status-current";
-      statusBox.textContent = "현재 상태: " + (order.status_label || STATUS_LABELS[status] || status);
+      statusBox.textContent = "현재 상태: " + (order.status_label || orderStatusLabel(status, order));
     }
 
     const koreanNotice = $("trKoreanPhoneNotice");
@@ -3524,12 +3671,13 @@
       step.appendChild(txt);
       stepsBox.appendChild(step);
     } else {
-      const currentIndex = STEP_FLOW.indexOf(status);
-      STEP_FLOW.forEach((code, idx) => {
+      const stepFlow = isPickup ? PICKUP_STEP_FLOW : STEP_FLOW;
+      const currentIndex = stepFlow.indexOf(status);
+      stepFlow.forEach((code, idx) => {
         const step = el("div", "step" + (idx <= currentIndex ? " done" : "") + (idx === currentIndex ? " current" : ""));
         step.appendChild(el("div", "sdot", idx <= currentIndex ? "✓" : ""));
         const txt = el("div");
-        txt.appendChild(el("div", "slabel", STATUS_LABELS[code]));
+        txt.appendChild(el("div", "slabel", orderStatusLabel(code, order)));
         if (times[code]) txt.appendChild(el("div", "stime", String(times[code]).replace("T", " ").slice(0, 16)));
         step.appendChild(txt);
         stepsBox.appendChild(step);
@@ -3538,6 +3686,9 @@
 
     const summary = $("trSummary");
     summary.innerHTML = "";
+    if (isPickup) {
+      summary.appendChild(el("div", "t-pickup", "🛍️ 포장·방문예약 (방문시간: " + formatVisitTime(order.visit_time) + ")"));
+    }
     (order.items || []).forEach((it) => {
       const box = el("div", "titem");
       const row = el("div", "trow");
@@ -3553,11 +3704,11 @@
     trow.appendChild(el("span", null, fmtVnd(order.subtotal_vnd != null ? order.subtotal_vnd : order.total_vnd)));
     summary.appendChild(trow);
     const tfee = el("div", "trow");
-    tfee.appendChild(el("span", null, "배달비"));
+    tfee.appendChild(el("span", null, isPickup ? "배달비 (포장·방문예약)" : "배달비"));
     const feeNum = Number(order.delivery_fee_vnd || 0);
-    tfee.appendChild(el("span", null, feeNum > 0 ? fmtVnd(feeNum) : "0동 (무료)"));
+    tfee.appendChild(el("span", null, feeNum > 0 ? fmtVnd(feeNum) : (isPickup ? "0동" : "0동 (무료)")));
     summary.appendChild(tfee);
-    if (order.delivery_fee_reason) summary.appendChild(el("div", "t-opt", "🚚 " + order.delivery_fee_reason));
+    if (order.delivery_fee_reason && !isPickup) summary.appendChild(el("div", "t-opt", "🚚 " + order.delivery_fee_reason));
     const trowTotal = el("div", "trow");
     trowTotal.appendChild(el("span", null, "결제 예정 (" + (order.payment_label || "") + ")"));
     trowTotal.appendChild(el("span", null, fmtVnd(order.total_vnd)));
@@ -3694,6 +3845,7 @@
   // ---- init ----
   setPaymentMethod("bank_transfer");
   loadCart();
+  setOrderType("delivery");
   renderCart();
   renderQuickReplies(DEFAULT_QUICK_REPLIES);
   sessionId = getOrCreateSessionId();
