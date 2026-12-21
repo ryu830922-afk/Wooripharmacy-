@@ -774,12 +774,12 @@ def test_chat_symptom_less_recommend_request_shows_guide_message_only(client, in
     system = fake.messages.calls[0]["system"]
     assert '"약추천 (증상말씀해주세요)", "약 추천 (증상 말씀해주세요)", "약 추천(증상 말씀해주세요)", "약 추천해줘", "약 추천"' in system
     assert ai_chat.SYMPTOM_STEP1_MESSAGE in system
-    # 새 기본 빠른 질문 버튼 6개 중 '약추천 (증상말씀해주세요)'·'약국 직원상담'이 기본값에 들어 있다
+    # 기본 빠른 질문 버튼 5개 중 '약추천 (증상말씀해주세요)'·'약국 직원상담'이 기본값에 들어 있고 '찾으시는 약이 없는 경우'는 빠졌다
     import ai_settings
     assert "약추천 (증상말씀해주세요)" in ai_settings.DEFAULT_QUICK_REPLIES
-    assert "찾으시는 약이 없는 경우" in ai_settings.DEFAULT_QUICK_REPLIES
+    assert "찾으시는 약이 없는 경우" not in ai_settings.DEFAULT_QUICK_REPLIES
     assert "약국 직원상담" in ai_settings.DEFAULT_QUICK_REPLIES
-    assert len(ai_settings.DEFAULT_QUICK_REPLIES) == 6
+    assert len(ai_settings.DEFAULT_QUICK_REPLIES) == 5
 
 
 # ---------------------------------------------------------------------------
