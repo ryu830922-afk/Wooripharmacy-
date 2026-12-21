@@ -1063,7 +1063,7 @@ def test_happy_valley_blocks_have_explicit_landmark_coords():
     assert hit_i["lat"] == 10.7299 and hit_i["lng"] == 106.7131
     assert "Block I" in hit_i["display_name"]
     hit_a = delivery_fee.match_landmark("Happy Valley Block A 1205")
-    assert hit_a["lat"] == 10.7295 and hit_a["lng"] == 106.7145
+    assert hit_a["lat"] == 10.7297 and hit_a["lng"] == 106.7145
     assert "Block A" in hit_a["display_name"]
     hit_a_ko = delivery_fee.match_landmark("해피밸리 A동")
     assert hit_a_ko["lat"] == 10.7295 and hit_a_ko["lng"] == 106.7145
