@@ -34,6 +34,7 @@ from starlette.testclient import TestClient  # noqa: E402
 import admin_auth  # noqa: E402
 import ai_chat  # noqa: E402
 import ai_settings  # noqa: E402
+import chat_sessions  # noqa: E402
 import delivery_fee  # noqa: E402
 import orders as orders_mod  # noqa: E402
 import server  # noqa: E402
@@ -467,6 +468,91 @@ class StubDeliveryK:
                 "category_id": "75755",
                 "category_name": "기침,가래 목 감기약",
             },
+            # 호흡기 증상별 우선 추천 약품 (실제 매장 상품명 기준)
+            {
+                "id": "508",
+                "name": "뮤코다인캡슐 1박스 10캡슐(기관지염,천식,부비동염효과)",
+                "price_vnd": 95000,
+                "price_text": "95,000동",
+                "status": "판매중",
+                "in_stock": True,
+                "is_sold_out": False,
+                "orderable_now": True,
+                "stock": 13,
+                "stock_tracked": True,
+                "category_id": "75755",
+                "category_name": "기침,가래 목 감기약",
+            },
+            {
+                "id": "509",
+                "name": "코푸시럽에스 20ml *6(박스손상있음 구매시 참고해주세요!!)",
+                "price_vnd": 85000,
+                "price_text": "85,000동",
+                "status": "판매중",
+                "in_stock": True,
+                "is_sold_out": False,
+                "orderable_now": True,
+                "stock": 4,
+                "stock_tracked": True,
+                "category_id": "75755",
+                "category_name": "기침,가래 목 감기약",
+            },
+            {
+                "id": "510",
+                "name": "쎄파렉신  한박스 10캡슐",
+                "price_vnd": 120000,
+                "price_text": "120,000동",
+                "status": "판매중",
+                "in_stock": True,
+                "is_sold_out": False,
+                "orderable_now": True,
+                "stock": 11,
+                "stock_tracked": True,
+                "category_id": "75755",
+                "category_name": "기침,가래 목 감기약",
+            },
+            {
+                "id": "511",
+                "name": "모가프텐 한박스 12정 ( 레몬맛)",
+                "price_vnd": 70000,
+                "price_text": "70,000동",
+                "status": "판매중",
+                "in_stock": True,
+                "is_sold_out": False,
+                "orderable_now": True,
+                "stock": 1,
+                "stock_tracked": True,
+                "category_id": "75755",
+                "category_name": "기침,가래 목 감기약",
+            },
+            {
+                "id": "512",
+                "name": "프로스판 포르테 Prospan Forte 시럽 100ml (유통기한 2028-01-31)",
+                "price_vnd": 150000,
+                "price_text": "150,000동",
+                "status": "판매중",
+                "in_stock": True,
+                "is_sold_out": False,
+                "orderable_now": True,
+                "stock": 8,
+                "stock_tracked": True,
+                "category_id": "75755",
+                "category_name": "기침,가래 목 감기약",
+            },
+            {
+                "id": "513",
+                "name": "프로스판 Prospan  캔디약(기침,가래) (유통기한 2027-10-31)",
+                "price_vnd": 60000,
+                "price_text": "60,000동",
+                "status": "판매중",
+                "in_stock": True,
+                "is_sold_out": False,
+                "orderable_now": True,
+                "stock": 1,
+                "stock_tracked": True,
+                "category_id": "75755",
+                "category_name": "기침,가래 목 감기약",
+            },
         ]
         # 제산제/역류성식도염/소화제 카테고리 (속쓰림)
         self.stomach_products = [
@@ -847,11 +933,13 @@ def _clean_state(client):
     server.chat_service.reset_client()
     server.ai_settings_store.reset()
     server.delivery_zones_store.reset()
+    server.chat_session_store.reset()
     delivery_fee.clear_geocode_cache()
     delivery_fee.clear_road_distance_cache()
     yield
     server.ai_settings_store.reset()
     server.delivery_zones_store.reset()
+    server.chat_session_store.reset()
     delivery_fee.clear_geocode_cache()
     delivery_fee.clear_road_distance_cache()
 

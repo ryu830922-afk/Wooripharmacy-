@@ -1,0 +1,263 @@
+# -*- coding: utf-8 -*-
+"""호흡기 증상별 목감기 코너 우선 추천 · 병원 추천 · 미보유 약품 안내 규칙."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+import ai_chat
+import server
+from test_chat_api import FakeResponse, TextBlock, ToolUseBlock, install_fake  # noqa: F401
+
+
+# ---------------------------------------------------------------------------
+# 호흡기 증상 초점(respiratory_focus)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize(
+    "text, focus",
+    [
+        ("목통증", "throat_cof"),
+        ("목감기", "throat_cof"),
+        ("기침,가래,목통증", "throat_cof"),
+        ("기침,가래,두통이 있어요", "throat_cof"),
+        ("편도염", "throat_raw"),
+        ("인후통", "throat_raw"),
+        ("목이 칼칼해요", "throat_raw"),
+        ("목이 붓고 따가워요", "throat_raw"),
+        ("가래가 많아요", "phlegm"),
+        ("가래가 껴요", "phlegm"),
+        ("누런 가래", "phlegm"),
+        ("기침만 있어요", "cough_only"),
+        ("마른기침이 나요", "cough_only"),
+        ("기침만 있고 가래는 없어요", "cough_only"),
+        ("두통이 있어요", ""),
+        ("타이레놀 있어요?", ""),
+        ("24개월 아이 조제약 가능해요?", ""),
+        ("", ""),
+    ],
+)
+def test_respiratory_focus_classifies_symptoms(text, focus):
+    assert ai_chat.respiratory_focus(text) == focus
+
+
+def test_cough_only_excludes_other_symptoms():
+    assert ai_chat.is_cough_only_symptom("기침만 있어요") is True
+    assert ai_chat.is_cough_only_symptom("기침,가래") is False
+    assert ai_chat.is_cough_only_symptom("기침, 목통증") is False
+    assert ai_chat.is_cough_only_symptom("기침, 두통") is False
+    assert ai_chat.is_cough_only_symptom("기침, 열이 나요") is False
+    assert ai_chat.is_cough_only_symptom("기침, 콧물") is False
+
+
+# ---------------------------------------------------------------------------
+# 목감기 코너 카테고리 조회 · search_menu 정렬
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("query", ["가래가 많아요", "가래가 껴요", "누런 가래"])
+def test_search_menu_phlegm_ranks_mucodyne_first(stub_dk, query):
+    result = json.loads(server.search_menu(query))
+    assert result["matched_category"]["name"] == "기침,가래 목 감기약"
+    assert stub_dk.calls[0][0] == "get_category_items"
+    assert result["respiratory_focus"] == "phlegm"
+    assert result["priority_keywords"] == ["뮤코다인"]
+    assert "뮤코다인" in result["priority_note"]
+    items = result["items"]
+    assert items[0]["name"] == "뮤코다인캡슐 1박스 10캡슐(기관지염,천식,부비동염효과)"
+    assert items[0]["in_stock"] is True
+    names = [it["name"] for it in items]
+    # 뮤코다인 다음으로 코프 계열이 인후통 제품보다 앞에 온다
+    assert names.index("화이투벤 코프연질캡슐 1박스 10캡슐") < names.index("스트렙실 오리지널 트로키 Strepsils (1박스 24개)")
+
+
+@pytest.mark.parametrize("query", ["기침만 있어요", "마른기침", "기침이 나요"])
+def test_search_menu_cough_only_ranks_copu_and_prospan_first(stub_dk, query):
+    result = json.loads(server.search_menu(query))
+    assert result["matched_category"]["name"] == "기침,가래 목 감기약"
+    assert result["respiratory_focus"] == "cough_only"
+    assert result["priority_keywords"] == ["코푸시럽에스", "프로스판"]
+    assert "코푸시럽에스" in result["priority_note"] and "프로스판" in result["priority_note"]
+    names = [it["name"] for it in result["items"]]
+    assert "코푸시럽에스" in names[0]
+    assert any("프로스판" in n for n in names[1:3])
+    # 프로스판은 단독 기침에서 코프 계열보다 앞에 온다
+    assert max(i for i, n in enumerate(names) if "프로스판" in n) < names.index("화이투벤 코프연질캡슐 1박스 10캡슐")
+
+
+@pytest.mark.parametrize("query", ["편도염", "인후통", "목이 칼칼해요"])
+def test_search_menu_throat_raw_ranks_cof_cephaleksin_mogapaten(stub_dk, query):
+    result = json.loads(server.search_menu(query))
+    assert result["matched_category"]["name"] == "기침,가래 목 감기약"
+    assert result["respiratory_focus"] == "throat_raw"
+    assert result["priority_keywords"] == ["코프", "화이투벤", "쎄파렉신", "모가프텐"]
+    assert "쎄파렉신" in result["priority_note"] and "모가프텐" in result["priority_note"]
+    items = result["items"]
+    assert items[0]["name"] == "화이투벤 코프연질캡슐 1박스 10캡슐"
+    assert items[0]["in_stock"] is True
+    names = [it["name"] for it in items]
+    # 코프 계열 다음에 쎄파렉신·모가프텐이 오고, 일반 인후통 제품보다 앞에 온다
+    assert names.index("모드코프S 한박스 10캡슐") < names.index("쎄파렉신  한박스 10캡슐")
+    assert names.index("쎄파렉신  한박스 10캡슐") < names.index("모가프텐 한박스 12정 ( 레몬맛)")
+    assert names.index("모가프텐 한박스 12정 ( 레몬맛)") < names.index("스트렙실 오리지널 트로키 Strepsils (1박스 24개)")
+
+
+@pytest.mark.parametrize("query", ["기침,가래,목통증", "기침,가래,두통이 있어요"])
+def test_search_menu_complex_cough_ranks_cof_first(stub_dk, query):
+    result = json.loads(server.search_menu(query))
+    assert result["matched_category"]["name"] == "기침,가래 목 감기약"
+    assert result["respiratory_focus"] == "throat_cof"
+    assert result["items"][0]["name"] == "화이투벤 코프연질캡슐 1박스 10캡슐"
+    names = [it["name"] for it in result["items"]]
+    assert names.index("모드코프S 한박스 10캡슐") < names.index("뮤코다인캡슐 1박스 10캡슐(기관지염,천식,부비동염효과)")
+
+
+def test_get_category_items_throat_priority_note_covers_all_focus_rules(stub_dk):
+    throat = json.loads(server.get_category_items("기침,가래 목 감기약"))
+    assert throat["priority_keywords"] == ["코프", "화이투벤"]
+    note = throat["priority_note"]
+    for keyword in ("코프", "쎄파렉신", "모가프텐", "뮤코다인", "코푸시럽에스", "프로스판", "기침+가래+목통증"):
+        assert keyword in note, keyword
+
+
+# ---------------------------------------------------------------------------
+# 시스템 프롬프트 · 동적 턴 힌트
+# ---------------------------------------------------------------------------
+
+def test_system_prompt_has_respiratory_rules():
+    prompt = ai_chat.build_system_prompt()
+    assert "## 목 통증 · 목감기 증상 추천 규칙" in prompt
+    assert "편도염·인후통·목 칼칼함" in prompt
+    assert "쎄파렉신" in prompt and "모가프텐" in prompt
+    assert "기침+가래+목통증, 기침+가래+두통" in prompt
+    assert "뮤코다인" in prompt and "뮤코다인캡슐" in prompt
+    assert "코푸시럽에스" in prompt and "프로스판" in prompt
+    assert "기침만" in prompt
+
+
+def test_turn_hints_for_respiratory_focus():
+    raw = ai_chat.build_system_prompt(user_message="편도염")
+    assert "## 이번 손님 메시지 — 목 통증·목감기 증상 감지" in raw
+    assert "쎄파렉신" in raw and "모가프텐" in raw and "코프 계열" in raw
+
+    phlegm = ai_chat.build_system_prompt(user_message="가래가 많아요")
+    assert "## 이번 손님 메시지 — 가래 증상 감지" in phlegm
+    assert "뮤코다인" in phlegm
+
+    cough = ai_chat.build_system_prompt(user_message="기침만 있어요")
+    assert "## 이번 손님 메시지 — 기침만 있는 증상 감지" in cough
+    assert "코푸시럽에스" in cough and "프로스판" in cough
+
+    complex_cough = ai_chat.build_system_prompt(user_message="기침,가래,두통이 있어요")
+    assert "## 이번 손님 메시지 — 목 통증·목감기 증상 감지" in complex_cough
+    assert "코프 계열" in complex_cough
+
+    # 어린이·조제약 요청·일반 두통에는 호흡기 동적 안내를 붙이지 않는다
+    assert "## 이번 손님 메시지 — 목 통증·목감기 증상 감지" not in ai_chat.build_system_prompt(user_message="아이 목이 아파요")
+    assert "## 이번 손님 메시지 — 기침만 있는 증상 감지" not in ai_chat.build_system_prompt(user_message="기침만 있어요 조제약 원해요")
+    assert "## 이번 손님 메시지 — 목 통증·목감기 증상 감지" not in ai_chat.build_system_prompt(user_message="두통이 있어요")
+
+
+@pytest.mark.parametrize("message, expect_category, expect_name, expect_focus", [
+    ("기침,가래,두통이 있어요", "기침,가래 목 감기약", "화이투벤 코프연질캡슐 1박스 10캡슐", "throat_cof"),
+    ("가래가 많아요", "기침,가래 목 감기약", "뮤코다인캡슐 1박스 10캡슐(기관지염,천식,부비동염효과)", "phlegm"),
+    ("기침만 있어요", "기침,가래 목 감기약", "코푸시럽에스 20ml *6(박스손상있음 구매시 참고해주세요!!)", "cough_only"),
+    ("편도염이에요", "기침,가래 목 감기약", "화이투벤 코프연질캡슐 1박스 10캡슐", "throat_raw"),
+])
+def test_chat_expands_respiratory_symptom_to_throat_category(
+    client, install_fake, stub_dk, message, expect_category, expect_name, expect_focus
+):
+    fake = install_fake([
+        FakeResponse([ToolUseBlock("tu_1", "search_menu", {"query": message})], stop_reason="tool_use"),
+        FakeResponse([TextBlock(f"{expect_name}을 우선 추천해요.")]),
+    ])
+    data = client.post("/api/chat", json={"messages": [{"role": "user", "content": message}]}).json()
+    assert data["ok"] is True
+    assert data["tools_used"] == ["search_menu"]
+    assert stub_dk.calls[0][0] == "get_category_items"
+    assert stub_dk.calls[0][1] == (expect_category,)
+    assert data["products"] and data["products"][0]["name"] == expect_name
+    system = fake.messages.calls[0]["system"]
+    assert "get_category_items(category_name=\"기침,가래 목 감기약\")" in system
+    # 도구 결과(원문)의 검색 응답에 증상 초점이 담긴다
+    raw_tool_msg = fake.messages.calls[1]["messages"][-1]["content"][0]["content"]
+    assert json.loads(raw_tool_msg)["respiratory_focus"] == expect_focus
+
+
+# ---------------------------------------------------------------------------
+# 미보유 약품 안내
+# ---------------------------------------------------------------------------
+
+def test_system_prompt_has_not_available_medicine_message():
+    assert ai_chat.NOT_AVAILABLE_MESSAGE == "저희 약국에는 해당 약이 없습니다."
+    prompt = ai_chat.build_system_prompt()
+    assert "저희 약국에는 해당 약이 없습니다." in prompt
+    assert "다른 약을 그 약인 것처럼 돌려서 답하지 말고" in prompt
+    assert "지금 메뉴에 없어요" in prompt  # 기존 문구도 유지
+
+
+# ---------------------------------------------------------------------------
+# 병원 추천 규칙
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("병원 추천해줘", True),
+        ("내과 병원 어디가 좋아요?", True),
+        ("소아과 병원 알려주세요", True),
+        ("피부과 병원 추천해 주세요", True),
+        ("비뇨기과 병원 어디에 있어요?", True),
+        ("두통이 있어요", False),
+        ("타이레놀 있어요?", False),
+        ("", False),
+    ],
+)
+def test_is_hospital_recommendation_question(text, expected):
+    assert ai_chat.is_hospital_recommendation_question(text) is expected
+
+
+def test_system_prompt_has_hospital_recommendation_guide():
+    prompt = ai_chat.build_system_prompt()
+    assert "## 병원 추천 안내" in prompt
+    for name in ("삼성하늘병원", "참사랑병원", "이안한방병원", "서울바른병원", "에이스피부과"):
+        assert name in prompt, name
+    assert "2군·7군" in prompt and "7군" in prompt and "소아 진료" in prompt
+    assert "피부과·비뇨기과" in prompt
+    # 만 3세 미만 영유아 조제약 불가 안내는 기존 문구 그대로 유지
+    assert ai_chat.UNDER3_COMPOUNDED_MESSAGE in prompt
+    assert ai_chat.UNDER3_COMPOUNDED_MESSAGE == (
+        "저희 약국은 만 3세 이상부터 조제약이 가능하여, 만 3세 미만 아이는 약국에서 조제약이 불가능합니다. "
+        "병원에서 의사 진료를 받아보시길 바랍니다."
+    )
+
+
+def test_hospital_turn_hint_only_for_hospital_question():
+    internal = ai_chat.build_system_prompt(user_message="내과 병원 추천해줘")
+    assert "## 이번 손님 메시지 — 병원 추천 문의" in internal
+    assert "삼성하늘병원" in internal and "참사랑병원" in internal and "이안한방병원" in internal and "서울바른병원" in internal
+    assert "에이스피부과" in internal
+
+    derm = ai_chat.build_system_prompt(user_message="피부과 및 비뇨기과 병원 추천해줘")
+    assert "## 이번 손님 메시지 — 병원 추천 문의" in derm
+    assert "에이스피부과" in derm
+
+    assert "## 이번 손님 메시지 — 병원 추천 문의" not in ai_chat.build_system_prompt(user_message="두통이 있어요")
+    assert "## 이번 손님 메시지 — 병원 추천 문의" not in ai_chat.build_system_prompt(user_message="타이레놀 얼마예요?")
+
+
+def test_chat_hospital_question_gets_hospital_hint_without_tools(client, install_fake, stub_dk):
+    fake = install_fake([
+        FakeResponse([TextBlock(
+            "내과 질환은 2군·7군 삼성하늘병원, 7군 참사랑병원, 이안한방병원, 서울바른병원(소아 진료)을 추천해요. "
+            "피부과·비뇨기과 질환은 에이스피부과를 추천해요."
+        )]),
+    ])
+    data = client.post("/api/chat", json={"messages": [{"role": "user", "content": "추천하는 병원 알려줘"}]}).json()
+    assert data["ok"] is True
+    assert data["tools_used"] == []
+    system = fake.messages.calls[0]["system"]
+    assert "## 이번 손님 메시지 — 병원 추천 문의" in system
+    assert "삼성하늘병원" in system and "에이스피부과" in system
+    assert stub_dk.calls == []

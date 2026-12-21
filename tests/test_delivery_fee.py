@@ -512,11 +512,11 @@ def test_store_defaults_to_builtin_zone_and_persists_saved_zones(tmp_path):
         assert z0["id"] == delivery_fee.DEFAULT_ZONE_ID == "default-hcmc-500k"
         assert z0["name"] == delivery_fee.DEFAULT_ZONE_NAME == "기본 50만동 이상 무료구역 (타오디엔·도심·7군·나베)"
         assert z0["type"] == "polygon" and z0["min_order_vnd"] == 500000
-        assert len(z0["points"]) == 17 and z0["points"] == delivery_fee.DEFAULT_ZONE_POINTS
+        assert len(z0["points"]) == 16 and z0["points"] == delivery_fee.DEFAULT_ZONE_POINTS
         # 돌려준 목록은 사본 — 고쳐도 내장 기본값은 그대로
         zones0[0]["points"].append([10.0, 106.0])
         zones0[0]["name"] = "바뀜"
-        assert len(delivery_fee.DEFAULT_DELIVERY_FREE_ZONES[0]["points"]) == 17
+        assert len(delivery_fee.DEFAULT_DELIVERY_FREE_ZONES[0]["points"]) == 16
         assert delivery_fee.DEFAULT_ZONE_NAME != "바뀜"
 
         # 아직 아무것도 저장하지 않아 DB 에 delivery_free_zones 키가 없다
@@ -1833,7 +1833,7 @@ OUT_OF_ZONE = (10.9000, 106.8000)  # 호치민 동쪽 외곽 (기본 구역 밖)
 
 EXPECTED_DEFAULT_POINTS = [
     [10.8125, 106.7340], [10.8060, 106.7435], [10.7830, 106.7565], [10.7680, 106.7680], [10.7420, 106.7540],
-    [10.7395, 106.7455], [10.7200, 106.7470], [10.6920, 106.7395], [10.6740, 106.7260], [10.6730, 106.7090],
+    [10.7395, 106.7455], [10.7200, 106.7470], [10.6945, 106.7395], [10.6940, 106.7150],
     [10.6960, 106.6880], [10.7250, 106.6675], [10.7530, 106.6620], [10.7740, 106.6660], [10.7850, 106.6820],
     [10.7935, 106.6965], [10.8045, 106.7160],
 ]
@@ -1854,7 +1854,7 @@ def test_builtin_default_zone_is_the_red_border_polygon():
     assert zone["id"] == "default-hcmc-500k" and zone["type"] == "polygon"
     assert zone["name"] == "기본 50만동 이상 무료구역 (타오디엔·도심·7군·나베)"
     assert zone["min_order_vnd"] == 500000
-    assert len(zone["points"]) == 17 and zone["points"] == EXPECTED_DEFAULT_POINTS
+    assert len(zone["points"]) == 16 and zone["points"] == EXPECTED_DEFAULT_POINTS
     # 기본 구역은 clean_zones 검증을 그대로 통과한다
     assert delivery_fee.clean_zones(zones) == zones
     # 시계 방향(부호 있는 면적 < 0, lat 을 y 로 본 경우)으로 닫힌 면
@@ -1926,6 +1926,32 @@ def test_default_zone_concrete_examples_ben_thanh_thao_dien_phu_my_hung():
     # 구역 밖은 500,000동 이상이어도 2.5km 초과 요금 그대로
     out = delivery_fee.calculate_delivery_fee(*OUT_OF_ZONE, 900_000, zones)
     assert out["in_zone"] is False and out["delivery_fee_vnd"] == expected_over_fee(out["distance_km"]) > 0
+
+
+def test_default_zone_excludes_nha_be_south_of_pham_huu_lau():
+    """냐베(Nhà Bè) 남쪽 삼각형(Phạm Hữu Lầu 이남, lat < 10.694 부근)은 50만동 무료구역에서 제외."""
+    zones = delivery_fee.default_zones()
+    lat, lng = 10.6800, 106.7200
+    assert delivery_fee.zone_contains(lat, lng, zones[0]) is False
+
+    # 500,000동 이상이어도 무료가 아니고 거리 요금이 적용된다
+    big = delivery_fee.calculate_delivery_fee(lat, lng, 500_000, zones)
+    assert big["in_zone"] is False and big["zone_free_applied"] is False
+    assert big["rule"] == "over_radius"
+    assert big["delivery_fee_vnd"] == expected_over_fee(big["distance_km"]) > 0
+    assert delivery_fee.calculate_delivery_fee(lat, lng, 120_000, zones)["delivery_fee_vnd"] == big["delivery_fee_vnd"]
+
+    # 도로거리를 주면 그 거리 기준 도로거리 배달료가 적용된다 (직선 5.7km → 도로 7.4km: 50,000동)
+    road = delivery_fee.calculate_delivery_fee(lat, lng, 900_000, zones, distance_km=7.4, distance_source="osrm")
+    assert road["in_zone"] is False and road["zone_free_applied"] is False
+    assert road["delivery_fee_vnd"] == expected_fee_for_km(7.4) == 50000
+    assert road["rule"] == "over_radius"
+    assert "도로거리 약 7.4km" in road["reason"]
+    assert "배달비 50,000동" in road["reason"]
+
+    # 새 경계선(Phạm Hữu Lầu) 북쪽인 나베(10.6950, 106.7200)는 여전히 무료구역 안
+    north = delivery_fee.calculate_delivery_fee(10.6950, 106.7200, 500_000, zones)
+    assert north["in_zone"] is True and north["zone_free_applied"] is True and north["delivery_fee_vnd"] == 0
 
 
 def test_builtin_default_zone_applies_through_api_without_any_saved_zones(client, tmp_zones):
@@ -2462,3 +2488,22 @@ def test_vinhomes_grand_park_and_cap_through_api(client, tmp_zones, monkeypatch)
     assert out["rule"] == "over_radius" and out["max_fee_applied"] is False
     assert out["delivery_fee_vnd"] == 140_000
     assert out["fee_under_500k_vnd"] == out["fee_over_500k_vnd"] == 140_000
+
+
+def test_pin_and_zone_maps_use_carto_fallback_and_invalidate_size(client):
+    """모바일 WebView 지도 타일 회색 문제 — CartoDB Voyager 폴백 + invalidateSize 100/300/600ms."""
+    chat_html = client.get("/chat").text
+    admin_html = client.get("/admin").text
+    for html in (chat_html, admin_html):
+        assert "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" in html
+        assert "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png" in html
+        assert "function addLeafletTiles(map)" in html
+        assert 'osmTiles.on("tileerror"' in html
+        assert 'osmTiles.on("tileload"' in html
+        assert "setTimeout(() => { if (!anyLoaded) switchToCarto(); }, 2500);" in html
+        assert "function switchToCarto()" in html and "cartoTiles.addTo(map)" in html
+        assert "function invalidateMapSoon(map)" in html
+        assert "[100, 300, 600].forEach((ms) => setTimeout(() => { try { if (map) map.invalidateSize(); } catch (e) { /* ignore */ } }, ms));" in html
+        assert "addLeafletTiles(map);" in html
+    assert "invalidateMapSoon(pinState.map);" in chat_html
+    assert "invalidateMapSoon(state.zoneMap);" in admin_html

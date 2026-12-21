@@ -35,6 +35,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 import admin_auth
 import ai_chat
 import ai_settings
+import chat_sessions
 import delivery_fee
 import orders
 import shop_policy
@@ -111,16 +112,86 @@ def _rank_items(items: list[dict], tier_fn) -> list[dict]:
     )
 
 
-def _throat_item_tier(item: dict) -> int:
-    """목감기 코너 정렬: 화이투벤 → 코프 계열 → 인후통·목 일반의약품 → 기타."""
+def _throat_item_tier(item: dict, focus: str = "") -> int:
+    """목감기 코너 정렬 — 손님 증상(focus)에 따라 우선 약을 바꾼다.
+
+    - focus == "throat_raw" (편도염·인후통·목 칼칼함): 화이투벤 코프 → 코프 계열 → 쎄파렉신 → 모가프텐 → 기타
+    - focus == "phlegm" (가래가 많음/가래만): 뮤코다인 → 화이투벤 코프 → 코프 계열 → 기타
+    - focus == "cough_only" (기침만): 코푸시럽에스 → 프로스판 → 화이투벤 코프 → 코프 계열 → 기타
+    - 기본·"throat_cof" (목통증·목감기 · 기침+가래+목통증/두통 복합): 화이투벤 코프 → 코프 계열 → 인후통·목 일반의약품 → 기타
+    """
     name = _compact_name(item.get("name"))
+    is_cof = "코프" in name
+    if focus == "phlegm":
+        if "뮤코다인" in name:
+            return 0
+        if "화이투벤" in name:
+            return 1
+        if is_cof:
+            return 2
+        return 4
+    if focus == "cough_only":
+        if "코푸" in name:
+            return 0
+        if "프로스판" in name or "prospan" in name:
+            return 1
+        if "화이투벤" in name:
+            return 2
+        if is_cof:
+            return 3
+        return 5
+    if focus == "throat_raw":
+        if "화이투벤" in name:
+            return 0
+        if is_cof:
+            return 1
+        if "쎄파렉신" in name:
+            return 2
+        if "모가프텐" in name:
+            return 3
+        if any(k in name for k in ("인후", "스트렙실", "목스프레이", "가글", "트로키", "캔디", "프로폴리스", "스프레이", "세정액")):
+            return 4
+        return 5
     if "화이투벤" in name:
         return 0
-    if "코프" in name:
+    if is_cof:
         return 1
     if any(k in name for k in ("인후", "스트렙실", "목스프레이", "가글", "트로키", "캔디", "프로폴리스", "스프레이", "세정액")):
         return 2
     return 3
+
+
+# 증상 초점(focus)별 목감기 코너 우선 키워드·안내
+_THROAT_FOCUS_PRIORITY: dict[str, tuple[list[str], str]] = {
+    "throat_raw": (
+        ["코프", "화이투벤", "쎄파렉신", "모가프텐"],
+        "편도염·인후통·목 칼칼함 손님에게는 재고 있는(in_stock: true) 코프 계열 일반의약품(화이투벤 코프연질캡슐·모드코프S·캐롤비B 코프 등) + "
+        "쎄파렉신(쎄파렉신 한박스 10캡슐) + 모가프텐(모가프텐 한박스 12정)을 함께 우선 추천하세요. 품절·판매중지 상품은 추천하지 않습니다.",
+    ),
+    "throat_cof": (
+        ["코프", "화이투벤"],
+        "목 통증·목감기(기침+가래+목통증, 기침+가래+두통 복합 포함) 손님에게는 재고 있는(in_stock: true) 코프 계열 일반의약품"
+        "(상품명에 '코프', 예: 화이투벤 코프연질캡슐)을 최우선으로 추천하세요. 품절·판매중지 상품은 추천하지 않습니다.",
+    ),
+    "phlegm": (
+        ["뮤코다인"],
+        "가래가 많거나 가래만 있는 손님에게는 재고 있는(in_stock: true) 뮤코다인(뮤코다인캡슐)을 최우선으로 추천하세요. "
+        "재고가 없으면 코프 계열로 대체 안내하고, 품절·판매중지 상품은 추천하지 않습니다.",
+    ),
+    "cough_only": (
+        ["코푸시럽에스", "프로스판"],
+        "기침만 있는 손님에게는 재고 있는(in_stock: true) 코푸시럽에스와 프로스판 종류(프로스판 포르테 시럽·프로스판 캔디약 등)를 함께 우선 추천하세요. "
+        "프로스판은 다른 복합 증상보다 단독 기침일 때 추천하고, 품절·판매중지 상품은 추천하지 않습니다.",
+    ),
+}
+
+_THROAT_DEFAULT_NOTE = (
+    "목감기 코너(기침,가래 목 감기약)입니다. 목 통증·목감기 손님에게는 재고 있는(in_stock: true) "
+    "코프 계열 일반의약품(상품명에 '코프', 예: 화이투벤 코프연질캡슐)을 최우선으로, 다음으로 인후통·목감기 "
+    "일반의약품을 1~2개 추천하세요. 편도염·인후통·목 칼칼함에는 코프 계열+쎄파렉신+모가프텐, "
+    "가래가 많을 때는 뮤코다인캡슐, 기침만 있을 때는 코푸시럽에스+프로스판 종류를 우선 추천합니다. "
+    "기침+가래+목통증/두통 복합 증상에는 코프 계열을 추천하세요. 품절·판매중지 상품은 추천하지 않습니다."
+)
 
 
 def _pain_item_tier(item: dict) -> int:
@@ -146,8 +217,12 @@ def _throat_category_search(query: str, limit: int = 10) -> dict | None:
     if result.get("error"):
         return None
     items = list(result.get("items") or [])
-    ranked = _rank_items(items, _throat_item_tier)
+    focus = ai_chat.respiratory_focus(query)
+    ranked = _rank_items(items, lambda it: _throat_item_tier(it, focus))
     cat = result.get("category") or {}
+    priority_keywords, focus_note = _THROAT_FOCUS_PRIORITY.get(
+        focus, (["코프", "화이투벤"], _THROAT_DEFAULT_NOTE)
+    )
     return {
         "shop_id": result.get("shop_id"),
         "query": query,
@@ -161,10 +236,13 @@ def _throat_category_search(query: str, limit: int = 10) -> dict | None:
         "currency": "VND",
         "shop_open_now": result.get("shop_open_now"),
         "shop_status_summary": result.get("shop_status_summary"),
+        "respiratory_focus": focus,
+        "priority_keywords": list(priority_keywords),
+        "priority_note": focus_note,
         "note": (
-            "손님의 목 통증·목감기·인후통 표현(또는 코프·화이투벤 검색어)을 배달K '기침,가래 목 감기약' "
-            "카테고리(목감기 코너) 조회로 확장했습니다. 재고 있는(in_stock: true) 코프 계열 일반의약품"
-            "(화이투벤 코프연질캡슐 등)이 앞에 오도록 정렬했으니, 재고 있는 약만 추천하세요."
+            "손님의 목 통증·목감기·편도염·인후통·목 칼칼함이나 가래·기침 표현(또는 코프·화이투벤 검색어)을 "
+            "배달K '기침,가래 목 감기약' 카테고리(목감기 코너) 조회로 확장했습니다. "
+            f"{focus_note}"
         ),
         "items": ranked[:limit],
         "fetched_at": result.get("fetched_at"),
@@ -443,13 +521,9 @@ def get_category_items(category_name: str, on_sale_only: bool = False) -> str:
         items = result.get("items")
         if isinstance(items, list):
             if ai_chat.is_throat_category_name(cat_name):
-                result["items"] = _rank_items(items, _throat_item_tier)
+                result["items"] = _rank_items(items, lambda it: _throat_item_tier(it, ""))
                 result["priority_keywords"] = ["코프", "화이투벤"]
-                result["priority_note"] = (
-                    "목감기 코너(기침,가래 목 감기약)입니다. 목 통증·목감기·인후통 손님에게는 재고 있는(in_stock: true) "
-                    "코프 계열 일반의약품(상품명에 '코프', 예: 화이투벤 코프연질캡슐)을 최우선으로, 다음으로 인후통·목감기 "
-                    "일반의약품을 1~2개 추천하세요. 품절·판매중지 상품은 추천하지 않습니다."
-                )
+                result["priority_note"] = _THROAT_DEFAULT_NOTE
             elif ai_chat.is_pain_category_name(cat_name):
                 result["items"] = _rank_items(items, _pain_item_tier)
                 result["priority_keywords"] = ["타이레놀 500mg", "타이레놀 이알", "탁센 이부프로펜", "탁센 덱시", "탁센 나프록센"]
@@ -581,6 +655,8 @@ ai_settings_store = ai_settings.AISettingsStore()
 delivery_zones_store = delivery_fee.DeliveryZonesStore()
 chat_limiter = SlidingWindowLimiter(_env_int("CHAT_RATE_LIMIT", 30), 60.0)
 order_limiter = SlidingWindowLimiter(_env_int("ORDER_RATE_LIMIT", 20), 60.0)
+# 손님 /chat 세션·메시지 저장소 (AI 일시정지 · /admin [💬 손님 실시간 채팅]) — 주문과 같은 SQLite 파일
+chat_session_store = chat_sessions.ChatSessionStore()
 
 
 def _delivery_fee_calc_payload(
@@ -1015,7 +1091,12 @@ async def admin_delivery_zones(request: Request) -> Response:
 
 @mcp.custom_route("/api/chat", methods=["POST"])
 async def api_chat(request: Request) -> Response:
-    """Claude Tool Use 기반 AI 주문 상담."""
+    """Claude Tool Use 기반 AI 주문 상담.
+
+    요청에 `session_id`(브라우저 localStorage)가 있으면 손님 메시지·AI 답변을 SQLite 세션에 저장한다.
+    해당 세션이 staff_takeover(사장님 직접 답변 모드 · AI 일시정지)면 Claude AI 를 호출하지 않고
+    손님 메시지만 저장한 뒤 skip_ai_reply=True 로 돌려준다.
+    """
     try:
         payload = await request.json()
     except Exception:  # noqa: BLE001
@@ -1026,6 +1107,10 @@ async def api_chat(request: Request) -> Response:
         messages = ai_chat.validate_chat_messages(payload.get("messages"))
     except ai_chat.ChatInputError as exc:
         return JSONResponse({"ok": False, "code": "bad_request", "reply": str(exc)}, status_code=400)
+    try:
+        session_id = chat_sessions.normalize_session_id(payload.get("session_id"))
+    except chat_sessions.ChatSessionError as exc:
+        return JSONResponse({"ok": False, "code": exc.code, "reply": exc.message}, status_code=exc.status_code)
     # 선택적 사진 첨부 (마지막 사용자 메시지용): image_base64 + image_media_type
     try:
         image = ai_chat.validate_chat_image(payload.get("image_base64"), payload.get("image_media_type"))
@@ -1042,15 +1127,75 @@ async def api_chat(request: Request) -> Response:
             headers={"Retry-After": str(retry_after)},
         )
 
+    # 이번 턴의 실제 새 손님 메시지 — 연속 user 메시지가 validate 단계에서 합쳐지기 전 원문 기준으로 잡는다.
+    # (직원 직접 답변 모드에서 AI 답변이 없으면 손님 메시지가 연달아 쌓여 합쳐질 수 있으므로 중복 저장 방지)
+    last_user = ""
+    raw_messages = payload.get("messages")
+    if isinstance(raw_messages, list):
+        for item in reversed(raw_messages):
+            if (
+                isinstance(item, dict)
+                and item.get("role") == "user"
+                and isinstance(item.get("content"), str)
+                and item.get("content").strip()
+            ):
+                last_user = item["content"].strip()
+                break
+    if not last_user:
+        for item in reversed(messages):
+            if item.get("role") == "user":
+                last_user = item.get("content") or ""
+                break
+    user_text = last_user or "[사진 첨부]"
+
+    if session_id:
+        try:
+            session = await run_in_threadpool(chat_session_store.ensure_session, session_id)
+            if session.get("staff_takeover"):
+                # 사장님 직접 답변 모드(AI 일시정지) — Claude AI 를 호출하지 않고 손님 메시지만 저장한다.
+                saved = await run_in_threadpool(
+                    chat_session_store.append_message,
+                    session_id,
+                    "user",
+                    user_text,
+                    mark_needs_staff=ai_chat.is_pharmacist_connect_request(last_user),
+                )
+                return JSONResponse({
+                    "ok": True,
+                    "code": "staff_takeover",
+                    "reply": "",
+                    "products": [],
+                    "shop": None,
+                    "tools_used": [],
+                    "configured": chat_service.is_configured(),
+                    "model": chat_service.model,
+                    "staff_takeover": True,
+                    "skip_ai_reply": True,
+                    "show_delivery_fee_button": False,
+                    "show_severe_symptom_button": False,
+                    "show_child_info_button": False,
+                    "session_id": session_id,
+                    "user_message_id": saved["id"],
+                    "assistant_message_id": None,
+                    "needs_staff": bool(ai_chat.is_pharmacist_connect_request(last_user)),
+                    "server_time": now_iso(),
+                })
+            user_saved = await run_in_threadpool(
+                chat_session_store.append_message,
+                session_id,
+                "user",
+                user_text,
+                mark_needs_staff=ai_chat.is_pharmacist_connect_request(last_user),
+            )
+        except chat_sessions.ChatSessionError as exc:
+            return JSONResponse({"ok": False, "code": exc.code, "reply": exc.message}, status_code=exc.status_code)
+    else:
+        user_saved = None
+
     cart = payload.get("cart") if isinstance(payload.get("cart"), list) else None
     result = await run_in_threadpool(
         _chat_with_owner_instructions, messages, cart, image_base64=image_base64, image_media_type=image_media_type
     )
-    last_user = ""
-    for item in reversed(messages):
-        if item.get("role") == "user":
-            last_user = item.get("content") or ""
-            break
     result["show_delivery_fee_button"] = bool(
         ai_chat.is_delivery_fee_question(last_user)
         or "check_delivery_fee" in (result.get("tools_used") or [])
@@ -1065,7 +1210,146 @@ async def api_chat(request: Request) -> Response:
             tools_used=result.get("tools_used") or [],
         )
     )
+    # 나이·개월을 아직 밝히지 않고 '어린이 약 조제 가능한가요?'라고 물으면
+    # /chat 에서 아이 나이·몸무게 입력창(show_child_info_button)을 띄운다.
+    result["show_child_info_button"] = bool(ai_chat.should_show_child_info_button(last_user, messages))
+
+    needs_staff_now = bool(
+        ai_chat.is_pharmacist_connect_request(last_user)
+        or ai_chat.reply_requests_staff(result.get("reply") or "")
+    )
+    if session_id:
+        result["session_id"] = session_id
+        result["staff_takeover"] = False
+        result["skip_ai_reply"] = False
+        result["needs_staff"] = needs_staff_now
+        result["user_message_id"] = user_saved["id"] if user_saved else None
+        result["assistant_message_id"] = None
+        reply_text = str(result.get("reply") or "").strip()
+        try:
+            if reply_text:
+                assistant_saved = await run_in_threadpool(
+                    chat_session_store.append_message,
+                    session_id,
+                    "assistant",
+                    reply_text,
+                    mark_needs_staff=needs_staff_now,
+                )
+                result["assistant_message_id"] = assistant_saved["id"]
+            elif needs_staff_now:
+                await run_in_threadpool(chat_session_store.set_needs_staff, session_id, True)
+        except chat_sessions.ChatSessionError as exc:
+            log.warning("채팅 세션 AI 답변 저장 실패: %s", exc)
     return JSONResponse(result)
+
+
+async def _read_json_object(request: Request) -> dict | None:
+    try:
+        payload = await request.json()
+    except Exception:  # noqa: BLE001
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+# -- 손님 /chat 세션 API (session_id 기반 · 3초 폴링) --------------------------
+
+@mcp.custom_route("/api/chat/session/{session_id}/messages", methods=["GET"])
+async def api_chat_session_messages(request: Request) -> Response:
+    """손님 /chat 3초 폴링 — after_id 이후 메시지(약국 직원 답장 포함)와 staff_takeover 상태."""
+    try:
+        session_id = chat_sessions.normalize_session_id(request.path_params.get("session_id", ""))
+    except chat_sessions.ChatSessionError as exc:
+        return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
+    if not session_id:
+        return JSONResponse({"ok": False, "code": "invalid_session_id", "error": "session_id가 필요합니다."}, status_code=400)
+    raw_after = request.query_params.get("after_id") or "0"
+    try:
+        after_id = max(0, int(raw_after))
+    except (TypeError, ValueError):
+        return JSONResponse({"ok": False, "code": "invalid_after_id", "error": "after_id 형식이 올바르지 않습니다."}, status_code=400)
+    session = await run_in_threadpool(chat_session_store.get_session, session_id)
+    items = await run_in_threadpool(chat_session_store.messages, session_id, after_id)
+    return JSONResponse({
+        "ok": True,
+        "session_id": session_id,
+        "exists": session is not None,
+        "needs_staff": bool(session and session["needs_staff"]),
+        "staff_takeover": bool(session and session["staff_takeover"]),
+        "messages": items,
+        "last_message_id": items[-1]["id"] if items else after_id,
+        "server_time": now_iso(),
+    })
+
+
+@mcp.custom_route("/api/chat/session/{session_id}/staff-request", methods=["POST"])
+async def api_chat_session_staff_request(request: Request) -> Response:
+    """[찾으시는 약이 없는 경우] — 손님 메시지·직원 연결 안내를 저장하고 needs_staff=True 로 표시."""
+    try:
+        session_id = chat_sessions.normalize_session_id(request.path_params.get("session_id", ""))
+    except chat_sessions.ChatSessionError as exc:
+        return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
+    if not session_id:
+        return JSONResponse({"ok": False, "code": "invalid_session_id", "error": "session_id가 필요합니다."}, status_code=400)
+    payload = await _read_json_object(request) or {}
+    raw_text = payload.get("text")
+    user_text = raw_text.strip() if isinstance(raw_text, str) and raw_text.strip() else "찾으시는 약이 없는 경우"
+    try:
+        saved = await run_in_threadpool(
+            chat_session_store.record_messages,
+            session_id,
+            [
+                {"role": "user", "text": user_text, "needs_staff": True},
+                {"role": "assistant", "text": ai_chat.PHARMACIST_CONNECT_MESSAGE},
+            ],
+        )
+    except chat_sessions.ChatSessionError as exc:
+        return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
+    session = saved["session"] or {}
+    return JSONResponse({
+        "ok": True,
+        "session_id": session_id,
+        "needs_staff": True,
+        "staff_takeover": bool(session.get("staff_takeover")),
+        "messages": saved["messages"],
+        "last_message_id": saved["messages"][-1]["id"] if saved["messages"] else None,
+        "server_time": now_iso(),
+    })
+
+
+@mcp.custom_route("/api/chat/session/{session_id}/messages", methods=["POST"])
+async def api_chat_session_record_messages(request: Request) -> Response:
+    """손님 화면에서 서버 AI 호출 없이 표시한 메시지(예: 만 3세 미만 어린이 조제약 안내)를 세션에 기록."""
+    try:
+        session_id = chat_sessions.normalize_session_id(request.path_params.get("session_id", ""))
+    except chat_sessions.ChatSessionError as exc:
+        return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
+    if not session_id:
+        return JSONResponse({"ok": False, "code": "invalid_session_id", "error": "session_id가 필요합니다."}, status_code=400)
+    payload = await _read_json_object(request)
+    if payload is None:
+        return JSONResponse({"ok": False, "code": "bad_json", "error": "요청 형식이 올바르지 않습니다."}, status_code=400)
+    raw_messages = payload.get("messages")
+    if not isinstance(raw_messages, list) or not raw_messages:
+        return JSONResponse({"ok": False, "code": "empty_messages", "error": "저장할 메시지가 없습니다."}, status_code=400)
+    entries: list[dict[str, Any]] = []
+    for raw in raw_messages:
+        if not isinstance(raw, dict):
+            return JSONResponse({"ok": False, "code": "invalid_message", "error": "메시지 형식이 올바르지 않습니다."}, status_code=400)
+        role = raw.get("role")
+        if role not in ("user", "assistant"):
+            return JSONResponse({"ok": False, "code": "invalid_role", "error": "손님 메시지 role 은 user 또는 assistant 여야 합니다."}, status_code=400)
+        entries.append({"role": role, "text": raw.get("text")})
+    try:
+        saved = await run_in_threadpool(chat_session_store.record_messages, session_id, entries)
+    except chat_sessions.ChatSessionError as exc:
+        return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
+    return JSONResponse({
+        "ok": True,
+        "session_id": session_id,
+        "messages": saved["messages"],
+        "last_message_id": saved["messages"][-1]["id"] if saved["messages"] else None,
+        "server_time": now_iso(),
+    })
 
 
 def _chat_with_owner_instructions(
@@ -1305,6 +1589,147 @@ async def admin_ai_settings(request: Request) -> Response:
             status_code=500,
         )
     return JSONResponse({"ok": True, "settings": settings, "server_time": now_iso()})
+
+
+# -- 💬 손님 실시간 채팅 관리자 API (관리자 세션 인증 필수) -------------------
+
+def _invalid_chat_session(exc: chat_sessions.ChatSessionError) -> JSONResponse:
+    return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
+
+
+@mcp.custom_route("/api/admin/chats", methods=["GET"])
+async def admin_chats(request: Request) -> Response:
+    """손님 채팅 세션 목록 — needs_staff(직원 연결 요청) 최상단, 최근 활동 순 · 배지 카운트."""
+    if not _admin_authed(request):
+        return _unauthorized()
+    try:
+        limit = int(request.query_params.get("limit") or 100)
+    except ValueError:
+        limit = 100
+    sessions = await run_in_threadpool(chat_session_store.list_sessions, limit)
+    counts = await run_in_threadpool(chat_session_store.counts)
+    return JSONResponse({
+        "ok": True,
+        "sessions": sessions,
+        "counts": counts,
+        "server_time": now_iso(),
+    })
+
+
+@mcp.custom_route("/api/admin/chats/{session_id}", methods=["GET"])
+async def admin_chat_detail(request: Request) -> Response:
+    """손님 세션 상세 — 전체 대화 내역(user/assistant/staff) · mark_read=1 이면 읽음 처리."""
+    if not _admin_authed(request):
+        return _unauthorized()
+    try:
+        session_id = chat_sessions.normalize_session_id(request.path_params.get("session_id", ""))
+    except chat_sessions.ChatSessionError as exc:
+        return _invalid_chat_session(exc)
+    if not session_id:
+        return JSONResponse({"ok": False, "code": "not_found", "error": "손님 채팅 세션을 찾을 수 없습니다."}, status_code=404)
+    session = await run_in_threadpool(chat_session_store.get_session, session_id)
+    if session is None:
+        return JSONResponse({"ok": False, "code": "not_found", "error": "손님 채팅 세션을 찾을 수 없습니다."}, status_code=404)
+    if (request.query_params.get("mark_read") or "").strip().lower() in ("1", "true", "yes"):
+        try:
+            session = await run_in_threadpool(chat_session_store.mark_read, session_id)
+        except chat_sessions.ChatSessionError as exc:
+            return _invalid_chat_session(exc)
+    items = await run_in_threadpool(chat_session_store.messages, session_id, 0, 500)
+    return JSONResponse({
+        "ok": True,
+        "session": session,
+        "messages": items,
+        "server_time": now_iso(),
+    })
+
+
+@mcp.custom_route("/api/admin/chats/{session_id}/read", methods=["POST"])
+async def admin_chat_read(request: Request) -> Response:
+    """관리자가 손님 세션을 확인함 — 읽지 않은 메시지 수를 0으로."""
+    if not _admin_authed(request):
+        return _unauthorized()
+    try:
+        session_id = chat_sessions.normalize_session_id(request.path_params.get("session_id", ""))
+    except chat_sessions.ChatSessionError as exc:
+        return _invalid_chat_session(exc)
+    if not session_id:
+        return JSONResponse({"ok": False, "code": "not_found", "error": "손님 채팅 세션을 찾을 수 없습니다."}, status_code=404)
+    payload = await _read_json_object(request) or {}
+    try:
+        session = await run_in_threadpool(
+            chat_session_store.mark_read, session_id, clear_needs_staff=bool(payload.get("clear_needs_staff"))
+        )
+    except chat_sessions.ChatSessionError as exc:
+        return _invalid_chat_session(exc)
+    counts = await run_in_threadpool(chat_session_store.counts)
+    return JSONResponse({"ok": True, "session": session, "counts": counts, "server_time": now_iso()})
+
+
+@mcp.custom_route("/api/admin/chats/{session_id}/reply", methods=["POST"])
+async def admin_chat_reply(request: Request) -> Response:
+    """사장님 답장 전송 — staff 메시지 저장 + staff_takeover=True(AI 일시정지) + needs_staff 읽음 처리."""
+    if not _admin_authed(request):
+        return _unauthorized()
+    try:
+        session_id = chat_sessions.normalize_session_id(request.path_params.get("session_id", ""))
+    except chat_sessions.ChatSessionError as exc:
+        return _invalid_chat_session(exc)
+    if not session_id:
+        return JSONResponse({"ok": False, "code": "not_found", "error": "손님 채팅 세션을 찾을 수 없습니다."}, status_code=404)
+    payload = await _read_json_object(request)
+    if payload is None:
+        return JSONResponse({"ok": False, "code": "bad_json", "error": "요청 형식이 올바르지 않습니다."}, status_code=400)
+    try:
+        out = await run_in_threadpool(chat_session_store.staff_reply, session_id, payload.get("text"))
+    except chat_sessions.ChatSessionError as exc:
+        return _invalid_chat_session(exc)
+    counts = await run_in_threadpool(chat_session_store.counts)
+    return JSONResponse({
+        "ok": True,
+        "session": out["session"],
+        "message": out["message"],
+        "staff_takeover": True,
+        "counts": counts,
+        "server_time": now_iso(),
+    })
+
+
+@mcp.custom_route("/api/admin/chats/{session_id}/takeover", methods=["POST"])
+async def admin_chat_takeover(request: Request) -> Response:
+    """직접 답변 모드(AI 일시정지) 켜기/끄기 — {"staff_takeover": true|false}."""
+    if not _admin_authed(request):
+        return _unauthorized()
+    try:
+        session_id = chat_sessions.normalize_session_id(request.path_params.get("session_id", ""))
+    except chat_sessions.ChatSessionError as exc:
+        return _invalid_chat_session(exc)
+    if not session_id:
+        return JSONResponse({"ok": False, "code": "not_found", "error": "손님 채팅 세션을 찾을 수 없습니다."}, status_code=404)
+    payload = await _read_json_object(request)
+    if payload is None or "staff_takeover" not in payload:
+        return JSONResponse(
+            {"ok": False, "code": "bad_request", "error": "staff_takeover 값(true/false)이 필요합니다."},
+            status_code=400,
+        )
+    flag = payload.get("staff_takeover")
+    if not isinstance(flag, bool):
+        return JSONResponse(
+            {"ok": False, "code": "bad_request", "error": "staff_takeover 값(true/false)이 필요합니다."},
+            status_code=400,
+        )
+    try:
+        session = await run_in_threadpool(chat_session_store.set_staff_takeover, session_id, flag)
+    except chat_sessions.ChatSessionError as exc:
+        return _invalid_chat_session(exc)
+    counts = await run_in_threadpool(chat_session_store.counts)
+    return JSONResponse({
+        "ok": True,
+        "session": session,
+        "staff_takeover": bool(session["staff_takeover"]),
+        "counts": counts,
+        "server_time": now_iso(),
+    })
 
 
 # ---------------------------------------------------------------------------

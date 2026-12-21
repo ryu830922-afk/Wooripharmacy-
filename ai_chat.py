@@ -256,8 +256,128 @@ def under3_conversation_inquiry(messages: list[dict[str, str]] | None) -> bool:
     )
     return bool(followup and any(is_under3_child_inquiry(t) for t in user_texts[-3:-1]))
 
+
+# ---------------------------------------------------------------------------
+# 어린이 조제약 나이·몸무게 입력 (만 3세 = 36개월 이상부터 조제 가능)
+# ---------------------------------------------------------------------------
+
+# /chat 나이·몸무게 입력창 아래에 상시 표시하는 안내 문구
+CHILD_AGE_NOTICE = "※ 만 3세(36개월) 이상부터 어린이 조제약 조제가 가능합니다."
+# 만 3세 미만은 조제 불가 — /chat 입력창 제출 시 서버 AI 호출 없이 보여 주는 안내 멘트
+CHILD_UNDER3_MESSAGE = UNDER3_COMPOUNDED_MESSAGE
+_CHILD_AGE_PATTERNS = (
+    re.compile(r"(?:만\s*)?\d+(?:\.\d+)?\s*(?:세|살)"),
+    re.compile(r"\d+\s*개월"),
+    re.compile(r"생후\s*\d+"),
+    re.compile(r"(?:^|[\s,./])(?:돌|돌쟁이|백일|두\s*돌)(?:\s*(?:아기|아이|전|미만|무렵|된))?(?=[\s,./~!?]|$)"),
+)
+_CHILD_QUESTION_WORDS = (
+    "가능", "되나", "돼", "되요", "됩니까", "될까", "할수", "할까", "있나", "있어",
+    "문의", "여부", "원해", "원하", "주세요", "주시", "해주", "추천", "?", "？",
+)
+
+
+def has_child_age_info(text: Any) -> bool:
+    """메시지에 아이의 나이·개월(만 5세, 24개월, 돌 아기 등)이 이미 적혀 있는지."""
+    raw = str(text or "").strip()
+    if not raw:
+        return False
+    return any(pattern.search(raw) for pattern in _CHILD_AGE_PATTERNS)
+
+
+def is_child_compounding_question(text: Any) -> bool:
+    """나이·개월을 밝히지 않고 '아기/아이/어린이 약 조제 가능한가요?'처럼 어린이 조제약 가능 여부를 묻는지.
+
+    예: "아기 약 조제 가능한가요?", "어린이 조제약 되나요?", "아이 조제약 돼요?" → True
+    "만 5세 어린이 조제약 가능할까요?" (나이 있음) / "어린이 열이 나요" (조제 아님) → False
+    """
+    raw = str(text or "").strip()
+    if not raw:
+        return False
+    compact = _compact_text(raw)
+    mentions_child = "애기" in compact or _mentions_child(raw)
+    if not mentions_child or "조제" not in compact:
+        return False
+    if has_child_age_info(raw):
+        return False
+    return any(word in compact for word in _CHILD_QUESTION_WORDS)
+
+
+def should_show_child_info_button(
+    user_message: Any,
+    messages: list[dict[str, str]] | None = None,
+) -> bool:
+    """응답 JSON 의 show_child_info_button — /chat 에서 아이 나이·몸무게 입력창을 띄울지.
+
+    - 이번 메시지가 나이·개월 없이 어린이 조제약 가능 여부를 물을 때만 True.
+    - 앞선 손님 메시지에서 이미 나이·개월을 밝혔으면(예: 모달로 보낸 "만 5세 · 18kg ...") 다시 띄우지 않는다.
+    - 만 3세 미만 문의·직원 연결 요청에는 띄우지 않는다.
+    """
+    if is_under3_child_inquiry(user_message):
+        return False
+    if is_pharmacist_connect_request(user_message):
+        return False
+    if not is_child_compounding_question(user_message):
+        return False
+    for m in messages or []:
+        if not isinstance(m, dict) or m.get("role") != "user":
+            continue
+        content = m.get("content")
+        if isinstance(content, str) and has_child_age_info(content):
+            return False
+    return True
+
 # 손님이 "한국인인가요?" 등 한국인 운영·관리 여부를 물으면 안내하는 정해진 멘트
 KOREAN_OWNER_MESSAGE = "우리약국은 한국인이 운영하며 모든 주문과 상담을 관리합니다."
+
+# 손님이 찾는 약이 매장에 없을 때(배달K 미등록·취급 안 함) 안내하는 정해진 멘트
+NOT_AVAILABLE_MESSAGE = "저희 약국에는 해당 약이 없습니다."
+
+
+# ---------------------------------------------------------------------------
+# 병원 추천 안내 — 내과·일반·소아 / 피부과·비뇨기과
+# ---------------------------------------------------------------------------
+HOSPITAL_KEYWORDS = ("병원", "의원", "클리닉", "hospital", "clinic", "bệnh viện", "phòng khám")
+HOSPITAL_RECOMMEND_WORDS = (
+    "추천", "어디", "어느", "알려", "소개", "좋은", "괜찮은", "가까운", "가야", "갈만한", "방문",
+    "있나요", "있어요", "있을까",
+)
+HOSPITAL_INTERNAL_MEDICINE = ("삼성하늘병원 (2군·7군)", "참사랑병원 (7군)", "이안한방병원", "서울바른병원 (소아 진료)")
+HOSPITAL_DERMATOLOGY_UROLOGY = ("에이스피부과 (피부과·비뇨기과)",)
+HOSPITAL_RECOMMEND_GUIDE = (
+    "## 병원 추천 안내\n"
+    "- 손님이 추천하는 병원·의원을 물으면 아래 병원을 안내하세요. (도구 호출·상품 추천 없이)\n"
+    "- 내과·일반·소아 질환(내과 질환, 감기·열·배탈·소아 진료 등): 2군·7군 삼성하늘병원, 7군 참사랑병원, 이안한방병원, 서울바른병원(소아 진료)\n"
+    "- 피부과·비뇨기과 질환(피부 두드러기·가려움·여드름, 비뇨기과 증상 등): 에이스피부과\n"
+    "- 병원 위치·진료시간·예약 여부 등 확인되지 않은 정보는 지어내지 말고 방문 전 전화로 확인하라고 안내하세요.\n"
+    "- 만 3세 미만 영유아 조제약 불가 안내는 기존 문구 그대로 유지하세요."
+)
+HOSPITAL_RECOMMEND_TURN_HINT = (
+    "\n\n## 이번 손님 메시지 — 병원 추천 문의\n"
+    "- 이번 손님은 추천하는 병원을 묻고 있습니다. 상품 검색·추천 도구를 호출하지 말고 아래 병원을 안내하세요.\n"
+    "- 내과·일반·소아 질환: 2군·7군 삼성하늘병원, 7군 참사랑병원, 이안한방병원, 서울바른병원(소아 진료)\n"
+    "- 피부과·비뇨기과 질환: 에이스피부과\n"
+    "- 손님 질환이 내과인지 피부과·비뇨기과인지 불분명하면 두 묶음을 모두 안내하세요.\n"
+    "- 병원 위치·진료시간·예약은 지어내지 말고 방문 전 전화 확인을 권하세요."
+)
+
+
+def is_hospital_recommendation_question(text: Any) -> bool:
+    """손님이 추천하는 병원·의원을 묻는지 (병원 + 추천/어디/알려 등)."""
+    compact = _compact_text(text)
+    if not compact:
+        return False
+    if not any(k.replace(" ", "").lower() in compact for k in HOSPITAL_KEYWORDS):
+        return False
+    return any(w in compact for w in HOSPITAL_RECOMMEND_WORDS)
+
+
+def hospital_turn_hint(user_message: Any) -> str:
+    """이번 손님 메시지가 병원 추천 문의일 때만 붙이는 동적 시스템 안내."""
+    text = str(user_message or "")
+    if not is_hospital_recommendation_question(text):
+        return ""
+    return HOSPITAL_RECOMMEND_TURN_HINT
 
 
 def is_pharmacist_connect_request(text: Any) -> bool:
@@ -266,6 +386,25 @@ def is_pharmacist_connect_request(text: Any) -> bool:
     if not compact:
         return False
     return "찾으시는약이없는경우" in compact or "찾으시는약이없을경우" in compact
+
+
+# AI 답변이 직원 연결 안내를 했는지 — /admin 채팅의 needs_staff(직원 연결 요청) 표시에 쓴다.
+PHARMACIST_CONNECT_REPLY_KEYWORDS = (
+    PHARMACIST_CONNECT_MESSAGE,
+    "직원분을 연결",
+    "직원 연결",
+    "상담원 연결",
+    "약국 직원이 직접",
+    "직원과 직접 상담",
+)
+
+
+def reply_requests_staff(reply_text: Any) -> bool:
+    """AI 답변이 직원 연결 안내를 했는지 (띄어쓰기 차이 무시)."""
+    compact = re.sub(r"\s+", "", str(reply_text or "")).lower()
+    if not compact:
+        return False
+    return any(re.sub(r"\s+", "", k).lower() in compact for k in PHARMACIST_CONNECT_REPLY_KEYWORDS)
 
 # 손님이 품절·재고 없음·매진 여부를 물은 경우에만 품절 상품 카드를 허용한다.
 SOLD_OUT_QUESTION_KEYWORDS = (
@@ -335,9 +474,37 @@ THROAT_PAIN_TURN_HINT = (
     "\n\n## 이번 손님 메시지 — 목 통증·목감기 증상 감지 (목감기 코너 우선)\n"
     "- 이번 손님 메시지는 목 통증·목감기·인후통 증상입니다.\n"
     "- 첫 도구로 get_category_items(category_name=\"기침,가래 목 감기약\") 을 호출해 지금 재고 있는 상품을 확인한 뒤, "
-    "상품명에 \"코프\"가 들어간 코프 계열 일반의약품(화이투벤 코프연질캡슐 등)을 최우선으로 2~3개 추천하고, "
+    "상품명에 \"코프\"가 들어간 코프 계열 일반의약품(화이투벤 코프연질캡슐·모드코프S·캐롤비B 코프·판텍큐 코프플러스·콜대원코프큐시럽·판피린타임 이부 코프시럽)을 최우선으로 2~3개 추천하고, "
     "인후통·목감기 일반의약품(스트렙실·목 스프레이·가글·인후염 캔디)을 1개 이내로 덧붙이세요.\n"
+    "- 기침+가래+목통증, 기침+가래+두통처럼 호흡기가 복합된 증상도 목감기 코너의 코프 계열을 우선 추천하세요.\n"
     "- search_menu(\"목통증\") 결과의 파스·진통제는 이번 추천에서 제외하세요. 재고 있는 약(in_stock: true)만 정확한 상품명 그대로 적으세요."
+)
+# 편도염·인후통·목 칼칼함 — 코프 계열 + 쎄파렉신 + 모가프텐 (기존 목 통증 헤더를 유지해 함께 적용)
+THROAT_RAW_TURN_HINT = (
+    "\n\n## 이번 손님 메시지 — 목 통증·목감기 증상 감지 (편도염·인후통·목 칼칼함)\n"
+    "- 이번 손님 메시지는 편도염·인후통·목 칼칼함 같은 목 염증 증상입니다.\n"
+    "- 첫 도구로 get_category_items(category_name=\"기침,가래 목 감기약\") 을 호출해 지금 재고 있는 상품을 확인한 뒤, "
+    "① 상품명에 \"코프\"가 들어간 코프 계열 일반의약품(화이투벤 코프연질캡슐·모드코프S·캐롤비B 코프·판텍큐 코프플러스·콜대원코프큐시럽·판피린타임 이부 코프시럽), "
+    "② 쎄파렉신(쎄파렉신 한박스 10캡슐 등), ③ 모가프텐(모가프텐 한박스 12정 등)을 함께 우선 추천하세요.\n"
+    "- 세 가지(코프 계열·쎄파렉신·모가프텐)를 모두 재고 있는(in_stock: true) 상품 중에서 정확한 상품명 그대로 적어 추천하세요. "
+    "품절·판매중지 상품은 추천하지 말고, 필요하면 스트렙실·목 스프레이·가글을 1개 이내로 덧붙이세요.\n"
+    "- search_menu(\"인후통\") 결과의 파스·진통제는 이번 추천에서 제외하세요."
+)
+# 가래가 많음/가래만 — 뮤코다인(뮤코다인캡슐) 우선
+PHLEGM_TURN_HINT = (
+    "\n\n## 이번 손님 메시지 — 가래 증상 감지 (목감기 코너 · 뮤코다인 우선)\n"
+    "- 이번 손님 메시지는 가래가 많거나 가래가 껴 있는 증상입니다.\n"
+    "- 첫 도구로 get_category_items(category_name=\"기침,가래 목 감기약\") 을 호출해 지금 재고 있는(in_stock: true) "
+    "뮤코다인(뮤코다인캡슐)을 최우선으로 추천하세요. 재고 있는 뮤코다인이 없으면 코프 계열로 대체 안내하세요.\n"
+    "- 재고 있는 약만 정확한 상품명 그대로 적으세요."
+)
+# 기침만 — 코푸시럽에스 + 프로스판 종류 우선
+COUGH_ONLY_TURN_HINT = (
+    "\n\n## 이번 손님 메시지 — 기침만 있는 증상 감지 (목감기 코너 · 코푸시럽에스 + 프로스판)\n"
+    "- 이번 손님 메시지는 가래·목통증·열·몸살 없이 기침만 있는 증상입니다.\n"
+    "- 첫 도구로 get_category_items(category_name=\"기침,가래 목 감기약\") 을 호출해 지금 재고 있는(in_stock: true) "
+    "코푸시럽에스와 프로스판 종류(프로스판 포르테 시럽·프로스판 캔디약 등)를 함께 우선 추천하세요.\n"
+    "- 재고 있는 약만 정확한 상품명 그대로 적으세요. 프로스판은 기침만 있는 경우에 추천합니다."
 )
 
 
@@ -358,11 +525,118 @@ def is_throat_pain_symptom(text: Any) -> bool:
 
 
 def is_throat_search_term(query: Any) -> bool:
-    """search_menu 검색어가 목 통증·목감기 증상 또는 코프·화이투벤 관련인지 (목감기 코너로 확장)."""
+    """search_menu 검색어가 목 통증·목감기·가래·기침·편도염 증상 또는 코프·화이투벤 관련인지 (목감기 코너로 확장)."""
     if is_throat_pain_symptom(query):
         return True
     compact = _compact_text(query)
-    return any(keyword in compact for keyword in THROAT_SEARCH_KEYWORDS)
+    if any(keyword in compact for keyword in THROAT_SEARCH_KEYWORDS):
+        return True
+    return bool(respiratory_focus(query))
+
+
+# ---------------------------------------------------------------------------
+# 목감기 코너(기침,가래 목 감기약) 호흡기 일반의약품 우선 추천 규칙
+#   · 편도염 · 인후통 · 목 칼칼함        → 코프 계열 + 쎄파렉신 + 모가프텐
+#   · 목통증/목감기 · 기침+가래+목통증/두통 → 코프 계열
+#   · 가래가 많음/가래만               → 뮤코다인(뮤코다인캡슐)
+#   · 기침만 있는 경우                 → 코푸시럽에스 + 프로스판 종류
+# ---------------------------------------------------------------------------
+THROAT_RAW_KEYWORDS = (
+    "편도염", "편도선", "편도", "인후통", "인후염", "목칼칼", "목이칼칼",
+    "목이따가", "목따가", "목이따끔", "목따끔", "목이붓", "목붓", "목이부어", "목부어",
+    "침삼킬", "침을삼킬", "침넘길", "목에뭐가걸린", "목이잠겼", "쉰목소리",
+    "tonsillitis", "viêm amidan",
+)
+COUGH_KEYWORDS = ("기침", "마른기침", "잔기침", "콜록", "cough", "ho khan")
+PHLEGM_KEYWORDS = ("가래", "객담", "phlegm", "sputum", "đờm")
+# 응급 호흡기 초점 별 대표 약품 (정렬·안내용)
+RESPIRATORY_FOCUS_LABELS = {
+    "throat_raw": "편도염·인후통·목 칼칼함 → 코프 계열 + 쎄파렉신 + 모가프텐",
+    "throat_cof": "목 통증·목감기(기침+가래+목통증/두통 포함) → 코프 계열",
+    "phlegm": "가래가 많음/가래만 → 뮤코다인(뮤코다인캡슐)",
+    "cough_only": "기침만 → 코푸시럽에스 + 프로스판 종류",
+}
+
+
+def is_tonsillitis_symptom(text: Any) -> bool:
+    compact = _compact_text(text)
+    if not compact:
+        return False
+    return any(k in compact for k in ("편도염", "편도선", "편도", "tonsillitis", "viêmamidan"))
+
+
+def is_throat_raw_symptom(text: Any) -> bool:
+    """편도염·인후통·목 칼칼함(목이 붓고 따가움 포함) — 코프 계열 + 쎄파렉신 + 모가프텐 우선."""
+    compact = _compact_text(text)
+    if not compact:
+        return False
+    return any(k in compact for k in (_compact_text(k) for k in THROAT_RAW_KEYWORDS))
+
+
+def is_cough_symptom(text: Any) -> bool:
+    compact = _compact_text(text)
+    if not compact:
+        return False
+    return any(_compact_text(k) in compact for k in COUGH_KEYWORDS)
+
+
+def is_phlegm_symptom(text: Any) -> bool:
+    """가래 증상 — '가래 없어요' 같은 부정 표현은 뺀다."""
+    raw = str(text or "")
+    if not raw.strip():
+        return False
+    compact = _compact_text(_strip_negated_symptoms(raw))
+    return any(_compact_text(k) in compact for k in PHLEGM_KEYWORDS)
+
+
+def is_cough_only_symptom(text: Any) -> bool:
+    """기침만 있는 경우(열·몸살·가래·목통증·두통·콧물 없이 기침 단독)."""
+    raw = str(text or "")
+    if not is_cough_symptom(raw):
+        return False
+    if is_phlegm_symptom(raw) or is_throat_pain_symptom(raw) or is_throat_raw_symptom(raw):
+        return False
+    if is_headache_symptom(raw) or is_fever_symptom(raw) or is_momsal_symptom(raw):
+        return False
+    compact = _compact_text(raw)
+    if any(k in compact for k in (
+        "콧물", "코막힘", "재채기", "오한", "몸살", "발열", "설사", "복통", "속쓰", "코감기",
+        "목아", "목이아", "열이", "열나", "발열",
+    )):
+        return False
+    return True
+
+
+def respiratory_focus(text: Any) -> str:
+    """이번 손님 메시지가 호흡기(목감기 코너) 증상이면 우선 추천 약묶음(초점)을 돌려준다. 아니면 "".
+
+    - "throat_raw": 편도염·인후통·목 칼칼함 → 코프 계열 + 쎄파렉신 + 모가프텐
+    - "throat_cof": 목 통증·목감기 · 기침+가래+목통증/두통(복합) → 코프 계열
+    - "phlegm": 가래가 많음/가래만 있는 경우 → 뮤코다인(뮤코다인캡슐)
+    - "cough_only": 기침만 있는 경우 → 코푸시럽에스 + 프로스판 종류
+    """
+    raw = str(text or "").strip()
+    if not raw:
+        return ""
+    if is_under3_child_inquiry(raw):
+        return ""
+    compact = _compact_text(raw)
+    cough = is_cough_symptom(raw)
+    phlegm = is_phlegm_symptom(raw)
+    headache = is_headache_symptom(raw) or "두통" in compact
+    if is_throat_raw_symptom(raw):
+        return "throat_raw"
+    if is_throat_pain_symptom(raw) or "목감기" in compact:
+        return "throat_cof"
+    if cough and phlegm and (headache or is_momsal_symptom(raw) or is_fever_symptom(raw)):
+        return "throat_cof"
+    if phlegm:
+        return "phlegm"
+    if cough and is_cough_only_symptom(raw):
+        return "cough_only"
+    if cough:
+        return "throat_cof"
+    return ""
 
 
 def _mentions_child(text: Any) -> bool:
@@ -386,15 +660,22 @@ def is_throat_category_name(name: Any) -> bool:
 
 
 def throat_pain_turn_hint(user_message: Any) -> str:
-    """이번 손님 메시지가 성인 목 통증·목감기 증상일 때만 추가하는 동적 시스템 안내."""
+    """이번 손님 메시지가 성인 호흡기(목 통증·편도염·인후통·가래·기침) 증상일 때만 추가하는 동적 시스템 안내."""
     text = str(user_message or "")
-    if not is_throat_pain_symptom(text):
-        return ""
     if is_compounded_request(text) or is_sold_out_question(text) or is_pharmacist_connect_request(text):
         return ""
     if _mentions_child(text):
         return ""
-    return THROAT_PAIN_TURN_HINT
+    focus = respiratory_focus(text)
+    if focus == "throat_raw":
+        return THROAT_RAW_TURN_HINT
+    if focus == "phlegm":
+        return PHLEGM_TURN_HINT
+    if focus == "cough_only":
+        return COUGH_ONLY_TURN_HINT
+    if focus == "throat_cof" or is_throat_pain_symptom(text):
+        return THROAT_PAIN_TURN_HINT
+    return ""
 
 
 # ---------------------------------------------------------------------------
@@ -533,6 +814,7 @@ def symptom_turn_hint(user_message: Any) -> str:
         + pain_fever_turn_hint(user_message)
         + momsal_only_turn_hint(user_message)
         + diarrhea_only_turn_hint(user_message)
+        + hospital_turn_hint(user_message)
     )
 
 
@@ -765,7 +1047,7 @@ def build_system_prompt(
 - 특정 약/증상으로 상품 찾기 → search_menu (예: query="타이레놀", query="감기", query="비타민")
 - 카테고리 둘러보기 → list_categories 로 이름을 확인한 뒤 get_category_items
 - 품절·판매중지 확인 → get_sold_out_items
-- 도구 결과에 없는 상품·가격을 지어내지 마세요. 없으면 "지금 메뉴에 없어요"라고 정확히 말하세요.
+- 도구 결과에 없는 상품·가격을 지어내지 마세요. 손님이 특정 약품 이름을 직접 찾았는데 search_menu·매장 전체 메뉴에 그 약이 없으면(매장 미등록), 다른 약을 그 약인 것처럼 돌려서 답하지 말고 먼저 정확히 "저희 약국에는 해당 약이 없습니다."라고 안내하세요. 그 뒤에 같은 성분·유사한 약 상담이나 [찾으시는 약이 없는 경우] 직원 연결 안내를 짧게 덧붙일 수 있습니다. 그 밖에 도구 결과에 없는 상품은 "지금 메뉴에 없어요"라고 정확히 말하세요.
 - 도구 결과에 품절/판매중지로 나온 상품은 추천하지 말고, search_menu 로 대체 상품을 찾아 제안하세요.
 - 도구 오류가 나면 같은 도구를 반복하지 말고 고객에게 잠시 후 다시 문의해 달라고 안내하세요.
 
@@ -782,6 +1064,8 @@ def build_system_prompt(
 ## 한국인 운영 안내
 - 손님이 "한국인인가요?", "한국인이 운영하나요?", "사장님이 한국분인가요?", "한국어 되나요?" 등 한국인 운영·관리 여부를 물으면 도구를 호출하거나 상품을 안내하지 말고, 정확히 "{KOREAN_OWNER_MESSAGE}"라고 안내하세요.
 - 필요하면 "한국어·Tiếng Việt·English 상담 가능합니다."를 짧게 덧붙여도 되지만, 핵심 문구는 반드시 그대로 포함하세요. 약사·간호사 국적이나 인력 구성은 따로 설명하지 마세요.
+
+{HOSPITAL_RECOMMEND_GUIDE}
 
 ## 약국·주문 안내 (사실만)
 - 주문 방법: 답변 아래 상품 카드의 [담기] 버튼 → 장바구니에서 이름·전화번호·배달 주소·결제 방법 입력 → [주문 접수].
@@ -833,6 +1117,10 @@ def build_system_prompt(
 - 손님이 "목통증", "목 통증", "목이 아파요", "목 아파요", "목 따가워요", "목이 아프다", "인후통", "인후염", "침 삼킬 때 아파요", "목감기", "목이 칼칼해요"처럼 목 통증·목감기 증상을 말하면(성인), 먼저 get_category_items(category_name="기침,가래 목 감기약") 으로 매장의 목감기 코너 전체를 조회하세요. (실제 배달K 카테고리 이름은 "기침,가래 목 감기약"이고, "목감기"로 조회해도 이 카테고리로 연결됩니다.)
 - search_menu(query="목통증") 의 원래 검색 결과에는 살롱파스·타이레놀 같은 파스·진통제가 섞여 나오므로 그 결과만 보고 추천하지 마세요. 목감기 코너의 코프 계열 일반의약품은 get_category_items(category_name="기침,가래 목 감기약") 결과에서 확인하세요. ("화이투벤"만으로 검색하면 결과가 0개일 수 있습니다.)
 - 이 카테고리에서 지금 재고 있는(in_stock: true) 일반의약품 중 상품명에 "코프"가 들어간 코프 계열 일반의약품을 최우선으로 1~3개 추천하세요. (예: 화이투벤 코프연질캡슐, 모드코프S, 캐롤비B 코프, 판텍큐 코프플러스, 콜대원코프큐시럽, 판피린타임 이부 코프시럽 — 정확한 상품명은 도구 결과에 나온 그대로)
+- 편도염·인후통·목 칼칼함: 손님이 "편도염", "인후통", "인후염", "목이 칼칼해요", "목이 부었어요"처럼 말하면 재고 있는(in_stock: true) 코프 계열 일반의약품 + 쎄파렉신(예: 쎄파렉신 한박스 10캡슐) + 모가프텐(예: 모가프텐 한박스 12정)을 함께 우선 추천하세요.
+- 기침+가래+목통증, 기침+가래+두통: 기침과 가래에 목 통증이나 두통이 함께 있으면 목감기 코너의 코프 계열 일반의약품을 우선 추천하세요.
+- 가래가 많음/가래만: "가래가 많아요", "가래가 껴요", "누런 가래"처럼 가래가 많거나 가래만 있으면 목감기 코너에서 재고 있는 뮤코다인(뮤코다인캡슐)을 최우선으로 추천하세요.
+- 기침만: 열·몸살·가래·목통증 없이 기침만 있으면 목감기 코너에서 재고 있는 코푸시럽에스와 프로스판 종류(프로스판 포르테 시럽·프로스판 캔디약 등)를 함께 우선 추천하세요. (프로스판은 단독 기침일 때 추천)
 - 코프 계열 다음 순서로 필요하면 인후통·목감기 일반의약품(예: 스트렙실 트로키·맥스프로, 베타딘 목 스프레이·가글, 메도랄 인후 세정액, Pulmoll·Hati-tux 인후염 캔디, 프로폴리스 스프레이)을 1~2개까지 덧붙이세요.
 - 목 통증·목감기 1차 추천에서는 파스·근육이완제·종합감기약·조제약을 추천하지 말고, 재고 있는 약(in_stock: true)만 정확한 상품명 그대로 답변에 적으세요. 조제약은 기존 규칙대로 손님이 "증상이 심한 경우" 버튼을 누르거나 조제약을 직접 요청할 때만 추천합니다.
 - 15세 미만 어린이의 목 통증·목감기는 위 "단일 증상 · 어린이 증상 추천 규칙"의 어린이 일반의약품 절차를 먼저 따르세요.

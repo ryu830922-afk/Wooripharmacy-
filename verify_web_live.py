@@ -603,8 +603,13 @@ def main() -> int:
             zones0.get("ok") is True and zones0.get("is_default") is True and len(zs0) == 1
             and zs0[0].get("id") == "default-hcmc-500k"
             and zs0[0].get("name") == "기본 50만동 이상 무료구역 (타오디엔·도심·7군·나베)"
-            and len(zs0[0].get("points") or []) == 17 and zs0[0].get("min_order_vnd") == 500000,
-            "저장 전 내장 기본 무료구역(타오디엔·도심·7군·나베, 꼭짓점 17개, 500,000동) 자동 적용",
+            and len(zs0[0].get("points") or []) == 16 and zs0[0].get("min_order_vnd") == 500000,
+            "저장 전 내장 기본 무료구역(타오디엔·도심·7군·나베, 꼭짓점 16개, 500,000동) 자동 적용",
+        )
+        nhabe_south = client.post("/api/delivery-fee", json={"lat": 10.6800, "lng": 106.7200, "subtotal_vnd": 500000}).json()
+        check(
+            nhabe_south.get("in_zone") is False and nhabe_south.get("zone_free_applied") is False and nhabe_south.get("delivery_fee_vnd", 0) > 0,
+            f"냐베 남쪽(Phạm Hữu Lầu 이남 10.6800, 106.7200)은 50만동 무료구역 제외 → 배달료 {nhabe_south.get('delivery_fee_vnd')}동",
         )
         check(zones0.get("shop", {}).get("address") == "996 Đường Nguyễn Văn Linh, Khu đô thị Phú Mỹ Hưng, Tân Hưng, Hồ Chí Minh 729000" and abs(zones0.get("shop", {}).get("lat", 0) - 10.729335) < 1e-6, "지도 기준점 = 우리약국 정확한 주소·좌표")
         # 기본 구역: 벤탄시장·타오디엔은 500,000동 이상 무료, 미만이면 도로거리 공식대로 (기본 30,000동 + 추가 2km당 10,000동)

@@ -1,0 +1,496 @@
+# -*- coding: utf-8 -*-
+"""우리약국(호치민) 손님 채팅 세션 · 메시지 저장소 — SQLite.
+
+`/chat` 손님마다 브라우저가 만든 `session_id` 로 대화를 저장하고,
+`/admin` 의 [💬 손님 실시간 채팅] 탭과 AI 일시정지(직원 직접 답변) 모드를 지원한다.
+
+- `chat_sessions`  : 세션 1개 = 손님 1명 (needs_staff · staff_takeover · unread_by_staff · 마지막 메시지)
+- `chat_messages`  : 메시지 1개 = (session_id, role, text, created_at, staff_takeover, needs_staff)
+    role: "user"(손님) / "assistant"(AI) / "staff"(약국 직원)
+- DB 경로: ORDERS_DB_PATH 환경변수, 기본값은 이 파일과 같은 폴더의 orders.db (주문과 같은 파일)
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import sqlite3
+import threading
+from pathlib import Path
+from typing import Any
+
+from orders import now_vn
+
+SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+ROLES = ("user", "assistant", "staff")
+MAX_USER_MESSAGE_LEN = 2000
+MAX_ASSISTANT_MESSAGE_LEN = 20000
+MAX_STAFF_MESSAGE_LEN = 2000
+MAX_PREVIEW_LEN = 160
+
+
+class ChatSessionError(ValueError):
+    """채팅 세션 입력/조회 오류."""
+
+    def __init__(self, message: str, code: str = "invalid", status_code: int = 400) -> None:
+        super().__init__(message)
+        self.message = message
+        self.code = code
+        self.status_code = status_code
+
+
+def _default_db_path() -> str:
+    env = (os.getenv("ORDERS_DB_PATH") or "").strip()
+    if env:
+        return env
+    return str(Path(__file__).resolve().parent / "orders.db")
+
+
+def normalize_session_id(value: Any) -> str:
+    """브라우저가 만든 session_id 를 검증한다. 비어 있으면 빈 문자열(세션 저장 안 함)."""
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ChatSessionError("session_id 형식이 올바르지 않습니다.", code="invalid_session_id")
+    text = value.strip()
+    if not text:
+        return ""
+    if not SESSION_ID_RE.fullmatch(text):
+        raise ChatSessionError(
+            "session_id 형식이 올바르지 않습니다. (영문·숫자·-·_ 8~64자)",
+            code="invalid_session_id",
+        )
+    return text
+
+
+def _clean_text(value: Any, *, field: str, max_len: int, required: bool = True) -> str:
+    if value is None:
+        value = ""
+    if not isinstance(value, str):
+        raise ChatSessionError(f"{field} 형식이 올바르지 않습니다.")
+    text = value.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if required and not text:
+        raise ChatSessionError(f"{field}을(를) 입력해 주세요.")
+    if len(text) > max_len:
+        raise ChatSessionError(f"{field}은(는) {max_len:,}자까지 입력할 수 있습니다.", code="too_long")
+    return text
+
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS chat_sessions (
+    session_id TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    needs_staff INTEGER NOT NULL DEFAULT 0,
+    staff_takeover INTEGER NOT NULL DEFAULT 0,
+    unread_by_staff INTEGER NOT NULL DEFAULT 0,
+    last_message TEXT NOT NULL DEFAULT '',
+    last_message_role TEXT NOT NULL DEFAULT '',
+    last_message_at TEXT NOT NULL DEFAULT '',
+    needs_staff_at TEXT NOT NULL DEFAULT '',
+    staff_takeover_at TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS chat_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    text TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    staff_takeover INTEGER NOT NULL DEFAULT 0,
+    needs_staff INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_chat_messages_session ON chat_messages(session_id, id);
+CREATE INDEX IF NOT EXISTS idx_chat_sessions_updated ON chat_sessions(updated_at);
+"""
+
+
+class ChatSessionStore:
+    """chat_sessions + chat_messages 테이블 저장소."""
+
+    def __init__(self, db_path: str | None = None) -> None:
+        self.db_path = str(db_path or _default_db_path())
+        self._lock = threading.RLock()
+        self._conn: sqlite3.Connection | None = None
+
+    # -- 연결 ---------------------------------------------------------------
+
+    def _db(self) -> sqlite3.Connection:
+        if self._conn is None:
+            if self.db_path != ":memory:":
+                Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
+            conn = sqlite3.connect(self.db_path, check_same_thread=False, timeout=10)
+            conn.row_factory = sqlite3.Row
+            try:
+                if self.db_path != ":memory:":
+                    conn.execute("PRAGMA journal_mode=WAL")
+            except sqlite3.Error:
+                pass
+            conn.executescript(_SCHEMA)
+            conn.commit()
+            self._conn = conn
+        return self._conn
+
+    def close(self) -> None:
+        with self._lock:
+            if self._conn is not None:
+                try:
+                    self._conn.close()
+                except sqlite3.Error:
+                    pass
+                self._conn = None
+
+    def reset(self) -> None:
+        """저장된 세션·메시지를 모두 지운다(테스트용)."""
+        with self._lock:
+            conn = self._db()
+            with conn:
+                conn.execute("DELETE FROM chat_messages")
+                conn.execute("DELETE FROM chat_sessions")
+
+    # -- 변환 ---------------------------------------------------------------
+
+    @staticmethod
+    def _row_to_session(row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "session_id": str(row["session_id"]),
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+            "needs_staff": bool(row["needs_staff"]),
+            "staff_takeover": bool(row["staff_takeover"]),
+            "unread_by_staff": int(row["unread_by_staff"] or 0),
+            "last_message": row["last_message"] or "",
+            "last_message_role": row["last_message_role"] or "",
+            "last_message_at": row["last_message_at"] or "",
+            "needs_staff_at": row["needs_staff_at"] or "",
+            "staff_takeover_at": row["staff_takeover_at"] or "",
+        }
+
+    @staticmethod
+    def _row_to_message(row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "id": int(row["id"]),
+            "session_id": str(row["session_id"]),
+            "role": str(row["role"]),
+            "text": row["text"] or "",
+            "created_at": row["created_at"],
+            "staff_takeover": bool(row["staff_takeover"]),
+            "needs_staff": bool(row["needs_staff"]),
+        }
+
+    @staticmethod
+    def _preview(text: str) -> str:
+        one_line = re.sub(r"\s+", " ", text).strip()
+        if len(one_line) > MAX_PREVIEW_LEN:
+            return one_line[: MAX_PREVIEW_LEN - 1].rstrip() + "…"
+        return one_line
+
+    # -- 세션 ---------------------------------------------------------------
+
+    def get_session(self, session_id: str) -> dict[str, Any] | None:
+        session_id = normalize_session_id(session_id)
+        if not session_id:
+            return None
+        with self._lock:
+            conn = self._db()
+            row = conn.execute("SELECT * FROM chat_sessions WHERE session_id = ?", (session_id,)).fetchone()
+            return self._row_to_session(row) if row is not None else None
+
+    def ensure_session(self, session_id: str, *, now: Any = None) -> dict[str, Any]:
+        """세션이 없으면 만들고, 항상 최신 세션 dict를 돌려준다."""
+        session_id = normalize_session_id(session_id)
+        if not session_id:
+            raise ChatSessionError("session_id가 필요합니다.", code="invalid_session_id")
+        at = now_vn(now)
+        with self._lock:
+            conn = self._db()
+            with conn:
+                conn.execute(
+                    "INSERT OR IGNORE INTO chat_sessions (session_id, created_at, updated_at) VALUES (?, ?, ?)",
+                    (session_id, at, at),
+                )
+            row = conn.execute("SELECT * FROM chat_sessions WHERE session_id = ?", (session_id,)).fetchone()
+        assert row is not None
+        return self._row_to_session(row)
+
+    def list_sessions(self, limit: int = 100) -> list[dict[str, Any]]:
+        """직원 연결 요청(needs_staff) 세션을 최상단에, 그다음 최근 활동 순으로 돌려준다."""
+        try:
+            limit = max(1, min(int(limit or 100), 500))
+        except (TypeError, ValueError):
+            limit = 100
+        with self._lock:
+            conn = self._db()
+            rows = conn.execute(
+                """
+                SELECT * FROM chat_sessions
+                ORDER BY needs_staff DESC, updated_at DESC, rowid DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+            return [self._row_to_session(row) for row in rows]
+
+    def counts(self) -> dict[str, int]:
+        """관리자 배지용 카운트 — 전체 세션·직원 연결 요청·안 읽은 메시지·직접 상담 중."""
+        with self._lock:
+            conn = self._db()
+            row = conn.execute(
+                """
+                SELECT
+                    COUNT(*) AS total,
+                    COALESCE(SUM(CASE WHEN needs_staff = 1 THEN 1 ELSE 0 END), 0) AS needs_staff,
+                    COALESCE(SUM(CASE WHEN staff_takeover = 1 THEN 1 ELSE 0 END), 0) AS staff_takeover,
+                    COALESCE(SUM(unread_by_staff), 0) AS unread,
+                    COALESCE(SUM(CASE WHEN (needs_staff = 1 OR unread_by_staff > 0) THEN 1 ELSE 0 END), 0) AS attention
+                FROM chat_sessions
+                """
+            ).fetchone()
+        return {
+            "total": int(row["total"] or 0),
+            "needs_staff": int(row["needs_staff"] or 0),
+            "staff_takeover": int(row["staff_takeover"] or 0),
+            "unread": int(row["unread"] or 0),
+            "attention": int(row["attention"] or 0),
+        }
+
+    # -- 메시지 -------------------------------------------------------------
+
+    def _insert_message(
+        self,
+        conn: sqlite3.Connection,
+        session_id: str,
+        role: str,
+        text: str,
+        at: str,
+        *,
+        staff_takeover: int,
+        needs_staff: int,
+    ) -> dict[str, Any]:
+        cur = conn.execute(
+            """
+            INSERT INTO chat_messages (session_id, role, text, created_at, staff_takeover, needs_staff)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (session_id, role, text, at, staff_takeover, needs_staff),
+        )
+        row = conn.execute("SELECT * FROM chat_messages WHERE id = ?", (cur.lastrowid,)).fetchone()
+        return self._row_to_message(row)
+
+    def append_message(
+        self,
+        session_id: str,
+        role: str,
+        text: Any,
+        *,
+        mark_needs_staff: bool = False,
+        increment_unread: bool | None = None,
+        now: Any = None,
+    ) -> dict[str, Any]:
+        """메시지 1개를 저장하고 세션의 마지막 메시지·읽지 않은 수·needs_staff 를 갱신한다.
+
+        - role: "user" / "assistant" / "staff"
+        - mark_needs_staff=True 면 이 메시지와 세션에 needs_staff 를 표시한다.
+        - increment_unread: 기본값은 role == "user" 일 때만 True.
+        """
+        session_id = normalize_session_id(session_id)
+        if not session_id:
+            raise ChatSessionError("session_id가 필요합니다.", code="invalid_session_id")
+        if role not in ROLES:
+            raise ChatSessionError("메시지 role이 올바르지 않습니다.", code="invalid_role")
+        field = {"user": "메시지", "assistant": "AI 답변", "staff": "답장"}[role]
+        max_len = {
+            "user": MAX_USER_MESSAGE_LEN,
+            "assistant": MAX_ASSISTANT_MESSAGE_LEN,
+            "staff": MAX_STAFF_MESSAGE_LEN,
+        }[role]
+        clean = _clean_text(text, field=field, max_len=max_len)
+        at = now_vn(now)
+        if increment_unread is None:
+            increment_unread = role == "user"
+        with self._lock:
+            conn = self._db()
+            with conn:
+                conn.execute(
+                    "INSERT OR IGNORE INTO chat_sessions (session_id, created_at, updated_at) VALUES (?, ?, ?)",
+                    (session_id, at, at),
+                )
+                srow = conn.execute("SELECT * FROM chat_sessions WHERE session_id = ?", (session_id,)).fetchone()
+                assert srow is not None
+                takeover_flag = 1 if srow["staff_takeover"] else 0
+                needs_staff_flag = 1 if mark_needs_staff else 0
+                message = self._insert_message(
+                    conn, session_id, role, clean, at,
+                    staff_takeover=takeover_flag,
+                    needs_staff=needs_staff_flag,
+                )
+                unread = int(srow["unread_by_staff"] or 0) + (1 if increment_unread else 0)
+                sql = (
+                    "UPDATE chat_sessions SET updated_at = ?, last_message = ?, last_message_role = ?, "
+                    "last_message_at = ?, unread_by_staff = ?"
+                )
+                params: list[Any] = [at, self._preview(clean), role, at, unread]
+                if mark_needs_staff:
+                    sql += ", needs_staff = 1, needs_staff_at = ?"
+                    params.append(at)
+                sql += " WHERE session_id = ?"
+                params.append(session_id)
+                conn.execute(sql, tuple(params))
+        return message
+
+    def record_messages(
+        self,
+        session_id: str,
+        entries: list[dict[str, Any]],
+        *,
+        now: Any = None,
+    ) -> dict[str, Any]:
+        """여러 메시지를 한 번에 저장한다. (손님이 로컬에서 표시한 안내 · 직원 연결 요청 등)
+
+        entries: [{"role": "user"|"assistant"|"staff", "text": "...", "needs_staff": bool(선택)}]
+        """
+        if not isinstance(entries, list) or not entries:
+            raise ChatSessionError("저장할 메시지가 없습니다.", code="empty_messages")
+        if len(entries) > 10:
+            raise ChatSessionError("한 번에 최대 10개 메시지까지 저장할 수 있습니다.", code="too_many_messages")
+        session_id = normalize_session_id(session_id)
+        if not session_id:
+            raise ChatSessionError("session_id가 필요합니다.", code="invalid_session_id")
+        saved: list[dict[str, Any]] = []
+        for entry in entries:
+            if not isinstance(entry, dict):
+                raise ChatSessionError("메시지 형식이 올바르지 않습니다.")
+            role = entry.get("role")
+            saved.append(
+                self.append_message(
+                    session_id,
+                    str(role or ""),
+                    entry.get("text"),
+                    mark_needs_staff=bool(entry.get("needs_staff")),
+                    now=now,
+                )
+            )
+        return {"messages": saved, "session": self.get_session(session_id)}
+
+    def messages(self, session_id: str, after_id: int = 0, limit: int = 500) -> list[dict[str, Any]]:
+        session_id = normalize_session_id(session_id)
+        if not session_id:
+            return []
+        try:
+            after_id = max(0, int(after_id or 0))
+        except (TypeError, ValueError):
+            after_id = 0
+        try:
+            limit = max(1, min(int(limit or 500), 1000))
+        except (TypeError, ValueError):
+            limit = 500
+        with self._lock:
+            conn = self._db()
+            rows = conn.execute(
+                "SELECT * FROM chat_messages WHERE session_id = ? AND id > ? ORDER BY id ASC LIMIT ?",
+                (session_id, after_id, limit),
+            ).fetchall()
+            return [self._row_to_message(row) for row in rows]
+
+    # -- 상태 변경 ----------------------------------------------------------
+
+    def _require_session(self, conn: sqlite3.Connection, session_id: str) -> sqlite3.Row:
+        row = conn.execute("SELECT * FROM chat_sessions WHERE session_id = ?", (session_id,)).fetchone()
+        if row is None:
+            raise ChatSessionError("손님 채팅 세션을 찾을 수 없습니다.", code="not_found", status_code=404)
+        return row
+
+    def set_needs_staff(self, session_id: str, flag: bool = True, *, now: Any = None) -> dict[str, Any]:
+        session_id = normalize_session_id(session_id)
+        if not session_id:
+            raise ChatSessionError("session_id가 필요합니다.", code="invalid_session_id")
+        at = now_vn(now)
+        with self._lock:
+            conn = self._db()
+            with conn:
+                self._require_session(conn, session_id)
+                if flag:
+                    conn.execute(
+                        "UPDATE chat_sessions SET needs_staff = 1, needs_staff_at = ?, updated_at = ? WHERE session_id = ?",
+                        (at, at, session_id),
+                    )
+                else:
+                    conn.execute(
+                        "UPDATE chat_sessions SET needs_staff = 0, updated_at = ? WHERE session_id = ?",
+                        (at, session_id),
+                    )
+            row = conn.execute("SELECT * FROM chat_sessions WHERE session_id = ?", (session_id,)).fetchone()
+        return self._row_to_session(row)
+
+    def mark_read(self, session_id: str, *, clear_needs_staff: bool = False, now: Any = None) -> dict[str, Any]:
+        """관리자가 세션을 확인함 — unread_by_staff 를 0으로. clear_needs_staff=True 면 needs_staff 도 해제."""
+        session_id = normalize_session_id(session_id)
+        if not session_id:
+            raise ChatSessionError("session_id가 필요합니다.", code="invalid_session_id")
+        with self._lock:
+            conn = self._db()
+            with conn:
+                self._require_session(conn, session_id)
+                # 읽음 처리는 활동(updated_at)을 바꾸지 않는다 — 목록 순서가 튀지 않게.
+                if clear_needs_staff:
+                    conn.execute(
+                        "UPDATE chat_sessions SET unread_by_staff = 0, needs_staff = 0 WHERE session_id = ?",
+                        (session_id,),
+                    )
+                else:
+                    conn.execute(
+                        "UPDATE chat_sessions SET unread_by_staff = 0 WHERE session_id = ?",
+                        (session_id,),
+                    )
+            row = conn.execute("SELECT * FROM chat_sessions WHERE session_id = ?", (session_id,)).fetchone()
+        return self._row_to_session(row)
+
+    def set_staff_takeover(self, session_id: str, flag: bool, *, now: Any = None) -> dict[str, Any]:
+        """직원 직접 답변 모드(AI 일시정지) 켜기/끄기. 켜면 직원 연결 요청도 읽음 처리한다."""
+        session_id = normalize_session_id(session_id)
+        if not session_id:
+            raise ChatSessionError("session_id가 필요합니다.", code="invalid_session_id")
+        at = now_vn(now)
+        with self._lock:
+            conn = self._db()
+            with conn:
+                self._require_session(conn, session_id)
+                if flag:
+                    conn.execute(
+                        "UPDATE chat_sessions SET staff_takeover = 1, staff_takeover_at = ?, needs_staff = 0, updated_at = ? "
+                        "WHERE session_id = ?",
+                        (at, at, session_id),
+                    )
+                else:
+                    conn.execute(
+                        "UPDATE chat_sessions SET staff_takeover = 0, updated_at = ? WHERE session_id = ?",
+                        (at, session_id),
+                    )
+            row = conn.execute("SELECT * FROM chat_sessions WHERE session_id = ?", (session_id,)).fetchone()
+        return self._row_to_session(row)
+
+    def staff_reply(self, session_id: str, text: Any, *, now: Any = None) -> dict[str, Any]:
+        """사장님이 /admin 에서 답장을 보낸다 — staff 메시지 저장 + staff_takeover=True + needs_staff·unread 해제."""
+        session_id = normalize_session_id(session_id)
+        if not session_id:
+            raise ChatSessionError("session_id가 필요합니다.", code="invalid_session_id")
+        clean = _clean_text(text, field="답장", max_len=MAX_STAFF_MESSAGE_LEN)
+        at = now_vn(now)
+        with self._lock:
+            conn = self._db()
+            with conn:
+                self._require_session(conn, session_id)
+                conn.execute(
+                    "UPDATE chat_sessions SET staff_takeover = 1, staff_takeover_at = ?, needs_staff = 0, "
+                    "unread_by_staff = 0, updated_at = ? WHERE session_id = ?",
+                    (at, at, session_id),
+                )
+                message = self._insert_message(
+                    conn, session_id, "staff", clean, at, staff_takeover=1, needs_staff=0,
+                )
+                conn.execute(
+                    "UPDATE chat_sessions SET last_message = ?, last_message_role = 'staff', last_message_at = ? "
+                    "WHERE session_id = ?",
+                    (self._preview(clean), at, session_id),
+                )
+            row = conn.execute("SELECT * FROM chat_sessions WHERE session_id = ?", (session_id,)).fetchone()
+        return {"message": message, "session": self._row_to_session(row)}

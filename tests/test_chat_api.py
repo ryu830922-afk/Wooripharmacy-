@@ -1436,7 +1436,8 @@ def test_get_category_items_ranks_throat_and_pain_categories(stub_dk):
     throat = json.loads(server.get_category_items("기침,가래 목 감기약"))
     assert throat["priority_note"] and throat["priority_keywords"] == ["코프", "화이투벤"]
     assert throat["items"][0]["name"] == "화이투벤 코프연질캡슐 1박스 10캡슐"
-    assert [it["in_stock"] for it in throat["items"]] == [True, True, True, True, True, False, False]
+    # 재고 있는 약 11개(501~505 + 뮤코다인·코푸시럽에스·쎄파렉신·모가프텐·프로스판 2종)가 먼저, 품절·판매중지 2개가 뒤
+    assert [it["in_stock"] for it in throat["items"]] == [True] * 11 + [False, False]
 
     pain = json.loads(server.get_category_items("진통해열/소염제"))
     assert pain["priority_note"] and "타이레놀 500mg" in pain["priority_keywords"]
