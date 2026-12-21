@@ -27,6 +27,42 @@ def point_at_km(km: float) -> tuple[float, float]:
     return SHOP_LAT + km / DEG_PER_KM, SHOP_LNG
 
 
+def expected_fee_for_km(distance_km_value: float) -> int:
+    """정책 공식: 3km 이내 0동, 그 외 기본 15,000동 + 추가 2km당 10,000동."""
+    if distance_km_value <= 3.0 + 1e-9:
+        return 0
+    steps = max(1, math.ceil((distance_km_value - 3.0) / 2.0 - 1e-9))
+    return 15_000 + (steps - 1) * 10_000
+
+
+def expected_steps_for_km(distance_km_value: float) -> int:
+    if distance_km_value <= 3.0 + 1e-9:
+        return 0
+    return max(1, math.ceil((distance_km_value - 3.0) / 2.0 - 1e-9))
+
+
+def estimated_road_km(lat: float, lng: float) -> float:
+    """OSRM 실패 시 폴백(직선거리 * 1.4, 소수 셋째 자리 반올림)."""
+    return round(delivery_fee.haversine_km(SHOP_LAT, SHOP_LNG, lat, lng) * delivery_fee.ROAD_DISTANCE_FACTOR, 3)
+
+
+def _fake_urlopen_response(payload):
+    class FakeResp:
+        def __init__(self, data):
+            self._body = json.dumps(data).encode("utf-8")
+
+        def read(self):
+            return self._body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    return FakeResp(payload)
+
+
 # 약국에서 약 4.3km 남쪽 (3km 초과 ~ 5km 구간)
 FAR_LAT, FAR_LNG = 10.6950, 106.7200
 FAR_3KM_LAT, FAR_3KM_LNG = 10.70, 106.72  # 약 3.56km (아래 ZONE_POLYGON·ZONE_CIRCLE 안)
@@ -70,8 +106,13 @@ def test_shop_location_constants_match_exact_address():
     assert (delivery_fee.SHOP_LAT, delivery_fee.SHOP_LNG) == (SHOP_LAT, SHOP_LNG)
     assert delivery_fee.FREE_RADIUS_KM == 3.0
     assert delivery_fee.ZONE_FREE_MIN_SUBTOTAL_VND == 500_000
+    assert delivery_fee.BASE_DELIVERY_FEE_VND == 15_000
     assert delivery_fee.OVER_RADIUS_STEP_KM == 2.0
     assert delivery_fee.OVER_RADIUS_STEP_VND == 10_000
+    assert delivery_fee.ROAD_DISTANCE_FACTOR == 1.4
+    assert delivery_fee.OSRM_TIMEOUT == 3.5
+    assert delivery_fee.ROAD_DISTANCE_CACHE_TTL == 600.0
+    assert delivery_fee.OSRM_ROUTE_URL == "https://router.project-osrm.org/route/v1/driving"
 
 
 def test_policy_text_is_new_delivery_policy():
@@ -79,11 +120,16 @@ def test_policy_text_is_new_delivery_policy():
     assert "호치민 전역 배달 가능" in text
     assert "3km 이내 무료" in text
     assert "지정 구역 500,000동 이상 무료" in text
-    assert "그 외 3km 초과 시 2km당 10,000동 추가" in text
+    assert "그 외 도로거리 3km 초과 시 기본 15,000동 + 추가 2km당 10,000동" in text
     assert "그랩" not in text
     assert "그랩(Grab) 요금 기준" not in shop_policy.DELIVERY_FEE_POLICY_TEXT
     assert "500,000동 이상이어도 무료배송" in shop_policy.DELIVERY_FEE_POLICY_TEXT
-    assert "2km당 10,000동씩 추가" in shop_policy.DELIVERY_FEE_POLICY_TEXT
+    assert "도로거리 3km 초과 시 기본 15,000동에 추가 2km당 10,000동씩 더해집니다" in shop_policy.DELIVERY_FEE_POLICY_TEXT
+    assert "3.1~5.0km 15,000동" in shop_policy.DELIVERY_FEE_POLICY_TEXT
+    assert "5.1~7.0km 25,000동" in shop_policy.DELIVERY_FEE_POLICY_TEXT
+    assert "13.1~15.0km 65,000동" in shop_policy.DELIVERY_FEE_POLICY_TEXT
+    assert "기본 15,000동 + 추가 2km당 10,000동" in shop_policy.POLICY_NOTE
+    assert shop_policy.DELIVERY_BASE_FEE_VND == 15_000
     assert shop_policy.SHOP_ADDRESS in shop_policy.POLICY_NOTE or "500,000동" in shop_policy.POLICY_NOTE
 
 
@@ -173,7 +219,7 @@ def test_zone_contains_and_find_zone_for_polygon_circle_and_center_keys():
 
 
 # ---------------------------------------------------------------------------
-# 4. 배달비 규칙 — 3km 이내 무료 · 2km당 10,000동 올림 · 지정 구역 50만동
+# 4. 배달비 규칙 — 3km 이내 무료 · 기본 15,000동 + 추가 2km당 10,000동 · 지정 구역 50만동
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize(
@@ -182,45 +228,102 @@ def test_zone_contains_and_find_zone_for_polygon_circle_and_center_keys():
         (0.0, 0, 0),
         (0.5, 0, 0),
         (2.999, 0, 0),
-        (3.0, 0, 0),          # 정확히 3.0km 까지 무료
-        (3.001, 10_000, 1),   # 3.1~5.0km = 10,000동
-        (4.3, 10_000, 1),
-        (4.99, 10_000, 1),
-        (5.0, 10_000, 1),
-        (5.00001, 20_000, 2),  # 5.1~7.0km = 20,000동
-        (5.05, 20_000, 2),
-        (6.99, 20_000, 2),
-        (7.0, 20_000, 2),
-        (7.00001, 30_000, 3),  # 7.1~9.0km = 30,000동
-        (9.0, 30_000, 3),
-        (9.00001, 40_000, 4),
-        (11.0, 40_000, 4),
+        (3.0, 0, 0),            # 정확히 3.0km 까지 무료
+        (3.001, 15_000, 1),     # 3.1~5.0km = 15,000동
+        (4.3, 15_000, 1),
+        (4.99, 15_000, 1),
+        (5.0, 15_000, 1),
+        (5.00001, 25_000, 2),   # 5.1~7.0km = 25,000동
+        (5.05, 25_000, 2),
+        (6.99, 25_000, 2),
+        (7.0, 25_000, 2),
+        (7.00001, 35_000, 3),   # 7.1~9.0km = 35,000동
+        (9.0, 35_000, 3),
+        (9.00001, 45_000, 4),
+        (11.0, 45_000, 4),
     ],
 )
-def test_fee_steps_of_2km_beyond_3km_with_ceil(km, expected_fee, expected_steps):
+def test_fee_base_15k_plus_10k_per_2km_beyond_3km_with_ceil(km, expected_fee, expected_steps):
     lat, lng = point_at_km(km)
     result = delivery_fee.calculate_delivery_fee(lat, lng, 120_000, [])
     assert result["delivery_fee_vnd"] == expected_fee
     assert result["steps"] == expected_steps
-    assert result["delivery_fee_vnd"] == (
-        0 if km <= 3.0 else math.ceil((delivery_fee.distance_km(lat, lng) - 3.0) / 2.0) * 10_000
-    )
+    assert result["delivery_fee_vnd"] == expected_fee_for_km(delivery_fee.distance_km(lat, lng))
+    assert result["straight_distance_km"] == result["distance_km"]
+    assert result["distance_source"] == "straight"
     if km <= 3.0:
         assert result["in_free_radius"] is True and result["rule"] == "free_radius"
         assert "3km 이내 무료배송" in result["reason"] and "배달비 0동" in result["reason"]
     else:
         assert result["in_free_radius"] is False and result["rule"] == "over_radius"
-        assert "3km 초과(2km당 10,000동)" in result["reason"]
+        assert "3km 초과(기본 15,000동 + 추가 2km당 10,000동)" in result["reason"]
         assert f"배달비 {expected_fee:,}동" in result["reason"]
     assert result["free_radius_km"] == 3.0
     assert result["step_km"] == 2.0 and result["step_vnd"] == 10_000
+    assert result["base_fee_vnd"] == 15_000
 
 
-def test_fee_for_destination_4_3km_south_is_10000():
+def test_fee_for_destination_4_3km_south_is_15000():
     result = delivery_fee.calculate_delivery_fee(FAR_LAT, FAR_LNG, 120_000, [])
     assert result["distance_km"] == pytest.approx(4.07, abs=0.01)
-    assert result["delivery_fee_vnd"] == 10_000
-    assert result["reason"] == "약국에서 약 4.07km · 3km 초과(2km당 10,000동) → 배달비 10,000동"
+    assert result["delivery_fee_vnd"] == 15_000
+    assert result["reason"] == "약국에서 약 4.07km · 3km 초과(기본 15,000동 + 추가 2km당 10,000동) → 배달비 15,000동"
+
+
+@pytest.mark.parametrize(
+    "road_km, expected_fee, expected_steps",
+    [
+        (0.0, 0, 0),
+        (2.9, 0, 0),
+        (3.0, 0, 0),
+        (3.01, 15_000, 1),
+        (3.1, 15_000, 1),
+        (5.0, 15_000, 1),
+        (5.1, 25_000, 2),
+        (7.0, 25_000, 2),
+        (7.1, 35_000, 3),
+        (9.0, 35_000, 3),
+        (13.1, 65_000, 6),
+        (14.36, 65_000, 6),
+        (15.0, 65_000, 6),
+        (15.1, 75_000, 7),
+    ],
+)
+def test_road_distance_argument_fee_table(road_km, expected_fee, expected_steps):
+    lat, lng = point_at_km(2.0)  # 좌표 자체 거리와 무관하게 distance_km 인자로 계산한다
+    result = delivery_fee.calculate_delivery_fee(
+        lat, lng, 120_000, [], distance_km=road_km, distance_source="estimated_road"
+    )
+    assert result["distance_km"] == round(road_km, 3)
+    assert result["distance_source"] == "estimated_road"
+    assert result["delivery_fee_vnd"] == expected_fee
+    assert result["steps"] == expected_steps
+
+
+def test_road_distance_14_36km_reason_matches_new_formula_text():
+    lat, lng = point_at_km(10.0)
+    straight = round(delivery_fee.distance_km(lat, lng), 3)
+    result = delivery_fee.calculate_delivery_fee(
+        lat, lng, 120_000, [], distance_km=14.36, distance_source="osrm", straight_distance_km=straight
+    )
+    assert result["delivery_fee_vnd"] == 65_000 and result["steps"] == 6
+    assert result["distance_km"] == 14.36 and result["straight_distance_km"] == straight
+    assert result["distance_source"] == "osrm"
+    assert result["reason"] == "도로거리 약 14.36km · 3km 초과(기본 15,000동 + 추가 2km당 10,000동) → 배달비 65,000동"
+    assert result["over_radius_km"] == pytest.approx(11.36, abs=1e-6)
+    assert result["base_fee_vnd"] == 15_000
+
+
+def test_calculate_delivery_fee_rejects_invalid_distance_arguments():
+    lat, lng = point_at_km(1.0)
+    for bad in ("bad", -1, float("nan"), True):
+        with pytest.raises(delivery_fee.DeliveryZoneError) as exc:
+            delivery_fee.calculate_delivery_fee(lat, lng, 120_000, [], distance_km=bad)
+        assert exc.value.code == "invalid_distance"
+    with pytest.raises(delivery_fee.DeliveryZoneError) as exc:
+        delivery_fee.calculate_delivery_fee(lat, lng, 120_000, [], straight_distance_km=-2)
+    assert exc.value.code == "invalid_distance"
+
 
 
 def test_zone_free_only_when_subtotal_at_least_500000():
@@ -232,25 +335,26 @@ def test_zone_free_only_when_subtotal_at_least_500000():
     assert "지정 구역 '7군 남쪽'" in big["reason"] and "50만동 이상 무료 → 배달비 0동" in big["reason"]
     assert delivery_fee.calculate_delivery_fee(FAR_3KM_LAT, FAR_3KM_LNG, 1_000_000, [ZONE_POLYGON])["delivery_fee_vnd"] == 0
 
-    # 구역 안이라도 500,000동 미만이고 3km 초과 → 3km 초과 요금
+    # 구역 안이라도 500,000동 미만이고 3km 초과 → 3km 초과 요금 (직선 3.56km → 15,000동)
     small = delivery_fee.calculate_delivery_fee(FAR_3KM_LAT, FAR_3KM_LNG, 499_999, [ZONE_POLYGON])
     assert small["in_zone"] is True and small["zone_free_applied"] is False
     assert small["rule"] == "zone_under_min"
-    assert small["delivery_fee_vnd"] == 10_000
-    assert "500,000동 미만" in small["reason"] and "배달비 10,000동" in small["reason"]
-    assert delivery_fee.calculate_delivery_fee(FAR_3KM_LAT, FAR_3KM_LNG, 0, [ZONE_POLYGON])["delivery_fee_vnd"] == 10_000
+    assert small["delivery_fee_vnd"] == 15_000
+    assert "500,000동 미만" in small["reason"] and "배달비 15,000동" in small["reason"]
+    assert "3km 초과(기본 15,000동 + 추가 2km당 10,000동)" in small["reason"]
+    assert delivery_fee.calculate_delivery_fee(FAR_3KM_LAT, FAR_3KM_LNG, 0, [ZONE_POLYGON])["delivery_fee_vnd"] == 15_000
 
     # 원(circle) 구역도 같은 규칙
     circle_big = delivery_fee.calculate_delivery_fee(10.705, 106.72, 600_000, [ZONE_CIRCLE])
     assert circle_big["in_zone"] is True and circle_big["delivery_fee_vnd"] == 0
     circle_small = delivery_fee.calculate_delivery_fee(10.705, 106.72, 300_000, [ZONE_CIRCLE])
-    assert circle_small["in_zone"] is True and circle_small["delivery_fee_vnd"] == 10_000
+    assert circle_small["in_zone"] is True and circle_small["delivery_fee_vnd"] == 15_000
 
-    # 구역 밖은 금액이 커도 3km 초과 요금 그대로 (약 4.44km)
+    # 구역 밖은 금액이 커도 3km 초과 요금 그대로 (약 4.44km → 15,000동)
     outside = delivery_fee.calculate_delivery_fee(OUTSIDE_LAT, OUTSIDE_LNG, 900_000, [])
-    assert outside["in_zone"] is False and outside["delivery_fee_vnd"] == 10_000 and outside["rule"] == "over_radius"
+    assert outside["in_zone"] is False and outside["delivery_fee_vnd"] == 15_000 and outside["rule"] == "over_radius"
     outside2 = delivery_fee.calculate_delivery_fee(OUTSIDE_LAT, OUTSIDE_LNG, 900_000, [ZONE_POLYGON, ZONE_CIRCLE])
-    assert outside2["in_zone"] is False and outside2["delivery_fee_vnd"] == 10_000
+    assert outside2["in_zone"] is False and outside2["delivery_fee_vnd"] == 15_000
 
     # 3km 이내면 구역·금액과 관계없이 무료 (규칙 1이 먼저)
     near = delivery_fee.calculate_delivery_fee(NEAR_LAT, NEAR_LNG, 0, [])
@@ -260,6 +364,108 @@ def test_zone_free_only_when_subtotal_at_least_500000():
 def test_calculate_delivery_fee_rejects_invalid_coords():
     with pytest.raises(delivery_fee.DeliveryZoneError):
         delivery_fee.calculate_delivery_fee("bad", 106.7, 120_000, [])
+
+
+# ---------------------------------------------------------------------------
+# 4-1. 도로 주행거리 — OSRM 호출 · 10분 캐시 · 실패 시 직선*1.4 폴백
+# ---------------------------------------------------------------------------
+
+def test_get_road_distance_km_uses_osrm_timeout_url_and_cache_key(monkeypatch):
+    calls = []
+
+    def fake_urlopen(request, timeout=None):
+        calls.append({"url": request.full_url, "timeout": timeout, "ua": request.get_header("User-agent")})
+        return _fake_urlopen_response({"code": "Ok", "routes": [{"distance": 14360.0}]})
+
+    monkeypatch.setattr(delivery_fee.urllib.request, "urlopen", fake_urlopen)
+    delivery_fee.clear_road_distance_cache()
+    lat, lng = 10.67, 106.80
+    straight = delivery_fee.haversine_km(SHOP_LAT, SHOP_LNG, lat, lng)
+    info = delivery_fee.get_road_distance_info(lat, lng)
+    assert info == {"distance_km": 14.36, "source": "osrm", "straight_distance_km": round(straight, 3)}
+    assert delivery_fee.get_road_distance_km(lat, lng) == 14.36
+    assert len(calls) == 1  # 두 번째는 캐시
+    assert calls[0]["url"] == (
+        "https://router.project-osrm.org/route/v1/driving/106.707028,10.729335;106.8,10.67?overview=false"
+    )
+    assert calls[0]["timeout"] == 3.5
+    assert calls[0]["ua"] and "woori" in calls[0]["ua"].lower()
+    # (round(lat,4), round(lng,4)) 가 같은 좌표는 같은 캐시 키
+    assert delivery_fee.get_road_distance_km(10.67004, 106.80004) == 14.36
+    assert len(calls) == 1
+    # 넷째 자리가 달라지면 새로 조회
+    delivery_fee.get_road_distance_km(10.6704, 106.80)
+    assert len(calls) == 2
+
+
+def test_road_distance_cache_expires_after_10_minutes(monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(delivery_fee.time, "time", lambda: clock[0])
+    calls = []
+
+    def fake_urlopen(request, timeout=None):
+        calls.append(request.full_url)
+        return _fake_urlopen_response({"code": "Ok", "routes": [{"distance": 5000.0}]})
+
+    monkeypatch.setattr(delivery_fee.urllib.request, "urlopen", fake_urlopen)
+    delivery_fee.clear_road_distance_cache()
+    delivery_fee.get_road_distance_km(10.67, 106.80)
+    clock[0] += 599.0
+    delivery_fee.get_road_distance_km(10.67, 106.80)
+    assert len(calls) == 1
+    clock[0] += 2.0
+    delivery_fee.get_road_distance_km(10.67, 106.80)
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"code": "NoRoute", "routes": []},
+        {"code": "Ok", "routes": []},
+        {"code": "Ok", "routes": [{"distance": "bad"}]},
+        {"code": "Ok", "routes": [{"distance": -5}]},
+        {"code": "Ok", "routes": [{"distance": True}]},
+        {"message": "unexpected"},
+    ],
+)
+def test_get_road_distance_km_falls_back_when_osrm_response_is_unusable(payload, monkeypatch):
+    monkeypatch.setattr(
+        delivery_fee.urllib.request, "urlopen", lambda request, timeout=None: _fake_urlopen_response(payload)
+    )
+    delivery_fee.clear_road_distance_cache()
+    lat, lng = 10.67, 106.80
+    straight = delivery_fee.haversine_km(SHOP_LAT, SHOP_LNG, lat, lng)
+    info = delivery_fee.get_road_distance_info(lat, lng)
+    assert info["source"] == "estimated_road"
+    assert info["distance_km"] == round(straight * 1.4, 3)
+    assert info["straight_distance_km"] == round(straight, 3)
+    assert delivery_fee.get_road_distance_km(lat, lng) == round(straight * 1.4, 3)
+
+
+@pytest.mark.parametrize("exc", [OSError("network down"), TimeoutError("timed out")])
+def test_get_road_distance_km_falls_back_on_network_error_or_timeout(exc, monkeypatch):
+    seen = {}
+
+    def fake_urlopen(request, timeout=None):
+        seen["timeout"] = timeout
+        raise exc
+
+    monkeypatch.setattr(delivery_fee.urllib.request, "urlopen", fake_urlopen)
+    delivery_fee.clear_road_distance_cache()
+    lat, lng = 10.7725, 106.6980
+    straight = delivery_fee.haversine_km(SHOP_LAT, SHOP_LNG, lat, lng)
+    info = delivery_fee.get_road_distance_info(lat, lng)
+    assert info["source"] == "estimated_road"
+    assert info["distance_km"] == round(straight * 1.4, 3)
+    assert seen["timeout"] == 3.5
+
+
+def test_get_road_distance_km_rejects_invalid_coords():
+    with pytest.raises(delivery_fee.DeliveryZoneError) as exc:
+        delivery_fee.get_road_distance_km("bad", 106.7)
+    assert exc.value.code == "invalid_coords"
+
 
 
 # ---------------------------------------------------------------------------
@@ -384,9 +590,12 @@ def test_admin_delivery_zones_get_and_put(client, logged_in, tmp_zones):
     }
     assert data["policy"]["free_radius_km"] == 3.0
     assert data["policy"]["zone_free_min_subtotal_vnd"] == 500000
+    assert data["policy"]["base_fee_vnd"] == 15000
     assert data["policy"]["over_radius_step_km"] == 2.0
     assert data["policy"]["over_radius_step_vnd"] == 10000
+    assert data["policy"]["road_distance_factor"] == 1.4
     assert "호치민 전역" in data["policy"]["text"]
+    assert "그 외 도로거리 3km 초과 시 기본 15,000동 + 추가 2km당 10,000동" in data["policy"]["text"]
     assert data["server_time"]
 
     resp = client.put("/api/admin/delivery-zones", json={"zones": [ZONE_POLYGON]})
@@ -431,6 +640,7 @@ def test_admin_delivery_zones_bad_json_body(client, logged_in, tmp_zones):
 
 def test_delivery_fee_api_by_coords_3km_boundary(client, tmp_zones):
     tmp_zones.update({"zones": []})  # 지정 구역 없음 상태에서 3km 초과 요금만 확인
+    # 오프라인 단위테스트 → OSRM 실패로 직선거리 * 1.4 폴백
     near = client.post("/api/delivery-fee", json={"lat": NEAR_LAT, "lng": NEAR_LNG, "subtotal_vnd": 120000})
     assert near.status_code == 200
     data = near.json()
@@ -439,19 +649,53 @@ def test_delivery_fee_api_by_coords_3km_boundary(client, tmp_zones):
     assert data["lat"] == NEAR_LAT and data["lng"] == NEAR_LNG
     assert "3km 이내 무료배송 → 배달비 0동" in data["reason"]
     assert data["free_radius_km"] == 3.0
+    assert data["distance_source"] == "estimated_road"
+    assert data["straight_distance_km"] == pytest.approx(delivery_fee.distance_km(NEAR_LAT, NEAR_LNG), abs=0.002)
+    assert data["distance_km"] == pytest.approx(data["straight_distance_km"] * 1.4, abs=0.002)
 
-    # 약 4.07km — 3km 초과 ~ 5km → 10,000동
+    # 직선 약 4.07km → 도로 추정 5.70km (5.1~7.0km) → 25,000동
     far = client.post("/api/delivery-fee", json={"lat": FAR_LAT, "lng": FAR_LNG, "subtotal_vnd": 120000}).json()
     assert far["ok"] is True and far["estimated"] is True
-    assert far["distance_km"] == pytest.approx(4.07, abs=0.01)
-    assert far["delivery_fee_vnd"] == 10000 and far["in_free_radius"] is False and far["in_zone"] is False
-    assert far["reason"] == "약국에서 약 4.07km · 3km 초과(2km당 10,000동) → 배달비 10,000동"
-    assert far["steps"] == 1 and far["over_radius_step_vnd"] == 10000 and far["over_radius_step_km"] == 2.0
+    assert far["distance_source"] == "estimated_road"
+    assert far["straight_distance_km"] == pytest.approx(4.07, abs=0.01)
+    assert far["distance_km"] == pytest.approx(5.70, abs=0.01)
+    assert far["delivery_fee_vnd"] == 25000 and far["in_free_radius"] is False and far["in_zone"] is False
+    assert far["reason"] == "도로거리 약 5.7km · 3km 초과(기본 15,000동 + 추가 2km당 10,000동) → 배달비 25,000동"
+    assert far["steps"] == 2 and far["over_radius_step_vnd"] == 10000 and far["over_radius_step_km"] == 2.0
+    assert far["base_fee_vnd"] == 15000
 
-    # 더 먼 곳(~5.05km) → 20,000동
+    # 직선 5.05km → 도로 추정 7.07km (7.1~9.0km) → 35,000동
     lat, lng = point_at_km(5.05)
     farther = client.post("/api/delivery-fee", json={"lat": lat, "lng": lng, "subtotal_vnd": 120000}).json()
-    assert farther["delivery_fee_vnd"] == 20000 and farther["steps"] == 2
+    assert farther["delivery_fee_vnd"] == expected_fee_for_km(estimated_road_km(lat, lng)) == 35000
+    assert farther["steps"] == 3
+
+
+def test_delivery_fee_api_uses_osrm_road_distance_when_available(client, tmp_zones, monkeypatch):
+    tmp_zones.update({"zones": []})
+    calls = []
+
+    def fake_urlopen(request, timeout=None):
+        calls.append(request.full_url)
+        return _fake_urlopen_response({"code": "Ok", "routes": [{"distance": 14360.0}]})
+
+    monkeypatch.setattr(delivery_fee.urllib.request, "urlopen", fake_urlopen)
+    delivery_fee.clear_road_distance_cache()
+    resp = client.post("/api/delivery-fee", json={"lat": 10.67, "lng": 106.80, "subtotal_vnd": 120000})
+    data = resp.json()
+    assert resp.status_code == 200 and data["ok"] is True and data["estimated"] is True
+    assert calls == [
+        "https://router.project-osrm.org/route/v1/driving/106.707028,10.729335;106.8,10.67?overview=false"
+    ]
+    assert data["distance_source"] == "osrm"
+    assert data["distance_km"] == 14.36
+    assert data["straight_distance_km"] == pytest.approx(delivery_fee.distance_km(10.67, 106.80), abs=0.002)
+    assert data["delivery_fee_vnd"] == 65000 and data["steps"] == 6
+    assert data["reason"] == "도로거리 약 14.36km · 3km 초과(기본 15,000동 + 추가 2km당 10,000동) → 배달비 65,000동"
+    # 같은 반올림 좌표는 캐시에서 (외부 호출 없음)
+    again = client.post("/api/delivery-fee", json={"lat": 10.67001, "lng": 106.80001, "subtotal_vnd": 120000}).json()
+    assert again["distance_source"] == "osrm" and again["distance_km"] == 14.36
+    assert len(calls) == 1
 
 
 def test_delivery_fee_api_applies_saved_zone_and_subtotal_threshold(client, tmp_zones):
@@ -463,13 +707,16 @@ def test_delivery_fee_api_applies_saved_zone_and_subtotal_threshold(client, tmp_
     assert big["delivery_fee_vnd"] == 0
     assert big["reason"] == "지정 구역 '7군 남쪽' · 50만동 이상 무료 → 배달비 0동"
 
+    # 직선 3.56km → 도로 추정 4.98km (3.1~5.0km) → 15,000동
     small = client.post("/api/delivery-fee", json={"lat": FAR_3KM_LAT, "lng": FAR_3KM_LNG, "subtotal_vnd": 499999}).json()
     assert small["in_zone"] is True and small["zone_free_applied"] is False
-    assert small["delivery_fee_vnd"] == 10000
+    assert small["distance_km"] == pytest.approx(4.98, abs=0.01)
+    assert small["delivery_fee_vnd"] == expected_fee_for_km(estimated_road_km(FAR_3KM_LAT, FAR_3KM_LNG)) == 15000
     assert "500,000동 미만" in small["reason"]
+    assert "3km 초과(기본 15,000동 + 추가 2km당 10,000동)" in small["reason"]
 
     outside = client.post("/api/delivery-fee", json={"lat": 10.9, "lng": 106.8, "subtotal_vnd": 900000}).json()
-    assert outside["in_zone"] is False and outside["delivery_fee_vnd"] > 0
+    assert outside["in_zone"] is False and outside["delivery_fee_vnd"] == expected_fee_for_km(estimated_road_km(10.9, 106.8)) > 0
 
 
 def test_delivery_fee_api_geocodes_address_when_no_coords(client, tmp_zones, monkeypatch):
@@ -485,7 +732,8 @@ def test_delivery_fee_api_geocodes_address_when_no_coords(client, tmp_zones, mon
     data = resp.json()
     assert calls == ["Phu My Hung test address"]
     assert data["ok"] is True and data["estimated"] is True and data["source"] == "geocode"
-    assert data["delivery_fee_vnd"] == 10000
+    assert data["delivery_fee_vnd"] == 25000
+    assert data["distance_source"] == "estimated_road"
     assert data["lat"] == FAR_LAT and data["lng"] == FAR_LNG
     assert data["display_name"] == "Test Ward, District 7, Ho Chi Minh City"
     assert data["address"] == "Phu My Hung test address"
@@ -508,6 +756,7 @@ def test_delivery_fee_api_geocode_failure_is_safe_fallback(client, tmp_zones, mo
     data = resp.json()
     assert data["ok"] is True and data["estimated"] is False and data["source"] == "none"
     assert data["delivery_fee_vnd"] == 0 and data["distance_km"] is None
+    assert data["straight_distance_km"] is None and data["distance_source"] == "none"
     assert data["lat"] is None and data["lng"] is None
     assert "지도에서 위치를 직접 찍어" in data["reason"]
     assert data["policy_text"] == shop_policy.DELIVERY_FEE_TEXT
@@ -614,33 +863,34 @@ def _order_payload(**overrides):
 
 def test_order_with_coords_recalculates_fee_and_adds_to_total(client, tmp_store, tmp_zones):
     tmp_zones.update({"zones": []})  # 지정 구역 없음 상태
+    # 직선 4.07km → 도로 추정 5.70km → 25,000동
     resp = client.post("/api/orders", json=_order_payload(delivery_lat=FAR_LAT, delivery_lng=FAR_LNG, delivery_fee_vnd=10000))
     assert resp.status_code == 201, resp.text
     order = resp.json()["order"]
     assert order["subtotal_vnd"] == 120000
-    assert order["delivery_fee_vnd"] == 10000
-    assert order["total_vnd"] == 130000
+    assert order["delivery_fee_vnd"] == 25000
+    assert order["total_vnd"] == 145000
     assert order["delivery_lat"] == FAR_LAT and order["delivery_lng"] == FAR_LNG
-    assert order["delivery_distance_km"] == pytest.approx(4.07, abs=0.01)
-    assert order["delivery_fee_reason"] == "약국에서 약 4.07km · 3km 초과(2km당 10,000동) → 배달비 10,000동"
+    assert order["delivery_distance_km"] == pytest.approx(5.70, abs=0.01)
+    assert order["delivery_fee_reason"] == "도로거리 약 5.7km · 3km 초과(기본 15,000동 + 추가 2km당 10,000동) → 배달비 25,000동"
 
     # 고객 폴링·관리자 목록에도 저장
     polled = client.get(f"/api/orders/{order['order_id']}", params={"token": resp.json()["order_token"]}).json()["order"]
-    assert polled["delivery_fee_vnd"] == 10000 and polled["total_vnd"] == 130000
+    assert polled["delivery_fee_vnd"] == 25000 and polled["total_vnd"] == 145000
     assert polled["delivery_fee_reason"] == order["delivery_fee_reason"]
     stored = tmp_store.get_order(order["order_id"])
-    assert stored["delivery_fee_vnd"] == 10000 and stored["delivery_distance_km"] == pytest.approx(4.07, abs=0.01)
+    assert stored["delivery_fee_vnd"] == 25000 and stored["delivery_distance_km"] == pytest.approx(5.70, abs=0.01)
 
 
 def test_order_ignores_client_fee_and_uses_server_calculation(client, tmp_store, tmp_zones):
     tmp_zones.update({"zones": []})
     # 클라이언트가 0동이라고 보내도 좌표가 있으면 서버가 다시 계산한 값으로 저장
     zero = client.post("/api/orders", json=_order_payload(delivery_lat=FAR_LAT, delivery_lng=FAR_LNG, delivery_fee_vnd=0)).json()["order"]
-    assert zero["delivery_fee_vnd"] == 10000 and zero["total_vnd"] == 130000
+    assert zero["delivery_fee_vnd"] == 25000 and zero["total_vnd"] == 145000
 
     # 클라이언트가 큰 금액을 보내도 서버 계산값이 우선
     inflated = client.post("/api/orders", json=_order_payload(delivery_lat=FAR_LAT, delivery_lng=FAR_LNG, delivery_fee_vnd=99000)).json()["order"]
-    assert inflated["delivery_fee_vnd"] == 10000 and inflated["total_vnd"] == 130000
+    assert inflated["delivery_fee_vnd"] == 25000 and inflated["total_vnd"] == 145000
 
     # 좌표 없이 보낸 배달비 값은 믿지 않는다 (좌표 없으면 0동, 약사 확인)
     no_coords = client.post("/api/orders", json=_order_payload(delivery_fee_vnd=50000)).json()["order"]
@@ -651,11 +901,11 @@ def test_order_ignores_client_fee_and_uses_server_calculation(client, tmp_store,
 def test_order_with_coords_inside_zone_and_subtotal_threshold(client, tmp_store, tmp_zones):
     tmp_zones.update({"zones": [ZONE_POLYGON]})
 
-    # 구역 안 + 120,000동 (500,000동 미만) → 3km 초과 요금
+    # 구역 안 + 120,000동 (500,000동 미만) → 도로 추정 4.98km → 15,000동
     small = client.post("/api/orders", json=_order_payload(delivery_lat=FAR_3KM_LAT, delivery_lng=FAR_3KM_LNG)).json()["order"]
     assert small["subtotal_vnd"] == 120000
-    assert small["delivery_fee_vnd"] == 10000
-    assert small["total_vnd"] == 130000
+    assert small["delivery_fee_vnd"] == 15000
+    assert small["total_vnd"] == 135000
     assert "500,000동 미만" in small["delivery_fee_reason"]
 
     # 구역 안 + 510,000동 이상 → 무료
@@ -668,19 +918,19 @@ def test_order_with_coords_inside_zone_and_subtotal_threshold(client, tmp_store,
     assert big["delivery_fee_vnd"] == 0 and big["total_vnd"] == 510000
     assert big["delivery_fee_reason"] == "지정 구역 '7군 남쪽' · 50만동 이상 무료 → 배달비 0동"
 
-    # 구역 밖 + 510,000동 → 요금 부과 (약 4.44km)
+    # 구역 밖 + 510,000동 → 요금 부과 (직선 4.44km → 도로 추정 6.22km → 25,000동)
     out = client.post("/api/orders", json=_order_payload(
         delivery_lat=OUTSIDE_LAT, delivery_lng=OUTSIDE_LNG,
         items=[{"id": "101", "name": "타이레놀 500mg", "price_vnd": 15000, "qty": 34}],
     )).json()["order"]
-    assert out["delivery_fee_vnd"] == 10000 and out["total_vnd"] == 520000
+    assert out["delivery_fee_vnd"] == 25000 and out["total_vnd"] == 535000
     assert "3km 초과" in out["delivery_fee_reason"]
 
 
 def test_order_within_3km_is_free_and_invalid_coords_fall_back_to_zero(client, tmp_store, tmp_zones):
     near = client.post("/api/orders", json=_order_payload(delivery_lat=NEAR_LAT, delivery_lng=NEAR_LNG)).json()["order"]
     assert near["delivery_fee_vnd"] == 0 and near["total_vnd"] == 120000
-    assert near["delivery_distance_km"] < 0.1 and "3km 이내 무료배송" in near["delivery_fee_reason"]
+    assert near["delivery_distance_km"] < 0.2 and "3km 이내 무료배송" in near["delivery_fee_reason"]
 
     # 깨진 좌표(문자열·NaN·한쪽만) → 좌표 없음으로 보고 0동으로 접수 (주문은 막지 않는다)
     for bad in ({"delivery_lat": "abc", "delivery_lng": "def"}, {"delivery_lat": FAR_LAT}, {"delivery_lat": None, "delivery_lng": FAR_LNG}):
@@ -703,9 +953,9 @@ def test_order_response_and_admin_list_expose_delivery_fields(client, logged_in,
     order_id = created["order_id"]
     listed = client.get("/api/admin/orders").json()["orders"]
     item = next(o for o in listed if o["order_id"] == order_id)
-    assert item["delivery_fee_vnd"] == 10000
+    assert item["delivery_fee_vnd"] == 25000
     assert item["delivery_lat"] == FAR_LAT and item["delivery_lng"] == FAR_LNG
-    assert item["delivery_distance_km"] == pytest.approx(4.07, abs=0.01)
+    assert item["delivery_distance_km"] == pytest.approx(5.70, abs=0.01)
     assert "3km 초과" in item["delivery_fee_reason"]
 
 
@@ -746,11 +996,11 @@ def test_order_store_migrates_old_orders_db_and_saves_delivery_columns(tmp_path)
 
         validated = orders_mod.validate_order_payload(ORDER_BASE)
         new_order, _ = store.create_order(
-            validated, 10000,
-            {"lat": FAR_LAT, "lng": FAR_LNG, "distance_km": 4.072, "reason": "약국에서 약 4.07km · 3km 초과(2km당 10,000동) → 배달비 10,000동"},
+            validated, 15000,
+            {"lat": FAR_LAT, "lng": FAR_LNG, "distance_km": 4.072, "reason": "약국에서 약 4.07km · 3km 초과(기본 15,000동 + 추가 2km당 10,000동) → 배달비 15,000동"},
         )
-        assert new_order["subtotal_vnd"] == 120000 and new_order["delivery_fee_vnd"] == 10000
-        assert new_order["total_vnd"] == 130000
+        assert new_order["subtotal_vnd"] == 120000 and new_order["delivery_fee_vnd"] == 15000
+        assert new_order["total_vnd"] == 135000
         assert new_order["delivery_lat"] == FAR_LAT and new_order["delivery_distance_km"] == 4.072
         assert "3km 초과" in new_order["delivery_fee_reason"]
         assert store.get_order("WR-20261220-001")["total_vnd"] == 120000  # 예전 주문은 그대로
@@ -768,9 +1018,9 @@ def test_telegram_new_order_message_uses_new_policy_text_and_reason():
     msg = notifications.new_order_message(order)
     assert "배달비: 10,000동" in msg and "합계: 130,000동" in msg
     assert "그랩" not in msg
-    assert "3km 이내 무료" in msg and "2km당 10,000동" in msg
-    order["delivery_fee_reason"] = "약국에서 약 4.07km · 3km 초과(2km당 10,000동) → 배달비 10,000동"
-    assert "3km 초과(2km당 10,000동)" in notifications.new_order_message(order)
+    assert "3km 이내 무료" in msg and "2km당 10,000동" in msg and "기본 15,000동" in msg
+    order["delivery_fee_reason"] = "도로거리 약 14.36km · 3km 초과(기본 15,000동 + 추가 2km당 10,000동) → 배달비 65,000동"
+    assert "3km 초과(기본 15,000동 + 추가 2km당 10,000동)" in notifications.new_order_message(order)
 
 
 # ---------------------------------------------------------------------------
@@ -788,7 +1038,7 @@ def test_admin_html_has_delivery_zone_map_and_exact_shop_origin(client):
     # 약국 기준점: 정확한 주소·좌표 (지도 마커, Google Maps 출발지)
     assert f'const SHOP_MAP_ORIGIN = "{SHOP_ADDRESS}";' in html
     assert "const SHOP_LAT = 10.729335;" in html and "const SHOP_LNG = 106.707028;" in html
-    assert "3km 이내" in html and "500,000동 이상" in html and "2km당 10,000동" in html
+    assert "도로거리 3km 이내" in html and "500,000동 이상" in html and "기본 15,000동" in html and "2km당 10,000동" in html
     assert "그랩" not in html
     # 주문 카드: 배달 위치·거리·사유 표시
     assert "delivery_fee_reason" in html and "delivery_distance_km" in html and "지도에서 배달 위치 보기" in html
@@ -809,6 +1059,8 @@ def test_chat_html_has_pin_map_delivery_fee_calculation(client):
     assert "그랩" not in html and "3km 이상" not in html
     assert shop_policy.DELIVERY_FEE_TEXT in html  # DELIVERY_FEE_TEXT 상수·안내 문구
     assert "지정 구역 500,000동 이상 무료" in html
+    assert "그 외 도로거리 3km 초과 시 기본 15,000동 + 추가 2km당 10,000동" in html
+    assert "distance_source" in html and "straight_distance_km" in html
 
 
 # ---------------------------------------------------------------------------
@@ -830,8 +1082,8 @@ EXPECTED_DEFAULT_POINTS = [
 
 
 def expected_over_fee(distance_km_value: float) -> int:
-    """정책 공식: 3km 이내 0동, 그 외 math.ceil((dist - 3.0) / 2.0) * 10,000동."""
-    return 0 if distance_km_value <= 3.0 else math.ceil((distance_km_value - 3.0) / 2.0) * 10_000
+    """정책 공식: 3km 이내 0동, 그 외 기본 15,000동 + 추가 2km당 10,000동."""
+    return expected_fee_for_km(distance_km_value)
 
 
 def test_builtin_default_zone_is_the_red_border_polygon():
@@ -894,19 +1146,19 @@ def test_default_zone_rule_500k_or_more_free_under_500k_charged_by_formula(name,
 def test_default_zone_concrete_examples_ben_thanh_thao_dien_phu_my_hung():
     zones = delivery_fee.default_zones()
 
-    # 1군 벤탄시장 (약 4.9km): 500,000동 이상 무료 / 미만 10,000동
+    # 1군 벤탄시장 (직선 약 4.9km): 500,000동 이상 무료 / 미만 15,000동
     bt = delivery_fee.calculate_delivery_fee(*BEN_THANH, 500_000, zones)
     assert bt["in_zone"] is True and bt["delivery_fee_vnd"] == 0
     assert bt["distance_km"] == pytest.approx(4.90, abs=0.02)
-    assert delivery_fee.calculate_delivery_fee(*BEN_THANH, 120_000, zones)["delivery_fee_vnd"] == 10_000
-    assert delivery_fee.calculate_delivery_fee(*BEN_THANH, 499_999, zones)["delivery_fee_vnd"] == 10_000
+    assert delivery_fee.calculate_delivery_fee(*BEN_THANH, 120_000, zones)["delivery_fee_vnd"] == 15_000
+    assert delivery_fee.calculate_delivery_fee(*BEN_THANH, 499_999, zones)["delivery_fee_vnd"] == 15_000
 
-    # 타오디엔 (약 8.7km): 500,000동 이상 무료 / 미만 30,000동 (ceil(5.74/2)=3)
+    # 타오디엔 (직선 약 8.7km): 500,000동 이상 무료 / 미만 35,000동 (ceil(5.74/2)=3)
     td = delivery_fee.calculate_delivery_fee(*THAO_DIEN, 500_000, zones)
     assert td["in_zone"] is True and td["delivery_fee_vnd"] == 0
     assert td["distance_km"] == pytest.approx(8.74, abs=0.05)
-    assert delivery_fee.calculate_delivery_fee(*THAO_DIEN, 499_999, zones)["delivery_fee_vnd"] == 30_000
-    assert delivery_fee.calculate_delivery_fee(*THAO_DIEN, 120_000, zones)["delivery_fee_vnd"] == 30_000
+    assert delivery_fee.calculate_delivery_fee(*THAO_DIEN, 499_999, zones)["delivery_fee_vnd"] == 35_000
+    assert delivery_fee.calculate_delivery_fee(*THAO_DIEN, 120_000, zones)["delivery_fee_vnd"] == 35_000
 
     # 푸미흥 (약국 근처, 3km 이내): 금액과 관계없이 무료 (규칙 1)
     pmh = delivery_fee.calculate_delivery_fee(*PHU_MY_HUNG, 0, zones)
@@ -921,7 +1173,7 @@ def test_default_zone_concrete_examples_ben_thanh_thao_dien_phu_my_hung():
 def test_builtin_default_zone_applies_through_api_without_any_saved_zones(client, tmp_zones):
     assert tmp_zones.meta()["is_default"] is True  # 저장된 적 없음 → 내장 기본 구역
 
-    # 벤탄시장: 500,000동 이상 무료, 미만 10,000동
+    # 벤탄시장: 500,000동 이상 무료, 미만은 도로 추정 거리(직선 4.90km * 1.4 = 6.86km) 기준 25,000동
     big = client.post("/api/delivery-fee", json={"lat": BEN_THANH[0], "lng": BEN_THANH[1], "subtotal_vnd": 500000}).json()
     assert big["ok"] is True and big["estimated"] is True
     assert big["in_zone"] is True and big["zone_free_applied"] is True
@@ -930,13 +1182,17 @@ def test_builtin_default_zone_applies_through_api_without_any_saved_zones(client
     assert "50만동 이상 무료 → 배달비 0동" in big["reason"]
     small = client.post("/api/delivery-fee", json={"lat": BEN_THANH[0], "lng": BEN_THANH[1], "subtotal_vnd": 499999}).json()
     assert small["in_zone"] is True and small["zone_free_applied"] is False
-    assert small["delivery_fee_vnd"] == expected_over_fee(small["distance_km"]) == 10000
+    assert small["distance_source"] == "estimated_road"
+    assert small["straight_distance_km"] == pytest.approx(delivery_fee.distance_km(*BEN_THANH), abs=0.01)
+    assert small["distance_km"] == pytest.approx(estimated_road_km(*BEN_THANH), abs=0.002)
+    assert small["delivery_fee_vnd"] == expected_fee_for_km(small["distance_km"]) == 25000
+    assert "도로거리 약 6.86km · 지정 구역" in small["reason"]
 
-    # 타오디엔: 500,000동 이상 무료, 미만 30,000동
+    # 타오디엔: 500,000동 이상 무료, 미만은 도로 추정 거리(직선 8.74km * 1.4 = 12.24km) 기준 55,000동
     td_big = client.post("/api/delivery-fee", json={"lat": THAO_DIEN[0], "lng": THAO_DIEN[1], "subtotal_vnd": 500000}).json()
     td_small = client.post("/api/delivery-fee", json={"lat": THAO_DIEN[0], "lng": THAO_DIEN[1], "subtotal_vnd": 200000}).json()
     assert td_big["delivery_fee_vnd"] == 0 and td_big["in_zone"] is True
-    assert td_small["delivery_fee_vnd"] == 30000 == expected_over_fee(td_small["distance_km"])
+    assert td_small["delivery_fee_vnd"] == expected_fee_for_km(td_small["distance_km"]) == 55000
 
     # 푸미흥: 3km 이내 → 0동
     pmh = client.post("/api/delivery-fee", json={"lat": PHU_MY_HUNG[0], "lng": PHU_MY_HUNG[1], "subtotal_vnd": 120000}).json()
@@ -952,21 +1208,25 @@ def test_default_zone_orders_and_deletion_changes_fee(client, tmp_store, tmp_zon
     assert big["subtotal_vnd"] == 510000 and big["delivery_fee_vnd"] == 0 and big["total_vnd"] == 510000
     assert big["delivery_fee_reason"] == "지정 구역 '기본 50만동 이상 무료구역 (타오디엔·도심·7군·나베)' · 50만동 이상 무료 → 배달비 0동"
 
-    # 기본 구역 안(벤탄시장) + 120,000동 (미만) → 3km 초과 요금 10,000동 합산
+    # 기본 구역 안(벤탄시장) + 120,000동 (미만) → 도로 추정 6.86km 기준 25,000동 합산
     small = client.post("/api/orders", json=_order_payload(delivery_lat=BEN_THANH[0], delivery_lng=BEN_THANH[1], items=items_small)).json()["order"]
-    assert small["delivery_fee_vnd"] == 10000 and small["total_vnd"] == 130000
+    bt_fee = expected_fee_for_km(estimated_road_km(*BEN_THANH))
+    assert bt_fee == 25000
+    assert small["delivery_fee_vnd"] == bt_fee and small["total_vnd"] == 120000 + bt_fee
     assert "500,000동 미만" in small["delivery_fee_reason"]
 
-    # 기본 구역 안(타오디엔) + 120,000동 → 30,000동 합산
+    # 기본 구역 안(타오디엔) + 120,000동 → 도로 추정 12.24km 기준 55,000동 합산
     td = client.post("/api/orders", json=_order_payload(delivery_lat=THAO_DIEN[0], delivery_lng=THAO_DIEN[1], items=items_small)).json()["order"]
-    assert td["delivery_fee_vnd"] == 30000 and td["total_vnd"] == 150000
+    td_fee = expected_fee_for_km(estimated_road_km(*THAO_DIEN))
+    assert td_fee == 55000
+    assert td["delivery_fee_vnd"] == td_fee and td["total_vnd"] == 120000 + td_fee
 
     # 사장님이 기본 구역을 삭제(빈 목록 저장)하면 벤탄시장도 3km 초과 요금만 적용
     tmp_zones.update({"zones": []})
     after = client.post("/api/delivery-fee", json={"lat": BEN_THANH[0], "lng": BEN_THANH[1], "subtotal_vnd": 500000}).json()
-    assert after["in_zone"] is False and after["delivery_fee_vnd"] == 10000
+    assert after["in_zone"] is False and after["delivery_fee_vnd"] == bt_fee
     order_after = client.post("/api/orders", json=_order_payload(delivery_lat=BEN_THANH[0], delivery_lng=BEN_THANH[1], items=items_big)).json()["order"]
-    assert order_after["delivery_fee_vnd"] == 10000 and order_after["total_vnd"] == 520000
+    assert order_after["delivery_fee_vnd"] == bt_fee and order_after["total_vnd"] == 510000 + bt_fee
 
     # reset(저장 기록 없음) = 내장 기본 구역 다시 적용 → 510,000동 벤탄시장 무료
     tmp_zones.reset()
@@ -990,3 +1250,104 @@ def test_admin_can_see_delete_and_restore_default_zone(client, logged_in, tmp_zo
     # 복원된 기본 구역이 실제 배달비 계산에 적용된다
     calc = client.post("/api/delivery-fee", json={"lat": BEN_THANH[0], "lng": BEN_THANH[1], "subtotal_vnd": 500000}).json()
     assert calc["delivery_fee_vnd"] == 0 and calc["zone_free_applied"] is True
+
+
+# ---------------------------------------------------------------------------
+# 11. 50만동 기준 참고 요금 · summary_message 안내 문구 · check_delivery_fee 도구
+# ---------------------------------------------------------------------------
+
+def test_summary_message_and_50k_threshold_fees_for_each_zone_case():
+    # 3km 이내 (직선 0.073km → 도로 추정 0.102km) — 금액과 무관하게 무료
+    near = delivery_fee.calculate_delivery_fee(*PHU_MY_HUNG, 120_000, delivery_fee.default_zones(),
+                                               distance_km=0.102, distance_source="estimated_road")
+    assert near["delivery_fee_vnd"] == 0
+    assert near["fee_under_500k_vnd"] == 0 and near["fee_over_500k_vnd"] == 0
+    assert near["summary_message"] == "현재 주소는 도로거리 약 0.1km(3km 이내)로 주문금액과 무관하게 배달비 무료입니다."
+
+    # 지정 무료구역(벤탄시장) 안, 3km 초과 — 50만동 이상 무료 / 미만은 거리 기준 요금
+    zones = delivery_fee.default_zones()
+    small = delivery_fee.calculate_delivery_fee(*BEN_THANH, 120_000, zones,
+                                                distance_km=6.86, distance_source="estimated_road")
+    assert small["in_zone"] is True and small["delivery_fee_vnd"] == 25_000
+    assert small["fee_under_500k_vnd"] == 25_000 and small["fee_over_500k_vnd"] == 0
+    assert small["summary_message"] == (
+        "현재 주소는 주문금액 500,000동 이상 시 배달료 무료 지역이며, "
+        "500,000동 미만 시에는 도로거리 약 6.9km 기준 배달료 25,000동이 청구됩니다."
+    )
+    big = delivery_fee.calculate_delivery_fee(*BEN_THANH, 500_000, zones,
+                                              distance_km=6.86, distance_source="estimated_road")
+    assert big["delivery_fee_vnd"] == 0 and big["zone_free_applied"] is True
+    assert big["fee_under_500k_vnd"] == 25_000 and big["fee_over_500k_vnd"] == 0
+    assert big["summary_message"] == small["summary_message"]
+
+    # 무료구역 밖, 3km 초과 — 금액과 무관하게 거리 기준 요금
+    outside = delivery_fee.calculate_delivery_fee(*OUT_OF_ZONE, 900_000, zones,
+                                                  distance_km=30.132, distance_source="estimated_road")
+    assert outside["in_zone"] is False and outside["delivery_fee_vnd"] == 145_000
+    assert outside["fee_under_500k_vnd"] == 145_000 and outside["fee_over_500k_vnd"] == 145_000
+    assert outside["summary_message"] == (
+        "현재 주소는 50만동 무료구역 밖(도로거리 약 30.1km)으로, 배달료 145,000동이 청구됩니다."
+    )
+
+
+def test_delivery_fee_api_returns_50k_threshold_fees_and_summary_message(client, tmp_zones):
+    # 저장된 구역 없음(내장 기본 무료구역 적용)
+    assert tmp_zones.meta()["is_default"] is True
+
+    near = client.post("/api/delivery-fee", json={"lat": PHU_MY_HUNG[0], "lng": PHU_MY_HUNG[1], "subtotal_vnd": 120000}).json()
+    assert near["fee_under_500k_vnd"] == 0 and near["fee_over_500k_vnd"] == 0
+    assert near["summary_message"] == "현재 주소는 도로거리 약 0.1km(3km 이내)로 주문금액과 무관하게 배달비 무료입니다."
+
+    # 벤탄시장(기본 무료구역 안) + 120,000동 → 미만 기준 25,000동, 50만동 이상은 무료
+    bt_small = client.post("/api/delivery-fee", json={"lat": BEN_THANH[0], "lng": BEN_THANH[1], "subtotal_vnd": 120000}).json()
+    assert bt_small["delivery_fee_vnd"] == 25_000
+    assert bt_small["fee_under_500k_vnd"] == 25_000 and bt_small["fee_over_500k_vnd"] == 0
+    assert bt_small["summary_message"] == (
+        "현재 주소는 주문금액 500,000동 이상 시 배달료 무료 지역이며, "
+        "500,000동 미만 시에는 도로거리 약 6.9km 기준 배달료 25,000동이 청구됩니다."
+    )
+    bt_big = client.post("/api/delivery-fee", json={"lat": BEN_THANH[0], "lng": BEN_THANH[1], "subtotal_vnd": 500000}).json()
+    assert bt_big["delivery_fee_vnd"] == 0 and bt_big["fee_over_500k_vnd"] == 0 and bt_big["fee_under_500k_vnd"] == 25_000
+    assert bt_big["summary_message"] == bt_small["summary_message"]
+
+    # 무료구역 밖(외곽) → 50만동 이상이어도 거리 기준 요금
+    out = client.post("/api/delivery-fee", json={"lat": OUT_OF_ZONE[0], "lng": OUT_OF_ZONE[1], "subtotal_vnd": 900000}).json()
+    assert out["in_zone"] is False and out["fee_under_500k_vnd"] == out["fee_over_500k_vnd"] == out["delivery_fee_vnd"] > 0
+    assert out["summary_message"].startswith("현재 주소는 50만동 무료구역 밖(도로거리 약 ")
+    assert out["summary_message"].endswith(f"으로, 배달료 {out['delivery_fee_vnd']:,}동이 청구됩니다.")
+
+    # 위치를 못 찾으면 0동 + summary_message 안내
+    none = client.post("/api/delivery-fee", json={"subtotal_vnd": 120000}).json()
+    assert none["estimated"] is False and none["fee_under_500k_vnd"] == 0 and none["fee_over_500k_vnd"] == 0
+    assert "지도에서 위치를 직접 찍어" in none["summary_message"]
+
+
+def test_check_delivery_fee_tool_returns_summary_and_fees(client, tmp_zones, monkeypatch):
+    monkeypatch.setattr(
+        delivery_fee, "geocode_address",
+        lambda address, timeout=4.0: {"lat": BEN_THANH[0], "lng": BEN_THANH[1], "display_name": "Ben Thanh Market"},
+    )
+    data = json.loads(server.check_delivery_fee(address="Chợ Bến Thành, Quận 1", subtotal_vnd=120000))
+    assert data["ok"] is True and data["estimated"] is True and data["source"] == "geocode"
+    assert data["address"] == "Chợ Bến Thành, Quận 1" and data["display_name"] == "Ben Thanh Market"
+    assert data["distance_source"] == "estimated_road"
+    assert data["straight_distance_km"] == pytest.approx(delivery_fee.distance_km(*BEN_THANH), abs=0.01)
+    assert data["distance_km"] == pytest.approx(estimated_road_km(*BEN_THANH), abs=0.002)
+    assert data["in_zone"] is True and data["delivery_fee_vnd"] == 25_000
+    assert data["fee_under_500k_vnd"] == 25_000 and data["fee_over_500k_vnd"] == 0
+    assert data["summary_message"] == (
+        "현재 주소는 주문금액 500,000동 이상 시 배달료 무료 지역이며, "
+        "500,000동 미만 시에는 도로거리 약 6.9km 기준 배달료 25,000동이 청구됩니다."
+    )
+    assert "도로거리 약 6.86km" in data["reason"]
+
+    # 좌표로 바로 조회(지오코딩 없이) — 3km 이내
+    near = json.loads(server.check_delivery_fee(lat=PHU_MY_HUNG[0], lng=PHU_MY_HUNG[1], subtotal_vnd=120000))
+    assert near["source"] == "coords" and near["delivery_fee_vnd"] == 0
+    assert near["summary_message"].endswith("(3km 이내)로 주문금액과 무관하게 배달비 무료입니다.")
+
+    # 주소를 못 찾으면 estimated:false
+    monkeypatch.setattr(delivery_fee, "geocode_address", lambda address, timeout=4.0: None)
+    missing = json.loads(server.check_delivery_fee(address="아무데나 알 수 없는 주소"))
+    assert missing["ok"] is True and missing["estimated"] is False and missing["delivery_fee_vnd"] == 0
+    assert "지도에서 배달료 확인" in missing["summary_message"]

@@ -346,6 +346,13 @@
   .pin-result { margin-top: 8px; padding: 9px 11px; border-radius: 11px; font-size: 13px; font-weight: 700; line-height: 1.45; background: #f1f5f9; color: #334155; min-height: 20px; }
   .pin-result.ok { background: var(--green-soft); color: #166534; }
   .pin-result.warn { background: var(--amber-soft); color: #78350f; }
+  .pin-result .pin-summary { font-size: 14.5px; font-weight: 800; line-height: 1.45; }
+  .pin-result .pin-detail { font-size: 12px; font-weight: 600; margin-top: 4px; opacity: .9; }
+  .fee-chat-btn {
+    display: block; width: 100%; margin-top: 8px; border: 1px solid #99d5cc; background: var(--teal-soft);
+    color: var(--teal-dark); border-radius: 12px; padding: 10px 12px; font-size: 13.5px; font-weight: 800; text-align: center;
+  }
+  .fee-chat-btn:active { transform: scale(.98); }
   .pin-foot { padding: 10px 16px calc(14px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--line); display: flex; gap: 8px; }
 
   #toast {
@@ -423,7 +430,7 @@
         <textarea id="fAddress" name="address" maxlength="300" placeholder="예: 996 Đường Nguyễn Văn Linh, Phú Mỹ Hưng (또는 Happy Valley Block I, B-12-05)"></textarea>
         <button type="button" id="openPinMap" class="fee-btn">📍 지도에서 위치 찍기 / 배달비 계산</button>
         <div id="feeResult" class="fee-result hidden" role="status" aria-live="polite"></div>
-        <div class="form-note" id="feePolicyNote">호치민 전역 배달 가능 · 약국(996 Nguyễn Văn Linh)에서 3km 이내 무료 · 지정 구역 안이면서 상품 합계 500,000동 이상이면 무료 · 그 외 3km 초과 시 2km당 10,000동 추가 · 최소 주문금액은 100,000동 이상입니다.</div>
+        <div class="form-note" id="feePolicyNote">호치민 전역 배달 가능 · 약국(996 Nguyễn Văn Linh)에서 도로거리 3km 이내 무료 · 지정 구역 안이면서 상품 합계 500,000동 이상이면 무료 · 그 외 도로거리 3km 초과 시 기본 15,000동 + 추가 2km당 10,000동 · 최소 주문금액은 100,000동 이상입니다.</div>
       </div>
       <div class="field">
         <label id="fPaymentLabel">결제 방법 *</label>
@@ -503,7 +510,7 @@
     <div class="pin-head">
       <div style="min-width:0">
         <h2 id="pinTitle">📍 지도에서 배달 위치 찍기</h2>
-        <div class="pin-sub">지도를 눌러 배달 받을 위치에 핀을 찍어 주세요. 핀을 끌어서 옮길 수도 있어요. 점선 원은 약국에서 3km 이내 무료배송 구역이에요.</div>
+        <div class="pin-sub">지도를 눌러 배달 받을 위치에 핀을 찍어 주세요. 핀을 끌어서 옮길 수도 있어요. 점선 원은 약국에서 도로거리 3km 이내 무료배송 구역이에요.</div>
       </div>
       <button id="pinClose" class="icon-btn" type="button" aria-label="지도 닫기">✕</button>
     </div>
@@ -538,7 +545,7 @@
   const CART_KEY = "woori_cart_v1";
   const ORDER_KEY = "woori_order_v1";
   // 우리약국 자체 주문 정책 (서버 shop_policy.py 와 같은 내용 — 매장 정보를 못 불러와도 안내한다)
-  const DELIVERY_FEE_TEXT = "호치민 전역 배달 가능 · 3km 이내 무료 · 지정 구역 500,000동 이상 무료 · 그 외 3km 초과 시 2km당 10,000동 추가";
+  const DELIVERY_FEE_TEXT = "호치민 전역 배달 가능 · 3km 이내 무료 · 지정 구역 500,000동 이상 무료 · 그 외 도로거리 3km 초과 시 기본 15,000동 + 추가 2km당 10,000동";
   const MIN_ORDER_VND = 100000;
   // 배달비 기준점: 우리약국 996 Đường Nguyễn Văn Linh (Nominatim 지오코딩 10.729335, 106.707028)
   const SHOP_LAT = 10.729335;
@@ -578,7 +585,7 @@
   let deliveryQuote = null;
   let feeLookupSeq = 0;
   let feeTimer = null;
-  let pinState = { map: null, marker: null, quote: null, seq: 0 };
+  let pinState = { map: null, marker: null, quote: null, seq: 0, addressText: "" };
 
   // ---- toast ----
   let toastTimer = null;
@@ -621,7 +628,7 @@
   }
 
   // ---- chat bubbles ----
-  function addMessage(role, text, products, notice) {
+  function addMessage(role, text, products, notice, feeButton) {
     const row = el("div", "msg " + role);
     if (role === "assistant") {
       const av = el("span", "avatar", "약");
@@ -640,6 +647,13 @@
       bubble.appendChild(box);
     }
     body.appendChild(bubble);
+
+    if (role === "assistant" && feeButton) {
+      const feeBtn = el("button", "fee-chat-btn", "📍 배달 주소 입력 / 지도에서 배달료 확인");
+      feeBtn.type = "button";
+      feeBtn.addEventListener("click", openPinMap);
+      body.appendChild(feeBtn);
+    }
 
     if (role === "assistant" && Array.isArray(products) && products.length) {
       const wrap = el("div", "cards");
@@ -1016,7 +1030,7 @@
         throw new Error("서버 응답을 읽지 못했어요");
       }
       const reply = data.reply || "답변을 받지 못했어요. 잠시 후 다시 시도해 주세요.";
-      addMessage("assistant", reply, data.products || []);
+      addMessage("assistant", reply, data.products || [], null, !!data.show_delivery_fee_button);
       history.push({ role: "assistant", content: reply });
       if (data.shop) {
         const s = data.shop;
@@ -1315,7 +1329,10 @@
     if (data.estimated) {
       deliveryQuote = {
         lat: data.lat, lng: data.lng, delivery_fee_vnd: Number(data.delivery_fee_vnd || 0),
-        distance_km: data.distance_km, reason: data.reason || "", source: data.source || "",
+        distance_km: data.distance_km, distance_source: data.distance_source || "",
+        straight_distance_km: data.straight_distance_km, reason: data.reason || "", source: data.source || "",
+        summary_message: data.summary_message || "", fee_under_500k_vnd: Number(data.fee_under_500k_vnd || 0),
+        fee_over_500k_vnd: Number(data.fee_over_500k_vnd || 0),
         estimated: true, subtotal_vnd: Number(data.subtotal_vnd || 0), mode: mode || "address",
         address: addressText || "", zone_name: data.zone_name || "", rule: data.rule || ""
       };
@@ -1390,6 +1407,8 @@
       if (data && data.ok && data.estimated) {
         deliveryQuote = Object.assign({}, q, {
           delivery_fee_vnd: Number(data.delivery_fee_vnd || 0), reason: data.reason || q.reason,
+          summary_message: data.summary_message || q.summary_message || "",
+          fee_under_500k_vnd: Number(data.fee_under_500k_vnd || 0), fee_over_500k_vnd: Number(data.fee_over_500k_vnd || 0),
           subtotal_vnd: Number(data.subtotal_vnd || 0), rule: data.rule || q.rule, zone_name: data.zone_name || ""
         });
         const free = Number(data.delivery_fee_vnd || 0) === 0;
@@ -1457,18 +1476,27 @@
   function applyPinData(data) {
     pinState.quote = {
       lat: data.lat, lng: data.lng, delivery_fee_vnd: Number(data.delivery_fee_vnd || 0),
-      distance_km: data.distance_km, reason: data.reason || "", rule: data.rule || "",
-      zone_name: data.zone_name || "", subtotal_vnd: Number(data.subtotal_vnd || 0)
+      distance_km: data.distance_km, straight_distance_km: data.straight_distance_km,
+      distance_source: data.distance_source || "", reason: data.reason || "", rule: data.rule || "",
+      summary_message: data.summary_message || "", fee_under_500k_vnd: Number(data.fee_under_500k_vnd || 0),
+      fee_over_500k_vnd: Number(data.fee_over_500k_vnd || 0), display_name: data.display_name || "",
+      zone_name: data.zone_name || "", subtotal_vnd: Number(data.subtotal_vnd || 0),
+      address: pinState.addressText || data.display_name || ""
     };
     const free = Number(data.delivery_fee_vnd || 0) === 0;
-    $("pinResult").className = "pin-result" + (free ? " ok" : "");
-    $("pinResult").textContent = "🚚 " + (data.reason || ("배달비 " + fmtVnd(data.delivery_fee_vnd)));
+    const box = $("pinResult");
+    box.className = "pin-result" + (free ? " ok" : "");
+    box.innerHTML = "";
+    const summaryText = data.summary_message || data.reason || ("배달비 " + fmtVnd(data.delivery_fee_vnd));
+    box.appendChild(el("div", "pin-summary", summaryText));
+    if (data.reason) box.appendChild(el("div", "pin-detail", "🚚 " + data.reason));
     $("pinConfirm").disabled = false;
   }
 
   async function calculatePinFee(lat, lng) {
     const seq = ++pinState.seq;
     pinState.quote = null;
+    pinState.addressText = "";
     $("pinConfirm").disabled = true;
     $("pinResult").className = "pin-result";
     $("pinResult").textContent = "배달비를 계산하고 있어요…";
@@ -1514,6 +1542,7 @@
         $("pinResult").textContent = "주소로는 위치를 찾지 못했어요. 지도를 눌러 배달 위치를 직접 찍어 주세요.";
         return;
       }
+      pinState.addressText = text;
       pinState.map.setView([data.lat, data.lng], 16);
       placePinAt(data.lat, data.lng, data);
     } catch (e) {
@@ -1527,9 +1556,10 @@
     $("pinModal").classList.remove("hidden");
     document.body.style.overflow = "hidden";
     pinState.quote = null;
+    pinState.addressText = "";
     $("pinConfirm").disabled = true;
     $("pinResult").className = "pin-result";
-    $("pinResult").textContent = "지도를 눌러 배달 위치를 찍어 주세요.";
+    $("pinResult").textContent = "주소를 검색하거나 지도를 눌러 배달 위치를 찍어 주세요.";
     const address = $("fAddress").value.trim();
     $("pinSearchInput").value = address;
     if (!pinMapReady()) {
@@ -1557,12 +1587,24 @@
   function confirmPin() {
     const q = pinState.quote;
     if (!q) return;
-    deliveryQuote = Object.assign({}, q, { estimated: true, mode: "pin", source: "coords", address: $("fAddress").value.trim() });
+    const currentAddress = $("fAddress").value.trim();
+    const addr = (q.address || "").trim() || currentAddress || ("지도 핀 위치 (" + Number(q.lat).toFixed(5) + ", " + Number(q.lng).toFixed(5) + ")");
+    $("fAddress").value = addr;
+    deliveryQuote = Object.assign({}, q, { estimated: true, mode: "pin", source: "coords", address: addr });
     const free = Number(q.delivery_fee_vnd || 0) === 0;
-    showFeeResult(free ? "ok" : "", "📍 " + (q.reason || ("배달비 " + fmtVnd(q.delivery_fee_vnd))), true, true);
+    showFeeResult(free ? "ok" : "", "📍 " + (q.summary_message || q.reason || ("배달비 " + fmtVnd(q.delivery_fee_vnd))), true, true);
     renderCart();
     closePinMap();
-    toast("📍 배달 위치를 지도에 찍었어요 · " + (q.reason || ""));
+    // 채팅창에도 확인 결과 안내 메시지를 남긴다
+    const lines = [];
+    if (q.summary_message) lines.push("📍 " + q.summary_message);
+    if (q.reason) lines.push("🚚 " + q.reason);
+    if (lines.length) {
+      const confirmText = lines.join("\n");
+      addMessage("assistant", confirmText);
+      history.push({ role: "assistant", content: confirmText });
+    }
+    toast("📍 배달 위치를 저장했어요 · " + (q.summary_message || q.reason || ""));
   }
 
   let addressTimer = null;

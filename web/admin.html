@@ -302,8 +302,8 @@
     </div>
     <p class="settings-desc">
       지도에 그려 둔 <b>지정 구역 안</b>이면서 상품 합계가 <b>500,000동 이상</b>이면 배달비가 <b>무료</b>예요.
-      약국에서 <b>3km 이내</b>는 지정 구역과 관계없이 기본 무료배송(지도의 점선 원)이고,
-      그 외는 3km를 넘은 거리 2km당 10,000동이 추가돼요. 저장하면 손님 주문서의 배달비 계산에 바로 반영됩니다.
+      약국에서 <b>도로거리 3km 이내</b>는 지정 구역과 관계없이 기본 무료배송(지도의 점선 원)이고,
+      그 외는 도로거리 3km를 넘은 거리에 <b>기본 15,000동 + 추가 2km당 10,000동</b>이 붙어요. 저장하면 손님 주문서의 배달비 계산에 바로 반영됩니다.
     </p>
     <div class="zone-toolbar">
       <button id="zoneDrawBtn" class="zbtn primary" type="button">✏️ 구역 그리기</button>
@@ -321,7 +321,7 @@
       <div id="zoneMap" class="zone-map" role="application" aria-label="배달 구역 지도"></div>
       <div id="zoneMapHint" class="zone-map-hint hidden">지도를 눌러 구역 꼭짓점을 찍으세요</div>
     </div>
-    <div class="zone-policy">📌 기본 규칙: 호치민 전역 배달 가능 · 약국에서 3km 이내 무료 · 지정 구역 안 + 상품 합계 500,000동 이상 무료 · 그 외 3km 초과 시 2km당 10,000동 추가</div>
+    <div class="zone-policy">📌 기본 규칙: 호치민 전역 배달 가능 · 약국에서 도로거리 3km 이내 무료 · 지정 구역 안 + 상품 합계 500,000동 이상 무료 · 그 외 도로거리 3km 초과 시 기본 15,000동 + 추가 2km당 10,000동</div>
     <div id="zonesFeedback" class="settings-feedback hidden" role="status" aria-live="polite"></div>
     <div class="settings-head" style="margin-top:14px">
       <h2 style="font-size:15px">저장된 지정 구역</h2>
@@ -675,7 +675,7 @@
     }).addTo(map);
     // 우리약국 마커 + 3km 기본 무료배송 점선 원
     L.marker([SHOP_LAT, SHOP_LNG]).addTo(map)
-      .bindTooltip("약 우리약국 · 여기서 3km 이내 무료배송", { permanent: true, direction: "top", offset: [0, -8] })
+      .bindTooltip("약 우리약국 · 여기서 도로거리 3km 이내 무료배송", { permanent: true, direction: "top", offset: [0, -8] })
       .bindPopup("<b>우리약국(호치민)</b><br>" + escHtml(SHOP_ADDRESS));
     L.circle([SHOP_LAT, SHOP_LNG], {
       radius: FREE_RADIUS_KM * 1000, color: "#0f766e", weight: 2, dashArray: "8 8",

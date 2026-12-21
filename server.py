@@ -21,6 +21,7 @@ import json
 import logging
 import os
 from pathlib import Path
+from typing import Any
 
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
@@ -101,10 +102,10 @@ def get_shop_info() -> str:
     - status: 지금 영업 중인지(is_open_now), 배달 가능 여부(is_delivery_now), 브레이크타임·휴무 여부,
       지금 주문을 받는지(is_accepting_orders), 상태 요약(summary), 공지(notice), 상태 갱신 시각
     - hours: 영업 시작/종료 시간(open/close), 브레이크타임, 배달 가능 시간, 정기휴무
-    - delivery: 배달 여부, 배달 유형, 배달비 정책(호치민 전역 배달 가능 · 3km 이내 무료 · 지정 구역 500,000동 이상 무료 ·
-      그 외 3km 초과 시 2km당 10,000동 추가), 최소주문금액(100,000동 이상), 배달 예상시간, 결제방법, 우리약국 자체 주문 정책(policy_note)
-    - order_policy: 자체 주문 정책 원문 (호치민 전역 배달 / 3km 이내 무료 / 지정 구역 500,000동 이상 무료 /
-      그 외 3km 초과 시 2km당 10,000동 추가 / 최소주문 100,000동 이상 / 결제·입금 계좌 / 배송중 주문취소 시 재주문 불가)
+    - delivery: 배달 여부, 배달 유형, 배달비 정책(호치민 전역 배달 가능 · 실제 도로거리 기준 3km 이내 무료 · 지정 구역 500,000동 이상 무료 ·
+      그 외 도로거리 3km 초과 시 기본 15,000동 + 추가 2km당 10,000동), 최소주문금액(100,000동 이상), 배달 예상시간, 결제방법, 우리약국 자체 주문 정책(policy_note)
+    - order_policy: 자체 주문 정책 원문 (호치민 전역 배달 / 도로거리 3km 이내 무료 / 지정 구역 500,000동 이상 무료 /
+      그 외 도로거리 3km 초과 시 기본 15,000동 + 추가 2km당 10,000동 / 최소주문 100,000동 이상 / 결제·입금 계좌 / 배송중 주문취소 시 재주문 불가)
     - shop: 상호·주소·전화번호·카카오톡 ID·평점
     - notices: 상태 공지, 주문 전 안내문(order_notice), 매장 소개
 
@@ -274,6 +275,133 @@ delivery_zones_store = delivery_fee.DeliveryZonesStore()
 chat_limiter = SlidingWindowLimiter(_env_int("CHAT_RATE_LIMIT", 30), 60.0)
 order_limiter = SlidingWindowLimiter(_env_int("ORDER_RATE_LIMIT", 20), 60.0)
 
+
+def _delivery_fee_calc_payload(
+    lat: float,
+    lng: float,
+    subtotal: int,
+    zones: Any,
+    *,
+    address: str = "",
+    source: str = "coords",
+    display_name: str = "",
+) -> dict:
+    """도로 주행거리로 배달비를 계산해 /api/delivery-fee · AI 도구 공통 응답(dict)을 만든다."""
+    road = delivery_fee.get_road_distance_info(lat, lng)
+    calc = delivery_fee.calculate_delivery_fee(
+        lat, lng, subtotal, zones,
+        distance_km=road["distance_km"],
+        distance_source=road["source"],
+        straight_distance_km=road["straight_distance_km"],
+    )
+    return {
+        "ok": True,
+        "estimated": True,
+        "source": source,
+        "subtotal_vnd": subtotal,
+        "delivery_fee_vnd": calc["delivery_fee_vnd"],
+        "fee_under_500k_vnd": calc["fee_under_500k_vnd"],
+        "fee_over_500k_vnd": calc["fee_over_500k_vnd"],
+        "summary_message": calc["summary_message"],
+        "distance_km": calc["distance_km"],
+        "straight_distance_km": calc["straight_distance_km"],
+        "distance_source": calc["distance_source"],
+        "in_free_radius": calc["in_free_radius"],
+        "in_zone": calc["in_zone"],
+        "zone_id": calc["zone_id"],
+        "zone_name": calc["zone_name"],
+        "zone_min_order_vnd": calc["zone_min_order_vnd"],
+        "zone_free_applied": calc["zone_free_applied"],
+        "rule": calc["rule"],
+        "reason": calc["reason"],
+        "free_radius_km": calc["free_radius_km"],
+        "zone_free_min_subtotal_vnd": calc["zone_free_min_subtotal_vnd"],
+        "over_radius_km": calc["over_radius_km"],
+        "steps": calc["steps"],
+        "base_fee_vnd": calc["base_fee_vnd"],
+        "over_radius_step_km": calc["step_km"],
+        "over_radius_step_vnd": calc["step_vnd"],
+        "policy_text": shop_policy.DELIVERY_FEE_TEXT,
+        "address": address,
+        "lat": round(lat, 6),
+        "lng": round(lng, 6),
+        "display_name": display_name,
+    }
+
+
+def check_delivery_fee(
+    address: str = "",
+    lat: float | None = None,
+    lng: float | None = None,
+    subtotal_vnd: int | None = None,
+) -> str:
+    """채팅 상담용 배달비 계산 도구 — 손님이 채팅에 직접 적은 주소/좌표로 배달료를 바로 계산한다.
+
+    - 주소(address) 또는 좌표(lat, lng) 중 하나로 위치를 잡는다. 좌표가 있으면 좌표 우선.
+    - 주소는 Nominatim 으로 지오코딩(호치민 바이어스, 타임아웃 4초), 실패 시 estimated:false 로 안내.
+    - 거리는 OSRM 도로 주행거리(실패 시 직선거리*1.4 폴백), 배달비는 delivery_fee.calculate_delivery_fee 와 같은 규칙.
+    - 응답에는 summary_message(50만동 이상/미만 배달료 안내), fee_under_500k_vnd, fee_over_500k_vnd,
+      delivery_fee_vnd(현재 장바구니 합계 기준), distance_km, distance_source, in_zone, zone_free_applied, reason 이 담긴다.
+    """
+    addr = (address or "").strip()[:300] if isinstance(address, str) else ""
+    try:
+        if subtotal_vnd is None or isinstance(subtotal_vnd, bool):
+            subtotal = 0
+        else:
+            subtotal = max(0, min(200_000_000, int(subtotal_vnd)))
+    except (TypeError, ValueError):
+        subtotal = 0
+    coords = delivery_fee.parse_coords(lat, lng)
+    source = "coords"
+    geocoded: dict | None = None
+    if coords is None:
+        source = "geocode"
+        if len(addr) >= 3:
+            geocoded = delivery_fee.geocode_address(addr)
+            if geocoded:
+                coords = delivery_fee.parse_coords(geocoded.get("lat"), geocoded.get("lng"))
+    if coords is None:
+        reason = "주소로 배달 위치를 찾지 못했어요. 채팅에 더 정확한 주소를 적거나 [📍 배달 주소 입력 / 지도에서 배달료 확인] 버튼에서 지도에 위치를 직접 찍어 주세요."
+        return _dumps({
+            "ok": True,
+            "estimated": False,
+            "source": "none",
+            "subtotal_vnd": subtotal,
+            "delivery_fee_vnd": 0,
+            "fee_under_500k_vnd": 0,
+            "fee_over_500k_vnd": 0,
+            "summary_message": reason,
+            "distance_km": None,
+            "straight_distance_km": None,
+            "distance_source": "none",
+            "in_free_radius": False,
+            "in_zone": False,
+            "zone_free_applied": False,
+            "zone_name": "",
+            "rule": "unknown",
+            "reason": reason,
+            "policy_text": shop_policy.DELIVERY_FEE_TEXT,
+            "address": addr,
+            "lat": None,
+            "lng": None,
+            "display_name": "",
+        })
+    try:
+        zones = delivery_zones_store.get()
+    except Exception:  # noqa: BLE001 - 구역을 못 읽어도 3km 규칙으로는 계산한다
+        log.exception("배달 지정 구역을 읽지 못했습니다(기본 규칙으로 계산)")
+        zones = []
+    try:
+        payload = _delivery_fee_calc_payload(
+            coords[0], coords[1], subtotal, zones,
+            address=addr, source=source, display_name=(geocoded or {}).get("display_name", ""),
+        )
+    except Exception as exc:  # noqa: BLE001 - 도구 오류는 모델에게 돌려준다
+        log.exception("배달비 도구 계산 실패")
+        return _error(f"배달비 계산 중 오류가 발생했습니다: {exc}")
+    return _dumps(payload)
+
+
 # Claude Tool Use 도구 → 이 파일의 배달K 실시간 조회 함수 그대로 연결
 chat_service = PharmacyChat({
     "get_shop_info": get_shop_info,
@@ -281,6 +409,7 @@ chat_service = PharmacyChat({
     "list_categories": list_categories,
     "get_category_items": get_category_items,
     "get_sold_out_items": get_sold_out_items,
+    "check_delivery_fee": check_delivery_fee,
 })
 
 
@@ -327,8 +456,10 @@ def _delivery_zones_payload() -> dict:
         "policy": {
             "free_radius_km": delivery_fee.FREE_RADIUS_KM,
             "zone_free_min_subtotal_vnd": delivery_fee.ZONE_FREE_MIN_SUBTOTAL_VND,
+            "base_fee_vnd": delivery_fee.BASE_DELIVERY_FEE_VND,
             "over_radius_step_km": delivery_fee.OVER_RADIUS_STEP_KM,
             "over_radius_step_vnd": delivery_fee.OVER_RADIUS_STEP_VND,
+            "road_distance_factor": delivery_fee.ROAD_DISTANCE_FACTOR,
             "text": shop_policy.DELIVERY_FEE_TEXT,
         },
         "server_time": now_iso(),
@@ -452,6 +583,7 @@ async def api_delivery_fee(request: Request) -> Response:
       - lat·lng 가 있으면 그 좌표로 계산 (지도 핀)
       - 없으면 address 를 Nominatim 으로 지오코딩 (호치민 바이어스, 타임아웃 4초)
       - 지오코딩 실패 → ok:true, estimated:false, delivery_fee_vnd:0 (약사가 확인)
+      - 거리는 OSRM 도로 주행거리(get_road_distance_info, 실패 시 직선거리*1.4 폴백)를 쓴다.
     """
     try:
         payload = await request.json()
@@ -484,21 +616,28 @@ async def api_delivery_fee(request: Request) -> Response:
             if geocoded:
                 coords = delivery_fee.parse_coords(geocoded.get("lat"), geocoded.get("lng"))
     if coords is None:
+        reason = "주소로 배달 위치를 찾지 못했어요. 지도에서 위치를 직접 찍어 주세요. (약국에서 확인 후 안내)"
         return JSONResponse({
             "ok": True,
             "estimated": False,
             "source": "none",
             "subtotal_vnd": subtotal,
             "delivery_fee_vnd": 0,
+            "fee_under_500k_vnd": 0,
+            "fee_over_500k_vnd": 0,
+            "summary_message": reason,
             "distance_km": None,
+            "straight_distance_km": None,
+            "distance_source": "none",
             "in_free_radius": False,
             "in_zone": False,
             "zone_free_applied": False,
             "zone_name": "",
             "rule": "unknown",
-            "reason": "주소로 배달 위치를 찾지 못했어요. 지도에서 위치를 직접 찍어 주세요. (약국에서 확인 후 안내)",
+            "reason": reason,
             "free_radius_km": delivery_fee.FREE_RADIUS_KM,
             "zone_free_min_subtotal_vnd": delivery_fee.ZONE_FREE_MIN_SUBTOTAL_VND,
+            "base_fee_vnd": delivery_fee.BASE_DELIVERY_FEE_VND,
             "over_radius_step_km": delivery_fee.OVER_RADIUS_STEP_KM,
             "over_radius_step_vnd": delivery_fee.OVER_RADIUS_STEP_VND,
             "policy_text": shop_policy.DELIVERY_FEE_TEXT,
@@ -514,35 +653,14 @@ async def api_delivery_fee(request: Request) -> Response:
     except Exception:  # noqa: BLE001 - 구역을 못 읽어도 3km 규칙으로는 계산한다
         log.exception("배달 지정 구역을 읽지 못했습니다(기본 규칙으로 계산)")
         zones = []
-    calc = delivery_fee.calculate_delivery_fee(coords[0], coords[1], subtotal, zones)
-    return JSONResponse({
-        "ok": True,
-        "estimated": True,
-        "source": source,
-        "subtotal_vnd": subtotal,
-        "delivery_fee_vnd": calc["delivery_fee_vnd"],
-        "distance_km": calc["distance_km"],
-        "in_free_radius": calc["in_free_radius"],
-        "in_zone": calc["in_zone"],
-        "zone_id": calc["zone_id"],
-        "zone_name": calc["zone_name"],
-        "zone_min_order_vnd": calc["zone_min_order_vnd"],
-        "zone_free_applied": calc["zone_free_applied"],
-        "rule": calc["rule"],
-        "reason": calc["reason"],
-        "free_radius_km": calc["free_radius_km"],
-        "zone_free_min_subtotal_vnd": calc["zone_free_min_subtotal_vnd"],
-        "over_radius_km": calc["over_radius_km"],
-        "steps": calc["steps"],
-        "over_radius_step_km": calc["step_km"],
-        "over_radius_step_vnd": calc["step_vnd"],
-        "policy_text": shop_policy.DELIVERY_FEE_TEXT,
-        "address": address,
-        "lat": round(coords[0], 6),
-        "lng": round(coords[1], 6),
-        "display_name": (geocoded or {}).get("display_name", ""),
-        "server_time": now_iso(),
-    })
+    result = await run_in_threadpool(
+        lambda: _delivery_fee_calc_payload(
+            coords[0], coords[1], subtotal, zones,
+            address=address, source=source, display_name=(geocoded or {}).get("display_name", ""),
+        )
+    )
+    result["server_time"] = now_iso()
+    return JSONResponse(result)
 
 
 @mcp.custom_route("/api/admin/delivery-zones", methods=["GET", "PUT"])
@@ -594,6 +712,15 @@ async def api_chat(request: Request) -> Response:
 
     cart = payload.get("cart") if isinstance(payload.get("cart"), list) else None
     result = await run_in_threadpool(_chat_with_owner_instructions, messages, cart)
+    last_user = ""
+    for item in reversed(messages):
+        if item.get("role") == "user":
+            last_user = item.get("content") or ""
+            break
+    result["show_delivery_fee_button"] = bool(
+        ai_chat.is_delivery_fee_question(last_user)
+        or "check_delivery_fee" in (result.get("tools_used") or [])
+    )
     return JSONResponse(result)
 
 
@@ -627,8 +754,8 @@ async def api_create_order(request: Request) -> Response:
             headers={"Retry-After": str(retry_after)},
         )
 
-    # 우리약국 자체 주문 정책: 배달비는 3km 이내 무료, 지정 구역 안이면서 500,000동 이상 무료,
-    # 그 외는 3km 초과분 2km당 10,000동. 손님이 지도 핀/지오코딩 좌표(delivery_lat·delivery_lng)를 보내면
+    # 우리약국 자체 주문 정책: 배달비는 도로거리 3km 이내 무료, 지정 구역 안이면서 500,000동 이상 무료,
+    # 그 외는 도로거리 3km 초과 시 기본 15,000동 + 추가 2km당 10,000동. 손님이 지도 핀/지오코딩 좌표(delivery_lat·delivery_lng)를 보내면
     # 서버가 다시 계산해 검증한 값으로 저장한다. (좌표가 없으면 계산할 수 없으므로 0동, 클라이언트가 보낸 값은 믿지 않는다)
     delivery_fee_vnd = 0
     delivery_info: dict | None = None
@@ -639,7 +766,13 @@ async def api_create_order(request: Request) -> Response:
         except Exception:  # noqa: BLE001 - 구역을 못 읽어도 3km 규칙으로는 계산한다
             log.exception("배달 지정 구역을 읽지 못했습니다(기본 규칙으로 계산)")
             zones = []
-        calc = delivery_fee.calculate_delivery_fee(coords[0], coords[1], clean["subtotal_vnd"], zones)
+        road = await run_in_threadpool(delivery_fee.get_road_distance_info, coords[0], coords[1])
+        calc = delivery_fee.calculate_delivery_fee(
+            coords[0], coords[1], clean["subtotal_vnd"], zones,
+            distance_km=road["distance_km"],
+            distance_source=road["source"],
+            straight_distance_km=road["straight_distance_km"],
+        )
         delivery_fee_vnd = int(calc["delivery_fee_vnd"])
         delivery_info = {
             "lat": round(coords[0], 6),

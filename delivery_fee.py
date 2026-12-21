@@ -1,16 +1,22 @@
 # -*- coding: utf-8 -*-
-"""우리약국(호치민) 배달비 자동 계산 — Haversine 거리 · 지정 구역(폴리곤/원) · 배달비 규칙 · Nominatim 지오코딩.
+"""우리약국(호치민) 배달비 자동 계산 — 도로 주행거리(OSRM·폴백) · 지정 구역(폴리곤/원) · 배달비 규칙 · Nominatim 지오코딩.
 
 우리약국 배달비 정책
 - 우리약국 위치: 996 Đường Nguyễn Văn Linh, Khu đô thị Phú Mỹ Hưng, Tân Hưng, Hồ Chí Minh 729000
   (좌표 10.729335, 106.707028 — Nominatim 지오코딩 확인값. 약국 지도·거리 계산의 기준점)
 - 배달 가능 지역: 호치민 전역
-- 배달비 규칙
-    1) 약국에서 3km 이내                          → 무료 (0동)
+- 배달비 규칙 (거리 = 실제 도로 주행거리)
+    1) 약국에서 도로거리 3km 이내                    → 무료 (0동)
     2) 사장님이 지도에 지정한 구역 안 + 상품 합계 500,000동 이상 → 무료 (0동)
-    3) 그 외(또는 지정 구역이라도 500,000동 미만이고 3km 초과) → 3km 초과분 2km당 10,000동씩 올림
-       math.ceil((distance_km - 3.0) / 2.0) * 10_000
-       (3.1~5.0km = 10,000동, 5.1~7.0km = 20,000동, 7.1~9.0km = 30,000동)
+    3) 그 외(또는 지정 구역이라도 500,000동 미만이고 3km 초과) → 기본 15,000동 + 추가 2km당 10,000동
+       steps = max(1, math.ceil((distance_km - 3.0) / 2.0))
+       delivery_fee = 15_000 + (steps - 1) * 10_000
+       (3.1~5.0km = 15,000동, 5.1~7.0km = 25,000동, 7.1~9.0km = 35,000동, 13.1~15.0km = 65,000동)
+
+도로 주행거리
+- OSRM 공개 API (https://router.project-osrm.org/route/v1/driving/{SHOP_LNG},{SHOP_LAT};{lng},{lat}?overview=false)
+  · 타임아웃 3.5초, (round(lat, 4), round(lng, 4)) 키로 10분 캐시.
+  · OSRM 호출 실패·타임아웃·응답 오류 시 안전 폴백: 직선거리(haversine) * 1.4 (도로 보정 계수, source="estimated_road").
 
 저장
 - 주문 저장소(orders.py)·AI 설정(ai_settings.py)과 같은 SQLite 파일(ORDERS_DB_PATH, 기본 orders.db)의
@@ -62,8 +68,17 @@ SHOP_LNG = 106.707028
 
 FREE_RADIUS_KM = 3.0
 ZONE_FREE_MIN_SUBTOTAL_VND = 500_000
+# 3km 초과 시 기본 배달비 + 추가 2km당 10,000동
+BASE_DELIVERY_FEE_VND = 15_000
 OVER_RADIUS_STEP_KM = 2.0
 OVER_RADIUS_STEP_VND = 10_000
+
+# 도로 주행거리 (OSRM 공개 API) · 실패 시 직선거리 * 1.4 폴백
+OSRM_ROUTE_URL = "https://router.project-osrm.org/route/v1/driving"
+OSRM_TIMEOUT = 3.5
+OSRM_USER_AGENT = "woori-pharmacy-order/1.0 (our pharmacy Ho Chi Minh delivery road distance lookup)"
+ROAD_DISTANCE_CACHE_TTL = 600.0
+ROAD_DISTANCE_FACTOR = 1.4
 
 EARTH_RADIUS_KM = 6371.0088
 # 경계값(정확히 3.0km·5.0km·7.0km)이 부동소수점 오차로 다음 구간으로 넘어가지 않도록 하는 여유값
@@ -125,7 +140,7 @@ MAX_ZONE_MIN_ORDER_VND = 50_000_000
 
 # 화면·안내에 그대로 쓰는 짧은 배달비 안내 문구
 ZONE_FREE_TEXT = "지정 구역 500,000동 이상 무료"
-OVER_RADIUS_TEXT = "3km 초과 시 2km당 10,000동"
+OVER_RADIUS_TEXT = "도로거리 3km 초과 시 기본 15,000동 + 추가 2km당 10,000동"
 
 
 class DeliveryZoneError(ValueError):
@@ -159,8 +174,92 @@ def distance_km(
     origin_lat: float = SHOP_LAT,
     origin_lng: float = SHOP_LNG,
 ) -> float:
-    """(lat, lng) 이 우리약국(기본값)에서 얼마나 떨어져 있는지 km."""
+    """(lat, lng) 이 우리약국(기본값)에서 얼마나 떨어져 있는지 직선거리(haversine) km."""
     return haversine_km(origin_lat, origin_lng, lat, lng)
+
+
+# ---------------------------------------------------------------------------
+# 도로 주행거리 (OSRM 공개 API · 타임아웃 3.5초 · 4자리 반올림 키 10분 캐시 · 실패 시 직선*1.4)
+# ---------------------------------------------------------------------------
+
+_OSRM_LOCK = threading.Lock()
+_OSRM_CACHE: dict[tuple[float, float], tuple[float, dict]] = {}
+
+
+def clear_road_distance_cache() -> None:
+    """도로 주행거리 캐시를 비운다(테스트용)."""
+    with _OSRM_LOCK:
+        _OSRM_CACHE.clear()
+
+
+def _osrm_route_url(lat: float, lng: float) -> str:
+    return f"{OSRM_ROUTE_URL}/{SHOP_LNG},{SHOP_LAT};{lng},{lat}?overview=false"
+
+
+def _osrm_distance_km(lat: float, lng: float, timeout: float = OSRM_TIMEOUT) -> float | None:
+    """OSRM 공개 API로 우리약국 → (lat, lng) 도로 주행거리(km). 실패·타임아웃 시 None."""
+    url = _osrm_route_url(lat, lng)
+    request = urllib.request.Request(
+        url,
+        headers={"User-Agent": OSRM_USER_AGENT, "Accept": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - 고정 https 주소
+            body = response.read().decode("utf-8", "ignore")
+        payload = json.loads(body)
+    except Exception:  # noqa: BLE001 - OSRM 실패는 예외 대신 None (직선*1.4 폴백)
+        return None
+    if not isinstance(payload, dict) or payload.get("code") != "Ok":
+        return None
+    routes = payload.get("routes")
+    if not isinstance(routes, list) or not routes or not isinstance(routes[0], dict):
+        return None
+    raw = routes[0].get("distance")
+    if isinstance(raw, bool):
+        return None
+    try:
+        meters = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(meters) or meters < 0:
+        return None
+    return meters / 1000.0
+
+
+def get_road_distance_info(lat: float, lng: float, timeout: float = OSRM_TIMEOUT) -> dict:
+    """도로 주행거리 정보를 돌려준다.
+
+    반환: {"distance_km": 도로거리(km), "source": "osrm" | "estimated_road", "straight_distance_km": 직선거리(km)}
+    OSRM 호출이 실패하거나 타임아웃되면 직선거리 * 1.4 (ROAD_DISTANCE_FACTOR) 로 폴백한다.
+    """
+    coords = parse_coords(lat, lng)
+    if coords is None:
+        raise DeliveryZoneError("배달 위치 좌표가 올바르지 않습니다.", code="invalid_coords")
+    lat_f, lng_f = coords
+    straight = haversine_km(SHOP_LAT, SHOP_LNG, lat_f, lng_f)
+    key = (round(lat_f, 4), round(lng_f, 4))
+    now = time.time()
+    with _OSRM_LOCK:
+        hit = _OSRM_CACHE.get(key)
+        if hit and now - hit[0] < ROAD_DISTANCE_CACHE_TTL:
+            return dict(hit[1])
+    osrm_km = _osrm_distance_km(lat_f, lng_f, timeout)
+    if osrm_km is not None and math.isfinite(osrm_km) and osrm_km >= 0:
+        info = {"distance_km": round(osrm_km, 3), "source": "osrm", "straight_distance_km": round(straight, 3)}
+    else:
+        info = {
+            "distance_km": round(straight * ROAD_DISTANCE_FACTOR, 3),
+            "source": "estimated_road",
+            "straight_distance_km": round(straight, 3),
+        }
+    with _OSRM_LOCK:
+        _OSRM_CACHE[key] = (time.time(), info)
+    return dict(info)
+
+
+def get_road_distance_km(lat: float, lng: float, timeout: float = OSRM_TIMEOUT) -> float:
+    """우리약국 → (lat, lng) 도로 주행거리(km). OSRM 실패 시 직선거리 * 1.4."""
+    return float(get_road_distance_info(lat, lng, timeout)["distance_km"])
 
 
 def parse_coords(lat: Any, lng: Any) -> tuple[float, float] | None:
@@ -315,12 +414,26 @@ def _min_order_text(min_vnd: int) -> str:
     return f"{min_vnd:,}동 이상 무료"
 
 
-def calculate_delivery_fee(lat: float, lng: float, subtotal_vnd: int, zones: Any = None) -> dict:
-    """좌표·상품 합계·지정 구역으로 배달비를 계산한다.
+def calculate_delivery_fee(
+    lat: float,
+    lng: float,
+    subtotal_vnd: int,
+    zones: Any = None,
+    distance_km: float | None = None,
+    distance_source: str | None = None,
+    straight_distance_km: float | None = None,
+) -> dict:
+    """좌표·상품 합계·지정 구역·배달 거리로 배달비를 계산한다.
+
+    - distance_km 를 주면 그 거리(도로 주행거리 등)로 계산한다. 생략하면 직선거리(haversine)로 계산한다.
+      (단위테스트 호환 — API 엔드포인트는 get_road_distance_info 로 구한 도로거리를 distance_km 로 넘긴다.)
+    - distance_source: "osrm" | "estimated_road" | "road" 이면 사유 문구에 "도로거리 약 Xkm" 로 표시한다.
+    - straight_distance_km: 응답에 함께 돌려줄 직선거리(km). 생략하면 haversine 로 계산한다.
 
     반환(dict):
-        distance_km, in_free_radius, in_zone, zone_id, zone_name, zone_free_applied,
-        subtotal_vnd, zone_min_order_vnd, steps(2km 초과 칸 수), delivery_fee_vnd, rule, reason
+        distance_km, straight_distance_km, distance_source, in_free_radius, in_zone, zone_id, zone_name,
+        zone_free_applied, subtotal_vnd, zone_min_order_vnd, steps(2km 초과 칸 수), base_fee_vnd,
+        delivery_fee_vnd, rule, reason
     """
     coords = parse_coords(lat, lng)
     if coords is None:
@@ -331,8 +444,36 @@ def calculate_delivery_fee(lat: float, lng: float, subtotal_vnd: int, zones: Any
     except (TypeError, ValueError):
         subtotal = 0
 
-    dist = distance_km(lat_f, lng_f)
+    straight: float | None = None
+    if straight_distance_km is not None:
+        if isinstance(straight_distance_km, bool):
+            raise DeliveryZoneError("직선거리(straight_distance_km) 값이 올바르지 않습니다.", code="invalid_distance")
+        try:
+            straight = float(straight_distance_km)
+        except (TypeError, ValueError):
+            raise DeliveryZoneError("직선거리(straight_distance_km) 값이 올바르지 않습니다.", code="invalid_distance") from None
+        if not math.isfinite(straight) or straight < 0:
+            raise DeliveryZoneError("직선거리(straight_distance_km) 값이 올바르지 않습니다.", code="invalid_distance")
+    if straight is None:
+        straight = haversine_km(SHOP_LAT, SHOP_LNG, lat_f, lng_f)
+
+    if distance_km is not None:
+        if isinstance(distance_km, bool):
+            raise DeliveryZoneError("배달 거리(distance_km) 값이 올바르지 않습니다.", code="invalid_distance")
+        try:
+            dist = float(distance_km)
+        except (TypeError, ValueError):
+            raise DeliveryZoneError("배달 거리(distance_km) 값이 올바르지 않습니다.", code="invalid_distance") from None
+        if not math.isfinite(dist) or dist < 0:
+            raise DeliveryZoneError("배달 거리(distance_km) 값이 올바르지 않습니다.", code="invalid_distance")
+        source = str(distance_source or "road")
+    else:
+        dist = straight
+        source = str(distance_source or "straight")
+
     km_text = _km_text(dist)
+    road_based = source in ("osrm", "estimated_road", "road")
+    where = f"도로거리 약 {km_text}km" if road_based else f"약국에서 약 {km_text}km"
     in_free_radius = dist <= FREE_RADIUS_KM + RADIUS_EPS_KM
 
     zone = find_zone(lat_f, lng_f, zones or [])
@@ -342,12 +483,35 @@ def calculate_delivery_fee(lat: float, lng: float, subtotal_vnd: int, zones: Any
     zone_min = _zone_min_order(zone) if in_zone else ZONE_FREE_MIN_SUBTOTAL_VND
     zone_free = bool(in_zone and subtotal >= zone_min)
 
+    over_text = f"3km 초과(기본 {BASE_DELIVERY_FEE_VND:,}동 + 추가 {int(OVER_RADIUS_STEP_KM)}km당 {OVER_RADIUS_STEP_VND:,}동)"
+    # 50만동 기준 참고용 요금: 50만동 미만(무료구역 해당 없음) → 거리 기준 요금, 50만동 이상 → 무료구역이면 0
+    if in_free_radius:
+        distance_fee = 0
+    else:
+        distance_steps = max(1, int(math.ceil((dist - FREE_RADIUS_KM) / OVER_RADIUS_STEP_KM - RADIUS_EPS_KM)))
+        distance_fee = BASE_DELIVERY_FEE_VND + (distance_steps - 1) * OVER_RADIUS_STEP_VND
+    fee_under_500k = distance_fee
+    fee_over_500k = 0 if (in_free_radius or (in_zone and zone_min <= ZONE_FREE_MIN_SUBTOTAL_VND)) else distance_fee
+    km1 = f"{dist:.1f}"
+    if in_free_radius:
+        summary = f"현재 주소는 도로거리 약 {km1}km(3km 이내)로 주문금액과 무관하게 배달비 무료입니다."
+    elif in_zone:
+        summary = (
+            f"현재 주소는 주문금액 {zone_min:,}동 이상 시 배달료 무료 지역이며, "
+            f"{zone_min:,}동 미만 시에는 도로거리 약 {km1}km 기준 배달료 {fee_under_500k:,}동이 청구됩니다."
+        )
+    else:
+        summary = (
+            f"현재 주소는 50만동 무료구역 밖(도로거리 약 {km1}km)으로, "
+            f"배달료 {fee_under_500k:,}동이 청구됩니다."
+        )
+
     steps = 0
     if in_free_radius:
         fee = 0
         rule = "free_radius"
         zone_free_applied = False
-        reason = f"약국에서 약 {km_text}km · 3km 이내 무료배송 → 배달비 0동"
+        reason = f"{where} · 3km 이내 무료배송 → 배달비 0동"
     elif zone_free:
         fee = 0
         rule = "free_zone"
@@ -357,24 +521,23 @@ def calculate_delivery_fee(lat: float, lng: float, subtotal_vnd: int, zones: Any
     else:
         over_km = dist - FREE_RADIUS_KM
         steps = max(1, int(math.ceil(over_km / OVER_RADIUS_STEP_KM - RADIUS_EPS_KM)))
-        fee = steps * OVER_RADIUS_STEP_VND
+        fee = BASE_DELIVERY_FEE_VND + (steps - 1) * OVER_RADIUS_STEP_VND
         zone_free_applied = False
         if in_zone:
             rule = "zone_under_min"
             label = f"지정 구역 '{zone_name}'" if zone_name else "지정 구역"
             reason = (
-                f"약국에서 약 {km_text}km · {label}이지만 {zone_min:,}동 미만 · "
-                f"3km 초과({int(OVER_RADIUS_STEP_KM)}km당 {OVER_RADIUS_STEP_VND:,}동) → 배달비 {fee:,}동"
+                f"{where} · {label}이지만 {zone_min:,}동 미만 · "
+                f"{over_text} → 배달비 {fee:,}동"
             )
         else:
             rule = "over_radius"
-            reason = (
-                f"약국에서 약 {km_text}km · 3km 초과({int(OVER_RADIUS_STEP_KM)}km당 {OVER_RADIUS_STEP_VND:,}동) "
-                f"→ 배달비 {fee:,}동"
-            )
+            reason = f"{where} · {over_text} → 배달비 {fee:,}동"
 
     return {
         "distance_km": round(dist, 3),
+        "straight_distance_km": round(straight, 3),
+        "distance_source": source,
         "free_radius_km": FREE_RADIUS_KM,
         "in_free_radius": in_free_radius,
         "in_zone": in_zone,
@@ -388,6 +551,10 @@ def calculate_delivery_fee(lat: float, lng: float, subtotal_vnd: int, zones: Any
         "steps": steps,
         "step_km": OVER_RADIUS_STEP_KM,
         "step_vnd": OVER_RADIUS_STEP_VND,
+        "base_fee_vnd": BASE_DELIVERY_FEE_VND,
+        "fee_under_500k_vnd": int(fee_under_500k),
+        "fee_over_500k_vnd": int(fee_over_500k),
+        "summary_message": summary,
         "delivery_fee_vnd": int(fee),
         "rule": rule,
         "reason": reason,

@@ -2,8 +2,8 @@
 """우리약국(호치민) 자체 AI 주문 상담 — Claude Tool Use.
 
 - Claude API(공식 anthropic SDK)로 고객과 대화하며, 배달K 실시간 도구
-  (get_shop_info, search_menu, list_categories, get_category_items, get_sold_out_items)를
-  직접 호출해 가격·재고·영업시간을 확인한 값만 안내한다.
+  (get_shop_info, search_menu, list_categories, get_category_items, get_sold_out_items)와
+  배달비 계산 도구(check_delivery_fee)를 직접 호출해 가격·재고·영업시간·배달료를 확인한 값만 안내한다.
 - 환경변수
     ANTHROPIC_API_KEY : 없으면 친절한 안내 메시지를 돌려준다.
     CLAUDE_MODEL      : 기본값 claude-sonnet-5-5 (Anthropic 현행 모델 alias)
@@ -59,7 +59,8 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "우리약국(호치민) 매장의 실시간 상태·영업 정보를 조회한다. "
             "지금 영업 중인지(is_open_now), 배달 가능 여부(is_delivery_now), 주문 접수 여부(is_accepting_orders), "
             "상태 요약(summary), 공지(notice), 영업시간(open/close/break_time/delivery_start/delivery_end), "
-            "배달비 정책(호치민 전역 배달 가능, 3km 이내 무료, 지정 구역 500,000동 이상 무료, 그 외 3km 초과 시 2km당 10,000동 추가), 최소주문금액(100,000동 이상), "
+            "배달비 정책(호치민 전역 배달 가능, 실제 도로거리 기준 3km 이내 무료, 지정 구역 500,000동 이상 무료, "
+            "그 외 도로거리 3km 초과 시 기본 15,000동 + 추가 2km당 10,000동), 최소주문금액(100,000동 이상), "
             "배달 예상시간, 결제방법, 전화번호, 주소, 주문 전 안내문(notices.order_notice), "
             "우리약국 자체 주문 정책(order_policy — 배달비·최소주문금액·결제 계좌·주문 취소 정책)을 돌려준다. "
             "영업·배달·배달비·최소주문금액·결제·계좌·취소·휴무·공지 질문에는 반드시 이 도구를 먼저 쓴다."
@@ -133,9 +134,51 @@ TOOL_SPECS: list[dict[str, Any]] = [
         ),
         "input_schema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "check_delivery_fee",
+        "description": (
+            "고객이 채팅에 배달 주소(또는 좌표)를 직접 적었을 때, 그 위치의 우리약국 배달료를 바로 계산한다. "
+            "도로 주행거리 기준 3km 이내 무료 / 지정 무료구역(500,000동 이상) / 그 외 기본 15,000동 + 추가 2km당 10,000동. "
+            "결과에는 summary_message(주소 기준 배달료 안내 문구), delivery_fee_vnd(현재 장바구니 합계 기준), "
+            "fee_under_500k_vnd(50만동 미만일 때 거리 기준 배달료), fee_over_500k_vnd(50만동 이상일 때 배달료), "
+            "distance_km(도로거리), straight_distance_km, distance_source(osrm|estimated_road), in_zone, "
+            "zone_free_applied, rule, reason 이 들어 있다. 주소를 못 찾으면 estimated:false 로 돌려준다."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "address": {
+                    "type": "string",
+                    "description": "고객이 채팅에 적은 배달 주소 (예: 'Happy Valley Block I, B-12-05, Quận 7'). 좌표가 있으면 생략 가능",
+                },
+                "lat": {"type": "number", "description": "배달 위치 위도 (있으면 좌표 우선)"},
+                "lng": {"type": "number", "description": "배달 위치 경도 (있으면 좌표 우선)"},
+                "subtotal_vnd": {
+                    "type": "integer",
+                    "description": "현재 장바구니 상품 합계(동). 시스템 안내의 '장바구니 상품 합계' 값을 넣는다. 모르면 생략(0)",
+                },
+            },
+            "required": [],
+        },
+    },
 ]
 
 TOOL_NAMES = [t["name"] for t in TOOL_SPECS]
+
+# 채팅에서 손님이 배달비·배달료를 물으면 배달료 확인 버튼을 답변 아래에 띄운다.
+DELIVERY_FEE_QUESTION_KEYWORDS = (
+    "배달비", "배달료", "배송비", "배달 요금", "배달요금", "배달 금액", "배달금액",
+    "delivery fee", "delivery charge", "shipping fee", "ship fee",
+    "phí giao", "phí ship", "phí vận chuyển",
+)
+
+
+def is_delivery_fee_question(text: Any) -> bool:
+    """손님 메시지가 배달비·배달료 확인 질문인지 (버튼 표시용 키워드 검사)."""
+    lowered = re.sub(r"\s+", " ", str(text or "")).strip().lower()
+    if not lowered:
+        return False
+    return any(keyword in lowered for keyword in DELIVERY_FEE_QUESTION_KEYWORDS)
 
 
 # ---------------------------------------------------------------------------
@@ -183,6 +226,7 @@ def build_system_prompt(
 ## 절대 규칙 — 실시간 데이터
 - 가격·재고·품절·영업시간·배달비·최소주문금액·공지사항은 절대 추측하지 말고 반드시 도구로 확인한 값만 말하세요.
 - 영업·배달·휴무·공지 질문 → get_shop_info
+- 배달비 계산(고객이 채팅에 배달 주소나 좌표를 직접 적은 경우) → check_delivery_fee
 - 특정 약/증상으로 상품 찾기 → search_menu (예: query="타이레놀", query="감기", query="비타민")
 - 카테고리 둘러보기 → list_categories 로 이름을 확인한 뒤 get_category_items
 - 품절·판매중지 확인 → get_sold_out_items
@@ -205,7 +249,7 @@ def build_system_prompt(
 - 계좌이체는 한국계좌→한국계좌, 베트남계좌→베트남계좌만 가능(한국계좌→베트남계좌 불가). 입금 후 캡처본을 채팅으로 보내 달라고 안내하세요.
 - 손님이 계좌번호를 물으면 위의 베트남계좌(SHINHAN BANK 700-027-731495 Ryu yeon wook)와 한국계좌(국민은행 574401-01-310736 류연욱, 네이버 환율)를 정확히 안내하세요. 계좌번호를 지어내지 마세요.
 - 배달비: {shop_policy.DELIVERY_FEE_POLICY_TEXT}
-- 손님에게 배달비를 직접 계산해 말하지 말고, 주문서 배달 주소 입력칸에 주소를 적거나 [📍 지도에서 위치 찍기]로 핀을 찍으면 배달비가 자동으로 계산된다고 안내하세요. 주소 검색이 애매한 아파트·골목은 손님이 지도에서 위치를 직접 찍으면 정확하게 계산됩니다.
+- 고객이 배달비·배달료를 물으면 답변 아래의 [📍 배달 주소 입력 / 지도에서 배달료 확인] 버튼으로 주소를 입력하거나 지도에 핀을 찍어 확인하라고 안내하세요. 고객이 채팅에 배달 주소(또는 좌표)를 직접 적으면 반드시 check_delivery_fee 도구로 바로 조회해, 도구 결과의 summary_message 문장과 delivery_fee_vnd(현재 장바구니 합계 기준), fee_under_500k_vnd·fee_over_500k_vnd(500,000동 미만/이상 기준)를 같은 형식으로 안내하세요. 도구 결과 없이 배달비를 추측해 말하지 마세요. 주소 검색이 애매한 아파트·골목은 손님이 지도에서 위치를 직접 찍으면 정확하게 계산됩니다.
 - 최소 주문금액: 100,000동 이상부터 주문할 수 있습니다. 옵션 추가 금액을 포함한 장바구니 합계가 100,000동 미만이면 주문 접수가 되지 않으니, 장바구니 합계와 부족한 금액을 함께 안내하세요.
 - 주문 취소: {shop_policy.CANCELLATION_POLICY_TEXT}
 - 증상별 조제약은 질환별 가격이 정해져 있고 조제 후 교환·취소·환불이 불가합니다. 배달 출발 후 취소 시 약값이 청구될 수 있습니다.

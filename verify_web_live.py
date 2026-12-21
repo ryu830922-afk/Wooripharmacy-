@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import os
 import re
 import shutil
@@ -31,6 +32,16 @@ from deliveryk import DeliveryKClient  # noqa: E402
 import ai_settings  # noqa: E402
 
 RESULTS = {"pass": 0, "fail": 0, "failures": []}
+
+
+def expected_delivery_fee(distance_km_value):
+    """정책 공식: 3km 이내 0동, 그 외 기본 15,000동 + 추가 2km당 10,000동."""
+    if distance_km_value is None:
+        return None
+    if distance_km_value <= 3.0 + 1e-9:
+        return 0
+    steps = max(1, math.ceil((distance_km_value - 3.0) / 2.0 - 1e-9))
+    return 15000 + (steps - 1) * 10000
 
 
 def check(condition: bool, label: str) -> None:
@@ -143,6 +154,7 @@ def main() -> int:
         check("배달 구역 설정" in admin_html.text and "/api/admin/delivery-zones" in admin_html.text and "unpkg.com/leaflet@1.9.4" in admin_html.text and "zoneMap" in admin_html.text and "구역 완료·저장" in admin_html.text, "/admin HTML 에 🗺️ 배달 구역 설정(Leaflet 지도·그리기·저장)")
         check("996 Đường Nguyễn Văn Linh, Khu đô thị Phú Mỹ Hưng, Tân Hưng, Hồ Chí Minh 729000" in admin_html.text and "10.729335" in admin_html.text, "/admin 약국 출발지 주소·좌표")
         check("openPinMap" in chat_html.text and "pinModal" in chat_html.text and "/api/delivery-fee" in chat_html.text and "delivery_lat" in chat_html.text and "unpkg.com/leaflet@1.9.4" in chat_html.text, "/chat HTML 에 지도 핀 배달비 자동 계산(Leaflet 모달·/api/delivery-fee)")
+        check("배달 주소 입력 / 지도에서 배달료 확인" in chat_html.text and "show_delivery_fee_button" in chat_html.text and "summary_message" in chat_html.text and "pin-summary" in chat_html.text, "/chat HTML 에 배달료 확인 버튼·50만동 기준 배달료 안내(summary_message) 표시")
         check("quick_replies" in chat_html.text and "renderQuickReplies" in chat_html.text and "조제약 원해요" in chat_html.text and "조제약 주문하고 싶어요" not in chat_html.text, "/chat HTML 빠른 질문 버튼 동적 렌더링(기본값 조제약 원해요)")
         check('id="quickReplies"' in admin_html.text and "빠른 질문 버튼 (한 줄에 하나씩, 최대 8개)" in admin_html.text and "quick_replies" in admin_html.text, "/admin HTML 빠른 질문 버튼 입력칸")
         status = client.get("/api/status").json()
@@ -158,12 +170,13 @@ def main() -> int:
         check("delivery_fee_vnd" in shop.get("delivery", {}), "배달비 필드 있음")
         check(
             shop.get("delivery", {}).get("delivery_fee_text")
-            == "호치민 전역 배달 가능 · 3km 이내 무료 · 지정 구역 500,000동 이상 무료 · 그 외 3km 초과 시 2km당 10,000동 추가",
-            "배달비 정책: 호치민 전역 · 3km 이내 무료 · 지정 구역 500,000동 이상 무료 · 그 외 3km 초과 2km당 10,000동",
+            == "호치민 전역 배달 가능 · 3km 이내 무료 · 지정 구역 500,000동 이상 무료 · 그 외 도로거리 3km 초과 시 기본 15,000동 + 추가 2km당 10,000동",
+            "배달비 정책: 호치민 전역 · 3km 이내 무료 · 지정 구역 500,000동 이상 무료 · 그 외 도로거리 3km 초과 시 기본 15,000동 + 추가 2km당 10,000동",
         )
         check(shop.get("delivery", {}).get("min_order_vnd") == 100000, "최소주문금액 100,000동")
         check(shop.get("order_policy", {}).get("delivery_free_radius_km") == 3, "order_policy 3km")
         check(shop.get("delivery", {}).get("delivery_zone_free_min_vnd") == 500000 and shop.get("delivery", {}).get("delivery_over_step_vnd") == 10000, "지정 구역 500,000동·2km당 10,000동 정책")
+        check(shop.get("delivery", {}).get("delivery_base_fee_vnd") == 15000 and shop.get("order_policy", {}).get("delivery_base_fee_vnd") == 15000, "배달비 기본 15,000동 정책")
         check(shop.get("delivery", {}).get("shop_address") == "996 Đường Nguyễn Văn Linh, Khu đô thị Phú Mỹ Hưng, Tân Hưng, Hồ Chí Minh 729000", "약국 출발지 주소")
         check(shop.get("order_policy", {}).get("payment_accounts", {}).get("vietnam", {}).get("account_number") == "700-027-731495", "order_policy 베트남 계좌")
         check(shop.get("order_policy", {}).get("payment_accounts", {}).get("korea", {}).get("account_number") == "574401-01-310736", "order_policy 한국 계좌")
@@ -179,6 +192,9 @@ def main() -> int:
         check(chat_resp.status_code == 200 and chat_data.get("ok") is False, "/api/chat 200 ok=false")
         check(chat_data.get("code") == "missing_api_key", "code=missing_api_key")
         check("ANTHROPIC_API_KEY" in chat_data.get("reply", "") and "Render" in chat_data.get("reply", ""), "안내 문구에 ANTHROPIC_API_KEY·Render 포함")
+        check(chat_data.get("show_delivery_fee_button") is False, "일반 질문 → 배달료 확인 버튼 플래그 false")
+        fee_chat = client.post("/api/chat", json={"messages": [{"role": "user", "content": "배달비 얼마예요?"}]}).json()
+        check(fee_chat.get("show_delivery_fee_button") is True, "배달비 질문 → 배달료 확인 버튼 플래그 true")
 
         section("5. 실제 배달K 상품으로 주문 생성")
         dk = DeliveryKClient(cache_ttl=45)
@@ -383,28 +399,37 @@ def main() -> int:
             "저장 전 내장 기본 무료구역(타오디엔·도심·7군·나베, 꼭짓점 17개, 500,000동) 자동 적용",
         )
         check(zones0.get("shop", {}).get("address") == "996 Đường Nguyễn Văn Linh, Khu đô thị Phú Mỹ Hưng, Tân Hưng, Hồ Chí Minh 729000" and abs(zones0.get("shop", {}).get("lat", 0) - 10.729335) < 1e-6, "지도 기준점 = 우리약국 정확한 주소·좌표")
-        # 기본 구역: 벤탄시장·타오디엔은 500,000동 이상 무료, 미만이면 3km 초과 공식대로
+        # 기본 구역: 벤탄시장·타오디엔은 500,000동 이상 무료, 미만이면 도로거리 공식대로 (기본 15,000동 + 추가 2km당 10,000동)
         bt_big = client.post("/api/delivery-fee", json={"lat": 10.7725, "lng": 106.6980, "subtotal_vnd": 500000}).json()
         check(bt_big.get("delivery_fee_vnd") == 0 and bt_big.get("in_zone") is True and bt_big.get("zone_free_applied") is True and bt_big.get("zone_id") == "default-hcmc-500k", f"기본 구역(벤탄시장) + 500,000동 이상 → 무료 ({bt_big.get('reason')})")
+        check(bt_big.get("fee_over_500k_vnd") == 0 and bt_big.get("fee_under_500k_vnd", 0) > 0 and bt_big.get("summary_message", "").startswith("현재 주소는 주문금액 500,000동 이상 시 배달료 무료 지역이며,"), f"벤탄시장 50만동 기준 안내: {bt_big.get('summary_message')}")
+        check(bt_big.get("distance_source") in ("osrm", "estimated_road") and bt_big.get("straight_distance_km") is not None and bt_big.get("distance_km") is not None, f"도로거리 응답 필드 (source={bt_big.get('distance_source')}, 도로 {bt_big.get('distance_km')}km / 직선 {bt_big.get('straight_distance_km')}km)")
         bt_small = client.post("/api/delivery-fee", json={"lat": 10.7725, "lng": 106.6980, "subtotal_vnd": 499999}).json()
-        import math as _math
-        bt_expected = _math.ceil((bt_small.get("distance_km", 0) - 3.0) / 2.0) * 10000
-        check(bt_small.get("delivery_fee_vnd") == bt_expected == 10000, f"기본 구역(벤탄시장) + 500,000동 미만 → 공식대로 {bt_expected:,}동")
+        bt_expected = expected_delivery_fee(bt_small.get("distance_km"))
+        check(bt_small.get("delivery_fee_vnd") == bt_expected == bt_small.get("fee_under_500k_vnd") > 0, f"기본 구역(벤탄시장) + 500,000동 미만 → 도로거리 {bt_small.get('distance_km')}km 공식대로 {bt_expected:,}동")
+        check(bt_small.get("summary_message") == bt_big.get("summary_message") or f"배달료 {bt_expected:,}동이 청구됩니다." in bt_small.get("summary_message", ""), f"벤탄시장 50만동 미만 요금 안내: {bt_small.get('summary_message')}")
         td_small = client.post("/api/delivery-fee", json={"lat": 10.8030, "lng": 106.7350, "subtotal_vnd": 200000}).json()
-        td_expected = _math.ceil((td_small.get("distance_km", 0) - 3.0) / 2.0) * 10000
-        check(td_small.get("in_zone") is True and td_small.get("delivery_fee_vnd") == td_expected == 30000, f"기본 구역(타오디엔) + 500,000동 미만 → 공식대로 {td_expected:,}동")
+        td_expected = expected_delivery_fee(td_small.get("distance_km"))
+        check(td_small.get("in_zone") is True and td_small.get("delivery_fee_vnd") == td_expected > 0, f"기본 구역(타오디엔) + 500,000동 미만 → 도로거리 {td_small.get('distance_km')}km 공식대로 {td_expected:,}동")
         pmh = client.post("/api/delivery-fee", json={"lat": 10.7298, "lng": 106.7075, "subtotal_vnd": 120000}).json()
         check(pmh.get("delivery_fee_vnd") == 0 and pmh.get("in_free_radius") is True, "푸미흥(3km 이내) → 무료")
         # 약국에서 3km 이내(푸미흥) → 무료
         near = client.post("/api/delivery-fee", json={"lat": 10.7298, "lng": 106.7075, "subtotal_vnd": 120000}).json()
         check(near.get("ok") is True and near.get("estimated") is True and near.get("delivery_fee_vnd") == 0 and near.get("in_free_radius") is True, f"3km 이내 → 무료 ({near.get('reason')})")
-        # 약국에서 약 4.3km(7군 남쪽) → 10,000동
+        check(near.get("summary_message", "").startswith("현재 주소는 도로거리 약 ") and near.get("summary_message", "").endswith("(3km 이내)로 주문금액과 무관하게 배달비 무료입니다."), f"3km 이내 안내 문구: {near.get('summary_message')}")
+        # 약국에서 도로거리 3km 초과(7군 남쪽) → 기본 15,000동 + 추가 2km당 10,000동
         far = client.post("/api/delivery-fee", json={"lat": 10.6950, "lng": 106.7200, "subtotal_vnd": 120000}).json()
-        check(far.get("ok") is True and far.get("estimated") is True and far.get("delivery_fee_vnd") == 10000, f"3km 초과 ~5km → 10,000동 (distance {far.get('distance_km')}km)")
+        far_expected = expected_delivery_fee(far.get("distance_km"))
+        check(far.get("ok") is True and far.get("estimated") is True and far.get("delivery_fee_vnd") == far_expected > 0, f"도로거리 {far.get('distance_km')}km → 새 공식대로 {far_expected:,}동 ({far.get('reason')})")
+        # 무료구역 밖(외곽) → 50만동 이상/미만 모두 거리 기준 요금 안내
+        outer = client.post("/api/delivery-fee", json={"lat": 10.9000, "lng": 106.8000, "subtotal_vnd": 900000}).json()
+        outer_expected = expected_delivery_fee(outer.get("distance_km"))
+        check(outer.get("in_zone") is False and outer.get("fee_under_500k_vnd") == outer.get("fee_over_500k_vnd") == outer.get("delivery_fee_vnd") == outer_expected, f"무료구역 밖 → 50만동 이상이어도 {outer_expected:,}동 ({outer.get('reason')})")
+        check(outer.get("summary_message", "").startswith("현재 주소는 50만동 무료구역 밖(도로거리 약 ") and outer.get("summary_message", "").endswith(f"으로, 배달료 {outer_expected:,}동이 청구됩니다."), f"무료구역 밖 안내 문구: {outer.get('summary_message')}")
         # 주소 지오코딩 (Nominatim, 외부) — 실패해도 주문을 막지 않는 응답이어야 한다
         geo = client.post("/api/delivery-fee", json={"address": "996 Nguyễn Văn Linh, Tân Hưng, Hồ Chí Minh", "subtotal_vnd": 120000}).json()
         check(geo.get("ok") is True and ("estimated" in geo) and (geo.get("estimated") is False or geo.get("delivery_fee_vnd") == 0), f"주소 지오코딩 응답 (estimated={geo.get('estimated')}, {geo.get('distance_km')}km)")
-        # 지정 구역 저장 → 구역 안 + 500,000동 이상 무료, 미만이면 3km 초과 요금
+        # 지정 구역 저장 → 구역 안 + 500,000동 이상 무료, 미만이면 도로거리 초과 요금
         zone = {"name": "검증 구역(7군 남쪽)", "type": "polygon", "points": [[10.68, 106.70], [10.68, 106.74], [10.71, 106.74], [10.71, 106.70]]}
         putz = admin.put("/api/admin/delivery-zones", json={"zones": [zone]})
         zdata = putz.json()
@@ -414,7 +439,8 @@ def main() -> int:
         in_zone_big = client.post("/api/delivery-fee", json={"lat": 10.6950, "lng": 106.7200, "subtotal_vnd": 500000}).json()
         check(in_zone_big.get("delivery_fee_vnd") == 0 and in_zone_big.get("in_zone") is True and in_zone_big.get("zone_free_applied") is True, f"지정 구역 + 500,000동 이상 → 무료 ({in_zone_big.get('reason')})")
         in_zone_small = client.post("/api/delivery-fee", json={"lat": 10.6950, "lng": 106.7200, "subtotal_vnd": 499999}).json()
-        check(in_zone_small.get("delivery_fee_vnd") == 10000 and in_zone_small.get("in_zone") is True, f"지정 구역이라도 500,000동 미만 → 3km 초과 요금 ({in_zone_small.get('reason')})")
+        in_zone_expected = expected_delivery_fee(in_zone_small.get("distance_km"))
+        check(in_zone_small.get("delivery_fee_vnd") == in_zone_expected > 0 and in_zone_small.get("in_zone") is True, f"지정 구역이라도 500,000동 미만 → 도로거리 {in_zone_small.get('distance_km')}km 공식대로 {in_zone_expected:,}동 ({in_zone_small.get('reason')})")
         # 좌표를 함께 보낸 주문: 서버가 배달비를 다시 계산해 합계에 반영
         geo_items = [{"id": sale["id"], "name": sale["name"], "price_vnd": sale["price_vnd"], "qty": items[0]["qty"]}]
         if sale.get("has_options"):
@@ -423,8 +449,9 @@ def main() -> int:
         geo_resp = client.post("/api/orders", json=geo_payload)
         geo_order = geo_resp.json().get("order") or {}
         geo_expected_subtotal = sale["price_vnd"] * items[0]["qty"]
-        check(geo_resp.status_code == 201 and geo_order.get("delivery_fee_vnd") == 10000, f"좌표 포함 주문 → 서버 재계산 배달비 10,000동 (클라이언트 0동 무시)")
-        check(geo_order.get("total_vnd") == geo_order.get("subtotal_vnd") + 10000 == geo_expected_subtotal + 10000, "합계 = 상품 합계 + 재계산 배달비")
+        geo_order_fee = expected_delivery_fee(geo_order.get("delivery_distance_km"))
+        check(geo_resp.status_code == 201 and geo_order.get("delivery_fee_vnd") == geo_order_fee > 0, f"좌표 포함 주문 → 서버 재계산 배달비 {geo_order_fee:,}동 (클라이언트 0동 무시, 도로 {geo_order.get('delivery_distance_km')}km)")
+        check(geo_order.get("total_vnd") == geo_order.get("subtotal_vnd") + geo_order_fee == geo_expected_subtotal + geo_order_fee, "합계 = 상품 합계 + 재계산 배달비")
         check(geo_order.get("delivery_distance_km") is not None and geo_order.get("delivery_fee_reason") and geo_order.get("delivery_lat") == 10.695, "주문에 배달 거리·사유·좌표 저장")
         big_payload = {**geo_payload, "customer_name": "배달비 무료구역 검증", "items": [{**geo_items[0], "qty": max(1, -(-500000 // max(1, sale["price_vnd"])))}]}
         big_resp = client.post("/api/orders", json=big_payload)
@@ -434,7 +461,8 @@ def main() -> int:
         cleared = admin.put("/api/admin/delivery-zones", json={"zones": []}).json()
         check(cleared.get("ok") is True and cleared.get("zones") == [] and cleared.get("is_default") is False, "지정 구역 비우기(빈 목록 저장)")
         bt_after = client.post("/api/delivery-fee", json={"lat": 10.7725, "lng": 106.6980, "subtotal_vnd": 500000}).json()
-        check(bt_after.get("in_zone") is False and bt_after.get("delivery_fee_vnd") == 10000, "기본 구역 삭제 후엔 벤탄시장도 3km 초과 요금 10,000동")
+        bt_after_expected = expected_delivery_fee(bt_after.get("distance_km"))
+        check(bt_after.get("in_zone") is False and bt_after.get("delivery_fee_vnd") == bt_after_expected > 0, f"기본 구역 삭제 후엔 벤탄시장도 3km 초과 요금 {bt_after_expected:,}동")
         restored = admin.put("/api/admin/delivery-zones", json={"zones": zones0.get("default_zones") or []}).json()
         check(restored.get("ok") is True and len(restored.get("zones") or []) == 1 and restored["zones"][0].get("id") == "default-hcmc-500k", "기본 구역 복원 저장")
         bt_back = client.post("/api/delivery-fee", json={"lat": 10.7725, "lng": 106.6980, "subtotal_vnd": 500000}).json()

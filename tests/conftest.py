@@ -260,10 +260,25 @@ def _clean_state(client):
     server.ai_settings_store.reset()
     server.delivery_zones_store.reset()
     delivery_fee.clear_geocode_cache()
+    delivery_fee.clear_road_distance_cache()
     yield
     server.ai_settings_store.reset()
     server.delivery_zones_store.reset()
     delivery_fee.clear_geocode_cache()
+    delivery_fee.clear_road_distance_cache()
+
+
+@pytest.fixture(autouse=True)
+def _offline_external_http(monkeypatch):
+    """오프라인 단위테스트 — 실제 OSRM/Nominatim 로 나가지 않도록 외부 HTTP 호출을 막는다.
+
+    (도로거리는 직선거리 * 1.4 폴백이 쓰인다. 개별 테스트에서 urlopen 을 가짜로 바꾸면 그 가짜가 우선한다.)
+    """
+
+    def _blocked_urlopen(request, *args, **kwargs):
+        raise OSError("offline test: external HTTP blocked")
+
+    monkeypatch.setattr(delivery_fee.urllib.request, "urlopen", _blocked_urlopen)
 
 
 @pytest.fixture()
