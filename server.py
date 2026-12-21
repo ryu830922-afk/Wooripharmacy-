@@ -1116,6 +1116,117 @@ async def api_product_guide(request: Request) -> Response:
     return JSONResponse({"ok": True, **payload, "cached": False})
 
 
+def _menu_category_payload(cat: dict) -> dict:
+    """배달K 카테고리 1개를 /chat [📋 전체메뉴보기] 응답용으로 정리한다 (순서·설명·신규 배지 보존)."""
+    new_count = int(cat.get("new_products_count") or 0)
+    return {
+        "id": str(cat.get("id") or ""),
+        "name": str(cat.get("name") or ""),
+        "grid_name": str(cat.get("grid_name") or ""),
+        "description": str(cat.get("description") or ""),
+        "products_count": int(cat.get("products_count") or 0),
+        "new_products_count": new_count,
+        "has_new": new_count > 0,
+        "on_sale": bool(cat.get("on_sale", True)),
+        "is_hidden": bool(cat.get("is_hidden", False)),
+    }
+
+
+@mcp.custom_route("/api/menu", methods=["GET"])
+async def api_menu(request: Request) -> Response:
+    """손님 /chat [📋 전체메뉴보기] — 배달K '전체' 화면의 카테고리와 카테고리별 약 목록.
+
+    - GET /api/menu                  : 배달K '전체' 화면과 같은 순서의 카테고리 목록(설명·상품 수·신규상품 배지)
+    - GET /api/menu?category_id=...  : 그 카테고리 안의 약 목록(사진·이름·가격·판매 상태·옵션 유무)
+
+    기존 DeliveryKClient 캐시/조회 함수(get_categories · get_category_items)를 그대로 재사용한다.
+    상품 카드는 /api/chat 상품 카드와 같은 모양(available·sold_out·paused·has_options·options_summary)
+    이라 [담기]·옵션 선택 모달·복용법 모달(#productGuideModal)과 그대로 연동된다.
+    """
+    raw_category_id = str(request.query_params.get("category_id") or "").strip()
+    if raw_category_id:
+        if not raw_category_id.isdigit() or len(raw_category_id) > 20:
+            return JSONResponse(
+                {"ok": False, "code": "bad_category_id", "error": "카테고리 ID가 올바르지 않습니다."},
+                status_code=400,
+            )
+        try:
+            data = await run_in_threadpool(client.get_category_items, raw_category_id)
+        except DeliveryKError as exc:
+            return JSONResponse(
+                {"ok": False, "code": "deliveryk_error", "error": f"약 목록을 불러오지 못했습니다: {exc}"},
+                status_code=502,
+            )
+        except Exception as exc:  # noqa: BLE001
+            log.exception("api_menu(category_id) 실패")
+            return JSONResponse(
+                {"ok": False, "code": "deliveryk_error", "error": f"약 목록을 불러오지 못했습니다: {exc}"},
+                status_code=502,
+            )
+        if data.get("error"):
+            return JSONResponse(
+                {"ok": False, "code": "not_found", "error": str(data.get("error") or "카테고리를 찾을 수 없습니다.")},
+                status_code=404,
+            )
+        cards = []
+        status_counts: dict[str, int] = {"판매중": 0, "품절": 0, "판매중지": 0}
+        for item in data.get("items") or []:
+            card = ai_chat.to_card(item)
+            card["tags"] = str(item.get("tags") or "")  # /chat 검색 필터용
+            cards.append(card)
+            key = str(card.get("status") or "")
+            if key:
+                status_counts[key] = status_counts.get(key, 0) + 1
+        category = _menu_category_payload(data.get("category") or {})
+        return JSONResponse({
+            "ok": True,
+            "shop_id": str(data.get("shop_id") or client.shop_id),
+            "category": category,
+            "total_in_category": int(data.get("total_in_category") or len(cards)),
+            "returned": len(cards),
+            "status_counts": status_counts,
+            "orderable_count": sum(1 for card in cards if card.get("available")),
+            "currency": "VND",
+            "items": cards,
+            "fetched_at": data.get("fetched_at") or now_iso(),
+            "from_cache": bool(data.get("from_cache")),
+        })
+
+    try:
+        data = await run_in_threadpool(client.get_categories)
+    except DeliveryKError as exc:
+        return JSONResponse(
+            {"ok": False, "code": "deliveryk_error", "error": f"메뉴를 불러오지 못했습니다: {exc}"},
+            status_code=502,
+        )
+    except Exception as exc:  # noqa: BLE001
+        log.exception("api_menu 실패")
+        return JSONResponse(
+            {"ok": False, "code": "deliveryk_error", "error": f"메뉴를 불러오지 못했습니다: {exc}"},
+            status_code=502,
+        )
+    # 배달K API 원래 순서 그대로, 숨김 카테고리만 뺀다 (배달K '전체' 화면과 동일).
+    categories = [
+        _menu_category_payload(cat)
+        for cat in (data.get("categories") or [])
+        if not bool(cat.get("is_hidden"))
+    ]
+    return JSONResponse({
+        "ok": True,
+        "shop_id": str(data.get("shop_id") or client.shop_id),
+        "category_count": len(categories),
+        "total_products": sum(cat["products_count"] for cat in categories),
+        "currency": "VND",
+        "categories": categories,
+        "note": (
+            "배달K '전체' 화면과 같은 카테고리 순서·설명이며, 상품 수는 배달K 공개 메뉴 기준입니다"
+            "(품절·판매중지 상품 포함, 숨김 상품 제외)."
+        ),
+        "fetched_at": data.get("fetched_at") or now_iso(),
+        "from_cache": bool(data.get("from_cache")),
+    })
+
+
 _MAP_TILE_CACHE: dict[tuple[int, int, int], tuple[bytes, str]] = {}
 _MAP_TILE_CACHE_MAX = 512
 

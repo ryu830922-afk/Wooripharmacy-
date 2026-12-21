@@ -887,6 +887,74 @@ def main() -> int:
         bt_back = client.post("/api/delivery-fee", json={"lat": 10.7725, "lng": 106.6980, "subtotal_vnd": 500000}).json()
         check(bt_back.get("delivery_fee_vnd") == 0 and bt_back.get("in_zone") is True, "복원 후 다시 벤탄시장 500,000동 이상 무료")
 
+        section("7-3. /chat 전체메뉴보기 (/api/menu) 실제 배달K 데이터")
+        live_cats = [c for c in dk.get_categories()["categories"] if not c.get("is_hidden")]
+        menu_resp = client.get("/api/menu")
+        menu = menu_resp.json()
+        check(menu_resp.status_code == 200 and menu.get("ok") is True, "/api/menu 200")
+        check(
+            [c["id"] for c in menu.get("categories") or []] == [c["id"] for c in live_cats]
+            and [c["name"] for c in menu.get("categories") or []] == [c["name"] for c in live_cats],
+            "/api/menu 카테고리 순서·이름 = 배달K '전체' 화면 순서 그대로",
+        )
+        check(
+            all(
+                api_cat.get("description") == live_cat.get("description")
+                and api_cat.get("products_count") == live_cat.get("products_count")
+                and api_cat.get("has_new") is bool(live_cat.get("has_new"))
+                for api_cat, live_cat in zip(menu.get("categories") or [], live_cats)
+            ),
+            "/api/menu 카테고리 설명·상품 수·신규상품 배지 = 배달K 값과 일치",
+        )
+        check(
+            any(c.get("description") for c in menu.get("categories") or [])
+            and menu.get("category_count") == len(live_cats)
+            and menu.get("total_products") == sum(c.get("products_count") or 0 for c in live_cats),
+            f"/api/menu 카테고리 {menu.get('category_count')}개 · 상품 {menu.get('total_products')}개 · 설명 포함",
+        )
+        first_cat = next((c for c in menu.get("categories") or [] if c.get("id") == "52616"), (menu.get("categories") or [{}])[0])
+        cat_resp = client.get("/api/menu", params={"category_id": first_cat.get("id")})
+        cat_data = cat_resp.json()
+        cat_items = cat_data.get("items") or []
+        check(
+            cat_resp.status_code == 200 and cat_data.get("ok") is True
+            and cat_data.get("category", {}).get("name") == first_cat.get("name")
+            and cat_data.get("returned") == len(cat_items) == cat_data.get("total_in_category") and cat_items,
+            f"/api/menu?category_id={first_cat.get('id')} → '{first_cat.get('name')}' 약 {len(cat_items)}개",
+        )
+        check(
+            all(
+                it.get("name") and isinstance(it.get("price_vnd"), int) and "available" in it and "image_url" in it
+                and "status" in it and "has_options" in it
+                for it in cat_items
+            ),
+            "카테고리 약 카드: 이름·가격·사진·판매상태(available)·옵션 유무(has_options) 포함",
+        )
+        check(
+            any(it.get("has_options") for it in cat_items) and cat_data.get("orderable_count") == sum(1 for it in cat_items if it.get("available")),
+            "조제약 옵션 상품 has_options=True · 주문 가능(orderable_count) 집계",
+        )
+        check(client.get("/api/menu", params={"category_id": "abc"}).status_code == 400, "/api/menu 잘못된 category_id → 400")
+        check(client.get("/api/menu", params={"category_id": "999999999"}).status_code == 404, "/api/menu 없는 category_id → 404")
+        check(
+            'id="openMenuBtn"' in chat_html.text and "📋 전체메뉴보기" in chat_html.text and 'id="menuModal"' in chat_html.text
+            and 'fetch("/api/menu")' in chat_html.text and 'fetch("/api/menu?category_id=" + encodeURIComponent(cat.id))' in chat_html.text
+            and "function buildMenuItem(p)" in chat_html.text and "addProductDirect(p);" in chat_html.text
+            and 'openOptionPicker(p, btn);' in chat_html.text and 'thumb.addEventListener("click", () => openProductGuide(p));' in chat_html.text
+            and 'nameEl.addEventListener("click", () => openProductGuide(p));' in chat_html.text,
+            "/chat HTML 📋 전체메뉴보기 버튼·카테고리/약 렌더링·바로 담기·복용법 모달 연동",
+        )
+        # 상품 카드 매칭: 조제약이 공유하는 복용 토막(1일·2회·3일분)만으로 다른 질환 조제약이 붙지 않는다
+        compounded_cards = ai_chat.select_product_cards(
+            [
+                {"id": "1001", "name": "감기약 1일 2회 아침/저녁 3일분 (L1)", "price_vnd": 350000, "status": "판매중", "in_stock": True, "category_name": "증상별15세이상성인조제약(전문의약품)"},
+                {"id": "1017", "name": "눈다래끼약 1일 2회 3일분 (L17)", "price_vnd": 300000, "status": "판매중", "in_stock": True, "category_name": "증상별15세이상성인조제약(전문의약품)"},
+            ],
+            "목이 칼칼하고 아파요. 감기약 1일 2회 아침/저녁 3일분 (L1) 조제약을 추천드려요.",
+            user_message="증상이 심한 경우예요. 말씀드린 증상에 맞는 조제약으로 추천해 주세요.",
+        )
+        check([c["id"] for c in compounded_cards] == ["1001"], f"상품 카드 매칭: 복용 토막만 겹치는 눈다래끼약 카드 제외 {[c['id'] for c in compounded_cards]}")
+
         section("8. 서버 재시작 후 SQLite 영속성")
         stop_server(proc)
         proc = None

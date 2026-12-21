@@ -800,22 +800,49 @@ class StubDeliveryK:
                 return dict(product)
         return None
 
+    # /api/menu?category_id=... 는 카테고리 ID 로 조회한다 (배달K_client.resolve_category 와 같은 매핑)
+    CATEGORY_ID_ALIASES = {
+        "1": "증상별 조제약",
+        "2": "진통해열/소염제",
+        "52605": "어린이 일반의약품/어린이 제품",
+        "52909": "어린이조제약(만3세이상~만15세미만)",
+    }
+
     def get_categories(self):
         self._record("get_categories")
         return {
             "shop_id": "7537",
-            "category_count": 3,
-            "total_products": 6,
+            "category_count": 4,
+            "total_products": 8,
             "categories": [
-                {"id": "1", "name": "증상별15세이상성인조제약(전문의약품)", "grid_name": "증상별 조제약", "products_count": 1},
-                {"id": "2", "name": "진통해열/소염제", "grid_name": "", "products_count": 2},
-                {"id": "52605", "name": "어린이 일반의약품/어린이 제품", "grid_name": "", "products_count": 3},
-                {"id": "52909", "name": "어린이조제약(만3세이상~만15세미만)", "grid_name": "", "products_count": 2},
+                {
+                    "id": "1", "name": "증상별15세이상성인조제약(전문의약품)", "grid_name": "증상별 조제약",
+                    "description": "조제 후 교환/취소/환불 불가 합니다, 증상별로 가격이 정해진 금액입니다",
+                    "products_count": 1, "new_products_count": 0, "has_new": False, "on_sale": True, "is_hidden": False,
+                },
+                {
+                    "id": "2", "name": "진통해열/소염제", "grid_name": "",
+                    "description": "",
+                    "products_count": 2, "new_products_count": 1, "has_new": True, "on_sale": True, "is_hidden": False,
+                },
+                {
+                    "id": "52605", "name": "어린이 일반의약품/어린이 제품", "grid_name": "",
+                    "description": "",
+                    "products_count": 3, "new_products_count": 0, "has_new": False, "on_sale": True, "is_hidden": False,
+                },
+                {
+                    "id": "52909", "name": "어린이조제약(만3세이상~만15세미만)", "grid_name": "",
+                    "description": "만3세미만은 의사 진료 보세요/항생제는 가루약은 조제 불가,알약(30kg이상)만 가능합니다",
+                    "products_count": 2, "new_products_count": 0, "has_new": False, "on_sale": True, "is_hidden": False,
+                },
             ],
+            "fetched_at": "2026-12-21T08:00:00+07:00",
+            "from_cache": False,
         }
 
     def get_category_items(self, category_name, *, on_sale_only=False):
         self._record("get_category_items", category_name)
+        category_name = self.CATEGORY_ID_ALIASES.get(str(category_name), category_name)
         if category_name == "진통해열/소염제":
             items = [self.products[0], self.products[1]] + list(self.pain_products)
             if on_sale_only:

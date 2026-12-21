@@ -261,6 +261,72 @@
     background: #fff; color: #0f172a; font-size: 16px; font-weight: 800;
   }
 
+  /* ---- 📋 전체메뉴보기 (배달K 카테고리 → 약 목록 → 바로 담기) ---- */
+  .menu-bar {
+    flex: 0 0 auto; padding: 8px 12px 0; background: #f8fafc;
+  }
+  .menu-open-btn {
+    display: flex; align-items: center; justify-content: center; gap: 6px;
+    width: 100%; min-height: 46px; border: none; border-radius: 13px;
+    background: linear-gradient(135deg, #14b8a6, #0f766e); color: #fff;
+    font-size: 15px; font-weight: 800; letter-spacing: -.1px;
+    box-shadow: 0 4px 12px rgba(15,118,110,.22);
+  }
+  .menu-open-btn:active { transform: scale(.985); }
+  .menu-modal { position: fixed; inset: 0; z-index: 68; background: rgba(15,23,42,.5); display: flex; align-items: flex-end; justify-content: center; }
+  .menu-sheet {
+    width: min(600px, 100%); height: 92dvh; max-height: 92dvh; background: var(--card);
+    border-radius: 20px 20px 0 0; box-shadow: 0 -10px 40px rgba(15,23,42,.3);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .menu-head { padding: 14px 16px 10px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+  .menu-head h2 { margin: 0; font-size: 17px; }
+  .menu-head .menu-sub { font-size: 12px; color: var(--muted); margin-top: 2px; line-height: 1.4; }
+  .menu-body { overflow-y: auto; flex: 1 1 auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+  .menu-loading, .menu-empty { padding: 30px 16px; text-align: center; color: var(--muted); font-size: 13.5px; line-height: 1.5; }
+  .menu-retry { margin-top: 10px; border: 1px solid #99d5cc; background: var(--teal-soft); color: var(--teal-dark); border-radius: 10px; padding: 9px 14px; font-size: 13px; font-weight: 800; }
+  /* 카테고리 목록 — 배달K '전체' 화면과 같은 순서·이름·설명·상품 수·신규상품 배지 */
+  .menu-cat {
+    display: flex; align-items: center; gap: 10px; width: 100%; text-align: left;
+    border: none; background: #fff; padding: 14px 16px; border-bottom: 1px solid var(--line); color: var(--text);
+  }
+  .menu-cat:active { background: var(--teal-soft); }
+  .menu-cat-main { flex: 1 1 auto; min-width: 0; }
+  .menu-cat-name { font-size: 15px; font-weight: 800; line-height: 1.35; word-break: break-word; overflow-wrap: anywhere; }
+  .menu-cat-desc { font-size: 12.5px; color: var(--muted); line-height: 1.4; margin-top: 3px; white-space: pre-line; word-break: break-word; overflow-wrap: anywhere; }
+  .menu-new-badge { display: inline-block; margin-left: 6px; vertical-align: 2px; background: #64748b; color: #fff; font-size: 10.5px; font-weight: 800; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+  .menu-cat-count { flex: 0 0 auto; font-size: 14px; font-weight: 700; color: #64748b; white-space: nowrap; }
+  .menu-cat-arrow { flex: 0 0 auto; color: #94a3b8; font-size: 18px; line-height: 1; }
+  /* 카테고리 안 약 목록 */
+  .menu-cat-head { position: sticky; top: 0; z-index: 2; background: #fff; border-bottom: 1px solid var(--line); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+  .menu-back-btn { align-self: flex-start; border: 1px solid #99d5cc; background: var(--teal-soft); color: var(--teal-dark); border-radius: 999px; padding: 7px 12px; font-size: 12.5px; font-weight: 800; min-height: 36px; }
+  .menu-back-btn:active { transform: scale(.97); }
+  .menu-cat-title { font-size: 15px; font-weight: 800; line-height: 1.35; word-break: break-word; overflow-wrap: anywhere; }
+  .menu-cat-head .menu-cat-desc { margin-top: 0; }
+  .menu-search-row { display: flex; gap: 6px; align-items: center; }
+  .menu-search-input { flex: 1 1 auto; min-width: 0; border: 1px solid #cbd5e1; border-radius: 11px; padding: 9px 11px; font-size: 16px; color: var(--text); background: #fff; outline: none; }
+  .menu-search-input:focus { border-color: var(--teal); box-shadow: 0 0 0 3px rgba(15,118,110,.12); }
+  .menu-search-clear { flex: 0 0 auto; border: none; background: #f1f5f9; color: #334155; border-radius: 10px; padding: 9px 10px; font-size: 12.5px; font-weight: 800; }
+  .menu-list-meta { font-size: 11.5px; color: var(--muted); padding: 8px 16px 0; }
+  .menu-item { display: flex; align-items: stretch; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  .menu-item.is-out .mi-thumb img { filter: grayscale(.8) opacity(.65); }
+  .mi-thumb { position: relative; flex: 0 0 auto; width: 64px; height: 64px; border-radius: 12px; background: #eef2f1; overflow: hidden; display: flex; align-items: center; justify-content: center; color: #94a3b8; font-size: 24px; cursor: pointer; }
+  .mi-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .mi-thumb .badge-sold { position: absolute; top: 4px; left: 4px; background: var(--red); color: #fff; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 999px; }
+  .mi-thumb .badge-paused { background: #475569; }
+  .mi-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+  .mi-name { font-size: 13.5px; font-weight: 700; line-height: 1.35; word-break: break-word; overflow-wrap: anywhere; cursor: pointer; }
+  .mi-name:active { opacity: .65; }
+  .mi-price { font-size: 14px; font-weight: 800; color: var(--teal-dark); }
+  .mi-opt { font-size: 11px; color: var(--amber); line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .mi-side { flex: 0 0 auto; display: flex; align-items: center; }
+  .mi-add { min-width: 76px; min-height: 42px; border: none; border-radius: 10px; padding: 8px 10px; background: var(--teal); color: #fff; font-size: 13px; font-weight: 800; white-space: nowrap; }
+  .mi-add:active { transform: scale(.97); }
+  .mi-add:disabled { background: #e2e8f0; color: #64748b; cursor: default; }
+  .menu-foot { padding: 10px 16px calc(12px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--line); background: var(--card); }
+  .menu-foot .primary-btn { padding: 12px; font-size: 14.5px; }
+  .menu-foot .primary-btn:disabled { background: #cbd5e1; }
+
   /* ---- drawer (cart) ---- */
   .backdrop { position: fixed; inset: 0; background: rgba(15,23,42,.45); z-index: 40; }
   .drawer {
@@ -535,6 +601,10 @@
     <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
   </div>
 
+  <div class="menu-bar">
+    <button id="openMenuBtn" class="menu-open-btn" type="button" aria-label="전체메뉴보기 — 배달K 카테고리별 약 바로 담기">📋 전체메뉴보기</button>
+  </div>
+
   <div id="quickChips" class="chips" aria-label="추천 질문"></div>
 
   <form id="chatForm" class="composer" autocomplete="off">
@@ -693,6 +763,23 @@
     <div class="guide-foot">
       <button id="pgCloseBtn" class="ghost-btn" type="button">닫기</button>
       <button id="pgAdd" class="primary-btn slim" type="button">🛒 장바구니 담기</button>
+    </div>
+  </div>
+</div>
+
+<!-- 📋 전체메뉴보기 (배달K 카테고리 → 약 목록 → 바로 담기) -->
+<div id="menuModal" class="menu-modal hidden" role="dialog" aria-modal="true" aria-labelledby="menuTitle">
+  <div class="menu-sheet">
+    <div class="menu-head">
+      <div style="min-width:0">
+        <h2 id="menuTitle">📋 전체메뉴</h2>
+        <div id="menuSub" class="menu-sub">배달K 우리약국 메뉴를 불러오는 중…</div>
+      </div>
+      <button id="menuClose" class="icon-btn" type="button" aria-label="전체메뉴 닫기">✕</button>
+    </div>
+    <div id="menuBody" class="menu-body"></div>
+    <div class="menu-foot">
+      <button id="menuCartBtn" class="primary-btn" type="button">🛒 장바구니 보기</button>
     </div>
   </div>
 </div>
@@ -1680,6 +1767,269 @@
     }
   }
 
+  // ---- 📋 전체메뉴보기 (배달K 카테고리 → 약 목록 → 바로 담기) ----
+  let menuCategories = null;          // /api/menu 카테고리 목록 (열 때마다 최신으로 갱신)
+  let menuView = { category: null, items: [], search: "", loading: false, error: "", token: 0 };
+
+  function openMenu() {
+    $("menuModal").classList.remove("hidden");
+    document.body.style.overflow = "hidden";
+    // 받아둔 카테고리 목록이 있으면 바로 보여주고, 최신 목록을 조용히 다시 받는다.
+    if (menuCategories) renderMenuCategories(menuCategories);
+    else renderMenuCategories(null, "메뉴를 불러오는 중…");
+    loadMenuCategories();
+  }
+
+  function closeMenu() {
+    menuView.token++;
+    $("menuModal").classList.add("hidden");
+    document.body.style.overflow = "";
+  }
+
+  function setMenuSub(text) { $("menuSub").textContent = text || ""; }
+
+  function menuLoadingNode(text) {
+    return el("div", "menu-loading", text || "메뉴를 불러오는 중…");
+  }
+
+  function menuErrorNode(message, retryLabel, retryFn) {
+    const box = el("div", "menu-empty");
+    box.appendChild(el("div", null, message || "메뉴를 불러오지 못했어요."));
+    const retry = el("button", "menu-retry", retryLabel || "다시 시도");
+    retry.type = "button";
+    retry.addEventListener("click", () => { if (retryFn) retryFn(); });
+    box.appendChild(retry);
+    return box;
+  }
+
+  async function loadMenuCategories() {
+    try {
+      const resp = await fetch("/api/menu");
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok || !data || !data.ok) throw new Error((data && data.error) || "메뉴를 불러오지 못했어요.");
+      menuCategories = Array.isArray(data.categories) ? data.categories : [];
+      if (!$("menuModal").classList.contains("hidden") && !menuView.category) {
+        renderMenuCategories(menuCategories);
+      }
+    } catch (err) {
+      if (!$("menuModal").classList.contains("hidden") && !menuView.category && !menuCategories) {
+        const body = $("menuBody");
+        body.innerHTML = "";
+        setMenuSub("배달K 우리약국 메뉴를 불러오지 못했어요");
+        body.appendChild(menuErrorNode((err && err.message) || "메뉴를 불러오지 못했어요.", "다시 시도", () => {
+          renderMenuCategories(null, "메뉴를 불러오는 중…");
+          loadMenuCategories();
+        }));
+      }
+    }
+  }
+
+  function renderMenuCategories(list, loadingText) {
+    menuView.category = null;
+    menuView.items = [];
+    menuView.search = "";
+    menuView.loading = false;
+    menuView.error = "";
+    const body = $("menuBody");
+    body.innerHTML = "";
+    body.scrollTop = 0;
+    if (!list) {
+      setMenuSub("배달K 우리약국 메뉴를 불러오는 중…");
+      body.appendChild(menuLoadingNode(loadingText));
+      return;
+    }
+    setMenuSub("카테고리 " + list.length + "개 · 약 이름을 누르면 복용법, [담기]를 누르면 바로 장바구니!");
+    if (!list.length) {
+      body.appendChild(el("div", "menu-empty", "표시할 카테고리가 없어요."));
+      return;
+    }
+    list.forEach((cat) => {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "menu-cat";
+      row.setAttribute("aria-label", (cat.name || "카테고리") + " · 상품 " + Number(cat.products_count || 0) + "개 보기");
+      const main = el("div", "menu-cat-main");
+      const nameLine = el("div", "menu-cat-name", cat.name || "카테고리");
+      if (cat.has_new || Number(cat.new_products_count || 0) > 0) nameLine.appendChild(el("span", "menu-new-badge", "신규상품"));
+      main.appendChild(nameLine);
+      if (cat.description) main.appendChild(el("div", "menu-cat-desc", cat.description));
+      row.appendChild(main);
+      row.appendChild(el("span", "menu-cat-count", String(Number(cat.products_count || 0))));
+      const arrow = el("span", "menu-cat-arrow", "›");
+      arrow.setAttribute("aria-hidden", "true");
+      row.appendChild(arrow);
+      row.addEventListener("click", () => openMenuCategory(cat));
+      body.appendChild(row);
+    });
+  }
+
+  async function openMenuCategory(cat) {
+    const token = ++menuView.token;
+    menuView.category = cat;
+    menuView.items = [];
+    menuView.search = "";
+    menuView.loading = true;
+    menuView.error = "";
+    renderMenuCategoryView();
+    try {
+      const resp = await fetch("/api/menu?category_id=" + encodeURIComponent(cat.id));
+      const data = await resp.json().catch(() => null);
+      if (token !== menuView.token) return;
+      if (!resp.ok || !data || !data.ok) throw new Error((data && data.error) || "약 목록을 불러오지 못했어요.");
+      menuView.category = data.category || cat;
+      menuView.items = Array.isArray(data.items) ? data.items : [];
+      menuView.loading = false;
+      menuView.error = "";
+    } catch (err) {
+      if (token !== menuView.token) return;
+      menuView.loading = false;
+      menuView.error = (err && err.message) || "약 목록을 불러오지 못했어요.";
+    }
+    renderMenuCategoryView();
+  }
+
+  function renderMenuCategoryView() {
+    const cat = menuView.category || {};
+    const body = $("menuBody");
+    body.innerHTML = "";
+    body.scrollTop = 0;
+    setMenuSub("배달K 메뉴 · [담기]를 누르면 바로 장바구니에 담겨요");
+
+    const head = el("div", "menu-cat-head");
+    const back = el("button", "menu-back-btn", "← 전체 카테고리");
+    back.type = "button";
+    back.addEventListener("click", () => {
+      menuView.token++;
+      if (menuCategories) renderMenuCategories(menuCategories);
+      else openMenu();
+    });
+    head.appendChild(back);
+    head.appendChild(el("div", "menu-cat-title", cat.name || "카테고리"));
+    if (cat.description) head.appendChild(el("div", "menu-cat-desc", cat.description));
+
+    const searchRow = el("div", "menu-search-row");
+    const input = document.createElement("input");
+    input.id = "menuSearchInput";
+    input.className = "menu-search-input";
+    input.type = "search";
+    input.maxLength = 60;
+    input.placeholder = "이 카테고리에서 약 이름 검색";
+    input.setAttribute("aria-label", "이 카테고리에서 약 이름 검색");
+    input.value = menuView.search || "";
+    input.addEventListener("input", () => {
+      menuView.search = input.value;
+      renderMenuProductList();
+    });
+    searchRow.appendChild(input);
+    const clear = el("button", "menu-search-clear", "지우기");
+    clear.type = "button";
+    clear.addEventListener("click", () => {
+      menuView.search = "";
+      input.value = "";
+      renderMenuProductList();
+      try { input.focus(); } catch (e) { /* ignore */ }
+    });
+    searchRow.appendChild(clear);
+    head.appendChild(searchRow);
+    body.appendChild(head);
+
+    const list = el("div", "menu-list");
+    list.id = "menuProductList";
+    body.appendChild(list);
+    renderMenuProductList();
+  }
+
+  function renderMenuProductList() {
+    const box = $("menuProductList");
+    if (!box) return;
+    box.innerHTML = "";
+    if (menuView.loading) {
+      box.appendChild(menuLoadingNode("약 목록을 불러오는 중…"));
+      return;
+    }
+    if (menuView.error) {
+      const cat = menuView.category || {};
+      box.appendChild(menuErrorNode(menuView.error, "다시 시도", () => openMenuCategory(cat)));
+      return;
+    }
+    const q = norm(menuView.search);
+    const all = menuView.items || [];
+    const items = q ? all.filter((p) => norm(p.name).includes(q) || norm(p.tags).includes(q)) : all;
+    if (!items.length) {
+      box.appendChild(el("div", "menu-empty", q ? "‘" + menuView.search.trim() + "’ 검색 결과가 없어요." : "이 카테고리에 표시할 약이 없어요."));
+      return;
+    }
+    box.appendChild(el("div", "menu-list-meta", q ? "검색 결과 " + items.length + "개 / 전체 " + all.length + "개" : "약 " + all.length + "개"));
+    items.forEach((p) => box.appendChild(buildMenuItem(p)));
+  }
+
+  function buildMenuItem(p) {
+    const row = el("div", "menu-item" + (p.available ? "" : " is-out"));
+    const thumb = el("div", "mi-thumb");
+    const imgUrl = safeUrl(p.image_url);
+    if (imgUrl) {
+      const img = document.createElement("img");
+      img.src = imgUrl;
+      img.alt = (p.name || "상품") + " 사진";
+      img.loading = "lazy";
+      img.referrerPolicy = "no-referrer";
+      img.onerror = () => { img.remove(); thumb.textContent = "💊"; };
+      thumb.appendChild(img);
+    } else {
+      thumb.textContent = "💊";
+    }
+    if (p.sold_out) thumb.appendChild(el("span", "badge-sold", "품절"));
+    else if (p.paused) thumb.appendChild(el("span", "badge-sold badge-paused", "판매중지"));
+    thumb.setAttribute("role", "button");
+    thumb.setAttribute("tabindex", "0");
+    thumb.setAttribute("aria-label", (p.name || "상품") + " 복용법 보기");
+    thumb.addEventListener("click", () => openProductGuide(p));
+    thumb.addEventListener("keydown", (ev) => {
+      if ((ev.key === "Enter" || ev.key === " ") && !ev.isComposing) { ev.preventDefault(); openProductGuide(p); }
+    });
+    row.appendChild(thumb);
+
+    const main = el("div", "mi-main");
+    const nameEl = el("div", "mi-name", p.name || "상품");
+    nameEl.setAttribute("role", "button");
+    nameEl.setAttribute("tabindex", "0");
+    nameEl.addEventListener("click", () => openProductGuide(p));
+    nameEl.addEventListener("keydown", (ev) => {
+      if ((ev.key === "Enter" || ev.key === " ") && !ev.isComposing) { ev.preventDefault(); openProductGuide(p); }
+    });
+    main.appendChild(nameEl);
+    main.appendChild(el("div", "mi-price", fmtVnd(p.price_vnd)));
+    if (p.has_options && p.available && p.options_summary) {
+      const hint = el("div", "mi-opt", "증상·추가 약 선택: " + p.options_summary);
+      hint.title = p.options_summary;
+      main.appendChild(hint);
+    }
+    row.appendChild(main);
+
+    const side = el("div", "mi-side");
+    const btn = el("button", "mi-add");
+    btn.type = "button";
+    if (!p.available) {
+      btn.disabled = true;
+      btn.textContent = p.sold_out ? "품절" : (p.paused ? "판매중지" : "주문 불가");
+    } else if (p.has_options) {
+      btn.textContent = "담기 · 옵션";
+      btn.setAttribute("aria-label", (p.name || "상품") + " 옵션 선택 후 담기");
+      btn.addEventListener("click", () => { openOptionPicker(p, btn); });
+    } else {
+      btn.textContent = "담기";
+      btn.setAttribute("aria-label", (p.name || "상품") + " 장바구니 담기");
+      btn.addEventListener("click", () => {
+        addProductDirect(p);
+        btn.textContent = "담았어요 ✓";
+        setTimeout(() => { btn.textContent = "담기"; }, 1200);
+      });
+    }
+    side.appendChild(btn);
+    row.appendChild(side);
+    return row;
+  }
+
   // ---- chat send ----
   // '배달받을 장소 배달료 확인'·'배달료 확인' 버튼/입력인지 — 띄어쓰기·대소문자 차이를 무시하고 비교한다.
   function isDeliveryFeeCheckMessage(text) {
@@ -2041,13 +2391,15 @@
   function renderCart() {
     $("cartCount").textContent = String(cartCount());
     $("drawerCount").textContent = cart.length ? "(" + cartCount() + "개)" : "";
+    const menuCartBtn = $("menuCartBtn");
+    if (menuCartBtn) menuCartBtn.textContent = cart.length ? "🛒 장바구니 보기 (" + cartCount() + "개)" : "🛒 장바구니 보기";
 
     const box = $("cartItems");
     box.innerHTML = "";
     const totals = $("cartTotals");
 
     if (!cart.length) {
-      box.appendChild(el("div", "cart-empty", "장바구니가 비어 있어요.\nAI 상담에서 상품 카드의 [담기]를 눌러 주세요."));
+      box.appendChild(el("div", "cart-empty", "장바구니가 비어 있어요.\n아래 [📋 전체메뉴보기]에서 약을 골라 [담기]를 누르거나, AI 상담 상품 카드의 [담기]를 눌러 주세요."));
       totals.classList.add("hidden");
       $("orderSubmit").disabled = true;
       return;
@@ -3242,6 +3594,11 @@
   $("pgCloseBtn").addEventListener("click", closeProductGuide);
   $("pgAdd").addEventListener("click", addFromProductGuide);
   $("productGuideModal").addEventListener("click", (ev) => { if (ev.target === $("productGuideModal")) closeProductGuide(); });
+  // 📋 전체메뉴보기 모달
+  $("openMenuBtn").addEventListener("click", openMenu);
+  $("menuClose").addEventListener("click", closeMenu);
+  $("menuModal").addEventListener("click", (ev) => { if (ev.target === $("menuModal")) closeMenu(); });
+  $("menuCartBtn").addEventListener("click", () => { closeMenu(); openDrawer(); });
   // 👶 어린이 조제약 나이·몸무게 입력 모달
   $("childClose").addEventListener("click", closeChildInfoModal);
   $("childCancel").addEventListener("click", closeChildInfoModal);
@@ -3260,6 +3617,7 @@
     else if (optionPicker) closeOptionPicker();
     else if (!$("childModal").classList.contains("hidden")) closeChildInfoModal();
     else if (!$("pinModal").classList.contains("hidden")) closePinMap();
+    else if (!$("menuModal").classList.contains("hidden")) closeMenu();
   });
 
   // ---- init ----

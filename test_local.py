@@ -94,6 +94,7 @@ CATEGORIES = [
         "grid_name": "증상별 조제약",
         "desc": "조제 후 교환/취소/환불 불가 합니다",
         "products_count": 2,
+        "new_products_count": 1,
         "on_sale": True,
         "is_hidden": False,
     },
@@ -103,6 +104,7 @@ CATEGORIES = [
         "grid_name": "",
         "desc": "",
         "products_count": 3,
+        "new_products_count": 0,
         "on_sale": True,
         "is_hidden": False,
     },
@@ -112,6 +114,7 @@ CATEGORIES = [
         "grid_name": "",
         "desc": "",
         "products_count": 1,
+        "new_products_count": 0,
         "on_sale": True,
         "is_hidden": False,
     },
@@ -376,6 +379,10 @@ def main() -> int:
         check(cats["category_count"] == 3, "카테고리 3개")
         check(cats["total_products"] == 6, "상품 수 합 6")
         check(cats["categories"][0]["grid_name"] == "증상별 조제약", "짧은 표시명 포함")
+        check(cats["categories"][0]["description"] == "조제 후 교환/취소/환불 불가 합니다", "카테고리 설명(부제) 포함")
+        check(cats["categories"][0]["new_products_count"] == 1 and cats["categories"][0]["has_new"] is True, "신규상품 배지(new_products_count·has_new)")
+        check(cats["categories"][1]["has_new"] is False, "신규상품 없는 카테고리 has_new=False")
+        check([c["id"] for c in cats["categories"]] == ["1", "2", "3"], "카테고리 원래 순서 보존")
 
         # ------------------------------------------------------------------
         section("5. 카테고리별 상품 (get_category_items)")
@@ -495,6 +502,36 @@ def main() -> int:
         cat_schema = tools["get_category_items"].inputSchema
         check("category_name" in cat_schema.get("properties", {}), "get_category_items 스키마에 category_name")
         check(all(r["method"] == "GET" for r in fake.requests), "도구 실행 후에도 모든 요청 GET")
+
+        # ------------------------------------------------------------------
+        section("10. /chat 전체메뉴보기 API (/api/menu) — server.py")
+        from starlette.testclient import TestClient  # noqa: E402
+        with TestClient(server.app, base_url="http://testserver") as tc:
+            m_list = tc.get("/api/menu")
+            m_data = m_list.json()
+            check(m_list.status_code == 200 and m_data.get("ok") is True, "/api/menu 200")
+            check([c["id"] for c in m_data["categories"]] == ["1", "2", "3"], "/api/menu 카테고리 순서 = 배달K 순서")
+            check(m_data["categories"][0]["description"] == "조제 후 교환/취소/환불 불가 합니다", "/api/menu 카테고리 설명 보존")
+            check(m_data["categories"][0]["has_new"] is True and m_data["categories"][1]["has_new"] is False, "/api/menu 신규상품 배지")
+            check(m_data["total_products"] == 6 and m_data["category_count"] == 3, "/api/menu 상품 수 합·카테고리 수")
+            m_cat = tc.get("/api/menu?category_id=2")
+            c_data = m_cat.json()
+            check(m_cat.status_code == 200 and c_data.get("ok") is True, "/api/menu?category_id=2 200")
+            check(c_data["category"]["name"] == "진통해열/소염제" and c_data["returned"] == 3, "카테고리 안 약 3개")
+            c_by_id = {str(it["id"]): it for it in c_data["items"]}
+            check(c_by_id["101"]["available"] is True and c_by_id["101"]["price_vnd"] == 90000, "판매중 약 카드(사진·이름·가격·available)")
+            check(c_by_id["101"]["image_url"].startswith("https://"), "약 사진(image_url)")
+            check(c_by_id["103"]["available"] is False and c_by_id["103"]["paused"] is True, "판매중지 약 카드(주문 불가)")
+            check(c_data["status_counts"] == {"판매중": 2, "품절": 0, "판매중지": 1}, "/api/menu 상태 집계")
+            c_opt = tc.get("/api/menu?category_id=1").json()
+            opt_by_id = {str(it["id"]): it for it in c_opt["items"]}
+            check(opt_by_id["104"]["has_options"] is True and "약물 알러지" in opt_by_id["104"]["options_summary"], "옵션 있는 조제약 has_options·options_summary")
+            check(tc.get("/api/menu?category_id=abc").status_code == 400, "/api/menu 잘못된 category_id → 400")
+            check(tc.get("/api/menu?category_id=999").status_code == 404, "/api/menu 없는 category_id → 404")
+            chat_html = tc.get("/chat").text
+            check('id="openMenuBtn"' in chat_html and "📋 전체메뉴보기" in chat_html and 'id="menuModal"' in chat_html, "/chat 전체메뉴보기 버튼·모달")
+            check('fetch("/api/menu")' in chat_html and 'fetch("/api/menu?category_id="' in chat_html, "/chat 전체메뉴 API 호출")
+            check("addProductDirect(p);" in chat_html and "openOptionPicker(p, btn);" in chat_html and 'thumb.addEventListener("click", () => openProductGuide(p));' in chat_html, "/chat 메뉴 약 [담기]·복용법 모달 연동")
 
     finally:
         fake.shutdown()

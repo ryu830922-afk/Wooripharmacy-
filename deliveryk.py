@@ -511,6 +511,7 @@ class DeliveryKClient:
         total_products = 0
         for cat in categories or []:
             count = vnd(cat.get("products_count"))
+            new_count = vnd(cat.get("new_products_count"))
             total_products += count
             items.append({
                 "id": str(cat.get("id") or ""),
@@ -518,6 +519,9 @@ class DeliveryKClient:
                 "grid_name": cat.get("grid_name") or "",
                 "description": html_to_text(cat.get("desc")),
                 "products_count": count,
+                # 배달K 카테고리 화면의 [신규상품] 배지 (new_products_count > 0)
+                "new_products_count": new_count,
+                "has_new": new_count > 0,
                 "on_sale": bool(cat.get("on_sale")),
                 "is_hidden": bool(cat.get("is_hidden")),
             })
