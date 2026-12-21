@@ -337,6 +337,7 @@
       <div class="field">
         <label for="fAddress">배달 주소 (호치민 / 푸미흥) *</label>
         <textarea id="fAddress" name="address" maxlength="300" placeholder="예: 푸미흥 Happy Valley Block I, B-12-05 (Tân Phong, Quận 7)"></textarea>
+        <div class="form-note">약국에서 3km 이내는 무료배송, 3km 이상은 그랩(Grab) 요금 기준으로 배달비가 청구돼요. 최소 주문금액은 100,000동 이상입니다.</div>
       </div>
       <div class="field">
         <label for="fPayment">결제 방법 *</label>
@@ -392,6 +393,9 @@
   const STEP_FLOW = ["pending", "preparing", "delivering", "completed"];
   const CART_KEY = "woori_cart_v1";
   const ORDER_KEY = "woori_order_v1";
+  // 우리약국 자체 주문 정책 (서버 shop_policy.py 와 같은 내용 — 매장 정보를 못 불러와도 안내한다)
+  const DELIVERY_FEE_TEXT = "3km 이내 무료 (3km 이상 그랩비 기준)";
+  const MIN_ORDER_VND = 100000;
 
   const $ = (id) => document.getElementById(id);
   const el = (tag, cls, text) => {
@@ -571,7 +575,22 @@
       const reply = data.reply || "답변을 받지 못했어요. 잠시 후 다시 시도해 주세요.";
       addMessage("assistant", reply, data.products || []);
       history.push({ role: "assistant", content: reply });
-      if (data.shop) applyShopInfo({ shop: data.shop, status: data.shop, hours: { open: data.shop.open, close: data.shop.close }, delivery: { delivery_fee_vnd: data.shop.delivery_fee_vnd, min_order_vnd: data.shop.min_order_vnd } });
+      if (data.shop) {
+        const s = data.shop;
+        const prevDelivery = (shopInfo && shopInfo.delivery) || {};
+        applyShopInfo({
+          shop: s,
+          status: s,
+          hours: { open: s.open, close: s.close },
+          delivery: {
+            delivery_fee_vnd: s.delivery_fee_vnd,
+            delivery_fee_text: s.delivery_fee_text,
+            min_order_vnd: s.min_order_vnd,
+            min_order_text: s.min_order_text,
+            estimated_time_text: s.estimated_time_text || prevDelivery.estimated_time_text || ""
+          }
+        });
+      }
       if (data.code === "missing_api_key") {
         aiConfigured = false;
         $("apiBanner").classList.remove("hidden");
@@ -729,20 +748,24 @@
     });
 
     const delivery = (shopInfo && shopInfo.delivery) || {};
-    const fee = Math.max(0, Number(delivery.delivery_fee_vnd || 0));
-    const minOrder = Math.max(0, Number(delivery.min_order_vnd || 0));
+    const feeText = delivery.delivery_fee_text || DELIVERY_FEE_TEXT;
+    const minOrder = Math.max(MIN_ORDER_VND, Number(delivery.min_order_vnd || 0));
     const subtotal = cartSubtotal();
-    const total = subtotal + fee;
+    const total = subtotal;  // 3km 이내 무료배송 — 3km 이상은 그랩(Grab) 요금 기준으로 별도 안내
+    const shortfall = Math.max(0, minOrder - subtotal);
 
     totals.innerHTML = "";
     const row1 = el("div", "row"); row1.appendChild(el("span", null, "상품 합계")); row1.appendChild(el("b", null, fmtVnd(subtotal)));
-    const row2 = el("div", "row"); row2.appendChild(el("span", null, "배달비")); row2.appendChild(el("b", null, fee === 0 ? "무료" : fmtVnd(fee)));
+    const row2 = el("div", "row"); row2.appendChild(el("span", null, "배달비")); row2.appendChild(el("b", null, feeText));
+    const rowMin = el("div", "row"); rowMin.appendChild(el("span", null, "최소주문금액"));
+    const minVal = el("b", null, fmtVnd(minOrder) + (shortfall > 0 ? " (" + fmtVnd(shortfall) + " 부족)" : " 충족"));
+    if (shortfall > 0) minVal.style.color = "var(--red)";
+    rowMin.appendChild(minVal);
     const row3 = el("div", "row total"); row3.appendChild(el("span", null, "결제 예정 금액")); row3.appendChild(el("span", null, fmtVnd(total)));
-    totals.appendChild(row1); totals.appendChild(row2); totals.appendChild(row3);
+    totals.appendChild(row1); totals.appendChild(row2); totals.appendChild(rowMin); totals.appendChild(row3);
     const hintParts = [];
     if (delivery.estimated_time_text) hintParts.push("배달 예상 " + delivery.estimated_time_text);
-    if (minOrder > 0) hintParts.push(subtotal < minOrder ? ("최소주문금액 " + fmtVnd(minOrder) + " — 금액이 부족해요") : ("최소주문금액 " + fmtVnd(minOrder) + " 충족"));
-    hintParts.push("정확한 배달비는 주문 확인 시 안내드려요.");
+    hintParts.push("3km 이상 주소는 그랩(Grab) 요금 기준으로 배달비가 추가돼요.");
     totals.appendChild(el("div", "hint", hintParts.join(" · ")));
     totals.classList.remove("hidden");
   }
@@ -768,6 +791,12 @@
   async function submitOrder() {
     showFormError("");
     if (!cart.length) { showFormError("장바구니가 비어 있어요. 상품을 먼저 담아주세요."); return; }
+    const minOrder = Math.max(MIN_ORDER_VND, Number((shopInfo && shopInfo.delivery && shopInfo.delivery.min_order_vnd) || 0));
+    const subtotal = cartSubtotal();
+    if (subtotal < minOrder) {
+      showFormError("최소 주문금액은 " + fmtVnd(minOrder) + " 이상이에요. 지금 " + fmtVnd(subtotal) + "으로 " + fmtVnd(minOrder - subtotal) + " 부족해요.");
+      return;
+    }
     const name = $("fName").value.trim();
     const phone = $("fPhone").value.trim();
     const address = $("fAddress").value.trim();
@@ -958,12 +987,10 @@
     let text = "안녕하세요! 우리약국(호치민) 주문 도우미입니다. 💊\n\n" +
       "약 이름이나 증상을 말해 주시면 실시간 가격·재고를 확인해 드려요. 상품 카드의 [담기]를 누르면 장바구니에 담기고, 주문서를 보내면 약국으로 접수됩니다.\n\n" +
       "한국어 · Tiếng Việt · English 모두 괜찮아요.";
-    if (shopInfo && shopInfo.delivery) {
-      const d = shopInfo.delivery;
-      text += "\n\n- 배달비: " + (d.delivery_fee_text || (Number(d.delivery_fee_vnd || 0) === 0 ? "무료" : fmtVnd(d.delivery_fee_vnd)));
-      if (d.estimated_time_text) text += " · 배달 예상 " + d.estimated_time_text;
-      if (Number(d.min_order_vnd || 0) > 0) text += " · 최소주문 " + fmtVnd(d.min_order_vnd);
-    }
+    const d = (shopInfo && shopInfo.delivery) || {};
+    text += "\n\n- 배달비: " + (d.delivery_fee_text || DELIVERY_FEE_TEXT);
+    text += " · 최소주문 " + fmtVnd(Math.max(MIN_ORDER_VND, Number(d.min_order_vnd || 0))) + " 이상";
+    if (d.estimated_time_text) text += " · 배달 예상 " + d.estimated_time_text;
     addMessage("assistant", text);
   }
 

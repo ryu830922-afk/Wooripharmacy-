@@ -50,7 +50,9 @@ def new_order_message(order: dict) -> str:
     for item in order.get("items") or []:
         option = f" [{item['option_note']}]" if item.get("option_note") else ""
         lines.append(f"- {item['name']}{option} ×{item['qty']} ({item['line_total_vnd']:,}동)")
-    lines.append(f"배달비: {order['delivery_fee_vnd']:,}동 / 합계: {order['total_vnd']:,}동")
+    lines.append(
+        f"배달비: {order['delivery_fee_vnd']:,}동 (3km 이내 무료 · 3km 이상은 그랩 요금 기준) / 합계: {order['total_vnd']:,}동"
+    )
     if order.get("note"):
         lines.append(f"메모: {order['note']}")
     lines.append(f"접수: {order['created_at']}")

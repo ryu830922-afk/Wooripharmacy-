@@ -22,6 +22,8 @@ from typing import Any, Callable
 
 import anthropic
 
+import shop_policy
+
 log = logging.getLogger("woori.chat")
 
 VN_TZ = timezone(timedelta(hours=7))
@@ -56,8 +58,9 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "우리약국(호치민) 매장의 실시간 상태·영업 정보를 조회한다. "
             "지금 영업 중인지(is_open_now), 배달 가능 여부(is_delivery_now), 주문 접수 여부(is_accepting_orders), "
             "상태 요약(summary), 공지(notice), 영업시간(open/close/break_time/delivery_start/delivery_end), "
-            "배달비(delivery_fee_vnd), 최소주문금액(min_order_vnd), 배달 예상시간, 결제방법, 전화번호, 주소, "
-            "주문 전 안내문(notices.order_notice)을 돌려준다. 영업·배달·휴무·공지 질문에는 반드시 이 도구를 먼저 쓴다."
+            "배달비(3km 이내 무료배송, 3km 이상 그랩(Grab) 요금 기준 청구), 최소주문금액(100,000동 이상), "
+            "배달 예상시간, 결제방법, 전화번호, 주소, 주문 전 안내문(notices.order_notice), "
+            "우리약국 자체 주문 정책(order_policy)을 돌려준다. 영업·배달·배달비·최소주문금액·휴무·공지 질문에는 반드시 이 도구를 먼저 쓴다."
         ),
         "input_schema": {"type": "object", "properties": {}},
     },
@@ -162,7 +165,8 @@ def build_system_prompt(cart: list[dict] | None = None, now: datetime | None = N
 - AI는 주문을 확정하거나 접수하지 않습니다. 고객이 주문서를 보내기 전에는 "주문 완료"라고 말하지 마세요.
 - 결제: 계좌이체 권장(입금 확인 후 배달 출발). 현금 결제는 약국 기사 배달 시에만 가능하며(그랩 배달 불가, 배달까지 1~2시간 걸릴 수 있음) 가능하면 계좌이체를 부탁드립니다.
 - 계좌이체는 한국계좌→한국계좌, 베트남계좌→베트남계좌만 가능(한국계좌→베트남계좌 불가). 입금 후 캡처본을 채팅으로 보내 달라고 안내하세요.
-- 500,000동 이상 구매 시 호치민 일부 지역 무료배달(일부 지역·일부 조제약 제외).
+- 배달비: {shop_policy.DELIVERY_FEE_POLICY_TEXT}
+- 최소 주문금액: 100,000동 이상부터 주문할 수 있습니다. 100,000동 미만이면 주문 접수가 되지 않으니, 장바구니 합계와 부족한 금액을 함께 안내하세요.
 - 증상별 조제약은 질환별 가격이 정해져 있고 조제 후 교환·취소·환불이 불가합니다. 배달 출발 후 취소 시 약값이 청구될 수 있습니다.
 - 다이어트주사제(마운자로/위고비) 등 문의는 주문 전 상담이 필요하다고 안내하세요.
 - 자세한 주문 전 안내문은 get_shop_info의 notices.order_notice 를 참고해 요약해 주세요.
@@ -389,8 +393,11 @@ def _collect_products(tool_name: str, result_text: str, found: dict[str, dict], 
                 "delivery_end": hours.get("delivery_end"),
                 "delivery_fee_vnd": int(delivery.get("delivery_fee_vnd") or 0),
                 "delivery_fee_text": delivery.get("delivery_fee_text") or "",
+                "delivery_free_radius_km": delivery.get("delivery_free_radius_km"),
+                "delivery_fee_over_radius_text": delivery.get("delivery_fee_over_radius_text") or "",
                 "min_order_vnd": int(delivery.get("min_order_vnd") or 0),
                 "min_order_text": delivery.get("min_order_text") or "",
+                "policy_note": delivery.get("policy_note") or "",
                 "estimated_time_text": delivery.get("estimated_time_text") or "",
                 "payment_methods": delivery.get("payment_methods") or [],
             }

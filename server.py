@@ -33,6 +33,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 import admin_auth
 import ai_chat
 import orders
+import shop_policy
 from ai_chat import PharmacyChat
 from deliveryk import DeliveryKClient, DeliveryKError, now_iso
 from notifications import new_order_message, send_telegram, telegram_configured
@@ -98,14 +99,16 @@ def get_shop_info() -> str:
     - status: 지금 영업 중인지(is_open_now), 배달 가능 여부(is_delivery_now), 브레이크타임·휴무 여부,
       지금 주문을 받는지(is_accepting_orders), 상태 요약(summary), 공지(notice), 상태 갱신 시각
     - hours: 영업 시작/종료 시간(open/close), 브레이크타임, 배달 가능 시간, 정기휴무
-    - delivery: 배달 여부, 배달 유형, 배달비, 최소주문금액(min_order_vnd), 배달 예상시간, 결제방법
+    - delivery: 배달 여부, 배달 유형, 배달비(3km 이내 무료, 3km 이상 그랩 요금 기준), 최소주문금액(100,000동 이상),
+      배달 예상시간, 결제방법, 우리약국 자체 주문 정책(policy_note)
+    - order_policy: 자체 주문 정책 원문 (3km 이내 무료배송 / 3km 이상 그랩비 기준 / 최소주문 100,000동 이상)
     - shop: 상호·주소·전화번호·카카오톡 ID·평점
     - notices: 상태 공지, 주문 전 안내문(order_notice), 매장 소개
 
     배달K 공개 스토어프론트(shop 7537)를 최대 45초 캐시로 실시간 조회합니다. 읽기 전용입니다.
     """
     try:
-        return _dumps(client.get_shop_info())
+        return _dumps(shop_policy.apply_shop_policy(client.get_shop_info()))
     except DeliveryKError as exc:
         return _error(f"배달K 매장 정보를 불러오지 못했습니다: {exc}")
     except Exception as exc:  # noqa: BLE001 - 도구는 예외 대신 메시지를 돌려준다
@@ -343,12 +346,14 @@ async def api_shop(request: Request) -> Response:
     except Exception as exc:  # noqa: BLE001
         log.exception("api_shop 실패")
         return JSONResponse({"ok": False, "code": "deliveryk_error", "error": f"매장 정보를 불러오지 못했습니다: {exc}"}, status_code=502)
+    info = shop_policy.apply_shop_policy(info)
     return JSONResponse({
         "ok": True,
         "shop": info.get("shop") or {},
         "status": info.get("status") or {},
         "hours": info.get("hours") or {},
         "delivery": info.get("delivery") or {},
+        "order_policy": info.get("order_policy") or {},
         "fetched_at": info.get("fetched_at"),
     })
 
@@ -400,18 +405,18 @@ async def api_create_order(request: Request) -> Response:
             headers={"Retry-After": str(retry_after)},
         )
 
+    # 우리약국 자체 주문 정책: 배달비는 3km 이내 무료(3km 이상은 그랩 요금 기준 별도 안내·청구)이므로
+    # 주문 접수 시 배달비 0동으로 저장하고, 최소 주문금액 100,000동 이상을 검증한다.
     delivery_fee = 0
-    min_order = 0
-    try:
-        info = await run_in_threadpool(client.get_shop_info)
-        delivery = info.get("delivery") or {}
-        delivery_fee = max(0, int(delivery.get("delivery_fee_vnd") or 0))
-        min_order = max(0, int(delivery.get("min_order_vnd") or 0))
-    except Exception as exc:  # noqa: BLE001 - 매장 정보 실패가 주문을 막지 않는다
-        log.warning("주문 접수 중 매장 정보 조회 실패(배달비 0으로 진행): %s", exc)
-    if min_order and clean["subtotal_vnd"] < min_order:
+    min_order = shop_policy.MIN_ORDER_VND
+    if clean["subtotal_vnd"] < min_order:
+        shortfall = min_order - clean["subtotal_vnd"]
         return JSONResponse(
-            {"ok": False, "code": "min_order", "error": f"최소주문금액은 {min_order:,}동입니다. 장바구니 금액을 확인해 주세요."},
+            {
+                "ok": False,
+                "code": "min_order",
+                "error": f"최소 주문금액은 {shop_policy.MIN_ORDER_TEXT}입니다. 현재 {clean['subtotal_vnd']:,}동으로 {shortfall:,}동 부족해요.",
+            },
             status_code=400,
         )
 

@@ -113,3 +113,7 @@ def test_first_message_is_still_stateless_json(client, stub_dk):
     data = json.loads(result["content"][0]["text"])
     assert data["shop"]["name"] == "우리약국(호치민)"
     assert stub_dk.calls and stub_dk.calls[0][0] == "get_shop_info"
+    # 우리약국 자체 주문 정책이 MCP get_shop_info 결과에도 반영된다
+    assert data["delivery"]["min_order_vnd"] == 100000
+    assert data["delivery"]["delivery_fee_text"] == "3km 이내 무료 (3km 이상 그랩비 기준)"
+    assert data["order_policy"]["delivery_free_radius_km"] == 3

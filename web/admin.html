@@ -527,7 +527,7 @@
 
     // total
     const totalRow = el("div", "oc-total");
-    totalRow.appendChild(el("span", null, "상품 " + fmtVnd(order.subtotal_vnd) + " · 배달비 " + (Number(order.delivery_fee_vnd || 0) === 0 ? "무료" : fmtVnd(order.delivery_fee_vnd)) + " · 합계"));
+    totalRow.appendChild(el("span", null, "상품 " + fmtVnd(order.subtotal_vnd) + " · 배달비 " + (Number(order.delivery_fee_vnd || 0) === 0 ? "3km 이내 무료 (3km 이상 그랩비 기준)" : fmtVnd(order.delivery_fee_vnd)) + " · 합계"));
     totalRow.appendChild(el("b", null, fmtVnd(order.total_vnd)));
     card.appendChild(totalRow);
 

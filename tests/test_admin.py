@@ -18,7 +18,7 @@ def order_payload(name="홍길동", phone="090 123 4567"):
         "address": "푸미흥 Happy Valley Block I, B-12-05, Quận 7",
         "payment_method": "bank_transfer",
         "note": "문 앞에 놔주세요",
-        "items": [{"id": "101", "name": "타이레놀 500mg", "price_vnd": 15000, "qty": 2}],
+        "items": [{"id": "101", "name": "타이레놀 500mg", "price_vnd": 15000, "qty": 7}],
     }
 
 
@@ -166,7 +166,7 @@ def test_admin_order_list_counts_and_filter(client, tmp_store, stub_dk, logged_i
     first = data["orders"][-1]
     for field in ("customer_name", "phone", "address", "items", "total_vnd", "note", "payment_label", "created_at", "history"):
         assert field in first
-    assert first["items"][0]["line_total_vnd"] == 30000
+    assert first["items"][0]["line_total_vnd"] == 105000
     assert first["created_at"].endswith("+07:00")
 
     # 상태 변경 후 필터

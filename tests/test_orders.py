@@ -174,24 +174,41 @@ def test_payment_method_korean_labels_are_accepted(client, tmp_store, stub_dk):
         assert order["payment_label"] == label
 
 
-def test_delivery_fee_added_from_shop_info(client, tmp_store, monkeypatch):
-    monkeypatch.setattr(server, "client", StubDeliveryK(fee=10000))
+def test_delivery_fee_follows_shop_policy_3km_free_grab_over_3km(client, tmp_store, monkeypatch):
+    # 배달K 매장 설정값(예: 10,000동)과 무관하게 자체 주문 정책(3km 이내 무료, 3km 이상 그랩 요금 기준)이 적용된다.
+    monkeypatch.setattr(server, "client", StubDeliveryK(fee=10000, min_order=500000))
     resp = _create(client)
-    assert resp.status_code == 201
+    assert resp.status_code == 201, resp.text
     order = resp.json()["order"]
     assert order["subtotal_vnd"] == 120000
-    assert order["delivery_fee_vnd"] == 10000
-    assert order["total_vnd"] == 130000
+    assert order["delivery_fee_vnd"] == 0
+    assert order["total_vnd"] == 120000
 
 
-def test_min_order_amount_is_enforced(client, tmp_store, monkeypatch):
-    monkeypatch.setattr(server, "client", StubDeliveryK(min_order=500000))
-    resp = _create(client)
+def test_min_order_amount_is_enforced(client, tmp_store, stub_dk):
+    # 최소 주문금액 100,000동 미만은 배달K 설정(0동/없음)과 무관하게 거절한다.
+    resp = _create(
+        client,
+        items=[{"id": "101", "name": "타이레놀 500mg", "price_vnd": 15000, "qty": 2}],
+    )
     assert resp.status_code == 400
     data = resp.json()
+    assert data["ok"] is False
     assert data["code"] == "min_order"
-    assert "500,000동" in data["error"]
+    assert "100,000동" in data["error"]
+    assert "30,000동" in data["error"]
+    assert "70,000동" in data["error"]
     assert tmp_store.list_orders() == []
+
+
+def test_min_order_boundary_100000_vnd(client, tmp_store, stub_dk):
+    below = _create(client, items=[{"id": "101", "name": "타이레놀 500mg", "price_vnd": 99999, "qty": 1}])
+    assert below.status_code == 400
+    assert below.json()["code"] == "min_order"
+
+    exact = _create(client, items=[{"id": "101", "name": "타이레놀 500mg", "price_vnd": 50000, "qty": 2}])
+    assert exact.status_code == 201, exact.text
+    assert exact.json()["order"]["subtotal_vnd"] == 100000
 
 
 def test_order_still_succeeds_when_deliveryk_is_down(client, tmp_store, monkeypatch):

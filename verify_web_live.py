@@ -138,6 +138,9 @@ def main() -> int:
         check(shop.get("shop", {}).get("name") == "우리약국(호치민)", "상호 우리약국(호치민)")
         check(shop.get("hours", {}).get("open") == "08:00" and shop.get("hours", {}).get("close") == "22:00", "영업시간 08:00~22:00")
         check("delivery_fee_vnd" in shop.get("delivery", {}), "배달비 필드 있음")
+        check(shop.get("delivery", {}).get("delivery_fee_text") == "3km 이내 무료 (3km 이상 그랩비 기준)", "배달비 정책: 3km 이내 무료 (3km 이상 그랩비 기준)")
+        check(shop.get("delivery", {}).get("min_order_vnd") == 100000, "최소주문금액 100,000동")
+        check(shop.get("order_policy", {}).get("delivery_free_radius_km") == 3, "order_policy 3km")
 
         section("4. /api/chat (키 없음 → 친절 안내)")
         chat_resp = client.post("/api/chat", json={"messages": [{"role": "user", "content": "지금 영업해요?"}]})
@@ -152,6 +155,9 @@ def main() -> int:
         sale = next((it for it in found.get("items", []) if it.get("status") == "판매중"), None) or (found.get("items") or [None])[0]
         check(sale is not None and sale.get("status") == "판매중", f"실제 판매중 상품 조회: {sale.get('name') if sale else None} ({sale.get('price_text') if sale else ''}, orderable_now={sale.get('orderable_now') if sale else None})")
         items = [{"id": sale["id"], "name": sale["name"], "price_vnd": sale["price_vnd"], "qty": 1}]
+        # 자체 주문 정책: 최소 주문금액 100,000동 이상을 넘도록 수량을 맞춘다.
+        while sale["price_vnd"] * items[0]["qty"] < 100000:
+            items[0]["qty"] += 1
         if sale.get("has_options"):
             items[0]["option_note"] = "검증 테스트"
         payload = {
@@ -172,8 +178,9 @@ def main() -> int:
         check(bool(re.fullmatch(r"WR-\d{8}-\d{3}", order_id)), f"주문번호 형식 {order_id}")
         check(bool(token) and len(token) >= 20, "order_token 발급")
         expected_fee = int(shop.get("delivery", {}).get("delivery_fee_vnd") or 0)
-        check(order.get("subtotal_vnd") == sale["price_vnd"], "상품 합계 = 실제 판매가")
-        check(order.get("total_vnd") == sale["price_vnd"] + expected_fee, "합계 = 상품가 + 배달비")
+        expected_subtotal = sale["price_vnd"] * items[0]["qty"]
+        check(order.get("subtotal_vnd") == expected_subtotal, "상품 합계 = 실제 판매가 × 수량")
+        check(order.get("total_vnd") == expected_subtotal + expected_fee, "합계 = 상품가 + 배달비")
         check(order.get("status") == "pending" and order.get("status_label") == "접수 대기", "초기 상태 접수 대기")
 
         poll = client.get(f"/api/orders/{order_id}", params={"token": token})

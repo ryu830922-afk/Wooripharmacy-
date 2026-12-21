@@ -24,6 +24,11 @@ def test_chat_page_served_as_mobile_html(client):
     assert "담기" in html
     assert "계좌이체" in html
     assert "5초" in html or "5000" in html
+    # 배달비·최소주문금액 정책 안내 (첫 인사·장바구니·주문서)
+    assert "3km 이내 무료 (3km 이상 그랩비 기준)" in html
+    assert "100,000동 이상" in html
+    assert "MIN_ORDER_VND = 100000" in html
+    assert "최소 주문금액은 " in html and "이상이에요" in html
 
 
 def test_admin_page_served_as_html(client):
@@ -67,6 +72,12 @@ def test_api_shop_returns_live_fields_from_deliveryk_client(client, stub_dk):
     assert data["status"]["is_open_now"] is True
     assert data["hours"]["open"] == "08:00"
     assert data["delivery"]["delivery_fee_vnd"] == 0
+    assert data["delivery"]["delivery_fee_text"] == "3km 이내 무료 (3km 이상 그랩비 기준)"
+    assert data["delivery"]["delivery_free_radius_km"] == 3
+    assert data["delivery"]["min_order_vnd"] == 100000
+    assert data["delivery"]["min_order_text"] == "100,000동 이상"
+    assert data["order_policy"]["min_order_vnd"] == 100000
+    assert "3km" in data["order_policy"]["delivery_fee_policy"]
     assert "phone" in data["shop"]
 
 

@@ -198,6 +198,13 @@ def test_chat_tool_use_loop_calls_deliveryk_and_returns_cards(client, install_fa
     assert data["shop"]["is_open_now"] is True
     assert data["shop"]["open"] == "08:00"
     assert data["shop"]["summary"]
+    # 우리약국 자체 주문 정책(3km 이내 무료·3km 이상 그랩비 기준, 최소주문 100,000동)이 shop 에 담긴다
+    assert data["shop"]["min_order_vnd"] == 100000
+    assert data["shop"]["delivery_fee_vnd"] == 0
+    assert "3km 이내 무료" in data["shop"]["delivery_fee_text"]
+    assert "그랩" in data["shop"]["delivery_fee_text"]
+    assert "100,000동" in data["shop"]["min_order_text"]
+    assert "3km" in data["shop"]["policy_note"]
 
     # Anthropic 호출 검증: 모델·도구·시스템 프롬프트·thinking between_tools
     assert len(fake.messages.calls) == 2
@@ -473,6 +480,31 @@ def test_system_prompt_contains_vietnamese_english_guidance():
     assert "계좌이체" in prompt
     assert "호치민" in prompt
     assert "claude" not in prompt.lower()
+
+
+def test_system_prompt_has_new_delivery_fee_and_min_order_policy():
+    prompt = ai_chat.build_system_prompt()
+    assert "3km 이내" in prompt and "무료배송" in prompt
+    assert "그랩(Grab) 요금 기준" in prompt
+    assert "최소 주문금액: 100,000동 이상" in prompt
+    assert "500,000동 이상 구매 시" not in prompt
+    assert "최소주문금액 없음" not in prompt
+
+
+def test_get_shop_info_tool_result_includes_shop_policy(stub_dk):
+    data = json.loads(server.get_shop_info())
+    delivery = data["delivery"]
+    assert delivery["delivery_fee_vnd"] == 0
+    assert delivery["delivery_fee_text"] == "3km 이내 무료 (3km 이상 그랩비 기준)"
+    assert delivery["delivery_free_radius_km"] == 3
+    assert delivery["min_order_vnd"] == 100000
+    assert delivery["min_order_text"] == "100,000동 이상"
+    assert "3km" in delivery["policy_note"] and "100,000동" in delivery["policy_note"]
+    policy = data["order_policy"]
+    assert policy["delivery_free_radius_km"] == 3
+    assert policy["min_order_vnd"] == 100000
+    assert "그랩" in policy["delivery_fee_policy"]
+    assert "100,000동" in policy["min_order_policy"]
 
 
 def test_select_product_cards_token_match_and_fallback():
