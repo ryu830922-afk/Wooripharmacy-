@@ -413,3 +413,30 @@ def test_chat_welcome_message_has_no_delivery_fee_line(client):
     # 장바구니 합계의 배달비 힌트·DELIVERY_FEE_TEXT 상수는 다른 곳에서 계속 사용한다
     assert "DELIVERY_FEE_TEXT = \"호치민 전역 배달 가능" in html
     assert "hintParts.push(delivery.delivery_fee_text || DELIVERY_FEE_TEXT);" in html
+
+
+def test_chat_welcome_message_shows_order_method_guide(client):
+    """첫 인사 말풍선(addWelcome): 중간 안내 문구를 빼고 '✌️주문방법✌️' 안내로 교체."""
+    html = client.get("/chat").text
+    start = html.index("function addWelcome()")
+    end = html.index("// ---- events ----", start)
+    welcome = html[start:end]
+    # 맨 위 인사는 유지
+    assert 'let text = "안녕하세요! 우리약국(호치민) 주문 도우미입니다. 💊\\n\\n" +' in welcome
+    # 빨간 동그라미에 있던 이전 중간 안내 문구는 빠졌다
+    assert "약 이름이나 증상을 말해 주시면" not in welcome
+    assert "실시간 가격·재고를 확인해 드려요" not in welcome
+    assert "상품 카드의 [담기]를 누르면 장바구니에" not in welcome
+    assert "증상별 조제약은 상품 카드의 [담기]를 누르면" not in welcome
+    assert "Tiếng Việt" not in welcome
+    assert "모두 괜찮아요" not in welcome
+    # 사용자 원문 그대로 주문방법 안내가 들어간다
+    assert '"✌️주문방법✌️\\n" +' in welcome
+    assert '"- 전체메뉴에서 필요한 약 주문\\n" +' in welcome
+    assert '"- 채팅 Ai주문 도우미에게 증상 얘기하고 약 추천받기\\n" +' in welcome
+    assert '"- 약국 직원 상담 통해 주문 (상담요청이 많을 시 답변이 다소 늦어질수 있는점 참고 부탁드립니다)\\n" +' in welcome
+    assert '"💥배달 완료 후 약 주문내역이 모두 삭제됩니다💥";' in welcome
+    # 아래 항목(최소주문·영업시간)과 노란 공지 박스는 그대로
+    assert 'text += "\\n\\n- 최소주문 "' in welcome
+    assert "- 영업시간: 월~토 08:00~22:00 · 배달 가능 시간: 08:00~21:40 · 일요일 정기휴무" in welcome
+    assert "addMessage(\"assistant\", text, null, welcomeNotice)" in welcome

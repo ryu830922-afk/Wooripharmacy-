@@ -438,7 +438,9 @@ def test_chat_page_has_option_modal_and_option_order_fields(client):
     assert "openOptionPicker" in html and "/api/product/" in html
     assert "selected_options" in html and "options_text" in html and "unit_price_vnd" in html
     assert "options_extra_vnd" in html and "증상·추가 약 선택" in html
-    assert "증상과 추가 약을 체크하실 수 있어요" in html
+    # 첫 인사 안내 문구 교체 후에도 옵션 선택 모달의 증상 체크 안내는 유지
+    assert "증상 체크와 추가 약을 선택해 주세요" in html
+    assert "증상과 추가 약을 체크하실 수 있어요" not in html
     # 결제수단은 계좌이체·만나서 현금결제 2종만 안내
     assert "만나서 현금결제" in html
     assert "배달 시 결제" not in html
