@@ -86,6 +86,41 @@ def test_chat_page_served_as_mobile_html(client):
     assert 'addMessage("assistant", reply, data.products || [], null, !!data.show_delivery_fee_button, !!data.show_severe_symptom_button);' in html
 
 
+def test_chat_pin_confirm_shows_delivery_notice_only_over_3km(client):
+    """/chat 지도 핀 확정: 3km 이내 무료지역은 채팅 안내 말풍선 없이 조용히 반영, 3km 초과일 때만 summary_message 전송."""
+    html = client.get("/chat").text
+    # 지도 핀 응답의 in_free_radius(3km 이내 기본 무료지역)를 pinState.quote 에 보관한다
+    assert "in_free_radius: !!data.in_free_radius" in html
+    start = html.index("function confirmPin()")
+    end = html.index("\n  let addressTimer = null;", start)
+    confirm = html[start:end]
+    # 3km 이내(무료 반경) 여부 판정 — 서버 in_free_radius 우선, 없으면 distance_km <= 3.0
+    assert (
+        'const inFreeRadius = typeof q.in_free_radius === "boolean" ? q.in_free_radius '
+        ': (q.distance_km != null && Number(q.distance_km) <= freeKm);' in confirm
+    )
+    # 3km 초과(!inFreeRadius)일 때만 채팅창에 summary_message 말풍선을 보낸다
+    assert "if (!inFreeRadius && q.summary_message) {" in confirm
+    assert 'const confirmText = "📍 " + q.summary_message;' in confirm
+    assert 'addMessage("assistant", confirmText);' in confirm
+    assert 'history.push({ role: "assistant", content: confirmText });' in confirm
+    assert confirm.count("addMessage(") == 1
+    assert confirm.count("history.push(") == 1
+    assert confirm.index("if (!inFreeRadius && q.summary_message) {") < confirm.index('addMessage("assistant", confirmText);')
+    # 예전처럼 무조건 summary_message·reason 말풍선을 보내지 않는다
+    assert "lines.push" not in confirm
+    # 3km 이내 무료지역 토스트에는 배달료 안내 문구를 붙이지 않는다
+    assert (
+        'toast(inFreeRadius ? "📍 배달 위치를 저장했어요" : "📍 배달 위치를 저장했어요 · " + (q.summary_message || q.reason || ""));'
+        in confirm
+    )
+    # 무료지역이어도 주소·장바구니 배달비(0동)·모달 닫기는 그대로 반영
+    assert '$("fAddress").value = addr;' in confirm
+    assert 'deliveryQuote = Object.assign({}, q, { estimated: true, mode: "pin", source: "coords", address: addr, in_free_radius: inFreeRadius });' in confirm
+    assert "renderCart();" in confirm
+    assert "closePinMap();" in confirm
+
+
 def test_admin_page_served_as_html(client):
     resp = client.get("/admin")
     assert resp.status_code == 200

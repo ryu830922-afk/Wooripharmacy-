@@ -468,6 +468,16 @@ def main() -> int:
         near = client.post("/api/delivery-fee", json={"lat": 10.7298, "lng": 106.7075, "subtotal_vnd": 120000}).json()
         check(near.get("ok") is True and near.get("estimated") is True and near.get("delivery_fee_vnd") == 0 and near.get("in_free_radius") is True, f"3km 이내 → 무료 ({near.get('reason')})")
         check(near.get("summary_message", "").startswith("현재 주소는 도로거리 약 ") and near.get("summary_message", "").endswith("(3km 이내)로 주문금액과 무관하게 배달비 무료입니다."), f"3km 이내 안내 문구: {near.get('summary_message')}")
+        # 특수 요금 구역 — Sunrise City / Sunrise Cityview 일대: 500,000동 미만 30,000동, 이상 무료
+        sv_small = client.post("/api/delivery-fee", json={"lat": 10.7457, "lng": 106.7014, "subtotal_vnd": 300000}).json()
+        check(sv_small.get("delivery_fee_vnd") == 30000 and sv_small.get("rule") == "sunrise_city_zone" and sv_small.get("in_free_radius") is False, f"Sunrise Cityview 300,000동 → 30,000동 ({sv_small.get('reason')})")
+        sv_big = client.post("/api/delivery-fee", json={"lat": 10.7457, "lng": 106.7014, "subtotal_vnd": 500000}).json()
+        check(sv_big.get("delivery_fee_vnd") == 0 and sv_big.get("rule") == "sunrise_city_zone" and sv_big.get("in_free_radius") is False, f"Sunrise Cityview 500,000동 → 무료 ({sv_big.get('reason')})")
+        # 특수 요금 구역 — Midtown Phú Mỹ Hưng 일대: 500,000동 미만 30,000동, 이상 무료
+        mt_small = client.post("/api/delivery-fee", json={"lat": 10.7248, "lng": 106.7285, "subtotal_vnd": 300000}).json()
+        check(mt_small.get("delivery_fee_vnd") == 30000 and mt_small.get("rule") == "midtown_zone" and mt_small.get("in_free_radius") is False, f"Midtown 300,000동 → 30,000동 ({mt_small.get('reason')})")
+        mt_big = client.post("/api/delivery-fee", json={"lat": 10.7248, "lng": 106.7285, "subtotal_vnd": 500000}).json()
+        check(mt_big.get("delivery_fee_vnd") == 0 and mt_big.get("rule") == "midtown_zone" and mt_big.get("in_free_radius") is False, f"Midtown 500,000동 → 무료 ({mt_big.get('reason')})")
         # 약국에서 도로거리 3km 초과(7군 남쪽) → 기본 15,000동 + 추가 2km당 10,000동
         far = client.post("/api/delivery-fee", json={"lat": 10.6950, "lng": 106.7200, "subtotal_vnd": 120000}).json()
         far_expected = expected_delivery_fee(far.get("distance_km"))

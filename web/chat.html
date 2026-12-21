@@ -1394,7 +1394,8 @@
         distance_km: data.distance_km, distance_source: data.distance_source || "",
         straight_distance_km: data.straight_distance_km, reason: data.reason || "", source: data.source || "",
         summary_message: data.summary_message || "", fee_under_500k_vnd: Number(data.fee_under_500k_vnd || 0),
-        fee_over_500k_vnd: Number(data.fee_over_500k_vnd || 0),
+        fee_over_500k_vnd: Number(data.fee_over_500k_vnd || 0), in_free_radius: !!data.in_free_radius,
+        free_radius_km: Number(data.free_radius_km || FREE_RADIUS_KM),
         estimated: true, subtotal_vnd: Number(data.subtotal_vnd || 0), mode: mode || "address",
         address: addressText || "", zone_name: data.zone_name || "", rule: data.rule || ""
       };
@@ -1471,6 +1472,7 @@
           delivery_fee_vnd: Number(data.delivery_fee_vnd || 0), reason: data.reason || q.reason,
           summary_message: data.summary_message || q.summary_message || "",
           fee_under_500k_vnd: Number(data.fee_under_500k_vnd || 0), fee_over_500k_vnd: Number(data.fee_over_500k_vnd || 0),
+          in_free_radius: data.in_free_radius !== undefined ? !!data.in_free_radius : q.in_free_radius,
           subtotal_vnd: Number(data.subtotal_vnd || 0), rule: data.rule || q.rule, zone_name: data.zone_name || ""
         });
         const free = Number(data.delivery_fee_vnd || 0) === 0;
@@ -1542,6 +1544,7 @@
       distance_source: data.distance_source || "", reason: data.reason || "", rule: data.rule || "",
       summary_message: data.summary_message || "", fee_under_500k_vnd: Number(data.fee_under_500k_vnd || 0),
       fee_over_500k_vnd: Number(data.fee_over_500k_vnd || 0), display_name: data.display_name || "",
+      in_free_radius: !!data.in_free_radius, free_radius_km: Number(data.free_radius_km || FREE_RADIUS_KM),
       zone_name: data.zone_name || "", subtotal_vnd: Number(data.subtotal_vnd || 0),
       address: pinState.addressText || data.display_name || ""
     };
@@ -1652,21 +1655,22 @@
     const currentAddress = $("fAddress").value.trim();
     const addr = (q.address || "").trim() || currentAddress || ("지도 핀 위치 (" + Number(q.lat).toFixed(5) + ", " + Number(q.lng).toFixed(5) + ")");
     $("fAddress").value = addr;
-    deliveryQuote = Object.assign({}, q, { estimated: true, mode: "pin", source: "coords", address: addr });
+    // 3km 이내 기본 무료지역(in_free_radius)인지 판정 — 서버 플래그 우선, 없으면 도로거리로 판정
+    const freeKm = Number(q.free_radius_km || FREE_RADIUS_KM);
+    const inFreeRadius = typeof q.in_free_radius === "boolean" ? q.in_free_radius : (q.distance_km != null && Number(q.distance_km) <= freeKm);
+    deliveryQuote = Object.assign({}, q, { estimated: true, mode: "pin", source: "coords", address: addr, in_free_radius: inFreeRadius });
     const free = Number(q.delivery_fee_vnd || 0) === 0;
     showFeeResult(free ? "ok" : "", "📍 " + (q.summary_message || q.reason || ("배달비 " + fmtVnd(q.delivery_fee_vnd))), true, true);
     renderCart();
     closePinMap();
-    // 채팅창에도 확인 결과 안내 메시지를 남긴다
-    const lines = [];
-    if (q.summary_message) lines.push("📍 " + q.summary_message);
-    if (q.reason) lines.push("🚚 " + q.reason);
-    if (lines.length) {
-      const confirmText = lines.join("\n");
+    // 채팅창에는 3km 초과(무료 반경 밖)일 때만 배달료 안내 말풍선을 남긴다.
+    // 3km 이내 기본 무료지역은 안내 문구 없이 주소·배달비(0동)만 조용히 반영한다.
+    if (!inFreeRadius && q.summary_message) {
+      const confirmText = "📍 " + q.summary_message;
       addMessage("assistant", confirmText);
       history.push({ role: "assistant", content: confirmText });
     }
-    toast("📍 배달 위치를 저장했어요 · " + (q.summary_message || q.reason || ""));
+    toast(inFreeRadius ? "📍 배달 위치를 저장했어요" : "📍 배달 위치를 저장했어요 · " + (q.summary_message || q.reason || ""));
   }
 
   let addressTimer = null;

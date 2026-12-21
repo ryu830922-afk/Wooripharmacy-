@@ -12,6 +12,10 @@
        steps = max(1, math.ceil((distance_km - 3.0) / 2.0))
        delivery_fee = 15_000 + (steps - 1) * 10_000
        (3.1~5.0km = 15,000동, 5.1~7.0km = 25,000동, 7.1~9.0km = 35,000동, 13.1~15.0km = 65,000동)
+    4) [특수 요금 구역] Sunrise City / Sunrise Cityview 일대(켄터강 남쪽·롯데마트~선라이즈 시티뷰) 와
+       Midtown Phú Mỹ Hưng 일대(M5/M6/M7/M8) — 3km 이내라도 상품 합계 500,000동 미만 → 30,000동
+       (rule="sunrise_city_zone" / "midtown_zone", in_free_radius=False), 500,000동 이상 → 무료(0동)
+       (빨간 구역 50만동 이상 무료 적용)
 
 도로 주행거리
 - OSRM 공개 API (https://router.project-osrm.org/route/v1/driving/{SHOP_LNG},{SHOP_LAT};{lng},{lat}?overview=false)
@@ -83,6 +87,37 @@ ZONE_FREE_MIN_SUBTOTAL_VND = 500_000
 BASE_DELIVERY_FEE_VND = 15_000
 OVER_RADIUS_STEP_KM = 2.0
 OVER_RADIUS_STEP_VND = 10_000
+
+# 특수 요금 구역 (사장님 결정) — 3km 이내라도 500,000동 미만이면 30,000동, 500,000동 이상은 무료(0동)
+# - 500,000동 이상: 빨간 구역(지정 구역) 50만동 이상 무료 적용 → 0동
+# - 500,000동 미만: 3km 이내여도 30,000동 (in_free_radius=False 로 처리해 /chat 에서도 배달료 안내 문구 표시)
+# 판정 범위는 구역마다 경계 상자(lat_range × lng_range) 안 또는 centers 각 지점 반경 radius_m 안:
+#  · Sunrise City / Sunrise Cityview 일대 — lat 10.7350~10.7510, lng 106.6950~106.7060
+#    (켄터강 남쪽·롯데마트~선라이즈 시티뷰, Sunrise Cityview·Sunrise City 반경 500m)
+#  · Midtown Phú Mỹ Hưng 일대 — lat 10.7200~10.7280, lng 106.7245~106.7350
+#    (Midtown M5/M6/M7/M8, 중심 10.7248, 106.7285 반경 500m)
+SUNRISE_CITY_RULE = "sunrise_city_zone"
+MIDTOWN_RULE = "midtown_zone"
+SPECIAL_ZONES: tuple[dict[str, Any], ...] = (
+    {
+        "rule": SUNRISE_CITY_RULE,
+        "name": "Sunrise City / Sunrise Cityview 일대",
+        "lat_range": (10.7350, 10.7510),
+        "lng_range": (106.6950, 106.7060),
+        "centers": ((10.7457, 106.7014), (10.7393, 106.7001)),  # Sunrise Cityview · Sunrise City
+        "radius_m": 500.0,
+    },
+    {
+        "rule": MIDTOWN_RULE,
+        "name": "Midtown Phú Mỹ Hưng 일대",
+        "lat_range": (10.7200, 10.7280),
+        "lng_range": (106.7245, 106.7350),
+        "centers": ((10.7248, 106.7285),),  # Midtown M5/M6/M7/M8
+        "radius_m": 500.0,
+    },
+)
+SPECIAL_ZONE_MIN_SUBTOTAL_VND = ZONE_FREE_MIN_SUBTOTAL_VND  # 500,000동
+SPECIAL_ZONE_UNDER_MIN_FEE_VND = 30_000
 
 # 도로 주행거리 (OSRM 공개 API) · 실패 시 직선거리 * 1.4 폴백
 OSRM_ROUTE_URL = "https://router.project-osrm.org/route/v1/driving"
@@ -433,6 +468,37 @@ def point_in_circle(lat: float, lng: float, center_lat: float, center_lng: float
     return haversine_km(center_lat, center_lng, lat, lng) * 1000.0 <= radius
 
 
+def find_special_zone(lat: float, lng: float) -> dict[str, Any] | None:
+    """(lat, lng) 이 특수 요금 구역(Sunrise City · Midtown 일대)이면 그 규칙 dict 를 돌려준다.
+
+    각 구역의 경계 상자(lat_range × lng_range) 안이거나 centers 의 한 지점에서 반경 radius_m 안이면 해당한다.
+    """
+    coords = parse_coords(lat, lng)
+    if coords is None:
+        return None
+    la, ln = coords
+    for zone in SPECIAL_ZONES:
+        lat_min, lat_max = zone["lat_range"]
+        lng_min, lng_max = zone["lng_range"]
+        if lat_min <= la <= lat_max and lng_min <= ln <= lng_max:
+            return zone
+        if any(point_in_circle(la, ln, c_lat, c_lng, zone["radius_m"]) for c_lat, c_lng in zone["centers"]):
+            return zone
+    return None
+
+
+def in_sunrise_city_area(lat: float, lng: float) -> bool:
+    """(lat, lng) 이 Sunrise City / Sunrise Cityview 일대인지."""
+    zone = find_special_zone(lat, lng)
+    return bool(zone and zone["rule"] == SUNRISE_CITY_RULE)
+
+
+def in_midtown_area(lat: float, lng: float) -> bool:
+    """(lat, lng) 이 Midtown Phú Mỹ Hưng 일대인지."""
+    zone = find_special_zone(lat, lng)
+    return bool(zone and zone["rule"] == MIDTOWN_RULE)
+
+
 def zone_type(zone: Any) -> str:
     if not isinstance(zone, dict):
         return ""
@@ -574,7 +640,9 @@ def calculate_delivery_fee(
     km_text = _km_text(dist)
     road_based = source in ("osrm", "estimated_road", "road")
     where = f"도로거리 약 {km_text}km" if road_based else f"약국에서 약 {km_text}km"
-    in_free_radius = dist <= FREE_RADIUS_KM + RADIUS_EPS_KM
+    # 특수 요금 구역(Sunrise City · Midtown 일대)은 3km 이내라도 500,000동 미만이면 30,000동 — 기본 무료 반경에 넣지 않는다
+    special = find_special_zone(lat_f, lng_f)
+    in_free_radius = (special is None) and dist <= FREE_RADIUS_KM + RADIUS_EPS_KM
 
     zone = find_zone(lat_f, lng_f, zones or [])
     in_zone = zone is not None
@@ -590,10 +658,20 @@ def calculate_delivery_fee(
     else:
         distance_steps = max(1, int(math.ceil((dist - FREE_RADIUS_KM) / OVER_RADIUS_STEP_KM - RADIUS_EPS_KM)))
         distance_fee = BASE_DELIVERY_FEE_VND + (distance_steps - 1) * OVER_RADIUS_STEP_VND
-    fee_under_500k = distance_fee
-    fee_over_500k = 0 if (in_free_radius or (in_zone and zone_min <= ZONE_FREE_MIN_SUBTOTAL_VND)) else distance_fee
+    if special:
+        fee_under_500k = SPECIAL_ZONE_UNDER_MIN_FEE_VND
+        fee_over_500k = 0
+    else:
+        fee_under_500k = distance_fee
+        fee_over_500k = 0 if (in_free_radius or (in_zone and zone_min <= ZONE_FREE_MIN_SUBTOTAL_VND)) else distance_fee
     km1 = f"{dist:.1f}"
-    if in_free_radius:
+    if special:
+        summary = (
+            f"현재 주소는 {special['name']}(도로거리 약 {km1}km)로, "
+            f"주문금액 {SPECIAL_ZONE_MIN_SUBTOTAL_VND:,}동 이상 시 배달료 무료이며 "
+            f"{SPECIAL_ZONE_MIN_SUBTOTAL_VND:,}동 미만 시에는 배달료 {SPECIAL_ZONE_UNDER_MIN_FEE_VND:,}동이 청구됩니다."
+        )
+    elif in_free_radius:
         summary = f"현재 주소는 도로거리 약 {km1}km(3km 이내)로 주문금액과 무관하게 배달비 무료입니다."
     elif in_zone:
         summary = (
@@ -607,7 +685,20 @@ def calculate_delivery_fee(
         )
 
     steps = 0
-    if in_free_radius:
+    if special:
+        rule = special["rule"]
+        if subtotal >= SPECIAL_ZONE_MIN_SUBTOTAL_VND:
+            fee = 0
+            zone_free_applied = True
+            reason = f"{where} · {special['name']} · 50만동 이상 무료 → 배달비 0동"
+        else:
+            fee = SPECIAL_ZONE_UNDER_MIN_FEE_VND
+            zone_free_applied = False
+            reason = (
+                f"{where} · {special['name']} · {SPECIAL_ZONE_MIN_SUBTOTAL_VND:,}동 미만 → "
+                f"배달비 {SPECIAL_ZONE_UNDER_MIN_FEE_VND:,}동"
+            )
+    elif in_free_radius:
         fee = 0
         rule = "free_radius"
         zone_free_applied = False
