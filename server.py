@@ -874,13 +874,19 @@ def _unauthorized() -> JSONResponse:
 @mcp.custom_route("/chat", methods=["GET"])
 async def chat_page(request: Request) -> Response:
     """고객용 AI 주문 상담 페이지."""
-    return HTMLResponse(_read_web("chat.html"), headers={"Cache-Control": "no-cache"})
+    return HTMLResponse(
+        _read_web("chat.html"),
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0", "Pragma": "no-cache"},
+    )
 
 
 @mcp.custom_route("/admin", methods=["GET"])
 async def admin_page(request: Request) -> Response:
     """약사용 주문판 페이지 (로그인은 /api/admin/login)."""
-    return HTMLResponse(_read_web("admin.html"), headers={"Cache-Control": "no-cache"})
+    return HTMLResponse(
+        _read_web("admin.html"),
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0", "Pragma": "no-cache"},
+    )
 
 
 @mcp.custom_route("/shinhan-qr.jpg", methods=["GET"])
@@ -1303,9 +1309,11 @@ async def api_chat(request: Request) -> Response:
     result = await run_in_threadpool(
         _chat_with_owner_instructions, messages, cart, image_base64=image_base64, image_media_type=image_media_type
     )
+    reply_text = result.get("reply") or ""
     result["show_delivery_fee_button"] = bool(
         ai_chat.is_delivery_fee_question(last_user)
         or "check_delivery_fee" in (result.get("tools_used") or [])
+        or any(phrase in reply_text for phrase in ("배달 주소 입력", "지도에서 배달료 확인", "배달비가 궁금하시면"))
     )
     # 이번 턴에 일반의약품 추천 카드가 나왔고 조제약 추천 턴이 아니면
     # 답변 아래 '💊 증상이 심한 경우 (조제약 추천)' 버튼을 띄운다.
