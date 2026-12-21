@@ -569,3 +569,178 @@ def test_order_migration_adds_session_id_column_to_existing_db(tmp_path):
         assert created["session_id"] == CHAT_SESSION_ID
     finally:
         store.close()
+
+
+# ---------------------------------------------------------------------------
+# 총금액 수정 (update_total_amount) — 약 추가 등
+# ---------------------------------------------------------------------------
+
+def test_order_has_amount_adjustment_fields_by_default(client, tmp_store, stub_dk):
+    resp = _create(client)
+    assert resp.status_code == 201
+    order = resp.json()["order"]
+    assert order["original_total_vnd"] is None
+    assert order["amount_adjustment_reason"] == ""
+    assert order["total_vnd"] == 120000
+
+
+def test_store_update_total_amount_preserves_original_reason_and_history(tmp_store):
+    validated = orders_mod.validate_order_payload(order_payload())
+    order, _ = tmp_store.create_order(validated, 0)
+    oid = order["order_id"]
+    assert order["total_vnd"] == 120000
+
+    updated = tmp_store.update_total_amount(oid, 170000, reason="약 추가 +50,000동")
+    assert updated["total_vnd"] == 170000
+    assert updated["original_total_vnd"] == 120000
+    assert updated["amount_adjustment_reason"] == "약 추가 +50,000동"
+    last = updated["history"][-1]
+    assert last["status"] == "pending"
+    assert last["label"] == "금액 수정 (170,000동)"
+    assert last["note"] == "약 추가 +50,000동"
+    assert last["at"].endswith("+07:00")
+    # 기존 상태 이력은 그대로 남아 있다
+    assert [h["status"] for h in updated["history"]] == ["pending", "pending"]
+    assert updated["history"][0]["label"] == "접수 대기"
+
+    # 다시 조회해도 유지
+    again = tmp_store.get_order(oid)
+    assert again["total_vnd"] == 170000 and again["original_total_vnd"] == 120000
+
+    # 두 번째 수정 — original_total_vnd 는 첫 수정 전 금액을 계속 보존한다
+    second = tmp_store.update_total_amount(oid, 190000, reason="약 추가 +20,000동")
+    assert second["total_vnd"] == 190000
+    assert second["original_total_vnd"] == 120000
+    assert second["amount_adjustment_reason"] == "약 추가 +20,000동"
+    assert [h["label"] for h in second["history"]] == [
+        "접수 대기", "금액 수정 (170,000동)", "금액 수정 (190,000동)"
+    ]
+
+
+def test_store_update_total_amount_without_reason(tmp_store):
+    validated = orders_mod.validate_order_payload(order_payload())
+    order, _ = tmp_store.create_order(validated, 0)
+    updated = tmp_store.update_total_amount(order["order_id"], 130000)
+    assert updated["total_vnd"] == 130000
+    assert updated["original_total_vnd"] == 120000
+    assert updated["amount_adjustment_reason"] == ""
+    assert updated["history"][-1]["label"] == "금액 수정 (130,000동)"
+    assert "note" not in updated["history"][-1]
+
+
+def test_store_update_total_amount_same_amount_is_noop(tmp_store):
+    validated = orders_mod.validate_order_payload(order_payload())
+    order, _ = tmp_store.create_order(validated, 0)
+    oid = order["order_id"]
+    same = tmp_store.update_total_amount(oid, 120000, "사유만 입력")
+    assert same["total_vnd"] == 120000
+    assert same["original_total_vnd"] is None
+    assert len(same["history"]) == 1
+
+
+@pytest.mark.parametrize("bad", [-1, 100_000_001, "abc", 1.5, True, None, "150,000", [], {}])
+def test_store_update_total_amount_rejects_invalid_amount(tmp_store, bad):
+    validated = orders_mod.validate_order_payload(order_payload())
+    order, _ = tmp_store.create_order(validated, 0)
+    oid = order["order_id"]
+    with pytest.raises(orders_mod.OrderError) as exc:
+        tmp_store.update_total_amount(oid, bad)
+    assert exc.value.status_code == 400
+    assert exc.value.code == "invalid_amount"
+    assert tmp_store.get_order(oid)["total_vnd"] == 120000
+
+
+def test_store_update_total_amount_blocked_for_final_statuses(tmp_store):
+    validated = orders_mod.validate_order_payload(order_payload())
+    completed_order, _ = tmp_store.create_order(validated, 0)
+    oid = completed_order["order_id"]
+    for status in ("preparing", "delivering", "completed"):
+        tmp_store.update_status(oid, status)
+    with pytest.raises(orders_mod.OrderError) as exc:
+        tmp_store.update_total_amount(oid, 130000, "약 추가")
+    assert exc.value.status_code == 409
+    assert exc.value.code == "invalid_status_transition"
+    assert "배달 완료" in exc.value.message
+    assert tmp_store.get_order(oid)["total_vnd"] == 120000
+
+    cancelled_order, _ = tmp_store.create_order(validated, 0)
+    tmp_store.update_status(cancelled_order["order_id"], "cancelled")
+    with pytest.raises(orders_mod.OrderError) as exc:
+        tmp_store.update_total_amount(cancelled_order["order_id"], 130000)
+    assert exc.value.status_code == 409
+    assert exc.value.code == "invalid_status_transition"
+
+    with pytest.raises(orders_mod.OrderError) as exc:
+        tmp_store.update_total_amount("WR-20990101-001", 130000)
+    assert exc.value.status_code == 404 and exc.value.code == "not_found"
+
+
+def test_store_update_total_amount_allowed_while_delivering(tmp_store):
+    validated = orders_mod.validate_order_payload(order_payload())
+    order, _ = tmp_store.create_order(validated, 0)
+    oid = order["order_id"]
+    tmp_store.update_status(oid, "preparing")
+    tmp_store.update_status(oid, "delivering")
+    updated = tmp_store.update_total_amount(oid, 140000, "약 추가")
+    assert updated["status"] == "delivering"
+    assert updated["total_vnd"] == 140000
+    assert updated["history"][-1]["status"] == "delivering"
+    assert updated["history"][-1]["label"] == "금액 수정 (140,000동)"
+
+
+def test_order_migration_adds_amount_adjustment_columns_to_existing_db(tmp_path):
+    db_path = str(tmp_path / "old_orders.db")
+    conn = sqlite3.connect(db_path)
+    conn.executescript(
+        """
+        CREATE TABLE orders (
+            seq INTEGER PRIMARY KEY AUTOINCREMENT,
+            order_id TEXT NOT NULL UNIQUE,
+            token TEXT NOT NULL,
+            customer_name TEXT NOT NULL,
+            phone TEXT NOT NULL,
+            address TEXT NOT NULL,
+            payment_method TEXT NOT NULL,
+            note TEXT NOT NULL DEFAULT '',
+            items_json TEXT NOT NULL,
+            subtotal_vnd INTEGER NOT NULL,
+            delivery_fee_vnd INTEGER NOT NULL DEFAULT 0,
+            total_vnd INTEGER NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE order_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            order_id TEXT NOT NULL,
+            status TEXT NOT NULL,
+            at TEXT NOT NULL
+        );
+        INSERT INTO orders (order_id, token, customer_name, phone, address, payment_method, note,
+                            items_json, subtotal_vnd, total_vnd, status, created_at, updated_at)
+        VALUES ('WR-20261220-001', 'tok', '기존손님', '0901234567', '푸미흥 주소', 'bank_transfer', '',
+                '[]', 150000, 150000, 'pending', '2026-12-20T10:00:00+07:00', '2026-12-20T10:00:00+07:00');
+        INSERT INTO order_events (order_id, status, at)
+        VALUES ('WR-20261220-001', 'pending', '2026-12-20T10:00:00+07:00');
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    store = orders_mod.OrderStore(db_path)
+    try:
+        old = store.get_order("WR-20261220-001")
+        assert old is not None
+        assert old["original_total_vnd"] is None
+        assert old["amount_adjustment_reason"] == ""
+        assert old["history"] == [
+            {"status": "pending", "label": "접수 대기", "at": "2026-12-20T10:00:00+07:00"}
+        ]
+        updated = store.update_total_amount("WR-20261220-001", 180000, "약 추가")
+        assert updated["total_vnd"] == 180000
+        assert updated["original_total_vnd"] == 150000
+        assert updated["amount_adjustment_reason"] == "약 추가"
+        assert updated["history"][-1]["label"] == "금액 수정 (180,000동)"
+        assert updated["history"][-1]["note"] == "약 추가"
+    finally:
+        store.close()

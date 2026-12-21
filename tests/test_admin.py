@@ -253,3 +253,107 @@ def test_admin_status_update_errors(client, logged_in):
 
     no_body = client.post("/api/admin/orders/WR-20990101-001/status", content=b"not json", headers={"Content-Type": "application/json"})
     assert no_body.status_code == 400
+
+
+def test_admin_amount_update_flows_to_customer_polling(client, tmp_store, stub_dk, logged_in):
+    created = client.post("/api/orders", json=order_payload()).json()
+    order_id, token = created["order_id"], created["order_token"]
+    assert created["order"]["total_vnd"] == 105000
+    assert created["order"]["original_total_vnd"] is None
+    assert created["order"]["amount_adjustment_reason"] == ""
+
+    polled0 = client.get(f"/api/orders/{order_id}", params={"token": token}).json()["order"]
+    assert polled0["original_total_vnd"] is None and polled0["amount_adjustment_reason"] == ""
+
+    # 약 추가 등으로 총금액 수정
+    resp = client.post(
+        f"/api/admin/orders/{order_id}/amount",
+        json={"total_vnd": 155000, "reason": "약 추가 +50,000동"},
+    )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["ok"] is True
+    order = data["order"]
+    assert order["total_vnd"] == 155000
+    assert order["original_total_vnd"] == 105000
+    assert order["amount_adjustment_reason"] == "약 추가 +50,000동"
+    assert order["history"][-1]["status"] == "pending"
+    assert order["history"][-1]["label"] == "금액 수정 (155,000동)"
+    assert order["history"][-1]["note"] == "약 추가 +50,000동"
+
+    # 고객 화면 폴링에도 수정된 총액과 조정 사유가 바로 반영된다
+    polled = client.get(f"/api/orders/{order_id}", params={"token": token}).json()["order"]
+    assert polled["total_vnd"] == 155000
+    assert polled["original_total_vnd"] == 105000
+    assert polled["amount_adjustment_reason"] == "약 추가 +50,000동"
+
+    # /admin 주문 목록에도 반영된다
+    listed = {o["order_id"]: o for o in client.get("/api/admin/orders").json()["orders"]}
+    assert listed[order_id]["total_vnd"] == 155000
+    assert listed[order_id]["original_total_vnd"] == 105000
+    assert listed[order_id]["amount_adjustment_reason"] == "약 추가 +50,000동"
+
+    # 준비 중·배달 출발 상태에서도 수정할 수 있고, 원래 금액은 첫 수정 전 금액 그대로
+    client.post(f"/api/admin/orders/{order_id}/status", json={"status": "preparing"})
+    client.post(f"/api/admin/orders/{order_id}/status", json={"status": "delivering"})
+    again = client.post(
+        f"/api/admin/orders/{order_id}/amount",
+        json={"total_vnd": 165000, "reason": "약 추가 +10,000동"},
+    )
+    assert again.status_code == 200, again.text
+    assert again.json()["order"]["total_vnd"] == 165000
+    assert again.json()["order"]["original_total_vnd"] == 105000
+    assert [h["label"] for h in again.json()["order"]["history"]] == [
+        "접수 대기", "금액 수정 (155,000동)", "준비 중", "배달 출발", "금액 수정 (165,000동)"
+    ]
+
+
+def test_admin_amount_update_errors(client, tmp_store, stub_dk):
+    # 로그인 없이 수정 → 401
+    unauth = client.post("/api/admin/orders/WR-20990101-001/amount", json={"total_vnd": 100000})
+    assert unauth.status_code == 401
+    assert unauth.json()["code"] == "unauthorized"
+
+    assert login(client).status_code == 200
+    created = client.post("/api/orders", json=order_payload()).json()
+    order_id = created["order_id"]
+
+    # 잘못된 금액 → 400 invalid_amount
+    for bad in (-1, 100_000_001, "abc", 1.5, True, None):
+        r = client.post(f"/api/admin/orders/{order_id}/amount", json={"total_vnd": bad})
+        assert r.status_code == 400, (bad, r.text)
+        assert r.json()["code"] == "invalid_amount"
+    # 본문이 JSON 이 아니어도 400
+    no_body = client.post(
+        f"/api/admin/orders/{order_id}/amount",
+        content=b"not json",
+        headers={"Content-Type": "application/json"},
+    )
+    assert no_body.status_code == 400 and no_body.json()["code"] == "invalid_amount"
+    # 사유가 200자를 넘으면 400
+    long_reason = client.post(
+        f"/api/admin/orders/{order_id}/amount", json={"total_vnd": 110000, "reason": "가" * 201}
+    )
+    assert long_reason.status_code == 400
+    # 실패한 요청 뒤에도 원래 금액 그대로
+    assert tmp_store.get_order(order_id)["total_vnd"] == 105000
+
+    # 없는 주문 → 404
+    missing = client.post("/api/admin/orders/WR-20990101-001/amount", json={"total_vnd": 110000})
+    assert missing.status_code == 404 and missing.json()["code"] == "not_found"
+
+    # 완료된 주문 → 409 invalid_status_transition
+    for status in ("preparing", "delivering", "completed"):
+        client.post(f"/api/admin/orders/{order_id}/status", json={"status": status})
+    done = client.post(f"/api/admin/orders/{order_id}/amount", json={"total_vnd": 110000, "reason": "약 추가"})
+    assert done.status_code == 409
+    assert done.json()["code"] == "invalid_status_transition"
+    assert "배달 완료" in done.json()["error"]
+    assert tmp_store.get_order(order_id)["total_vnd"] == 105000
+
+    # 취소된 주문 → 409 invalid_status_transition
+    second = client.post("/api/orders", json=order_payload()).json()
+    client.post(f"/api/admin/orders/{second['order_id']}/status", json={"status": "cancelled"})
+    cancelled = client.post(f"/api/admin/orders/{second['order_id']}/amount", json={"total_vnd": 110000})
+    assert cancelled.status_code == 409
+    assert cancelled.json()["code"] == "invalid_status_transition"

@@ -142,6 +142,7 @@
   /* ---- 주문 카드 [💬 손님 채팅] 버튼 + 주문 카드 위에서 바로 열리는 채팅 모달 ---- */
   .act.chat-act { background: #eef2ff; color: #3730a3; border: 1px solid #c7d2fe; }
   .act.chat-act:disabled { background: #f1f5f9; color: #94a3b8; border-color: var(--line); }
+  .act.share-act { background: #e0f2fe; color: #075985; border: 1px solid #7dd3fc; }
   .chat-modal { position: fixed; inset: 0; z-index: 96; background: rgba(15, 23, 42, .64); display: flex; align-items: center; justify-content: center; padding: 12px; }
   .chat-modal-card { width: min(560px, 100%); max-height: 90dvh; background: #fff; border-radius: 18px; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 20px 50px rgba(15, 23, 42, .35); }
   .chat-modal-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 11px 13px; border-bottom: 1px solid var(--line); background: #f8fafc; }
@@ -243,6 +244,20 @@
   .items .amt { white-space: nowrap; font-weight: 700; }
   .oc-total { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; font-size: 12.5px; color: var(--muted); }
   .oc-total b { font-size: 16px; color: var(--teal-dark); }
+  .oc-total-right { display: inline-flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
+  .oc-total .orig-total { color: #94a3b8; font-size: 12px; font-weight: 600; text-decoration: line-through; }
+  .amount-edit-btn { border: 1px solid #99d5cc; background: var(--teal-soft); color: var(--teal-dark); border-radius: 999px; padding: 3px 9px; font-size: 11.5px; font-weight: 800; white-space: nowrap; }
+  .amount-edit-btn:active { transform: scale(.97); }
+  .amount-adj { font-size: 11.5px; color: #92400e; background: #fff7e6; border: 1px solid #fde68a; border-radius: 9px; padding: 5px 8px; line-height: 1.45; word-break: break-word; overflow-wrap: anywhere; }
+  .amount-adj-badge { font-weight: 800; color: #b45309; }
+  .amount-adj-orig { color: #94a3b8; }
+  .amount-form { display: flex; flex-direction: column; gap: 6px; background: #f0fdfa; border: 1px solid #99d5cc; border-radius: 12px; padding: 9px 10px; }
+  .amount-form label { font-size: 11.5px; font-weight: 800; color: #115e59; }
+  .amount-form input { width: 100%; border: 1px solid #cbd5e1; border-radius: 10px; padding: 9px 10px; font-size: 15px; color: var(--text); background: #fff; outline: none; }
+  .amount-form input:focus { border-color: var(--teal); box-shadow: 0 0 0 3px rgba(15,118,110,.14); }
+  .amount-form-actions { display: flex; gap: 7px; margin-top: 2px; }
+  .amount-form-actions .act { flex: 1 1 auto; padding: 8px 12px; font-size: 13px; }
+  .amount-form-actions .act.danger { flex: 0 0 auto; min-width: 74px; }
   .history { font-size: 11.5px; color: var(--muted); line-height: 1.55; }
   .history span { white-space: nowrap; }
   .actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 2px; }
@@ -537,10 +552,108 @@
     toastTimer = setTimeout(() => node.classList.remove("show"), 2600);
   }
 
+  // ---- 주문 공유(Zalo) · 총금액 수정 도우미 ----
+  function orderMapQuery(order) {
+    const hasCoords = order.delivery_lat != null && order.delivery_lng != null
+      && order.delivery_lat !== "" && order.delivery_lng !== "";
+    return hasCoords ? (order.delivery_lat + "," + order.delivery_lng) : String(order.address || "").trim();
+  }
+
+  // 주문 카드의 최신 정보(수정된 총액·사유 포함)로 직원 Zalo 공유용 텍스트를 만든다.
+  function buildOrderShareText(order) {
+    const status = order.status || "pending";
+    const lines = [];
+    lines.push("[우리약국 주문] " + (order.order_id || "") + " (" + (order.status_label || STATUS_LABELS[status] || status) + ")");
+    lines.push("주문자: " + (order.customer_name || "-") + " / 연락처: " + (order.phone || "-"));
+    const address = String(order.address || "").trim();
+    const mapQuery = orderMapQuery(order);
+    if (address) lines.push("배달 주소: " + address);
+    if (mapQuery) lines.push("📍 지도: https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(mapQuery));
+    lines.push("");
+    lines.push("📦 주문 품목");
+    (order.items || []).forEach((it) => {
+      const lineTotal = it.line_total_vnd !== undefined ? it.line_total_vnd : Number(it.price_vnd || 0) * Number(it.qty || 0);
+      lines.push("- " + (it.name || "상품") + " ×" + (it.qty || 1) + " · " + fmtVnd(lineTotal));
+      const optGroups = Array.isArray(it.selected_options) ? it.selected_options : [];
+      if (optGroups.length) {
+        optGroups.forEach((g) => {
+          const names = (g.options || []).map((o) => {
+            const extra = Number(o.extra_vnd || 0);
+            return (o.name || "") + (extra > 0 ? " (+" + fmtVnd(extra) + ")" : "");
+          }).join(", ");
+          lines.push("  · " + (g.group || "옵션") + ": " + names);
+        });
+      } else if (it.options_text) {
+        lines.push("  · 옵션: " + it.options_text);
+      }
+      if (it.option_note) lines.push("  · 옵션 메모: " + it.option_note);
+    });
+    if (order.note) {
+      lines.push("");
+      lines.push("📝 요청사항: " + order.note);
+    }
+    lines.push("");
+    const feeVnd = Number(order.delivery_fee_vnd || 0);
+    lines.push("💳 결제수단: " + (order.payment_label || order.payment_method || "-"));
+    lines.push("상품 합계: " + fmtVnd(order.subtotal_vnd));
+    lines.push("배달비: " + (feeVnd > 0 ? fmtVnd(feeVnd) : "무료 (0동)"));
+    lines.push("총 결제 금액: " + fmtVnd(order.total_vnd));
+    if (order.original_total_vnd != null) {
+      let adj = "※ 금액 수정됨 (원래 " + fmtVnd(order.original_total_vnd) + ")";
+      if (order.amount_adjustment_reason) adj += " · 사유: " + order.amount_adjustment_reason;
+      lines.push(adj);
+    } else if (order.amount_adjustment_reason) {
+      lines.push("※ 금액 조정 사유: " + order.amount_adjustment_reason);
+    }
+    return lines.join("\n");
+  }
+
+  async function copyTextToClipboard(text) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch (e) { /* 아래 textarea 폴백 */ }
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.top = "0";
+      ta.style.left = "-9999px";
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      ta.setSelectionRange(0, text.length);
+      const ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+      return ok;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  async function shareOrderToZalo(order) {
+    const text = buildOrderShareText(order);
+    if (typeof navigator.share === "function") {
+      try {
+        await navigator.share({ title: "우리약국 주문 " + (order.order_id || ""), text: text });
+        return;
+      } catch (err) {
+        // 공유 취소(AbortError) 또는 미지원/실패 → 클립보드 복사로 대신한다
+      }
+    }
+    const copied = await copyTextToClipboard(text);
+    if (copied) toast("주문 내용이 복사되었습니다. Zalo에 붙여넣기 하세요!");
+    else toast("복사하지 못했어요. 주문 내용을 화면에서 직접 복사해 주세요.");
+  }
+
   // ---- state ----
   const state = {
     orders: [], counts: {}, filter: "all", soundOn: true,
     knownIds: new Set(), firstLoad: true, timer: null, updating: new Set(),
+    amountEdit: { orderId: "", total: "", reason: "", saving: false },
     view: "orders", settingsDirty: false, settingsSaving: false,
     zones: [], zonesUpdated: "", zonesLoaded: false, zonesSaving: false, isDefaultZones: false,
     defaultZones: [], zonesFit: false,
@@ -629,6 +742,7 @@
     state.chatFirstLoad = true;
     state.chatKnownSessions = new Set();
     state.chatKnownUnread = {};
+    state.amountEdit = { orderId: "", total: "", reason: "", saving: false };
     closeOrderChat();
     $("boardView").classList.add("hidden");
     $("loginView").classList.remove("hidden");
@@ -1701,10 +1815,15 @@
 
     state.orders = orders;
     state.counts = counts;
+    // 수정 중인 주문이 목록에서 사라졌으면 인라인 금액 수정 폼을 닫는다.
+    if (state.amountEdit.orderId && !orders.some((o) => o.order_id === state.amountEdit.orderId)) {
+      state.amountEdit = { orderId: "", total: "", reason: "", saving: false };
+    }
     const stamp = String(res.data.server_time || "").replace("T", " ").slice(11, 19);
     $("liveText").textContent = "5초마다 자동 새로고침 · 마지막 업데이트 " + (stamp || "-");
     renderStats();
-    renderOrders();
+    // 인라인 금액 수정 폼에 입력 중일 때는 5초 자동 새로고침이 폼을 지우지 않도록 다시 그리기를 건너뛴다.
+    if (!state.amountEdit.orderId || manual) renderOrders();
     if (manual) toast("주문 목록을 새로 불러왔어요.");
   }
 
@@ -1863,13 +1982,85 @@
     });
     card.appendChild(items);
 
-    // total
+    // total — 수정 이력이 있으면 원래 금액은 취소선으로 함께 표시한다
     const totalRow = el("div", "oc-total");
     const feeVnd = Number(order.delivery_fee_vnd || 0);
     const feeLabel = feeVnd > 0 ? fmtVnd(feeVnd) : "무료 (0동)";
     totalRow.appendChild(el("span", null, "상품 " + fmtVnd(order.subtotal_vnd) + " · 배달비 " + feeLabel + " · 합계"));
-    totalRow.appendChild(el("b", null, fmtVnd(order.total_vnd)));
+    const totalRight = el("span", "oc-total-right");
+    if (order.original_total_vnd != null) {
+      totalRight.appendChild(el("s", "orig-total", fmtVnd(order.original_total_vnd)));
+    }
+    totalRight.appendChild(el("b", null, fmtVnd(order.total_vnd)));
+    const canEditAmount = status !== "completed" && status !== "cancelled";
+    if (canEditAmount) {
+      const editBtn = el("button", "amount-edit-btn", "✏️ 금액 수정");
+      editBtn.type = "button";
+      editBtn.dataset.orderId = order.order_id;
+      editBtn.title = "약 추가 등으로 총 결제 금액을 바꿉니다";
+      editBtn.addEventListener("click", () => openAmountEdit(order));
+      totalRight.appendChild(editBtn);
+    }
+    totalRow.appendChild(totalRight);
     card.appendChild(totalRow);
+
+    if (order.original_total_vnd != null || order.amount_adjustment_reason) {
+      const adj = el("div", "amount-adj");
+      adj.appendChild(el("span", "amount-adj-badge", "✏️ 금액 수정됨"));
+      if (order.amount_adjustment_reason) adj.appendChild(document.createTextNode(" · " + order.amount_adjustment_reason));
+      if (order.original_total_vnd != null) adj.appendChild(el("span", "amount-adj-orig", " (원래 " + fmtVnd(order.original_total_vnd) + ")"));
+      card.appendChild(adj);
+    }
+
+    // ✏️ 금액 수정 인라인 폼 (카드 안에서 바로 새 총액·사유 입력)
+    if (state.amountEdit.orderId === order.order_id) {
+      const form = el("form", "amount-form");
+      form.dataset.orderId = order.order_id;
+      form.noValidate = true;
+      const saving = !!state.amountEdit.saving;
+      const inputId = "amountInput-" + order.order_id;
+      const reasonId = "amountReason-" + order.order_id;
+      const l1 = el("label", null, "새 총 결제 금액 (동)");
+      l1.htmlFor = inputId;
+      const input = el("input", "amount-input");
+      input.type = "number";
+      input.inputMode = "numeric";
+      input.min = "0";
+      input.max = "100000000";
+      input.step = "1000";
+      input.id = inputId;
+      input.placeholder = "예: 170000";
+      input.value = state.amountEdit.total;
+      input.disabled = saving;
+      input.addEventListener("input", () => { state.amountEdit.total = input.value; });
+      const l2 = el("label", null, "수정 사유 (선택)");
+      l2.htmlFor = reasonId;
+      const reasonInput = el("input", "amount-reason");
+      reasonInput.type = "text";
+      reasonInput.maxLength = 200;
+      reasonInput.id = reasonId;
+      reasonInput.placeholder = "예: 약 추가 +50,000동";
+      reasonInput.value = state.amountEdit.reason;
+      reasonInput.disabled = saving;
+      reasonInput.addEventListener("input", () => { state.amountEdit.reason = reasonInput.value; });
+      const formActions = el("div", "amount-form-actions");
+      const saveBtn = el("button", "act primary amount-save", saving ? "저장 중…" : "저장");
+      saveBtn.type = "submit";
+      saveBtn.disabled = saving;
+      const cancelBtn = el("button", "act danger amount-cancel", "취소");
+      cancelBtn.type = "button";
+      cancelBtn.disabled = saving;
+      cancelBtn.addEventListener("click", closeAmountEdit);
+      form.addEventListener("submit", (ev) => { ev.preventDefault(); saveAmountEdit(order.order_id); });
+      form.appendChild(l1);
+      form.appendChild(input);
+      form.appendChild(l2);
+      form.appendChild(reasonInput);
+      formActions.appendChild(saveBtn);
+      formActions.appendChild(cancelBtn);
+      form.appendChild(formActions);
+      card.appendChild(form);
+    }
     // 배달 위치·거리·배달비 계산 사유 (지도 핀/주소로 계산된 주문)
     if (order.delivery_fee_reason || order.delivery_distance_km != null) {
       const info = el("div", "dfee-info");
@@ -1932,7 +2123,60 @@
       chatBtn.title = "이 주문은 손님 채팅 세션이 연결되지 않은 주문이에요.";
     }
     actions.appendChild(chatBtn);
+    // 📤 직원 공유(Zalo) — 최신 주문 내용(수정된 총액·사유 포함)을 공유 시트 또는 클립보드로
+    const shareBtn = el("button", "act share-act", "📤 직원 공유(Zalo)");
+    shareBtn.type = "button";
+    shareBtn.dataset.orderId = order.order_id;
+    shareBtn.title = "이 주문 내용을 직원에게 Zalo로 공유하거나 복사합니다";
+    shareBtn.addEventListener("click", () => shareOrderToZalo(order));
+    actions.appendChild(shareBtn);
     return card;
+  }
+
+  // ---- ✏️ 총금액 수정 ----
+  function openAmountEdit(order) {
+    state.amountEdit = {
+      orderId: order.order_id,
+      total: String(order.total_vnd != null ? order.total_vnd : 0),
+      reason: order.amount_adjustment_reason || "",
+      saving: false
+    };
+    renderOrders();
+    const input = document.querySelector(".amount-form .amount-input");
+    if (input) { try { input.focus(); input.select(); } catch (e) { /* ignore */ } }
+  }
+
+  function closeAmountEdit() {
+    state.amountEdit = { orderId: "", total: "", reason: "", saving: false };
+    renderOrders();
+  }
+
+  async function saveAmountEdit(orderId) {
+    const edit = state.amountEdit;
+    if (!edit || edit.orderId !== orderId || edit.saving) return;
+    const raw = String(edit.total || "").replace(/[,\s]/g, "");
+    if (!/^\d+$/.test(raw)) { toast("새 총 결제 금액을 숫자로 입력해 주세요."); return; }
+    const amount = parseInt(raw, 10);
+    if (!(amount >= 0 && amount <= 100000000)) { toast("총 결제 금액은 0동 ~ 100,000,000동 사이로 입력해 주세요."); return; }
+    edit.saving = true;
+    renderOrders();
+    const res = await api("/api/admin/orders/" + encodeURIComponent(orderId) + "/amount", {
+      method: "POST",
+      body: JSON.stringify({ total_vnd: amount, reason: String(edit.reason || "").trim() })
+    });
+    if (res.status === 401) { showLogin("세션이 만료되었습니다. 다시 로그인해 주세요."); return; }
+    if (res.status === 200 && res.data && res.data.ok) {
+      const updated = res.data.order;
+      const idx = state.orders.findIndex((o) => o.order_id === orderId);
+      if (idx >= 0 && updated) state.orders[idx] = updated;
+      state.amountEdit = { orderId: "", total: "", reason: "", saving: false };
+      toast(orderId + " 총 결제 금액을 " + fmtVnd(amount) + "(으)로 수정했어요");
+      renderOrders();
+    } else {
+      edit.saving = false;
+      toast((res.data && res.data.error) || "금액을 수정하지 못했어요.");
+      renderOrders();
+    }
   }
 
   async function updateStatus(order, newStatus, label, btn) {

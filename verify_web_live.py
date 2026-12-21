@@ -186,6 +186,25 @@ def main() -> int:
         check("selected_options" in admin_html.text and "opt-line" in admin_html.text and "options_text" in admin_html.text, "/admin HTML 에 조제약 옵션 표시 코드")
         check("배달 구역 설정" in admin_html.text and "/api/admin/delivery-zones" in admin_html.text and "unpkg.com/leaflet@1.9.4" in admin_html.text and "zoneMap" in admin_html.text and "구역 완료·저장" in admin_html.text, "/admin HTML 에 🗺️ 배달 구역 설정(Leaflet 지도·그리기·저장)")
         check("996 Đường Nguyễn Văn Linh, Khu đô thị Phú Mỹ Hưng, Tân Hưng, Hồ Chí Minh 729000" in admin_html.text and "10.729335" in admin_html.text, "/admin 약국 출발지 주소·좌표")
+        check(
+            "📤 직원 공유(Zalo)" in admin_html.text and "share-act" in admin_html.text
+            and "buildOrderShareText" in admin_html.text and "[우리약국 주문] " in admin_html.text
+            and "navigator.share" in admin_html.text and "navigator.clipboard.writeText" in admin_html.text
+            and "주문 내용이 복사되었습니다. Zalo에 붙여넣기 하세요!" in admin_html.text,
+            "/admin HTML 에 📤 직원 공유(Zalo) 버튼·공유 텍스트·클립보드 복사 코드",
+        )
+        check(
+            "✏️ 금액 수정" in admin_html.text and "amount-form" in admin_html.text
+            and "amount_adjustment_reason" in admin_html.text and "original_total_vnd" in admin_html.text
+            and "openAmountEdit" in admin_html.text and "saveAmountEdit" in admin_html.text
+            and '"/api/admin/orders/" + encodeURIComponent(orderId) + "/amount"' in admin_html.text,
+            "/admin HTML 에 ✏️ 금액 수정 인라인 폼·API 호출",
+        )
+        check(
+            "amount_adjustment_reason" in chat_html.text and "original_total_vnd" in chat_html.text
+            and 'el("div", "t-opt", "금액 조정: " + order.amount_adjustment_reason)' in chat_html.text,
+            "/chat HTML 주문 진행 상태에 금액 조정 사유·원래 금액 표시",
+        )
         check("openPinMap" in chat_html.text and "pinModal" in chat_html.text and "/api/delivery-fee" in chat_html.text and "delivery_lat" in chat_html.text and "unpkg.com/leaflet@1.9.4" in chat_html.text, "/chat HTML 에 지도 핀 배달비 자동 계산(Leaflet 모달·/api/delivery-fee)")
         check("배달 주소 입력 / 지도에서 배달료 확인" in chat_html.text and "show_delivery_fee_button" in chat_html.text and "summary_message" in chat_html.text and "pin-summary" in chat_html.text, "/chat HTML 에 배달료 확인 버튼·50만동 기준 배달료 안내(summary_message) 표시")
         check("배달 받으실 주소나 아파트 이름을 입력하시거나 지도에서 위치를 찍어 주세요!" in chat_html.text and "isDeliveryFeeCheckMessage" in chat_html.text and "openDeliveryFeeAddressPrompt" in chat_html.text, "/chat HTML '배달료 확인' 버튼 → 즉시 주소 안내 말풍선 + 위치 입력 모달")
@@ -522,6 +541,37 @@ def main() -> int:
         admin_orders2 = admin.get("/api/admin/orders").json().get("orders", [])
         check(any(o.get("order_id") == cash_id and o.get("payment_label") == "만나서 현금결제" for o in admin_orders2), "/admin 주문 목록에 만나서 현금결제 표시")
 
+        section("6-2. 총금액 수정 (/api/admin/orders/{id}/amount) · 고객 폴링 반영")
+        amt_created = client.post("/api/orders", json=payload).json()
+        amt_id, amt_token = amt_created.get("order_id"), amt_created.get("order_token")
+        amt_before = (amt_created.get("order") or {}).get("total_vnd")
+        check(amt_before is not None and (amt_created.get("order") or {}).get("original_total_vnd") is None and (amt_created.get("order") or {}).get("amount_adjustment_reason") == "", "새 주문의 금액 수정 필드 기본값(original_total_vnd=null, 사유='')")
+        check(client.post(f"/api/admin/orders/{amt_id}/amount", json={"total_vnd": amt_before + 50000}).status_code == 401, "로그인 없이 금액 수정 → 401")
+        check(admin.post(f"/api/admin/orders/{amt_id}/amount", json={"total_vnd": -1}).status_code == 400, "음수 금액 → 400")
+        check(admin.post(f"/api/admin/orders/{amt_id}/amount", json={"total_vnd": 100000001}).status_code == 400, "금액 상한 초과 → 400")
+        check(admin.post(f"/api/admin/orders/{amt_id}/amount", json={"total_vnd": "abc"}).status_code == 400, "숫자가 아닌 금액 → 400")
+        new_total = int(amt_before) + 50000
+        amt_resp = admin.post(f"/api/admin/orders/{amt_id}/amount", json={"total_vnd": new_total, "reason": "약 추가 +50,000동"})
+        amt_data = amt_resp.json()
+        amt_order = amt_data.get("order") or {}
+        check(
+            amt_resp.status_code == 200 and amt_data.get("ok") is True and amt_order.get("total_vnd") == new_total
+            and amt_order.get("original_total_vnd") == amt_before and amt_order.get("amount_adjustment_reason") == "약 추가 +50,000동",
+            f"총금액 수정 200: {amt_before:,}동 → {new_total:,}동 (원래 금액·사유 보존)",
+        )
+        amt_hist = amt_order.get("history") or []
+        check(
+            len(amt_hist) == 2 and amt_hist[-1].get("label") == f"금액 수정 ({new_total:,}동)" and amt_hist[-1].get("note") == "약 추가 +50,000동",
+            "금액 수정 이력 기록(금액 수정 (…동) + 사유)",
+        )
+        amt_polled = client.get(f"/api/orders/{amt_id}", params={"token": amt_token}).json().get("order") or {}
+        check(
+            amt_polled.get("total_vnd") == new_total and amt_polled.get("amount_adjustment_reason") == "약 추가 +50,000동" and amt_polled.get("original_total_vnd") == amt_before,
+            "고객 폴링에 수정된 총액·원래 금액·조정 사유 반영",
+        )
+        admin.post(f"/api/admin/orders/{amt_id}/status", json={"status": "cancelled"})
+        check(admin.post(f"/api/admin/orders/{amt_id}/amount", json={"total_vnd": new_total + 1000}).status_code == 409, "취소된 주문 금액 수정 → 409")
+
         section("7-1. 조제약 옵션 (/api/product/{id}) · 옵션 선택 주문")
         cat = dk.get_category_items("증상별 조제약", on_sale_only=True)
         opt_item = next((it for it in cat.get("items", []) if it.get("has_options") and it.get("status") == "판매중"), None)
@@ -746,6 +796,12 @@ def main() -> int:
         relogin = admin.post("/api/admin/login", json={"password": "woori7537"})
         check(relogin.status_code == 200, "재시작 후 관리자 로그인")
         check(any(o["order_id"] == order_id for o in admin.get("/api/admin/orders").json()["orders"]), "재시작 후 주문 목록 유지")
+        persisted_amt = next((o for o in admin.get("/api/admin/orders").json()["orders"] if o["order_id"] == amt_id), None)
+        check(
+            persisted_amt is not None and persisted_amt.get("total_vnd") == new_total
+            and persisted_amt.get("original_total_vnd") == amt_before and persisted_amt.get("amount_adjustment_reason") == "약 추가 +50,000동",
+            "재시작 후에도 수정된 총금액·원래 금액·사유 유지",
+        )
         persisted = admin.get("/api/admin/ai-settings").json().get("settings", {})
         check(persisted.get("custom_instructions") == instruction_text and persisted.get("welcome_notice") == notice_text, "재시작 후에도 AI 답변 설정 유지 (같은 SQLite)")
         check(persisted.get("quick_replies") == ["오늘 뭐가 인기예요?", "조제약 원해요"], "재시작 후에도 빠른 질문 버튼 유지")

@@ -86,6 +86,8 @@ MAX_OPTION_GROUPS = 12
 MAX_OPTIONS_PER_GROUP = 40
 MAX_OPTION_EXTRA_VND = 50_000_000
 MAX_OPTIONS_TEXT = 500
+MAX_TOTAL_VND = 100_000_000  # 사장님이 수정할 수 있는 총 결제 금액 상한
+MAX_AMOUNT_REASON = 200
 MAX_PHOTO_BYTES = 2 * 1024 * 1024  # 주문서 첨부 사진(리사이즈 후) 최대 2MB
 ALLOWED_PHOTO_MEDIA_TYPES = ("image/jpeg", "image/png", "image/webp", "image/gif")
 _PHOTO_DATA_URL_RE = re.compile(r"^data:(image/(?:jpeg|png|webp|gif));base64,(.*)$", re.IGNORECASE | re.DOTALL)
@@ -452,6 +454,8 @@ CREATE TABLE IF NOT EXISTS orders (
     delivery_distance_km REAL,
     delivery_fee_reason TEXT NOT NULL DEFAULT '',
     total_vnd INTEGER NOT NULL,
+    original_total_vnd INTEGER,
+    amount_adjustment_reason TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'pending',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -460,7 +464,9 @@ CREATE TABLE IF NOT EXISTS order_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     order_id TEXT NOT NULL,
     status TEXT NOT NULL,
-    at TEXT NOT NULL
+    at TEXT NOT NULL,
+    label TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_orders_created ON orders(created_at);
 CREATE INDEX IF NOT EXISTS idx_events_order ON order_events(order_id);
@@ -474,6 +480,14 @@ _ORDER_EXTRA_COLUMNS: tuple[tuple[str, str], ...] = (
     ("delivery_fee_reason", "TEXT NOT NULL DEFAULT ''"),
     ("photo_data_url", "TEXT NOT NULL DEFAULT ''"),
     ("session_id", "TEXT NOT NULL DEFAULT ''"),
+    ("original_total_vnd", "INTEGER"),
+    ("amount_adjustment_reason", "TEXT NOT NULL DEFAULT ''"),
+)
+
+# 기존 order_events 표에도 이력 라벨·메모 열을 더한다 (금액 수정 이력용).
+_ORDER_EVENT_EXTRA_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("label", "TEXT NOT NULL DEFAULT ''"),
+    ("note", "TEXT NOT NULL DEFAULT ''"),
 )
 
 
@@ -510,6 +524,10 @@ class OrderStore:
         for column, ddl in _ORDER_EXTRA_COLUMNS:
             if column not in existing:
                 conn.execute(f"ALTER TABLE orders ADD COLUMN {column} {ddl}")
+        event_existing = {str(row["name"]) for row in conn.execute("PRAGMA table_info(order_events)").fetchall()}
+        for column, ddl in _ORDER_EVENT_EXTRA_COLUMNS:
+            if column not in event_existing:
+                conn.execute(f"ALTER TABLE order_events ADD COLUMN {column} {ddl}")
 
     def close(self) -> None:
         with self._lock:
@@ -613,7 +631,7 @@ class OrderStore:
 
     def _row_to_order(self, conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
         events = conn.execute(
-            "SELECT status, at FROM order_events WHERE order_id = ? ORDER BY id ASC",
+            "SELECT status, at, label, note FROM order_events WHERE order_id = ? ORDER BY id ASC",
             (row["order_id"],),
         ).fetchall()
         status = row["status"]
@@ -621,6 +639,19 @@ class OrderStore:
             items = json.loads(row["items_json"] or "[]")
         except json.JSONDecodeError:
             items = []
+        history: list[dict[str, Any]] = []
+        for e in events:
+            entry: dict[str, Any] = {
+                "status": e["status"],
+                "label": (e["label"] or "") if "label" in e.keys() else "",
+                "at": e["at"],
+            }
+            if not entry["label"]:
+                entry["label"] = status_label(e["status"])
+            if "note" in e.keys() and e["note"]:
+                entry["note"] = e["note"]
+            history.append(entry)
+        original_total = row["original_total_vnd"] if "original_total_vnd" in row.keys() else None
         return {
             "order_id": row["order_id"],
             "customer_name": row["customer_name"],
@@ -639,14 +670,13 @@ class OrderStore:
             "delivery_distance_km": row["delivery_distance_km"],
             "delivery_fee_reason": row["delivery_fee_reason"] or "",
             "total_vnd": int(row["total_vnd"]),
+            "original_total_vnd": int(original_total) if original_total is not None else None,
+            "amount_adjustment_reason": (row["amount_adjustment_reason"] or "") if "amount_adjustment_reason" in row.keys() else "",
             "status": status,
             "status_label": status_label(status),
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
-            "history": [
-                {"status": e["status"], "label": status_label(e["status"]), "at": e["at"]}
-                for e in events
-            ],
+            "history": history,
         }
 
     def _fetch(self, conn: sqlite3.Connection, order_id: str) -> dict | None:
@@ -731,4 +761,64 @@ class OrderStore:
             updated = self._fetch(conn, order_id)
         assert updated is not None
         return updated, True
+
+    # -- 금액 수정 ----------------------------------------------------------
+
+    def update_total_amount(
+        self, order_id: str, new_total_vnd: Any, reason: Any = "", *, now: datetime | None = None
+    ) -> dict:
+        """총 결제 금액을 수정한다 (약 추가 등).
+
+        - new_total_vnd: 0 이상 100,000,000 이하 정수 — 아니면 400 invalid_amount
+        - 완료(completed)·취소(cancelled) 주문은 409 invalid_status_transition
+        - 처음 수정할 때 수정 전 total_vnd 를 original_total_vnd 에 보존한다.
+        - amount_adjustment_reason 에 사유를 저장하고 history 에 '금액 수정 (…동)' 을 한 줄 남긴다.
+        """
+        try:
+            amount = _int_in(new_total_vnd, 0, MAX_TOTAL_VND, "총 결제 금액")
+        except OrderError:
+            raise OrderError(
+                f"총 결제 금액은 0동 이상 {MAX_TOTAL_VND:,}동 이하의 정수로 입력해 주세요.",
+                code="invalid_amount",
+                status_code=400,
+            ) from None
+        reason_text = _text(reason if reason is not None else "", field="금액 수정 사유", max_len=MAX_AMOUNT_REASON, required=False)
+        order_id = str(order_id or "").strip()
+        with self._lock:
+            conn = self._db()
+            row = conn.execute("SELECT * FROM orders WHERE order_id = ?", (order_id,)).fetchone()
+            if row is None:
+                raise OrderError("주문을 찾을 수 없습니다.", code="not_found", status_code=404)
+            current_status = row["status"]
+            if current_status in ("completed", "cancelled"):
+                raise OrderError(
+                    f"'{status_label(current_status)}' 주문은 총 금액을 수정할 수 없습니다.",
+                    code="invalid_status_transition",
+                    status_code=409,
+                )
+            current_total = int(row["total_vnd"])
+            current_original = row["original_total_vnd"]
+            current_reason = row["amount_adjustment_reason"] or ""
+            # 금액이 그대로이고(아직 수정 이력도 없거나, 사유도 그대로)라면 아무것도 바꾸지 않는다.
+            if amount == current_total and (current_original is None or reason_text == current_reason):
+                return self._row_to_order(conn, row)
+            at = now_vn(now)
+            original_total = int(current_original) if current_original is not None else current_total
+            label = f"금액 수정 ({amount:,}동)"
+            with conn:
+                conn.execute(
+                    """
+                    UPDATE orders
+                       SET total_vnd = ?, original_total_vnd = ?, amount_adjustment_reason = ?, updated_at = ?
+                     WHERE order_id = ?
+                    """,
+                    (amount, original_total, reason_text, at, order_id),
+                )
+                conn.execute(
+                    "INSERT INTO order_events (order_id, status, at, label, note) VALUES (?, ?, ?, ?, ?)",
+                    (order_id, current_status, at, label, reason_text),
+                )
+            updated = self._fetch(conn, order_id)
+        assert updated is not None
+        return updated
 

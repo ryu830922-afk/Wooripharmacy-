@@ -1748,6 +1748,30 @@ async def admin_order_status(request: Request) -> Response:
     return JSONResponse({"ok": True, "changed": changed, "order": order, "server_time": now_iso()})
 
 
+@mcp.custom_route("/api/admin/orders/{order_id}/amount", methods=["POST"])
+async def admin_order_amount(request: Request) -> Response:
+    """사장님이 주문 총 결제 금액을 수정한다 (약 추가 등)."""
+    if not _admin_authed(request):
+        return _unauthorized()
+    order_id = request.path_params.get("order_id", "")
+    try:
+        payload = await request.json()
+    except Exception:  # noqa: BLE001
+        payload = {}
+    if not isinstance(payload, dict):
+        payload = {}
+    try:
+        order = await run_in_threadpool(
+            order_store.update_total_amount,
+            order_id,
+            payload.get("total_vnd"),
+            payload.get("reason", ""),
+        )
+    except orders.OrderError as exc:
+        return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
+    return JSONResponse({"ok": True, "order": order, "server_time": now_iso()})
+
+
 @mcp.custom_route("/api/admin/ai-settings", methods=["GET", "PUT"])
 async def admin_ai_settings(request: Request) -> Response:
     """사장님 AI 답변 설정 조회(GET) · 저장(PUT) — 관리자 세션 인증 필요."""

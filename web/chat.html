@@ -2940,6 +2940,15 @@
     trowTotal.appendChild(el("span", null, "결제 예정 (" + (order.payment_label || "") + ")"));
     trowTotal.appendChild(el("span", null, fmtVnd(order.total_vnd)));
     summary.appendChild(trowTotal);
+    // 약국에서 약 추가 등으로 총액을 수정했으면 조정 사유를 함께 보여준다 (5초 폴링으로 갱신)
+    if (order.amount_adjustment_reason) {
+      summary.appendChild(el("div", "t-opt", "금액 조정: " + order.amount_adjustment_reason));
+    } else if (order.original_total_vnd != null) {
+      summary.appendChild(el("div", "t-opt", "금액 조정: 약 추가 등으로 총 금액이 조정되었습니다"));
+    }
+    if (order.original_total_vnd != null) {
+      summary.appendChild(el("div", "t-opt", "원래 금액: " + fmtVnd(order.original_total_vnd)));
+    }
 
     $("trMeta").textContent = "5초마다 자동으로 새로고침돼요" + (trackerCheckedAt ? " · 마지막 확인 " + trackerCheckedAt.slice(11) : "") + " · 주문 시각 " + String(order.created_at || "").replace("T", " ").slice(0, 16);
   }

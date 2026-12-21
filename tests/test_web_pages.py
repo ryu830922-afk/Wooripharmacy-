@@ -341,3 +341,40 @@ def test_admin_page_shows_order_photo_thumbnail_and_modal(client):
     assert "📷 첨부 사진 (클릭해서 크게 보기)" in html
     assert "openPhotoModal" in html and 'id="photoModal"' in html and 'id="photoModalImg"' in html
     assert "function closePhotoModal()" in html
+
+
+def test_admin_page_has_zalo_share_and_amount_edit_ui(client):
+    html = client.get("/admin").text
+    # 📤 직원 공유(Zalo) 버튼 + 공유 텍스트 조합·공유/클립보드 복사 코드
+    assert "📤 직원 공유(Zalo)" in html
+    assert "share-act" in html and "shareOrderToZalo" in html
+    assert "buildOrderShareText" in html
+    assert "[우리약국 주문] " in html
+    assert "📍 지도: https://www.google.com/maps/search/?api=1&query=" in html
+    assert "📦 주문 품목" in html and "📝 요청사항: " in html
+    assert "💳 결제수단: " in html and "총 결제 금액: " in html
+    assert "※ 금액 수정됨 (원래 " in html and "amount_adjustment_reason" in html
+    assert "navigator.share" in html
+    assert "navigator.clipboard.writeText" in html
+    assert 'execCommand("copy")' in html
+    assert "주문 내용이 복사되었습니다. Zalo에 붙여넣기 하세요!" in html
+    # ✏️ 금액 수정 버튼 + 카드 안 인라인 폼 + POST /api/admin/orders/{id}/amount
+    assert "✏️ 금액 수정" in html
+    assert "amount-edit-btn" in html and "openAmountEdit" in html and "closeAmountEdit" in html
+    assert "amount-form" in html and "amount-input" in html and "amount-reason" in html
+    assert "새 총 결제 금액 (동)" in html and "수정 사유 (선택)" in html
+    assert "예: 약 추가 +50,000동" in html
+    assert "saveAmountEdit" in html
+    assert '"/api/admin/orders/" + encodeURIComponent(orderId) + "/amount"' in html
+    # 수정된 카드 표시: 원래 금액 취소선(orig-total) + 수정됨 뱃지
+    assert "orig-total" in html and "금액 수정됨" in html
+    # 5초 자동 새로고침 중에도 입력 중인 금액 수정 폼을 지우지 않는다
+    assert "if (!state.amountEdit.orderId || manual) renderOrders();" in html
+
+
+def test_chat_page_shows_amount_adjustment_in_tracker(client):
+    html = client.get("/chat").text
+    assert "amount_adjustment_reason" in html
+    assert 'el("div", "t-opt", "금액 조정: " + order.amount_adjustment_reason)' in html
+    assert 'el("div", "t-opt", "원래 금액: " + fmtVnd(order.original_total_vnd))' in html
+    assert "order.total_vnd" in html
