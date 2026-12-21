@@ -898,13 +898,14 @@ def compounded_symptom_turn_hint(user_message: Any, symptom_context: str = "") -
     return ""
 
 
-def recovery_categories_for_turn(user_message: Any, symptom_context: str = "") -> list[str]:
+def recovery_categories_for_turn(user_message: Any, symptom_context: str = "", reply_text: str = "") -> list[str]:
     """도구 결과가 비어 카드가 누락될 때 보강 조회할 카테고리 목록을 돌려준다."""
     text = str(user_message or "")
+    reply = str(reply_text or "")
     if is_pharmacist_connect_request(text) or is_sold_out_question(text):
         return []
-    if is_compounded_request(text):
-        context = f"{symptom_context} {text}"
+    if is_compounded_request(text) or "조제약" in reply:
+        context = f"{symptom_context} {text} {reply}"
         return ["어린이조제약" if _mentions_child(context) else "증상별 조제약"]
     cats: list[str] = []
     if is_throat_pain_symptom(text):
@@ -2077,9 +2078,23 @@ class PharmacyChat:
             and not _is_symptom_question(reply_text)
             and "get_category_items" in self.tools
         ):
-            for cat in recovery_categories_for_turn(user_message, symptom_context)[:4]:
+            for cat in recovery_categories_for_turn(user_message, symptom_context, reply_text=reply_text)[:4]:
                 _rt, _err, raw = self._run_tool("get_category_items", {"category_name": cat})
                 _collect_products("get_category_items", raw, found, shop_box)
+            cards = select_product_cards(list(found.values()), reply_text, user_message=user_message)
+        if (
+            not cards
+            and not _is_symptom_question(reply_text)
+            and "search_menu" in self.tools
+            and any(k in reply_text for k in ("상품 카드", "[담기", "추천드려요", "추천해 드려요"))
+        ):
+            import re as _re
+            mentioned = _re.findall(r"\*\*([^*:\n]{2,35})\*\*", reply_text)
+            for q in mentioned[:3]:
+                q_clean = q.split("(")[0].strip()
+                if len(q_clean) >= 2:
+                    _rt, _err, raw = self._run_tool("search_menu", {"query": q_clean})
+                    _collect_products("search_menu", raw, found, shop_box)
             cards = select_product_cards(list(found.values()), reply_text, user_message=user_message)
         return {
             "ok": True,
