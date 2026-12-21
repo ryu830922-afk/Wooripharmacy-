@@ -264,6 +264,7 @@
   /* ---- 📋 전체메뉴보기 (배달K 카테고리 → 약 목록 → 바로 담기) ---- */
   .menu-bar {
     flex: 0 0 auto; padding: 8px 12px 0; background: #f8fafc;
+    display: flex; flex-direction: column; gap: 8px;
   }
   .menu-open-btn {
     display: flex; align-items: center; justify-content: center; gap: 6px;
@@ -273,6 +274,22 @@
     box-shadow: 0 4px 12px rgba(15,118,110,.22);
   }
   .menu-open-btn:active { transform: scale(.985); }
+  /* 🛒 주문할게요 · 👋 나가기 — 모바일에서 바로 보이는 두 버튼 */
+  .menu-quick-row { display: flex; gap: 8px; }
+  .menu-quick-btn {
+    flex: 1 1 0; min-width: 0; min-height: 44px; border-radius: 12px;
+    display: flex; align-items: center; justify-content: center; gap: 5px;
+    font-size: 14.5px; font-weight: 800; letter-spacing: -.1px; white-space: nowrap;
+  }
+  .menu-quick-btn:active { transform: scale(.985); }
+  .menu-quick-btn:disabled { opacity: .55; }
+  .menu-quick-btn.order {
+    border: 1.5px solid #0f766e; background: #ffffff; color: #0f766e;
+    box-shadow: 0 2px 8px rgba(15,118,110,.12);
+  }
+  .menu-quick-btn.leave {
+    border: 1.5px solid #cbd5e1; background: #f1f5f9; color: #475569;
+  }
   .menu-modal { position: fixed; inset: 0; z-index: 68; background: rgba(15,23,42,.5); display: flex; align-items: flex-end; justify-content: center; }
   .menu-sheet {
     width: min(600px, 100%); height: 92dvh; max-height: 92dvh; background: var(--card);
@@ -603,6 +620,10 @@
 
   <div class="menu-bar">
     <button id="openMenuBtn" class="menu-open-btn" type="button" aria-label="전체메뉴보기 — 배달K 카테고리별 약 바로 담기">📋 전체메뉴보기</button>
+    <div class="menu-quick-row">
+      <button id="orderNowBtn" class="menu-quick-btn order" type="button" aria-label="주문할게요 — 장바구니에 담긴 약으로 주문서 열기">🛒 주문할게요</button>
+      <button id="leaveChatBtn" class="menu-quick-btn leave" type="button" aria-label="나가기 — 주문 종료">👋 나가기</button>
+    </div>
   </div>
 
   <div id="quickChips" class="chips" aria-label="추천 질문"></div>
@@ -892,6 +913,9 @@
   const STAFF_TAKEOVER_TEXT = "👨‍⚕️ 현재 약국 직원과 직접 상담 중입니다 — 메시지를 보내면 직원분이 확인 후 답변드립니다.";
   const STAFF_MESSAGE_LABEL = "👨‍⚕️ 약국 직원";
   const STAFF_HISTORY_PREFIX = "👨‍⚕️ 약국 직원: ";
+  // 🛒 주문할게요 · 👋 나가기 — 나가기 누르면 '주문 종료' 안내를 남긴다.
+  const EMPTY_CART_ORDER_GUIDE = "먼저 원하시는 약을 장바구니에 담아 주세요!";
+  const LEAVE_CHAT_MESSAGE = "주문 종료되었습니다. 이용해 주셔서 감사합니다! 필요하실 때 언제든 다시 문의해 주세요.";
   // 👶 어린이 조제약 — 나이·몸무게 입력 모달 (만 3세 = 36개월 이상부터 조제 가능)
   const CHILD_INFO_BUTTON_LABEL = "👶 아이 나이·몸무게 입력";
   const CHILD_AGE_NOTICE = "※ 만 3세(36개월) 이상부터 어린이 조제약 조제가 가능합니다.";
@@ -958,6 +982,7 @@
   const renderedIds = new Set(); // 이미 화면에 그린 메시지 id (중복 방지)
   let staffTakeover = false;   // 사장님 직접 답변 모드(AI 일시정지) 상태
   let sessionPollBusy = false;
+  let leavingChat = false;     // 👋 나가기 요청 진행 중
   // 배달비 자동 계산 상태 — deliveryQuote: {lat, lng, delivery_fee_vnd, distance_km, reason, mode: "pin"|"address", address, subtotal_vnd, estimated}
   let deliveryQuote = null;
   let feeLookupSeq = 0;
@@ -1204,6 +1229,46 @@
       const data = await resp.json().catch(() => null);
       if (data && data.ok && Array.isArray(data.messages)) data.messages.forEach(rememberServerMessage);
     } catch (e) { /* ignore */ }
+  }
+
+  // 🛒 [주문할게요] — 장바구니에 약이 있으면 바로 주문서(장바구니)를 열고,
+  // 비어 있으면 안내한 뒤 [📋 전체메뉴보기] 모달을 연다.
+  function handleOrderNow() {
+    if (cart.length) { openDrawer(); return; }
+    toast(EMPTY_CART_ORDER_GUIDE);
+    addMessage("assistant", EMPTY_CART_ORDER_GUIDE);
+    openMenu();
+  }
+
+  // 👋 [나가기] — 주문 없이 나가면 세션을 종료(closed=1)하고 채팅창에 '주문 종료' 안내를 띄운다.
+  // (나중에 다시 메시지를 보내면 서버가 세션을 다시 열어 새 문의로 이어진다)
+  async function leaveChat() {
+    if (leavingChat) return;
+    leavingChat = true;
+    const btn = $("leaveChatBtn");
+    if (btn) btn.disabled = true;
+    let message = LEAVE_CHAT_MESSAGE;
+    try {
+      if (sessionId) {
+        const resp = await fetch("/api/chat/session/" + encodeURIComponent(sessionId) + "/leave", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({})
+        });
+        const data = await resp.json().catch(() => null);
+        if (data && data.ok) {
+          if (data.message) message = data.message;
+          if (Array.isArray(data.messages)) data.messages.forEach(rememberServerMessage);
+          updateStaffTakeover(false);
+        }
+      }
+    } catch (e) { /* 서버 응답이 없어도 안내 말풍선은 보여준다 */ }
+    addMessage("assistant", message);
+    history.push({ role: "assistant", content: message });
+    toast("👋 주문 종료 — 이용해 주셔서 감사합니다!");
+    scrollToBottom();
+    leavingChat = false;
+    if (btn) btn.disabled = false;
   }
 
   function handlePolledMessage(msg) {
@@ -3597,6 +3662,9 @@
   $("productGuideModal").addEventListener("click", (ev) => { if (ev.target === $("productGuideModal")) closeProductGuide(); });
   // 📋 전체메뉴보기 모달
   $("openMenuBtn").addEventListener("click", openMenu);
+  // 🛒 주문할게요 · 👋 나가기 버튼
+  $("orderNowBtn").addEventListener("click", handleOrderNow);
+  $("leaveChatBtn").addEventListener("click", leaveChat);
   $("menuClose").addEventListener("click", closeMenu);
   $("menuModal").addEventListener("click", (ev) => { if (ev.target === $("menuModal")) closeMenu(); });
   $("menuCartBtn").addEventListener("click", () => { closeMenu(); openDrawer(); });

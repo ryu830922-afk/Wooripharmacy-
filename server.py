@@ -1679,6 +1679,36 @@ async def api_chat_session_staff_request(request: Request) -> Response:
     })
 
 
+@mcp.custom_route("/api/chat/session/{session_id}/leave", methods=["POST"])
+async def api_chat_session_leave(request: Request) -> Response:
+    """👋 손님 [나가기] — 주문 없이 나가면 세션을 종료(closed=1)하고 '주문 종료' 안내를 돌려준다.
+
+    안내 멘트는 세션에 assistant 메시지로 남아 /admin [종료된 문의 보기]에서도 볼 수 있다.
+    나중에 손님이 /chat 에서 다시 메시지를 보내면 closed=0 으로 다시 열린다.
+    """
+    try:
+        session_id = chat_sessions.normalize_session_id(request.path_params.get("session_id", ""))
+    except chat_sessions.ChatSessionError as exc:
+        return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
+    if not session_id:
+        return JSONResponse({"ok": False, "code": "invalid_session_id", "error": "session_id가 필요합니다."}, status_code=400)
+    await _read_json_object(request)  # 본문은 비어 있어도 된다
+    try:
+        out = await run_in_threadpool(chat_session_store.leave_session, session_id)
+    except chat_sessions.ChatSessionError as exc:
+        return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
+    return JSONResponse({
+        "ok": True,
+        "session_id": session_id,
+        "closed": True,
+        "message": out["message"],
+        "messages": out["messages"],
+        "session": out["session"],
+        "last_message_id": out["messages"][-1]["id"] if out["messages"] else None,
+        "server_time": now_iso(),
+    })
+
+
 @mcp.custom_route("/api/chat/session/{session_id}/messages", methods=["POST"])
 async def api_chat_session_record_messages(request: Request) -> Response:
     """손님 화면에서 서버 AI 호출 없이 표시한 메시지(예: 만 3세 미만 어린이 조제약 안내)를 세션에 기록."""

@@ -20,7 +20,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from orders import now_vn
+from orders import VN_TZ, now_vn
 
 SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 ROLES = ("user", "assistant", "staff")
@@ -30,6 +30,13 @@ MAX_STAFF_MESSAGE_LEN = 2000
 MAX_PREVIEW_LEN = 160
 # 모바일 더블탭 등으로 같은 메시지가 짧은 간격에 두 번 저장되는 것을 막는 중복 가드 창(초)
 DEDUP_WINDOW_SECONDS = 3.0
+# ⏱️ 미주문 채팅 자동 종료 — 마지막 대화(손님 메시지·직원 답장) 후 이 시간(분) 동안
+# 주문도 추가 답변도 없으면 문의를 자동으로 종료한다.
+AUTO_CLOSE_IDLE_MINUTES = 30
+# 종료된 것으로 보는 주문 상태 — 이 상태가 아닌 주문이 세션에 연결되어 있으면 자동 종료하지 않는다.
+ORDER_FINAL_STATUSES = ("completed", "cancelled")
+# 👋 손님 [나가기] 버튼 · 30분 무응답 자동 종료 때 남기는 안내
+LEAVE_MESSAGE = "주문 종료되었습니다. 이용해 주셔서 감사합니다! 필요하실 때 언제든 다시 문의해 주세요."
 
 
 class ChatSessionError(ValueError):
@@ -92,7 +99,8 @@ CREATE TABLE IF NOT EXISTS chat_sessions (
     last_message_at TEXT NOT NULL DEFAULT '',
     needs_staff_at TEXT NOT NULL DEFAULT '',
     staff_takeover_at TEXT NOT NULL DEFAULT '',
-    closed INTEGER NOT NULL DEFAULT 0
+    closed INTEGER NOT NULL DEFAULT 0,
+    closed_at TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS chat_messages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -137,10 +145,12 @@ class ChatSessionStore:
 
     @staticmethod
     def _migrate(conn: sqlite3.Connection) -> None:
-        """기존 DB 에 closed 컬럼이 없으면 추가한다."""
+        """기존 DB 에 closed · closed_at 컬럼이 없으면 추가한다."""
         existing = {str(row["name"]) for row in conn.execute("PRAGMA table_info(chat_sessions)").fetchall()}
         if "closed" not in existing:
             conn.execute("ALTER TABLE chat_sessions ADD COLUMN closed INTEGER NOT NULL DEFAULT 0")
+        if "closed_at" not in existing:
+            conn.execute("ALTER TABLE chat_sessions ADD COLUMN closed_at TEXT NOT NULL DEFAULT ''")
 
     def close(self) -> None:
         with self._lock:
@@ -176,6 +186,7 @@ class ChatSessionStore:
             "needs_staff_at": row["needs_staff_at"] or "",
             "staff_takeover_at": row["staff_takeover_at"] or "",
             "closed": bool(row["closed"]) if "closed" in row.keys() else False,
+            "closed_at": (row["closed_at"] or "") if "closed_at" in row.keys() else "",
         }
 
     @staticmethod
@@ -196,6 +207,20 @@ class ChatSessionStore:
         if len(one_line) > MAX_PREVIEW_LEN:
             return one_line[: MAX_PREVIEW_LEN - 1].rstrip() + "…"
         return one_line
+
+    @staticmethod
+    def _parse_at(value: Any) -> datetime | None:
+        """ISO 시각 문자열을 호치민 시간대(UTC+7) datetime 으로 바꾼다. 빈 값·형식 오류면 None."""
+        text = str(value or "").strip()
+        if not text:
+            return None
+        try:
+            dt = datetime.fromisoformat(text)
+        except ValueError:
+            return None
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=VN_TZ)
+        return dt.astimezone(VN_TZ)
 
     # -- 세션 ---------------------------------------------------------------
 
@@ -225,16 +250,20 @@ class ChatSessionStore:
         assert row is not None
         return self._row_to_session(row)
 
-    def list_sessions(self, limit: int = 100, include_closed: bool = False) -> list[dict[str, Any]]:
+    def list_sessions(
+        self, limit: int = 100, include_closed: bool = False, *, now: Any = None
+    ) -> list[dict[str, Any]]:
         """직원 연결 요청(needs_staff) 세션을 최상단에, 그다음 최근 활동 순으로 돌려준다.
 
         기본은 활성 문의(closed = 0)만 돌려주고, include_closed=True 면 종료된 문의도 함께 보여준다.
+        조회 전에 30분 무응답 미주문 문의를 자동 종료한다.
         """
         try:
             limit = max(1, min(int(limit or 100), 500))
         except (TypeError, ValueError):
             limit = 100
         with self._lock:
+            self.auto_close_idle_sessions(now=now)
             conn = self._db()
             where = "" if include_closed else "WHERE closed = 0"
             rows = conn.execute(
@@ -247,6 +276,62 @@ class ChatSessionStore:
                 (limit,),
             ).fetchall()
             return [self._row_to_session(row) for row in rows]
+
+    def auto_close_idle_sessions(
+        self, idle_minutes: float = AUTO_CLOSE_IDLE_MINUTES, *, now: Any = None
+    ) -> list[str]:
+        """⏱️ 미주문 문의 자동 종료 — 마지막 대화 후 idle_minutes(기본 30분) 동안
+        손님 메시지·직원 답장도 없고 진행 중인 주문도 없는 세션을 closed=1 로 바꾼다.
+
+        - 마지막 대화 시각: last_message_at (없으면 updated_at · created_at)
+        - 같은 SQLite DB 의 orders 테이블에 해당 session_id 로 연결된
+          진행 중 주문(status NOT IN ('completed', 'cancelled')) 이 있으면 건드리지 않는다.
+        - 자동 종료된 세션에 손님이 다시 메시지를 보내면 append_message(role='user') 가 closed=0 으로 다시 연다.
+        반환: 이번 호출로 자동 종료된 session_id 목록.
+        """
+        try:
+            minutes = float(idle_minutes)
+        except (TypeError, ValueError):
+            minutes = float(AUTO_CLOSE_IDLE_MINUTES)
+        if minutes <= 0:
+            return []
+        now_dt = self._parse_at(now_vn(now))
+        assert now_dt is not None
+        now_text = now_vn(now_dt)
+        cutoff_seconds = minutes * 60.0
+        final_placeholders = ",".join("?" for _ in ORDER_FINAL_STATUSES)
+        closed_ids: list[str] = []
+        with self._lock:
+            conn = self._db()
+            rows = conn.execute(
+                "SELECT * FROM chat_sessions WHERE closed = 0 ORDER BY updated_at ASC, rowid ASC"
+            ).fetchall()
+            if not rows:
+                return []
+            order_columns = {str(r["name"]) for r in conn.execute("PRAGMA table_info(orders)").fetchall()}
+            can_check_orders = "session_id" in order_columns and "status" in order_columns
+            with conn:
+                for row in rows:
+                    session_id = str(row["session_id"])
+                    last_dt = self._parse_at(row["last_message_at"] or row["updated_at"] or row["created_at"])
+                    if last_dt is None:
+                        continue
+                    if (now_dt - last_dt).total_seconds() < cutoff_seconds:
+                        continue
+                    if can_check_orders:
+                        active = conn.execute(
+                            f"SELECT 1 FROM orders WHERE session_id = ? AND status NOT IN ({final_placeholders}) LIMIT 1",
+                            (session_id, *ORDER_FINAL_STATUSES),
+                        ).fetchone()
+                        if active is not None:
+                            continue
+                    conn.execute(
+                        "UPDATE chat_sessions SET closed = 1, closed_at = ?, needs_staff = 0, "
+                        "unread_by_staff = 0, staff_takeover = 0 WHERE session_id = ?",
+                        (now_text, session_id),
+                    )
+                    closed_ids.append(session_id)
+        return closed_ids
 
     def session_summaries(self, session_ids: Any) -> dict[str, dict[str, Any]]:
         """주문 카드용 요약 — session_id 목록에 대해 세션이 있는 것만 상태 값을 돌려준다.
@@ -280,9 +365,13 @@ class ChatSessionStore:
             for row in rows
         }
 
-    def counts(self) -> dict[str, int]:
-        """관리자 배지용 카운트 — 전체 세션·직원 연결 요청·안 읽은 메시지·직접 상담 중."""
+    def counts(self, *, now: Any = None) -> dict[str, int]:
+        """관리자 배지용 카운트 — 전체 세션·직원 연결 요청·안 읽은 메시지·직접 상담 중.
+
+        조회 전에 30분 무응답 미주문 문의를 자동 종료해 배지에서 빠지게 한다.
+        """
         with self._lock:
+            self.auto_close_idle_sessions(now=now)
             conn = self._db()
             row = conn.execute(
                 """
@@ -388,7 +477,7 @@ class ChatSessionStore:
                 params: list[Any] = [at, self._preview(clean), role, at, unread]
                 if role == "user":
                     # 손님의 새 메시지가 오면 종료된 문의도 다시 활성으로 되살린다.
-                    sql += ", closed = 0"
+                    sql += ", closed = 0, closed_at = ''"
                 if mark_needs_staff:
                     sql += ", needs_staff = 1, needs_staff_at = ?"
                     params.append(at)
@@ -542,17 +631,47 @@ class ChatSessionStore:
         session_id = normalize_session_id(session_id)
         if not session_id:
             raise ChatSessionError("session_id가 필요합니다.", code="invalid_session_id")
+        at = now_vn(now)
         with self._lock:
             conn = self._db()
             with conn:
                 self._require_session(conn, session_id)
                 conn.execute(
-                    "UPDATE chat_sessions SET closed = 1, needs_staff = 0, unread_by_staff = 0, staff_takeover = 0 "
-                    "WHERE session_id = ?",
-                    (session_id,),
+                    "UPDATE chat_sessions SET closed = 1, closed_at = ?, needs_staff = 0, unread_by_staff = 0, "
+                    "staff_takeover = 0 WHERE session_id = ?",
+                    (at, session_id),
                 )
             row = conn.execute("SELECT * FROM chat_sessions WHERE session_id = ?", (session_id,)).fetchone()
         return self._row_to_session(row)
+
+    def leave_session(self, session_id: str, *, now: Any = None) -> dict[str, Any]:
+        """👋 손님 [나가기] — 세션을 종료(closed=1)하고 '주문 종료' 안내 메시지를 세션에 남긴다.
+
+        - /admin 활성 목록에서는 즉시 빠지고 [종료된 문의 보기]에서 확인된다.
+        - 세션이 아직 없으면(메시지 없이 나가기만 한 경우) 새로 만들지 않고 안내만 돌려준다.
+        - 나중에 손님이 다시 메시지를 보내면 append_message(role='user') 가 closed=0 으로 다시 연다.
+        """
+        session_id = normalize_session_id(session_id)
+        if not session_id:
+            raise ChatSessionError("session_id가 필요합니다.", code="invalid_session_id")
+        at = now_vn(now)
+        with self._lock:
+            conn = self._db()
+            row = conn.execute("SELECT * FROM chat_sessions WHERE session_id = ?", (session_id,)).fetchone()
+            if row is None:
+                return {"session": None, "messages": [], "message": LEAVE_MESSAGE}
+            with conn:
+                message = self._insert_message(
+                    conn, session_id, "assistant", LEAVE_MESSAGE, at, staff_takeover=0, needs_staff=0,
+                )
+                conn.execute(
+                    "UPDATE chat_sessions SET closed = 1, closed_at = ?, needs_staff = 0, unread_by_staff = 0, "
+                    "staff_takeover = 0, updated_at = ?, last_message = ?, last_message_role = 'assistant', "
+                    "last_message_at = ? WHERE session_id = ?",
+                    (at, at, self._preview(LEAVE_MESSAGE), at, session_id),
+                )
+            updated = conn.execute("SELECT * FROM chat_sessions WHERE session_id = ?", (session_id,)).fetchone()
+        return {"session": self._row_to_session(updated), "messages": [message], "message": LEAVE_MESSAGE}
 
     def set_staff_takeover(self, session_id: str, flag: bool, *, now: Any = None) -> dict[str, Any]:
         """직원 직접 답변 모드(AI 일시정지) 켜기/끄기. 켜면 직원 연결 요청도 읽음 처리한다."""

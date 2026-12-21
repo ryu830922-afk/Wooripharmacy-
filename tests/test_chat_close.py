@@ -115,6 +115,17 @@ def test_chat_sessions_migration_adds_closed_column_to_existing_db(tmp_path):
     try:
         legacy = store.get_session("legacy-session-0001")
         assert legacy is not None and legacy["closed"] is False
+        # 30분 자동 종료에 걸리지 않도록 최근 시각으로 바꾼 뒤 활성 목록 확인 (마이그레이션 검증 목적)
+        old_at = "2026-12-20T10:00:00+07:00"
+        recent_at = chat_sessions.now_vn()
+        conn = sqlite3.connect(db_path)
+        conn.execute(
+            "UPDATE chat_sessions SET created_at = ?, updated_at = ?, last_message_at = ? WHERE session_id = ?",
+            (recent_at, recent_at, recent_at, "legacy-session-0001"),
+        )
+        conn.commit()
+        conn.close()
+        assert old_at != recent_at
         assert "legacy-session-0001" in [s["session_id"] for s in store.list_sessions()]
         closed = store.close_session("legacy-session-0001")
         assert closed["closed"] is True and closed["needs_staff"] is False and closed["unread_by_staff"] == 0
