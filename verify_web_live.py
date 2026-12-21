@@ -67,7 +67,7 @@ def port_open(port: int) -> bool:
 
 def start_server(port: int, extra_env: dict) -> subprocess.Popen:
     env = os.environ.copy()
-    for key in ("ANTHROPIC_API_KEY", "ADMIN_PASSWORD", "MCP_AUTH_TOKEN", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "CLAUDE_MODEL"):
+    for key in ("ANTHROPIC_API_KEY", "ADMIN_PASSWORD", "MCP_AUTH_TOKEN", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "CLAUDE_MODEL", "GOONG_API_KEY"):
         env.pop(key, None)
     env.update({"PYTHONUNBUFFERED": "1", "LOG_LEVEL": "WARNING", "MCP_LOG_LEVEL": "WARNING"})
     env.update(extra_env)
@@ -128,6 +128,7 @@ def main() -> int:
         check(health.get("status") == "ok" and health.get("shop_id") == "7537", "/health 정상")
         check(health.get("chat_endpoint") == "/chat" and health.get("admin_endpoint") == "/admin", "새 엔드포인트 안내")
         check(health.get("ai_chat") == "missing_api_key", "API 키 없으면 ai_chat=missing_api_key")
+        check(health.get("goong_geocoding") == "not_configured", "/health goong_geocoding=not_configured (GOONG_API_KEY 미설정)")
         check(health.get("admin_password") == "default", "기본 관리자 비밀번호 사용 표시")
 
         root_json = client.get("/", headers={"Accept": "*/*"}).json()

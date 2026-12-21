@@ -230,6 +230,7 @@ async def health(request: Request) -> Response:
         "chat_endpoint": "/chat",
         "admin_endpoint": "/admin",
         "ai_chat": "configured" if chat_service.is_configured() else "missing_api_key",
+        "goong_geocoding": "configured" if delivery_fee.goong_geocoding_configured() else "not_configured",
         "admin_password": "custom" if not admin_auth.using_default_password() else "default",
         "time": now_iso(),
     })

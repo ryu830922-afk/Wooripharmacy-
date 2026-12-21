@@ -24,6 +24,7 @@ for _key in (
     "TELEGRAM_BOT_TOKEN",
     "TELEGRAM_CHAT_ID",
     "CLAUDE_MODEL",
+    "GOONG_API_KEY",
 ):
     os.environ.pop(_key, None)
 os.environ["DELIVERYK_SHOP_ID"] = "7537"

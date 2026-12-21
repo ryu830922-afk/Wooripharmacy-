@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""우리약국(호치민) 배달비 자동 계산 — 도로 주행거리(OSRM·폴백) · 지정 구역(폴리곤/원) · 배달비 규칙 · Nominatim 지오코딩.
+"""우리약국(호치민) 배달비 자동 계산 — 도로 주행거리(OSRM·폴백) · 지정 구역(폴리곤/원) · 배달비 규칙 · 내장 사전·Goong·Nominatim 지오코딩.
 
 우리약국 배달비 정책
 - 우리약국 위치: 996 Đường Nguyễn Văn Linh, Khu đô thị Phú Mỹ Hưng, Tân Hưng, Hồ Chí Minh 729000
@@ -41,13 +41,20 @@
    아파트·건물명을 부분 문자열 매칭(가장 긴 키 우선)으로 바로 찾는다. 네트워크 요청 없음.
    · 라틴 문자 키는 단어 경계로만 매칭해 'sala' 가 'salad' 같은 단어에 걸리지 않게 한다.
    · 'phu my hung' / '푸미흥' 은 단독 검색(호치민·7군 같은 광역 한정어만 붙은 경우)일 때만 사용한다.
-2) Nominatim OpenStreetMap 검색 API (https://nominatim.openstreetmap.org/search)
+2) Goong Maps 지오코딩 (GOONG_API_KEY 가 설정돼 있을 때만) — 베트남 주소·건물 검색에 강하다.
+   · Forward Geocode API https://rsapi.goong.io/Geocode?address={query}&api_key={key} (타임아웃 4초).
+     results[0].geometry.location(lat, lng)·formatted_address 가 호치민 범위(lat 10.35~11.15, lng 106.35~107.05) 안이면
+     source="goong" 으로 반환한다. 호치민 밖 결과는 무시한다.
+   · Geocode 가 못 찾거나 실패하면 Place/AutoComplete → Place/Detail 로 한 번 더 찾아본다.
+   · 모두 실패하면 예외 없이 다음 단계(Nominatim → Photon)로 안전 폴백한다.
+   · GOONG_API_KEY 는 모듈 상수와 함께 호출 시점의 os.environ.get("GOONG_API_KEY") 도 읽는다(테스트·동적 반영).
+3) Nominatim OpenStreetMap 검색 API (https://nominatim.openstreetmap.org/search)
    · 호치민시 viewbox 바이어스, countrycodes=vn, 타임아웃 4초, 실패(네트워크 오류·결과 없음) 시 예외 대신 None.
    · 원문 → 단순화 주소(_simplify_address) → 동·호수·블럭 토큰을 걷어낸 핵심 이름(strip_building_tokens) 순으로 재검색.
      예) 'Happy Valley Block I, B-12-05' → 'Happy Valley', 'Sunrise Cityview Block A 1205' → 'Sunrise Cityview'
      (손님이 입력한 원문 주소는 그대로 두고 지오코딩 검색어로만 토큰을 걷어낸다.)
    · 같은 주소는 10분 캐시하고, 외부 요청 간격은 Nominatim 이용 정책에 맞춰 최소 1.1초로 제한한다.
-3) Photon (https://photon.komoot.io/api/) 폴백 — 'Ho Chi Minh' 을 붙이지 않고 q=원문, 약국 좌표 바이어스(lat/lon), limit=5.
+4) Photon (https://photon.komoot.io/api/) 폴백 — 'Ho Chi Minh' 을 붙이지 않고 q=원문, 약국 좌표 바이어스(lat/lon), limit=5.
    · 결과가 호치민 범위(lat 10.35~11.15, lng 106.35~107.05) 안에 있어야 하고,
      'Thành phố Hồ Chí Minh' 같은 도시명 자체(중심점)는 건너뛰며, 실제 장소/도로/건물을 우선 채택한다.
 """
@@ -161,6 +168,16 @@ NOMINATIM_TIMEOUT = 4.0
 NOMINATIM_USER_AGENT = "woori-pharmacy-order/1.0 (our pharmacy Ho Chi Minh delivery fee lookup)"
 NOMINATIM_MIN_INTERVAL = 1.1
 GEOCODE_CACHE_TTL = 600.0
+
+# Goong Maps 지오코딩 (베트남 전용) — GOONG_API_KEY 가 설정돼 있을 때만 Nominatim 앞 단계로 사용
+# 모듈 상수와 별개로 호출 시점의 os.environ.get("GOONG_API_KEY") 도 읽는다(goong_api_key()).
+GOONG_API_KEY = os.environ.get("GOONG_API_KEY", "").strip()
+GOONG_GEOCODE_URL = "https://rsapi.goong.io/Geocode"
+GOONG_AUTOCOMPLETE_URL = "https://rsapi.goong.io/Place/AutoComplete"
+GOONG_PLACE_DETAIL_URL = "https://rsapi.goong.io/Place/Detail"
+GOONG_TIMEOUT = 4.0
+GOONG_USER_AGENT = NOMINATIM_USER_AGENT
+GOONG_AUTOCOMPLETE_LIMIT = 3
 
 # Photon (komoot) 지오코딩 폴백 — Nominatim 이 못 찾았을 때만
 PHOTON_URL = "https://photon.komoot.io/api/"
@@ -1280,7 +1297,7 @@ def _photon_search(query: str, timeout: float) -> dict | None:
         if pair is None:
             continue
         lat, lng = pair
-        if not (HCMC_LAT_RANGE[0] <= lat <= HCMC_LAT_RANGE[1] and HCMC_LNG_RANGE[0] <= lng <= HCMC_LNG_RANGE[1]):
+        if not _in_hcmc_range(lat, lng):
             continue
         props = feature.get("properties") if isinstance(feature.get("properties"), dict) else {}
         osm_key = str(props.get("osm_key") or "")
@@ -1302,12 +1319,122 @@ def _photon_search(query: str, timeout: float) -> dict | None:
     return broad_candidate
 
 
+def goong_api_key() -> str:
+    """호출 시점의 Goong API 키 — 환경변수 GOONG_API_KEY 가 있으면 그 값, 없으면 모듈 상수."""
+    live = os.environ.get("GOONG_API_KEY")
+    if live is not None:
+        return live.strip()
+    return str(GOONG_API_KEY or "").strip()
+
+
+def goong_geocoding_configured() -> bool:
+    """Goong 지오코딩을 쓸 수 있는지 (/health 표시용)."""
+    return bool(goong_api_key())
+
+
+def _in_hcmc_range(lat: float, lng: float) -> bool:
+    """호치민시 범위(lat 10.35~11.15, lng 106.35~107.05) 안인지."""
+    return HCMC_LAT_RANGE[0] <= lat <= HCMC_LAT_RANGE[1] and HCMC_LNG_RANGE[0] <= lng <= HCMC_LNG_RANGE[1]
+
+
+def _goong_get_json(url: str, params: dict[str, str], timeout: float) -> dict | None:
+    """Goong API GET → JSON dict (실패·타임아웃·깨진 응답은 예외 대신 None)."""
+    full_url = url + "?" + urllib.parse.urlencode(params)
+    request = urllib.request.Request(
+        full_url,
+        headers={"User-Agent": GOONG_USER_AGENT, "Accept": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - 고정 https 주소
+            body = response.read().decode("utf-8", "ignore")
+        payload = json.loads(body)
+    except Exception:  # noqa: BLE001 - Goong 실패는 예외 대신 None (다음 단계 폴백)
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _goong_location_result(item: dict[str, Any], display_name: str) -> dict | None:
+    """Goong 결과 항목의 geometry.location 이 호치민 범위 안이면 {"lat", "lng", "display_name", "source": "goong"}."""
+    geometry = item.get("geometry")
+    location = geometry.get("location") if isinstance(geometry, dict) else None
+    if not isinstance(location, dict):
+        return None
+    coords = parse_coords(location.get("lat"), location.get("lng"))
+    if coords is None or not _in_hcmc_range(coords[0], coords[1]):
+        return None
+    return {
+        "lat": round(coords[0], 6),
+        "lng": round(coords[1], 6),
+        "display_name": display_name[:300],
+        "source": "goong",
+    }
+
+
+def _parse_goong_geocode(payload: dict | None) -> dict | None:
+    """Goong Forward Geocode 응답 → 결과 순서대로 호치민 범위 안의 첫 항목(source="goong") 또는 None."""
+    if not isinstance(payload, dict):
+        return None
+    results = payload.get("results")
+    if not isinstance(results, list):
+        return None
+    for item in results:
+        if not isinstance(item, dict):
+            continue
+        result = _goong_location_result(item, str(item.get("formatted_address") or ""))
+        if result is not None:
+            return result
+    return None
+
+
+def _parse_goong_place_detail(payload: dict | None) -> dict | None:
+    """Goong Place/Detail 응답 → 호치민 범위 안이면 source="goong" 결과 또는 None."""
+    if not isinstance(payload, dict):
+        return None
+    item = payload.get("result")
+    if not isinstance(item, dict):
+        return None
+    display_name = str(item.get("formatted_address") or item.get("name") or "")
+    return _goong_location_result(item, display_name)
+
+
+def _goong_geocode_search(query: str, api_key: str, timeout: float) -> dict | None:
+    """Goong Forward Geocode — https://rsapi.goong.io/Geocode?address={query}&api_key={key}."""
+    payload = _goong_get_json(GOONG_GEOCODE_URL, {"address": query, "api_key": api_key}, timeout)
+    return _parse_goong_geocode(payload)
+
+
+def _goong_autocomplete_detail_search(query: str, api_key: str, timeout: float) -> dict | None:
+    """Goong Geocode 가 못 찾았을 때 Place/AutoComplete → Place/Detail 로 아파트·건물까지 찾아본다."""
+    payload = _goong_get_json(
+        GOONG_AUTOCOMPLETE_URL,
+        {"input": query, "api_key": api_key, "limit": str(GOONG_AUTOCOMPLETE_LIMIT)},
+        timeout,
+    )
+    if not isinstance(payload, dict):
+        return None
+    predictions = payload.get("predictions")
+    if not isinstance(predictions, list):
+        return None
+    for prediction in predictions:
+        if not isinstance(prediction, dict):
+            continue
+        place_id = str(prediction.get("place_id") or "").strip()
+        if not place_id:
+            continue
+        detail = _goong_get_json(GOONG_PLACE_DETAIL_URL, {"place_id": place_id, "api_key": api_key}, timeout)
+        result = _parse_goong_place_detail(detail)
+        if result is not None:
+            return result
+    return None
+
+
 def geocode_address(address: str, timeout: float = NOMINATIM_TIMEOUT) -> dict | None:
     """주소 문자열 → {"lat", "lng", "display_name", "source"} 또는 None (실패 시 안전 폴백).
 
     1) 내장 호치민 아파트·건물 사전(match_landmark) — 가장 긴 키 우선, 네트워크 없음
-    2) Nominatim — 원문 주소로 먼저, 못 찾으면 단순화 주소(_simplify_address)로 한 번 더
-    3) Photon — Nominatim 이 못 찾았을 때만, 같은 후보 주소들로 검색
+    2) Goong Maps 지오코딩 — GOONG_API_KEY 가 설정돼 있을 때만 (Forward Geocode → Place/AutoComplete+Detail)
+    3) Nominatim — 원문 주소로 먼저, 못 찾으면 단순화 주소(_simplify_address)로 한 번 더
+    4) Photon — 앞 단계에서 못 찾았을 때만, 같은 후보 주소들로 검색
     """
     query = re.sub(r"\s+", " ", str(address or "")).strip()
     if not query:
@@ -1337,19 +1464,32 @@ def geocode_address(address: str, timeout: float = NOMINATIM_TIMEOUT) -> dict | 
             candidates.append(core)
 
     result: dict | None = None
-    # 2단계: Nominatim OpenStreetMap 검색
-    for candidate in candidates:
-        with _GEO_LOCK:
-            # Nominatim 이용 정책: 초당 1회 이하
-            wait = NOMINATIM_MIN_INTERVAL - (time.time() - _GEO_LAST_REQUEST[0])
-            if wait > 0:
-                time.sleep(min(wait, NOMINATIM_MIN_INTERVAL))
-            _GEO_LAST_REQUEST[0] = time.time()
-        result = _nominatim_search(candidate, timeout)
-        if result is not None:
-            result["source"] = "nominatim"
-            break
-    # 3단계: Photon 폴백
+    # 2단계: Goong Maps 지오코딩 (GOONG_API_KEY 가 설정돼 있을 때만)
+    api_key = goong_api_key()
+    if api_key:
+        for candidate in candidates:
+            result = _goong_geocode_search(candidate, api_key, timeout)
+            if result is not None:
+                break
+        if result is None:
+            for candidate in candidates:
+                result = _goong_autocomplete_detail_search(candidate, api_key, timeout)
+                if result is not None:
+                    break
+    # 3단계: Nominatim OpenStreetMap 검색
+    if result is None:
+        for candidate in candidates:
+            with _GEO_LOCK:
+                # Nominatim 이용 정책: 초당 1회 이하
+                wait = NOMINATIM_MIN_INTERVAL - (time.time() - _GEO_LAST_REQUEST[0])
+                if wait > 0:
+                    time.sleep(min(wait, NOMINATIM_MIN_INTERVAL))
+                _GEO_LAST_REQUEST[0] = time.time()
+            result = _nominatim_search(candidate, timeout)
+            if result is not None:
+                result["source"] = "nominatim"
+                break
+    # 4단계: Photon 폴백
     if result is None:
         for candidate in candidates:
             result = _photon_search(candidate, timeout)

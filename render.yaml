@@ -27,6 +27,9 @@ services:
       # 약사 주문판(/admin) 비밀번호. 비워 두면 기본값 woori7537 로 열립니다. (운영 전 꼭 설정)
       - key: ADMIN_PASSWORD
         sync: false
+      # 선택: Goong Maps 지오코딩 API 키 (Render 대시보드 Environment 에서 입력, 베트남 주소 검색 정확도 향상)
+      - key: GOONG_API_KEY
+        sync: false
       # 주문 저장 SQLite 경로 (기본값: 앱 폴더의 orders.db — Render 무료 플랜은 재배포 시 초기화됨)
       - key: ORDERS_DB_PATH
         value: "orders.db"

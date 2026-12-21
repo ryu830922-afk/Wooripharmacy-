@@ -1186,6 +1186,324 @@ def test_geocode_address_photon_returns_none_when_only_city_center_or_out_of_ran
 
 
 # ---------------------------------------------------------------------------
+# 7-1. Goong Maps 지오코딩 (GOONG_API_KEY 설정 시 2순위 · 실패·범위 밖은 Nominatim 폴백)
+# ---------------------------------------------------------------------------
+
+GOONG_KEY = "test-goong-api-key"
+
+
+def _goong_payload(lat, lng, formatted_address="123 Lê Lợi, Bến Nghé, Quận 1, Hồ Chí Minh"):
+    return {
+        "status": "OK",
+        "results": [
+            {
+                "formatted_address": formatted_address,
+                "geometry": {"location": {"lat": lat, "lng": lng}, "location_type": "ROOFTOP"},
+            }
+        ],
+    }
+
+
+def test_goong_api_key_module_constant_and_dynamic_env(monkeypatch):
+    # 모듈 상수 지원 + 호출 시점 os.environ.get("GOONG_API_KEY") 반영
+    assert isinstance(delivery_fee.GOONG_API_KEY, str)
+    assert delivery_fee.GOONG_GEOCODE_URL == "https://rsapi.goong.io/Geocode"
+    assert delivery_fee.GOONG_TIMEOUT == 4.0
+
+    monkeypatch.delenv("GOONG_API_KEY", raising=False)
+    monkeypatch.setattr(delivery_fee, "GOONG_API_KEY", "  const-key  ")
+    assert delivery_fee.goong_api_key() == "const-key"
+    assert delivery_fee.goong_geocoding_configured() is True
+
+    monkeypatch.setenv("GOONG_API_KEY", "  live-key  ")
+    assert delivery_fee.goong_api_key() == "live-key"
+    monkeypatch.setenv("GOONG_API_KEY", "   ")
+    assert delivery_fee.goong_api_key() == "" and delivery_fee.goong_geocoding_configured() is False
+    monkeypatch.setenv("GOONG_API_KEY", "")
+    assert delivery_fee.goong_geocoding_configured() is False
+
+
+def test_goong_geocoding_forward_geocode_success_returns_goong_source(monkeypatch):
+    monkeypatch.setenv("GOONG_API_KEY", "  " + GOONG_KEY + "  ")
+    monkeypatch.setattr(delivery_fee, "GOONG_API_KEY", "")
+    seen = []
+
+    def fake_urlopen(request, timeout=None):
+        seen.append({
+            "url": request.full_url,
+            "timeout": timeout,
+            "ua": request.get_header("User-agent"),
+        })
+        return _fake_urlopen_response(_goong_payload(10.77251, 106.69802, "123 Lê Lợi, Quận 1, Hồ Chí Minh"))
+
+    monkeypatch.setattr(delivery_fee.urllib.request, "urlopen", fake_urlopen)
+    delivery_fee.clear_geocode_cache()
+    result = delivery_fee.geocode_address("123 Lê Lợi, Quận 1")
+    assert result == {
+        "lat": 10.77251,
+        "lng": 106.69802,
+        "display_name": "123 Lê Lợi, Quận 1, Hồ Chí Minh",
+        "source": "goong",
+    }
+    assert len(seen) == 1  # Goong 이 찾으면 Nominatim·Photon 은 호출하지 않는다
+    assert seen[0]["url"].startswith("https://rsapi.goong.io/Geocode?")
+    qs = urllib.parse.parse_qs(urllib.parse.urlsplit(seen[0]["url"]).query)
+    assert qs["address"] == ["123 Lê Lợi, Quận 1"]
+    assert qs["api_key"] == [GOONG_KEY]
+    assert seen[0]["timeout"] == 4.0
+    assert seen[0]["ua"] and "woori" in seen[0]["ua"].lower()
+    # 같은 주소는 캐시에서 바로 (외부 요청 없음)
+    assert delivery_fee.geocode_address("123 Lê Lợi, Quận 1") == result
+    assert len(seen) == 1
+
+
+def test_goong_geocoding_uses_module_constant_when_env_missing(monkeypatch):
+    monkeypatch.delenv("GOONG_API_KEY", raising=False)
+    monkeypatch.setattr(delivery_fee, "GOONG_API_KEY", "const-goong-key")
+    seen = []
+
+    def fake_urlopen(request, timeout=None):
+        seen.append(request.full_url)
+        return _fake_urlopen_response(_goong_payload(10.7725, 106.6980))
+
+    monkeypatch.setattr(delivery_fee.urllib.request, "urlopen", fake_urlopen)
+    delivery_fee.clear_geocode_cache()
+    result = delivery_fee.geocode_address("123 Lê Lợi, Quận 1")
+    assert result["source"] == "goong" and result["lat"] == 10.7725 and result["lng"] == 106.698
+    assert len(seen) == 1
+    qs = urllib.parse.parse_qs(urllib.parse.urlsplit(seen[0]).query)
+    assert qs["api_key"] == ["const-goong-key"]
+
+
+def test_goong_geocoding_skipped_for_builtin_landmark_and_when_key_missing(monkeypatch):
+    seen = []
+
+    def fake_urlopen(request, timeout=None):
+        seen.append(request.full_url)
+        return _fake_urlopen_response([{"lat": "10.7725", "lon": "106.6980", "display_name": "Bến Thành, Quận 1"}])
+
+    monkeypatch.setattr(delivery_fee.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(delivery_fee, "GOONG_API_KEY", "")
+    delivery_fee.clear_geocode_cache()
+
+    # 1순위 내장 사전 — GOONG_API_KEY 가 있어도 Goong 을 부르지 않는다
+    monkeypatch.setenv("GOONG_API_KEY", GOONG_KEY)
+    hit = delivery_fee.geocode_address("Happy Valley Block I, B-12-05")
+    assert hit["source"] == "landmark" and hit["lat"] == 10.7299 and hit["lng"] == 106.7131
+    assert seen == []
+
+    # GOONG_API_KEY 가 없으면 Goong 없이 기존대로 Nominatim 을 먼저 부른다
+    monkeypatch.setenv("GOONG_API_KEY", "   ")
+    delivery_fee.clear_geocode_cache()
+    res = delivery_fee.geocode_address("Chợ Bến Thành, Quận 1")
+    assert res["source"] == "nominatim" and res["lat"] == 10.7725 and res["lng"] == 106.698
+    assert len(seen) == 1 and "nominatim.openstreetmap.org/search" in seen[0]
+
+
+def test_goong_geocoding_ignores_out_of_hcmc_result_and_falls_back_to_nominatim(monkeypatch):
+    monkeypatch.setenv("GOONG_API_KEY", GOONG_KEY)
+    monkeypatch.setattr(delivery_fee, "GOONG_API_KEY", "")
+    seen = []
+
+    def fake_urlopen(request, timeout=None):
+        url = request.full_url
+        if "rsapi.goong.io/Geocode" in url:
+            seen.append("goong_geocode")
+            # 하노이(호치민 범위 밖 lat 21.0285, lng 105.8542) 결과 → 무시
+            return _fake_urlopen_response(_goong_payload(21.0285, 105.8542, "Hồ Hoàn Kiếm, Hà Nội"))
+        if "rsapi.goong.io/Place/AutoComplete" in url:
+            seen.append("goong_autocomplete")
+            return _fake_urlopen_response({"status": "ZERO_RESULTS", "predictions": []})
+        if "nominatim.openstreetmap.org" in url:
+            seen.append("nominatim")
+            return _fake_urlopen_response([{"lat": "10.7725", "lon": "106.6980", "display_name": "Bến Thành, Quận 1, Hồ Chí Minh"}])
+        raise AssertionError(url)
+
+    monkeypatch.setattr(delivery_fee.urllib.request, "urlopen", fake_urlopen)
+    delivery_fee.clear_geocode_cache()
+    result = delivery_fee.geocode_address("Chợ Bến Thành, Quận 1")
+    assert result == {
+        "lat": 10.7725,
+        "lng": 106.698,
+        "display_name": "Bến Thành, Quận 1, Hồ Chí Minh",
+        "source": "nominatim",
+    }
+    assert seen == ["goong_geocode", "goong_autocomplete", "nominatim"]
+
+
+def test_goong_geocode_picks_in_range_result_when_first_is_outside_hcmc(monkeypatch):
+    monkeypatch.setenv("GOONG_API_KEY", GOONG_KEY)
+    monkeypatch.setattr(delivery_fee, "GOONG_API_KEY", "")
+    payload = {
+        "status": "OK",
+        "results": [
+            {"formatted_address": "Đà Lạt, Lâm Đồng", "geometry": {"location": {"lat": 11.9404, "lng": 108.4583}}},
+            {"formatted_address": "Phú Mỹ Hưng, Tân Phong, Quận 7", "geometry": {"location": {"lat": 10.7294, "lng": 106.7135}}},
+        ],
+    }
+    monkeypatch.setattr(
+        delivery_fee.urllib.request, "urlopen", lambda request, timeout=None: _fake_urlopen_response(payload)
+    )
+    delivery_fee.clear_geocode_cache()
+    result = delivery_fee.geocode_address("Chung cư Phú Mỹ Hưng, Quận 7")
+    assert result["source"] == "goong" and result["lat"] == 10.7294 and result["lng"] == 106.7135
+    assert result["display_name"] == "Phú Mỹ Hưng, Tân Phong, Quận 7"
+
+
+@pytest.mark.parametrize("goong_error", ["network", "timeout", "bad_json"])
+def test_goong_geocoding_failure_falls_back_to_nominatim(goong_error, monkeypatch):
+    monkeypatch.setenv("GOONG_API_KEY", GOONG_KEY)
+    monkeypatch.setattr(delivery_fee, "GOONG_API_KEY", "")
+    seen = []
+
+    class FakeResp:
+        def __init__(self, body: bytes):
+            self._body = body
+
+        def read(self):
+            return self._body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def fake_urlopen(request, timeout=None):
+        url = request.full_url
+        if "rsapi.goong.io" in url:
+            seen.append("goong")
+            if goong_error == "network":
+                raise OSError("goong down")
+            if goong_error == "timeout":
+                raise TimeoutError("goong timed out")
+            return FakeResp(b"<html>not json</html>")
+        assert "nominatim.openstreetmap.org" in url
+        seen.append("nominatim")
+        return _fake_urlopen_response([{"lat": "10.7725", "lon": "106.6980", "display_name": "Bến Thành, Quận 1"}])
+
+    monkeypatch.setattr(delivery_fee.urllib.request, "urlopen", fake_urlopen)
+    delivery_fee.clear_geocode_cache()
+    result = delivery_fee.geocode_address("Chợ Bến Thành, Quận 1")
+    assert result == {
+        "lat": 10.7725,
+        "lng": 106.698,
+        "display_name": "Bến Thành, Quận 1",
+        "source": "nominatim",
+    }
+    # Goong Geocode → Goong AutoComplete 순으로 실패한 뒤 Nominatim 성공
+    assert seen == ["goong", "goong", "nominatim"]
+
+
+def test_goong_autocomplete_and_place_detail_fallback_when_geocode_empty(monkeypatch):
+    monkeypatch.setenv("GOONG_API_KEY", GOONG_KEY)
+    monkeypatch.setattr(delivery_fee, "GOONG_API_KEY", "")
+    seen = []
+
+    def fake_urlopen(request, timeout=None):
+        url = request.full_url
+        qs = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+        seen.append((urllib.parse.urlsplit(url).path, qs))
+        if "rsapi.goong.io/Geocode" in url:
+            return _fake_urlopen_response({"status": "ZERO_RESULTS", "results": []})
+        if "rsapi.goong.io/Place/AutoComplete" in url:
+            return _fake_urlopen_response({
+                "status": "OK",
+                "predictions": [
+                    {"place_id": "no_detail_place", "description": "빈 상세"},
+                    {"place_id": "place_sb_01", "description": "Sunrise Boulevard, Phú Mỹ Hưng"},
+                ],
+            })
+        if "rsapi.goong.io/Place/Detail" in url:
+            if qs["place_id"] == ["no_detail_place"]:
+                return _fake_urlopen_response({"status": "ZERO_RESULTS", "result": {}})
+            return _fake_urlopen_response({
+                "status": "OK",
+                "result": {
+                    "name": "Sunrise Boulevard",
+                    "formatted_address": "Sunrise Boulevard, Tân Phong, Quận 7, Hồ Chí Minh",
+                    "geometry": {"location": {"lat": 10.7301, "lng": 106.7152}},
+                },
+            })
+        raise AssertionError(url)
+
+    monkeypatch.setattr(delivery_fee.urllib.request, "urlopen", fake_urlopen)
+    delivery_fee.clear_geocode_cache()
+    result = delivery_fee.geocode_address("Chung cư Sunrise Boulevard, Quận 7")
+    assert result == {
+        "lat": 10.7301,
+        "lng": 106.7152,
+        "display_name": "Sunrise Boulevard, Tân Phong, Quận 7, Hồ Chí Minh",
+        "source": "goong",
+    }
+    # Goong Geocode(결과 없음) → AutoComplete → Detail(place_id) 순, Goong 이 찾으면 Nominatim 은 부르지 않는다
+    assert [p for p, _ in seen] == ["/Geocode", "/Place/AutoComplete", "/Place/Detail", "/Place/Detail"]
+    assert seen[0][1]["address"] == ["Chung cư Sunrise Boulevard, Quận 7"]
+    assert seen[1][1]["input"] == ["Chung cư Sunrise Boulevard, Quận 7"]
+    assert seen[1][1]["api_key"] == [GOONG_KEY]
+    assert seen[2][1]["place_id"] == ["no_detail_place"] and seen[3][1]["place_id"] == ["place_sb_01"]
+    assert seen[3][1]["api_key"] == [GOONG_KEY]
+
+
+def test_goong_place_detail_out_of_hcmc_is_ignored_and_falls_back_to_nominatim(monkeypatch):
+    monkeypatch.setenv("GOONG_API_KEY", GOONG_KEY)
+    monkeypatch.setattr(delivery_fee, "GOONG_API_KEY", "")
+
+    def fake_urlopen(request, timeout=None):
+        url = request.full_url
+        if "rsapi.goong.io/Geocode" in url:
+            return _fake_urlopen_response({"status": "ZERO_RESULTS", "results": []})
+        if "rsapi.goong.io/Place/AutoComplete" in url:
+            return _fake_urlopen_response({"status": "OK", "predictions": [{"place_id": "hanoi_place"}]})
+        if "rsapi.goong.io/Place/Detail" in url:
+            return _fake_urlopen_response({
+                "status": "OK",
+                "result": {
+                    "formatted_address": "Hồ Hoàn Kiếm, Hà Nội",
+                    "geometry": {"location": {"lat": 21.0285, "lng": 105.8542}},
+                },
+            })
+        assert "nominatim.openstreetmap.org" in url
+        return _fake_urlopen_response([{"lat": "10.7725", "lon": "106.6980", "display_name": "Bến Thành, Quận 1"}])
+
+    monkeypatch.setattr(delivery_fee.urllib.request, "urlopen", fake_urlopen)
+    delivery_fee.clear_geocode_cache()
+    result = delivery_fee.geocode_address("Chợ Bến Thành, Quận 1")
+    assert result["source"] == "nominatim" and result["lat"] == 10.7725 and result["lng"] == 106.698
+
+
+def test_delivery_fee_api_geocodes_via_goong_when_key_configured(client, tmp_zones, monkeypatch):
+    monkeypatch.setenv("GOONG_API_KEY", GOONG_KEY)
+    monkeypatch.setattr(delivery_fee, "GOONG_API_KEY", "")
+
+    def fake_urlopen(request, timeout=None):
+        if "rsapi.goong.io/Geocode" in request.full_url:
+            return _fake_urlopen_response(_goong_payload(10.7457, 106.7014, "Sunrise Cityview, Nguyễn Hữu Thọ, Quận 7"))
+        raise OSError("offline test: other HTTP blocked")
+
+    monkeypatch.setattr(delivery_fee.urllib.request, "urlopen", fake_urlopen)
+    delivery_fee.clear_geocode_cache()
+    data = client.post(
+        "/api/delivery-fee", json={"address": "Chung cư Sunrise Boulevard, Quận 7", "subtotal_vnd": 300000}
+    ).json()
+    assert data["ok"] is True and data["estimated"] is True and data["source"] == "geocode"
+    assert data["display_name"] == "Sunrise Cityview, Nguyễn Hữu Thọ, Quận 7"
+    assert data["lat"] == 10.7457 and data["lng"] == 106.7014
+    assert data["rule"] == "sunrise_city_zone" and data["delivery_fee_vnd"] == 30_000
+
+
+def test_health_reports_goong_geocoding_status(client, monkeypatch):
+    monkeypatch.setattr(delivery_fee, "GOONG_API_KEY", "")
+    monkeypatch.setenv("GOONG_API_KEY", "")
+    assert client.get("/health").json()["goong_geocoding"] == "not_configured"
+    monkeypatch.setenv("GOONG_API_KEY", GOONG_KEY)
+    assert client.get("/health").json()["goong_geocoding"] == "configured"
+    monkeypatch.delenv("GOONG_API_KEY", raising=False)
+    monkeypatch.setattr(delivery_fee, "GOONG_API_KEY", GOONG_KEY)
+    assert client.get("/health").json()["goong_geocoding"] == "configured"
+
+
+# ---------------------------------------------------------------------------
 # 8. POST /api/orders — 좌표와 함께 오면 서버에서 배달비 재계산 · 합산
 # ---------------------------------------------------------------------------
 
