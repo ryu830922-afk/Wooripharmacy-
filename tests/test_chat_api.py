@@ -181,9 +181,10 @@ def test_chat_tool_use_loop_calls_deliveryk_and_returns_cards(client, install_fa
     assert called == ["get_shop_info", "search_products"]
     assert stub_dk.calls[1][1] == ("타이레놀", 10)
 
-    # 상품 카드
+    # 상품 카드 — 재고 있는 약만 노출한다. 품절(재고 0) 상품 102는 카드에서 제외된다.
     cards = {c["id"]: c for c in data["products"]}
-    assert set(cards) == {"101", "102"}
+    assert set(cards) == {"101"}
+    assert "102" not in cards
     card = cards["101"]
     assert card["name"] == "타이레놀 500mg"
     assert card["price_vnd"] == 15000
@@ -191,8 +192,6 @@ def test_chat_tool_use_loop_calls_deliveryk_and_returns_cards(client, install_fa
     assert card["image_url"] == "https://img.example.com/tylenol.jpg"
     assert card["available"] is True
     assert card["sold_out"] is False
-    assert cards["102"]["sold_out"] is True
-    assert cards["102"]["available"] is False
 
     # shop 정보가 함께 돌아온다
     assert data["shop"]["is_open_now"] is True
@@ -294,7 +293,8 @@ def test_get_category_items_products_become_cards(client, install_fake, stub_dk)
         FakeResponse([TextBlock("진통해열/소염제 카테고리에는 타이레놀 500mg과 타이레놀 160mg 어린이 제품이 있어요.")]),
     ])
     data = client.post("/api/chat", json=_user_msg("진통해열/소염제 뭐 있어요?")).json()
-    assert [c["id"] for c in data["products"]] == ["101", "102"]
+    # 재고 있는 101(판매중)만 카드로 붙고, 품절인 102(타이레놀 160mg 어린이)는 카드에서 제외된다
+    assert [c["id"] for c in data["products"]] == ["101"]
     assert stub_dk.calls[0][0] == "get_category_items"
     assert stub_dk.calls[0][1] == ("진통해열/소염제",)
 
@@ -552,23 +552,51 @@ def test_get_shop_info_tool_result_includes_shop_policy(stub_dk):
 
 def test_select_product_cards_token_match_and_fallback():
     products = [
-        {"id": "1", "name": "타이레놀 500mg", "price_vnd": 15000, "status": "판매중", "orderable_now": True},
-        {"id": "2", "name": "타이레놀 160mg 어린이", "price_vnd": 9000, "status": "품절", "orderable_now": False},
+        {"id": "1", "name": "타이레놀 500mg", "price_vnd": 15000, "status": "판매중", "orderable_now": True, "stock": 12},
+        {"id": "2", "name": "타이레놀 160mg 어린이", "price_vnd": 9000, "status": "품절", "orderable_now": False, "stock": 0},
         {"id": "3", "name": "판콜에이", "price_vnd": 12000, "status": "판매중지", "orderable_now": False},
+        {"id": "4", "name": "타이레놀 우먼스", "price_vnd": 16000, "status": "판매중", "orderable_now": True},
     ]
-    cards = ai_chat.select_product_cards(products, "어린이 타이레놀을 찾으시면 160mg 제품이 있어요.")
-    assert [c["id"] for c in cards] == ["2"]
-    assert cards[0]["sold_out"] is True
+    # 재고 있는 상품 카드는 답변에 이름이 나오면 그대로 붙는다 (토막 매칭 포함)
+    cards = ai_chat.select_product_cards(products, "타이레놀 500mg과 타이레놀 우먼스를 추천해요.")
+    assert [c["id"] for c in cards] == ["1", "4"]
+    assert all(c["available"] is True for c in cards)
 
-    cards = ai_chat.select_product_cards(products, "판콜에이는 판매중지예요.")
-    assert [c["id"] for c in cards] == ["3"]
-    assert cards[0]["paused"] is True
-    assert cards[0]["available"] is False
+    # 품절·판매중지 상품은 답변에 이름이 있어도 카드에서 제외된다 (재고 있는 약만 [담기] 카드)
+    cards = ai_chat.select_product_cards(products, "판콜에이는 판매중지예요. 타이레놀 160mg 어린이는 품절이에요.")
+    assert cards == []
 
-    # 이름이 전혀 닿지 않는데 '없다'는 말도 없으면 상위 4개를 카드로 보여준다
+    # 이름이 전혀 닿지 않는데 '없다'는 말도 없으면, 재고 있는 상위 상품 카드로 폴백한다
     cards = ai_chat.select_product_cards(products, "이런 약들을 준비해 두었어요.")
-    assert len(cards) == 3
+    assert [c["id"] for c in cards] == ["1", "4"]
+    assert "2" not in [c["id"] for c in cards] and "3" not in [c["id"] for c in cards]
     assert ai_chat.select_product_cards([], "안녕") == []
+    # "없다"고 안내하는 답변에는 카드를 억지로 붙이지 않는다
+    assert ai_chat.select_product_cards(products, "지금은 해당 약이 없어요.") == []
+
+    # 손님이 품절을 물은 경우("품절", "재고 없", "매진")에만 품절 상품 카드도 보여준다
+    cards = ai_chat.select_product_cards(
+        products,
+        "타이레놀 160mg 어린이와 판콜에이는 지금 품절·판매중지예요.",
+        user_message="품절 약 있어요?",
+    )
+    assert [c["id"] for c in cards] == ["2", "3"]
+    assert cards[0]["sold_out"] is True and cards[1]["paused"] is True
+    for question in ("재고 없어요?", "매진된 약 있나요?", "타이레놀 품절이에요?"):
+        asked = ai_chat.select_product_cards(products, "타이레놀 160mg 어린이는 품절이에요.", user_message=question)
+        assert [c["id"] for c in asked] == ["2"]
+    # 품절 질문이 아니면 같은 답변에도 품절 카드를 붙이지 않는다
+    assert ai_chat.select_product_cards(products, "타이레놀 160mg 어린이는 품절이에요.", user_message="타이레놀 있어요?") == []
+
+
+def test_is_in_stock_excludes_sold_out_paused_and_zero_stock():
+    assert ai_chat._is_in_stock({"id": "1", "name": "A", "status": "판매중", "stock": 5}) is True
+    assert ai_chat._is_in_stock({"id": "1", "name": "A", "status": "판매중", "stock": None}) is True
+    assert ai_chat._is_in_stock({"id": "2", "name": "B", "status": "판매중", "stock": 0}) is False
+    assert ai_chat._is_in_stock({"id": "3", "name": "C", "status": "품절", "stock": 0}) is False
+    assert ai_chat._is_in_stock({"id": "4", "name": "D", "status": "판매중지"}) is False
+    assert ai_chat._is_in_stock({"id": "5", "name": "E", "status": "판매중", "in_stock": False}) is False
+    assert ai_chat._is_in_stock({"id": "6", "name": "F", "is_sold_out": True}) is False
 
 
 # ---------------------------------------------------------------------------
@@ -646,6 +674,92 @@ def test_chat_with_symptom_queries_category_and_recommends_one(client, install_f
     assert card["has_options"] is True
     assert "담기 · 옵션 선택" in data["reply"]
     assert "2단계 상담" in fake.messages.calls[0]["system"]
+
+
+# ---------------------------------------------------------------------------
+# 약 추천: 증상 없이 누르면 1단계 안내 멘트(카드 0개), 추천은 재고 있는 약만 + [담기] 카드 보장
+# ---------------------------------------------------------------------------
+
+def test_system_prompt_has_in_stock_only_recommendation_and_symptom_step1_rules():
+    prompt = ai_chat.build_system_prompt()
+    # 절대 규칙: 재고 있는 약만 추천, 정확한 상품명으로 [담기] 카드 보장
+    assert "절대 규칙 — 약 추천은 재고 있는 약만" in prompt
+    assert "in_stock: true" in prompt and "is_sold_out: true" in prompt and "stock == 0" in prompt
+    assert "재고가 없는 약은 절대 추천하지 마세요" in prompt
+    assert "정확한 상품명 그대로 답변 본문에 반드시 적으세요" in prompt
+    assert "[담기] 버튼이 있는 상품 카드가 무조건 함께 뜹니다" in prompt
+    # 1단계: 증상 없이 "약 추천 (증상 말씀해주세요)"을 누르면 도구 호출·상품 나열 없이 안내 멘트만
+    assert '"약 추천 (증상 말씀해주세요)", "약 추천해줘", "약 추천"' in prompt
+    assert f'"{ai_chat.SYMPTOM_STEP1_MESSAGE}"' in prompt
+    assert "도구를 호출하거나 상품을 나열하지 말고" in prompt
+    assert "이 단계에서는 어떤 상품명도 답변에 적지 마세요" in prompt
+
+
+def test_symptom_step1_message_is_symptom_question_without_cards():
+    products = [
+        {"id": "201", "name": "감기 조제약 (성인)", "price_vnd": 90000, "status": "판매중", "orderable_now": True},
+        {"id": "101", "name": "타이레놀 500mg", "price_vnd": 15000, "status": "판매중", "orderable_now": True, "stock": 12},
+    ]
+    assert ai_chat._is_symptom_question(ai_chat.SYMPTOM_STEP1_MESSAGE) is True
+    assert ai_chat.select_product_cards(products, ai_chat.SYMPTOM_STEP1_MESSAGE) == []
+    # 증상 예시 낱말(두통·기침·콧물…)이 답변에 있어도 1단계 멘트에는 카드가 0개다
+    assert ai_chat.select_product_cards(
+        products, ai_chat.SYMPTOM_STEP1_MESSAGE, user_message="약 추천 (증상 말씀해주세요)"
+    ) == []
+    # 증상을 말한 추천 답변까지 막지는 않는다
+    assert ai_chat._is_symptom_question("두통 증상이 있으시면 타이레놀 500mg을 추천해요.") is False
+
+
+def test_chat_symptom_less_recommend_request_shows_guide_message_only(client, install_fake, stub_dk):
+    fake = install_fake([
+        FakeResponse([ToolUseBlock("tu_1", "get_category_items", {"category_name": "증상별 조제약"})], stop_reason="tool_use"),
+        FakeResponse([TextBlock(ai_chat.SYMPTOM_STEP1_MESSAGE)]),
+    ])
+    data = client.post("/api/chat", json=_user_msg("약 추천 (증상 말씀해주세요)")).json()
+    assert data["ok"] is True
+    assert data["reply"] == ai_chat.SYMPTOM_STEP1_MESSAGE
+    assert data["products"] == []  # 안내 멘트만 나가고 상품 카드([담기] 버튼)는 0개
+    system = fake.messages.calls[0]["system"]
+    assert '"약 추천 (증상 말씀해주세요)", "약 추천해줘", "약 추천"' in system
+    assert ai_chat.SYMPTOM_STEP1_MESSAGE in system
+
+
+def test_chat_recommendation_returns_only_in_stock_cards_with_add_button(client, install_fake, stub_dk):
+    # 도구 결과에 품절(102)이 섞여 있고 AI가 품절 약까지 이름으로 언급해도, 카드에는 재고 있는 101만 붙는다
+    install_fake([
+        FakeResponse([ToolUseBlock("tu_1", "search_menu", {"query": "타이레놀"})], stop_reason="tool_use"),
+        FakeResponse([TextBlock("두통에는 타이레놀 500mg을 추천해요. 타이레놀 160mg 어린이는 지금 품절이에요.")]),
+    ])
+    data = client.post("/api/chat", json=_user_msg("두통이 있어요")).json()
+    assert data["ok"] is True
+    assert [c["id"] for c in data["products"]] == ["101"]
+    card = data["products"][0]
+    assert card["available"] is True and card["sold_out"] is False and card["name"] == "타이레놀 500mg"
+
+
+def test_chat_recommendation_fallback_card_when_name_match_misses(client, install_fake, stub_dk):
+    # AI가 상품명을 정확히 쓰지 않아 본문 매칭이 0개여도, 재고 있는 상품 카드를 폴백으로 붙여 [담기] 버튼 보장
+    install_fake([
+        FakeResponse([ToolUseBlock("tu_1", "search_menu", {"query": "타이레놀"})], stop_reason="tool_use"),
+        FakeResponse([TextBlock("두통에 좋은 약으로 준비해 두었어요. 상품 카드의 [담기]를 눌러 장바구니에 담아 주세요.")]),
+    ])
+    data = client.post("/api/chat", json=_user_msg("머리가 아파요")).json()
+    assert data["ok"] is True
+    ids = [c["id"] for c in data["products"]]
+    assert "101" in ids  # 재고 있는 상위 상품 카드 폴백
+    assert "102" not in ids  # 품절 상품은 카드에서 제외
+    assert all(c["available"] is True for c in data["products"])
+
+
+def test_chat_sold_out_question_may_show_sold_out_card(client, install_fake, stub_dk):
+    install_fake([
+        FakeResponse([ToolUseBlock("tu_1", "search_menu", {"query": "타이레놀"})], stop_reason="tool_use"),
+        FakeResponse([TextBlock("타이레놀 160mg 어린이는 지금 품절이에요.")]),
+    ])
+    data = client.post("/api/chat", json=_user_msg("타이레놀 중에 품절된 약 있어요?")).json()
+    assert data["ok"] is True
+    assert [c["id"] for c in data["products"]] == ["102"]
+    assert data["products"][0]["sold_out"] is True and data["products"][0]["available"] is False
 
 
 # ---------------------------------------------------------------------------

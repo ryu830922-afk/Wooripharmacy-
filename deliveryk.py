@@ -246,12 +246,17 @@ def product_item(
     """상품 1개를 응답용 dict로 정리한다."""
     stock_tracked = bool(product.get("is_stock"))
     stock = vnd(product.get("stock")) if stock_tracked else None
+    status = derive_status(product)
     item: dict[str, Any] = {
         "id": str(product.get("id") or ""),
         "name": product.get("name") or "",
         "price_vnd": vnd(product.get("price")),
         "price_text": price_text(product.get("price")),
-        "status": derive_status(product),
+        "status": status,
+        # 재고 있고 지금 판매 중인 상품인지(in_stock) / 품절인지(is_sold_out)
+        # → AI 추천·상품 카드는 in_stock 인 상품만 노출한다.
+        "in_stock": status == "판매중",
+        "is_sold_out": status == "품절",
         "orderable_now": bool(product.get("is_order")),
         "stock": stock,
         "stock_tracked": stock_tracked,

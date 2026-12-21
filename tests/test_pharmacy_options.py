@@ -127,6 +127,17 @@ def test_product_item_has_structured_options_and_summary():
     assert "항생제 추가함 (+200,000동)" in item["options_summary"]
     assert "열(sốt)" in item["options_summary"]
     assert "[선택불가]" in item["options_summary"]  # disabled 옵션 표시
+    # 재고 미관리(is_stock=false) 상품은 재고 있음·판매중으로 본다
+    assert item["in_stock"] is True and item["is_sold_out"] is False
+
+
+def test_product_item_in_stock_and_is_sold_out_flags():
+    on_sale = product_item({**REAL_LIKE_DETAIL, "id": "1", "is_display": True, "is_order": True, "is_stock": True, "stock": 5})
+    assert on_sale["status"] == "판매중" and on_sale["in_stock"] is True and on_sale["is_sold_out"] is False
+    sold_out = product_item({**REAL_LIKE_DETAIL, "id": "2", "is_display": True, "is_order": False, "is_stock": True, "stock": 0})
+    assert sold_out["status"] == "품절" and sold_out["in_stock"] is False and sold_out["is_sold_out"] is True
+    paused = product_item({**REAL_LIKE_DETAIL, "id": "3", "is_display": False, "is_order": False, "is_stock": True, "stock": 5})
+    assert paused["status"] == "판매중지" and paused["in_stock"] is False and paused["is_sold_out"] is False
 
 
 def test_get_product_detail_fetches_and_caches_deliveryk_options():

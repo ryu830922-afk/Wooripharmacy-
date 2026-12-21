@@ -129,6 +129,7 @@ def search_menu(query: str, limit: int = 10) -> str:
         limit: 돌려줄 최대 상품 수 (기본 10, 최대 30).
 
     각 상품에 id, 상품명(name), 가격(price_vnd, price_text), 판매 상태(status: 판매중/품절/판매중지),
+    재고 있음·판매중 여부(in_stock), 품절 여부(is_sold_out),
     지금 바로 주문 가능한지(orderable_now), 재고(stock, stock_tracked), 카테고리(category_name),
     옵션 요약(options_summary)과 옵션 상세(options), 상품 설명(description), 사진(image_url)이 포함됩니다.
     가격은 베트남 동(VND)입니다.
@@ -172,7 +173,7 @@ def get_category_items(category_name: str, on_sale_only: bool = False) -> str:
         on_sale_only: true 이면 현재 판매중인 상품만 돌려줍니다 (기본 false: 판매중지·품절 포함).
 
     여러 카테고리가 일치하면 candidates 목록을, 없으면 available_categories(전체 이름)를 돌려줍니다.
-    각 상품에는 id, 상품명, 가격(price_vnd), 판매 상태(status), orderable_now, 재고(stock), 옵션 요약이 포함됩니다.
+    각 상품에는 id, 상품명, 가격(price_vnd), 판매 상태(status), 재고 있음·판매중 여부(in_stock), 품절 여부(is_sold_out), orderable_now, 재고(stock), 옵션 요약이 포함됩니다.
     """
     category_name = (category_name or "").strip()
     if not category_name:

@@ -48,11 +48,12 @@ def test_default_quick_replies_values():
     assert ai_settings.DEFAULT_QUICK_REPLIES == [
         "지금 영업해요?",
         "조제약 원해요",
-        "감기약 추천해줘",
+        "약 추천 (증상 말씀해주세요)",
         "타이레놀 있어요?",
         "배달비 얼마예요?",
         "품절 약 있어요?",
     ]
+    assert "감기약 추천해줘" not in ai_settings.DEFAULT_QUICK_REPLIES
     assert "조제약 주문하고 싶어요" not in ai_settings.DEFAULT_QUICK_REPLIES
 
 

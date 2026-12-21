@@ -156,6 +156,7 @@ def main() -> int:
         check("openPinMap" in chat_html.text and "pinModal" in chat_html.text and "/api/delivery-fee" in chat_html.text and "delivery_lat" in chat_html.text and "unpkg.com/leaflet@1.9.4" in chat_html.text, "/chat HTML 에 지도 핀 배달비 자동 계산(Leaflet 모달·/api/delivery-fee)")
         check("배달 주소 입력 / 지도에서 배달료 확인" in chat_html.text and "show_delivery_fee_button" in chat_html.text and "summary_message" in chat_html.text and "pin-summary" in chat_html.text, "/chat HTML 에 배달료 확인 버튼·50만동 기준 배달료 안내(summary_message) 표시")
         check("quick_replies" in chat_html.text and "renderQuickReplies" in chat_html.text and "조제약 원해요" in chat_html.text and "조제약 주문하고 싶어요" not in chat_html.text, "/chat HTML 빠른 질문 버튼 동적 렌더링(기본값 조제약 원해요)")
+        check("약 추천 (증상 말씀해주세요)" in chat_html.text and "약 추천 (증상 말씀해주세요)" in ai_settings.DEFAULT_QUICK_REPLIES and "감기약 추천해줘" not in chat_html.text, "/chat HTML 기본 빠른 질문 '약 추천 (증상 말씀해주세요)'")
         check('id="quickReplies"' in admin_html.text and "빠른 질문 버튼 (한 줄에 하나씩, 최대 8개)" in admin_html.text and "quick_replies" in admin_html.text, "/admin HTML 빠른 질문 버튼 입력칸")
         status = client.get("/api/status").json()
         check(status.get("ai_configured") is False and status.get("chat_model") == "claude-sonnet-5-5", "/api/status: AI 미설정·기본 모델")

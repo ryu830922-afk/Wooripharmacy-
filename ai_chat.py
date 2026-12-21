@@ -72,6 +72,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "description": (
             "우리약국(호치민) 배달K 메뉴에서 상품명·태그 키워드로 실시간 검색한다. "
             "각 상품에 id, 상품명(name), 가격(price_vnd, price_text), 판매상태(status: 판매중/품절/판매중지), "
+            "재고 있음·판매중 여부(in_stock), 품절 여부(is_sold_out), "
             "지금 주문 가능한지(orderable_now), 재고(stock), 카테고리(category_name), 옵션 여부(has_options), "
             "옵션 요약(options_summary), 옵션 상세(options: [{name(그룹명), type(택1/복수선택), options:[{name, extra_vnd}]}]), "
             "설명(description), 사진(image_url)이 포함된다. 가격 단위는 베트남 동(VND). "
@@ -106,7 +107,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "name": "get_category_items",
         "description": (
             "카테고리 하나에 속한 상품 전체를 실시간 가격·재고 상태와 함께 조회한다. "
-            "각 상품에는 id, 상품명, 가격(price_vnd), 판매상태(status), orderable_now, 재고, 옵션 여부(has_options), "
+            "각 상품에는 id, 상품명, 가격(price_vnd), 판매상태(status), in_stock, is_sold_out, orderable_now, 재고, 옵션 여부(has_options), "
             "옵션 요약(options_summary), 사진이 포함된다. "
             "증상별 조제약은 이 도구로 category_name=\"증상별 조제약\" 을 조회하면 된다(어린이 조제약은 \"어린이조제약\"). "
             "여러 카테고리가 일치하면 candidates 를, 없으면 available_categories(전체 이름)를 돌려준다."
@@ -181,6 +182,28 @@ def is_delivery_fee_question(text: Any) -> bool:
     return any(keyword in lowered for keyword in DELIVERY_FEE_QUESTION_KEYWORDS)
 
 
+# 1단계 — 증상 없이 "약 추천"을 눌렀을 때 바로 나가는 안내 멘트 (카드 0개)
+SYMPTOM_STEP1_MESSAGE = (
+    "어떤 증상이신가요? 증상을 말씀해 주시면 지금 재고 있는 약 중에서 딱 맞게 추천해 드릴게요. "
+    "(예: 두통, 기침·콧물, 소화불량, 알레르기 등)"
+)
+
+# 손님이 품절·재고 없음·매진 여부를 물은 경우에만 품절 상품 카드를 허용한다.
+SOLD_OUT_QUESTION_KEYWORDS = (
+    "품절", "매진", "재고 없", "재고없", "재고가 없", "재고가없", "없는 약", "없는약",
+    "out of stock", "sold out", "soldout", "outofstock",
+)
+
+
+def is_sold_out_question(text: Any) -> bool:
+    """손님이 품절·재고 없음·매진을 물었는지 (이 경우에만 재고 없는 상품 카드도 허용)."""
+    lowered = re.sub(r"\s+", " ", str(text or "")).strip().lower()
+    if not lowered:
+        return False
+    compact = lowered.replace(" ", "")
+    return any(keyword in lowered or keyword in compact for keyword in SOLD_OUT_QUESTION_KEYWORDS)
+
+
 # ---------------------------------------------------------------------------
 # 시스템 프롬프트
 # ---------------------------------------------------------------------------
@@ -234,6 +257,12 @@ def build_system_prompt(
 - 도구 결과에 품절/판매중지로 나온 상품은 추천하지 말고, search_menu 로 대체 상품을 찾아 제안하세요.
 - 도구 오류가 나면 같은 도구를 반복하지 말고 고객에게 잠시 후 다시 문의해 달라고 안내하세요.
 
+## 절대 규칙 — 약 추천은 재고 있는 약만 · [담기] 버튼 카드 보장
+- 일반약이든 조제약이든 약을 추천할 때는 반드시 in_stock: true이고 품절(is_sold_out: true 또는 stock == 0, status: 품절/판매중지)이 아닌 약만 추천하세요. 재고가 없는 약은 절대 추천하지 마세요.
+- 손님이 품절·판매중지된 약을 물으면 "지금은 품절(또는 판매중지)이라 주문이 어려워요"라고 상태만 알려 주고, 재고 있는 대체 약을 찾아 추천하세요.
+- 추천한 약은 도구 결과에 나온 정확한 상품명 그대로 답변 본문에 반드시 적으세요. 그래야 손님 화면에 [담기] 버튼이 있는 상품 카드가 무조건 함께 뜹니다. 상품명을 줄이거나 바꾸어 쓰지 마세요.
+- 재고가 있는 약이 없다고 안내할 때는 반드시 도구 결과(status·in_stock·stock)로 확인한 경우에만 말하세요.
+
 ## 답변 언어
 - 고객이 쓴 언어로 답하세요. 한국어가 기본이고, 고객이 베트남어(Tiếng Việt)나 영어로 쓰면 그 언어로 답합니다.
 - 약 이름은 도구 결과에 나온 이름을 그대로 씁니다.
@@ -257,6 +286,7 @@ def build_system_prompt(
 - 자세한 주문 전 안내문은 get_shop_info의 notices.order_notice 를 참고해 요약해 주세요.
 
 ## 증상별 조제약 · 옵션 안내 (2단계 상담)
+- 1단계 (약 추천) — 증상 없이 약 추천을 원할 때: 고객이 "약 추천 (증상 말씀해주세요)", "약 추천해줘", "약 추천"처럼 증상 없이 약 추천만 요청하면 도구를 호출하거나 상품을 나열하지 말고, 바로 이 안내 멘트만 답하세요: "{SYMPTOM_STEP1_MESSAGE}" 이 단계에서는 어떤 상품명도 답변에 적지 마세요.
 - 1단계 — 증상 없이 조제약을 원할 때: 고객이 "조제약 원해요", "조제약"처럼 증상 없이 조제약만 말하면 조제약을 조회하거나 상품명을 나열하지 마세요. 수십 개 조제약 카드를 한꺼번에 띄우지 말고, 먼저 증상을 입력하도록 안내하세요: "어떤 증상인지 알려주세요! 증상을 적어주시면 딱 맞는 조제약으로 추천해 드릴게요. (예: 기침·목통증·콧물 / 속쓰림·소화불량 / 피부 두드러기·가려움 / 어린이 감기 등)" 이 단계에서는 조제약 상품명을 답변에 적지 마세요.
 - 2단계 — 증상을 입력하면: "기침, 목통증, 콧물", "감기증상", "배탈 났어요"처럼 증상을 입력하면 get_category_items(category_name="증상별 조제약")으로 실제 조제약 목록을 조회한 뒤, 그 증상에 가장 잘 맞는 조제약 1~3개만 골라 추천하세요. (예: 기침·목통증·콧물 → 감기약 조제약 위주) 어린이 증상이면 category_name="어린이조제약"도 확인하세요.
 - 추천한 상품명만 도구 결과에 나온 이름 그대로 답변에 적어 해당 상품 카드만 뜨게 하고, 추천하지 않는 조제약 이름은 답변에 쓰지 마세요.
@@ -423,18 +453,76 @@ def _is_symptom_question(reply_text: str) -> bool:
     lowered = str(reply_text or "").lower()
     if "증상" not in lowered:
         return False
-    hints = ("어떤 증상", "증상인지", "증상을 알려", "증상을 적어", "증상을 말해", "증상을 입력", "증상이 있", "증상이 어떤")
+    hints = (
+        "어떤 증상", "증상인지", "증상이 어떤", "증상이 무엇", "증상이 어떻게",
+        "증상을 알려", "증상을 적어", "증상을 말해", "증상을 말씀", "증상 말씀", "증상을 입력", "증상을 선택",
+        "증상이 있으신가요", "증상이 있나요", "증상이 있으세요", "증상이 있습니까",
+        "증상이 있으면 알려", "증상이 있으면 말씀", "증상이 있으면 적어", "증상이 있으면 입력",
+        "증상이 무엇인지", "증상이 어떤지",
+    )
     return any(hint in lowered for hint in hints)
 
 
-def select_product_cards(products: list[dict], reply_text: str, limit: int = MAX_CARD_PRODUCTS) -> list[dict]:
-    """도구가 찾아 둔 상품 중 답변에 이름이 언급된 상품을 카드로 고른다."""
+# 답변이 "그런 약이 없다·품절"이라고 안내하는 경우에만 폴백 카드를 붙이지 않는다.
+NO_RESULT_HINTS = (
+    "찾지 못", "찾을 수 없", "없어요", "없습니다", "없네요", "없어", "없음",
+    "재고가 없", "재고 없", "재고없", "품절이에요", "품절입니다", "품절이네요", "품절이야", "품절된",
+    "판매중지", "판매 중지", "취급하지 않", "준비되어 있지 않", "구비되어 있지 않", "주문할 수 없",
+    "not found", "no result", "no results", "out of stock", "sold out", "unavailable", "không có", "khong co",
+)
+
+
+def _is_in_stock(item: Any) -> bool:
+    """상품이 재고 있고 판매 중인지 판정한다. (품절·판매중지·재고 0은 제외)"""
+    if not isinstance(item, dict):
+        return False
+    if item.get("in_stock") is False:
+        return False
+    if item.get("is_sold_out") is True or item.get("sold_out") is True:
+        return False
+    if item.get("paused") is True:
+        return False
+    status = str(item.get("status") or "").strip()
+    if status in ("품절", "판매중지"):
+        return False
+    stock = item.get("stock")
+    if isinstance(stock, bool):
+        stock = None
+    if stock is not None:
+        try:
+            if float(stock) <= 0:
+                return False
+        except (TypeError, ValueError):
+            pass
+    return True
+
+
+def select_product_cards(
+    products: list[dict],
+    reply_text: str,
+    limit: int = MAX_CARD_PRODUCTS,
+    user_message: str = "",
+) -> list[dict]:
+    """도구가 찾아 둔 상품 중 답변에 이름이 언급된 상품을 카드로 고른다.
+
+    - 증상 질문(1단계) 답변에는 어떤 경우에도 카드를 붙이지 않는다.
+    - 손님이 품절 조회("품절", "재고 없", "매진")를 물은 경우가 아니면 재고가 없거나
+      품절·판매중지된 상품은 카드에서 제외해, 재고 있는 약만 [담기] 버튼과 함께 뜬다.
+    - 본문 이름 매칭으로 카드가 0개면 재고 있는 상위 추천 상품 카드로 폴백해
+      [담기] 버튼이 빠지지 않게 한다.
+    """
     if not products:
         return []
     # 조제약 1단계(증상 질문) 답변에는 어떤 경우에도 카드를 붙이지 않는다.
     # (예시 문구에 "감기"·"조제약" 같은 낱말이 들어 있어 이름 매칭으로 카드가 뜨는 것을 막는다)
     if _is_symptom_question(reply_text):
         return []
+
+    allow_out_of_stock = is_sold_out_question(user_message)
+    candidates = list(products) if allow_out_of_stock else [p for p in products if _is_in_stock(p)]
+    if not candidates:
+        return []
+
     norm_reply = _norm(reply_text)
     matched: list[dict] = []
     seen_ids: set[str] = set()
@@ -446,14 +534,14 @@ def select_product_cards(products: list[dict], reply_text: str, limit: int = MAX
         seen_ids.add(key)
         matched.append(item)
 
-    for item in products:
+    for item in candidates:
         name = _norm(item.get("name"))
         if name and len(name) >= 2 and name in norm_reply:
             _add(item)
 
     if not matched:
         # 상품명을 토막 내어 절반 이상이 답변에 등장하는지 본다. (예: "타이레놀 500mg" 중 "타이레놀")
-        for item in products:
+        for item in candidates:
             tokens = [
                 t for t in re.split(r"[\s/()\[\],+\-·|]+", str(item.get("name") or "")) if len(_norm(t)) >= 2
             ]
@@ -464,11 +552,12 @@ def select_product_cards(products: list[dict], reply_text: str, limit: int = MAX
             if hits >= max(1, len(tokens) - 1) and hits / len(tokens) >= 0.6:
                 _add(item)
 
-    if not matched and products:
+    if not matched:
+        # 이름 매칭이 하나도 안 잡혔을 때, 답변이 "없다·품절"이라고 안내하는 경우가 아니면
+        # 재고 있는 상위 추천 상품 카드를 폴백으로 붙여 [담기] 버튼이 누락되지 않게 한다.
         lowered = reply_text.lower()
-        absence = ("없", "찾지 못", "not found", "no result", "không có", "khong co")
-        if not any(word in lowered for word in absence):
-            for item in products[:4]:
+        if not any(hint in lowered for hint in NO_RESULT_HINTS):
+            for item in candidates[:4]:
                 _add(item)
 
     return [to_card(item) for item in matched[:limit]]
@@ -747,7 +836,11 @@ class PharmacyChat:
         if not reply_text:
             reply_text = "죄송해요, 지금은 답변을 정리하지 못했어요. 질문을 조금 바꿔서 다시 보내 주시겠어요?"
 
-        cards = select_product_cards(list(found.values()), reply_text)
+        # "품절 약 있어요?" 같은 품절 조회 질문인지 판단하려고 마지막 손님 메시지를 함께 넘긴다.
+        user_message = ""
+        if messages and isinstance(messages[-1], dict):
+            user_message = str(messages[-1].get("content") or "")
+        cards = select_product_cards(list(found.values()), reply_text, user_message=user_message)
         return {
             "ok": True,
             "code": "ok",
