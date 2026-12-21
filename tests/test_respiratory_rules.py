@@ -290,6 +290,11 @@ def test_system_prompt_has_hospital_recommendation_guide():
         assert name in prompt, name
     assert "2군·7군" in prompt and "7군" in prompt and "소아 진료" in prompt
     assert "피부과·비뇨기과" in prompt
+    # 심한 불면증·수면제(졸피뎀 등) 처방 관련 병원 안내는 신경과·정신과로
+    assert ai_chat.INSOMNIA_HOSPITAL_MESSAGE == "심한 불면증은 신경과나 정신과 진료 보시고 약 처방 받으세요"
+    assert ai_chat.INSOMNIA_HOSPITAL_MESSAGE in prompt
+    assert "내과·일반·소아·피부과 병원을 권하지 말고" in prompt
+    assert "신경과·정신과 병원 이름은 지어내지 마세요" in prompt
     # 만 3세 미만 영유아 조제약 불가 안내는 기존 문구 그대로 유지
     assert ai_chat.UNDER3_COMPOUNDED_MESSAGE in prompt
     assert ai_chat.UNDER3_COMPOUNDED_MESSAGE == (
@@ -310,6 +315,66 @@ def test_hospital_turn_hint_only_for_hospital_question():
 
     assert "## 이번 손님 메시지 — 병원 추천 문의" not in ai_chat.build_system_prompt(user_message="두통이 있어요")
     assert "## 이번 손님 메시지 — 병원 추천 문의" not in ai_chat.build_system_prompt(user_message="타이레놀 얼마예요?")
+
+
+@pytest.mark.parametrize("text", ["불면증", "심한 불면증이에요", "잠이 안 와요", "수면제", "졸피뎀 있나요?", "스틸녹스", "mất ngủ"])
+def test_is_insomnia_related(text):
+    assert ai_chat.is_insomnia_related(text) is True
+
+
+@pytest.mark.parametrize("text", ["두통이 있어요", "타이레놀 있나요?", "피부과 병원 추천해줘", ""])
+def test_is_insomnia_related_false(text):
+    assert ai_chat.is_insomnia_related(text) is False
+
+
+def test_hospital_turn_hint_for_insomnia_uses_neurology_psychiatry_only():
+    # 직접 불면증 병원 질문
+    hint = ai_chat.hospital_turn_hint("불면증 병원 추천해줘")
+    assert hint == ai_chat.INSOMNIA_HOSPITAL_TURN_HINT
+    assert "심한 불면증은 신경과나 정신과 진료 보시고 약 처방 받으세요" in hint
+    assert "내과·일반·소아·피부과·비뇨기과 병원" in hint and "권하지 마세요" in hint
+    assert "삼성하늘병원" not in hint and "에이스피부과" not in hint
+
+    # 졸피뎀·수면제 문의 뒤 이어지는 병원 추천 질문 (직전 문맥으로 감지)
+    followup = ai_chat.build_system_prompt(
+        user_message="병원 추천해줘",
+        symptom_context="졸피뎀 있나요? 병원 추천해줘",
+    )
+    assert "## 이번 손님 문의 — 심한 불면증·수면제 처방 관련 병원 안내" in followup
+    assert "## 이번 손님 메시지 — 병원 추천 문의" not in followup
+    assert ai_chat.INSOMNIA_HOSPITAL_MESSAGE in followup
+
+    # 수면제 처방·진료를 어디서 받을지 묻는 표현도 잡는다
+    care = ai_chat.build_system_prompt(user_message="수면제 처방 받으려면 어디 가야 해요?")
+    assert "## 이번 손님 문의 — 심한 불면증·수면제 처방 관련 병원 안내" in care
+
+    # 단순 졸피뎀 재고 문의에는 병원 힌트를 붙이지 않는다
+    availability = ai_chat.build_system_prompt(user_message="졸피뎀 있나요?")
+    assert "## 이번 손님 문의 — 심한 불면증·수면제 처방 관련 병원 안내" not in availability
+    assert "## 이번 손님 메시지 — 병원 추천 문의" not in availability
+
+    # 불면증이 아닌 일반 병원 질문은 기존 힌트 그대로
+    assert ai_chat.hospital_turn_hint("피부과 병원 추천해줘") == ai_chat.HOSPITAL_RECOMMEND_TURN_HINT
+
+
+def test_chat_insomnia_hospital_followup_gets_neurology_psychiatry_hint(client, install_fake, stub_dk):
+    fake = install_fake([
+        FakeResponse([TextBlock(ai_chat.INSOMNIA_HOSPITAL_MESSAGE + ".")]),
+    ])
+    data = client.post("/api/chat", json={"messages": [
+        {"role": "user", "content": "졸피뎀 있나요?"},
+        {"role": "assistant", "content": "저희 약국에는 해당 약이 없습니다."},
+        {"role": "user", "content": "병원 추천해줘"},
+    ]}).json()
+    assert data["ok"] is True
+    assert data["tools_used"] == []
+    assert stub_dk.calls == []
+    assert data["reply"] == ai_chat.INSOMNIA_HOSPITAL_MESSAGE + "."
+    system = fake.messages.calls[0]["system"]
+    assert "## 이번 손님 문의 — 심한 불면증·수면제 처방 관련 병원 안내" in system
+    assert "## 이번 손님 메시지 — 병원 추천 문의" not in system
+    assert ai_chat.INSOMNIA_HOSPITAL_MESSAGE in system
+    assert "내과·일반·소아·피부과·비뇨기과 병원" in system and "권하지 마세요" in system
 
 
 def test_chat_hospital_question_gets_hospital_hint_without_tools(client, install_fake, stub_dk):

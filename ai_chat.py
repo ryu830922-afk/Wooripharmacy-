@@ -382,13 +382,35 @@ HOSPITAL_RECOMMEND_WORDS = (
 )
 HOSPITAL_INTERNAL_MEDICINE = ("삼성하늘병원 (2군·7군)", "참사랑병원 (7군)", "이안한방병원", "서울바른병원 (소아 진료)")
 HOSPITAL_DERMATOLOGY_UROLOGY = ("에이스피부과 (피부과·비뇨기과)",)
+
+# 심한 불면증·수면제(졸피뎀 등) 처방 관련 병원 안내 — 내과·일반·피부과가 아니라 신경과·정신과로 안내한다.
+INSOMNIA_HOSPITAL_MESSAGE = "심한 불면증은 신경과나 정신과 진료 보시고 약 처방 받으세요"
+INSOMNIA_KEYWORDS = (
+    "불면", "수면제", "수면 장애", "수면장애", "수면유도제", "수면 유도제",
+    "잠이 안", "잠을 못", "잠 안 와", "잠이 안 와", "잠이 안오", "잠이 안 오",
+    "졸피뎀", "스틸녹스", "임노반", "아타라스", "멜라토닌",
+    "insomnia", "sleeping pill", "zolpidem", "mất ngủ", "thuốc ngủ",
+)
+# 불면증 문맥에서 진료·처방·병원을 묻는 신호 (병원 추천 질문 표현이 아니어도 잡는다)
+INSOMNIA_CARE_KEYWORDS = (
+    "병원", "의원", "클리닉", "진료", "처방", "어느 과", "어느과", "무슨 과", "무슨과",
+    "어디 가", "어디가", "어디로 가", "어디로가", "hospital", "clinic", "bệnh viện", "phòng khám",
+)
 HOSPITAL_RECOMMEND_GUIDE = (
     "## 병원 추천 안내\n"
     "- 손님이 추천하는 병원·의원을 물으면 아래 병원을 안내하세요. (도구 호출·상품 추천 없이)\n"
     "- 내과·일반·소아 질환(내과 질환, 감기·열·배탈·소아 진료 등): 2군·7군 삼성하늘병원, 7군 참사랑병원, 이안한방병원, 서울바른병원(소아 진료)\n"
     "- 피부과·비뇨기과 질환(피부 두드러기·가려움·여드름, 비뇨기과 증상 등): 에이스피부과\n"
+    "- 심한 불면증·수면제(졸피뎀 등) 처방 관련 병원·진료 안내: 내과·일반·소아·피부과 병원을 권하지 말고, 정확히 \"" + INSOMNIA_HOSPITAL_MESSAGE + "\"라고 안내하세요. 신경과·정신과 병원 이름은 지어내지 마세요.\n"
     "- 병원 위치·진료시간·예약 여부 등 확인되지 않은 정보는 지어내지 말고 방문 전 전화로 확인하라고 안내하세요.\n"
     "- 만 3세 미만 영유아 조제약 불가 안내는 기존 문구 그대로 유지하세요."
+)
+INSOMNIA_HOSPITAL_TURN_HINT = (
+    "\n\n## 이번 손님 문의 — 심한 불면증·수면제 처방 관련 병원 안내\n"
+    "- 이번 문의는 심한 불면증·수면제(졸피뎀 등) 처방과 관련된 병원·진료 안내입니다.\n"
+    "- 내과·일반·소아·피부과·비뇨기과 병원을 권하지 마세요.\n"
+    "- 도구를 호출하거나 상품을 안내하지 말고, 정확히 \"" + INSOMNIA_HOSPITAL_MESSAGE + "\"라고 안내하세요.\n"
+    "- 신경과·정신과 병원 이름·위치·진료시간은 지어내지 마세요."
 )
 HOSPITAL_RECOMMEND_TURN_HINT = (
     "\n\n## 이번 손님 메시지 — 병원 추천 문의\n"
@@ -410,9 +432,30 @@ def is_hospital_recommendation_question(text: Any) -> bool:
     return any(w in compact for w in HOSPITAL_RECOMMEND_WORDS)
 
 
-def hospital_turn_hint(user_message: Any) -> str:
-    """이번 손님 메시지가 병원 추천 문의일 때만 붙이는 동적 시스템 안내."""
+def is_insomnia_related(text: Any) -> bool:
+    """불면증·수면제(졸피뎀 등) 관련 문의인지 (띄어쓰기 변형 포함)."""
+    compact = _compact_text(text)
+    if not compact:
+        return False
+    return any(k.replace(" ", "").lower() in compact for k in INSOMNIA_KEYWORDS)
+
+
+def hospital_turn_hint(user_message: Any, symptom_context: str = "") -> str:
+    """병원 추천·진료 안내가 필요한 턴에만 붙이는 동적 시스템 안내.
+
+    - 불면증·수면제(졸피뎀 등) 문맥에서 병원·진료·처방을 묻는 경우: 내과·일반·피부과가 아니라
+      신경과·정신과 진료를 안내하는 전용 힌트만 붙인다. (직전 대화 문맥 포함)
+    - 그 밖의 병원 추천 문의: 기존 병원 추천 힌트를 붙인다.
+    """
     text = str(user_message or "")
+    compact = _compact_text(text)
+    insomnia_context = is_insomnia_related(text) or is_insomnia_related(symptom_context)
+    if insomnia_context:
+        if is_hospital_recommendation_question(text) or any(
+            k.replace(" ", "").lower() in compact for k in INSOMNIA_CARE_KEYWORDS
+        ):
+            return INSOMNIA_HOSPITAL_TURN_HINT
+        return ""
     if not is_hospital_recommendation_question(text):
         return ""
     return HOSPITAL_RECOMMEND_TURN_HINT
@@ -871,14 +914,14 @@ def momsal_only_turn_hint(user_message: Any) -> str:
     return MOMSAL_ONLY_TURN_HINT
 
 
-def symptom_turn_hint(user_message: Any) -> str:
+def symptom_turn_hint(user_message: Any, symptom_context: str = "") -> str:
     """이번 손님 메시지에 맞는 성인 증상별 동적 시스템 안내를 모아 돌려준다."""
     return (
         throat_pain_turn_hint(user_message)
         + pain_fever_turn_hint(user_message)
         + momsal_only_turn_hint(user_message)
         + diarrhea_only_turn_hint(user_message)
-        + hospital_turn_hint(user_message)
+        + hospital_turn_hint(user_message, symptom_context)
     )
 
 
@@ -1258,7 +1301,7 @@ def build_system_prompt(
     prompt += "\n\n" + shop_hours_section
     if cart:
         prompt += "\n\n" + _cart_context(cart)
-    turn_hint = symptom_turn_hint(user_message)
+    turn_hint = symptom_turn_hint(user_message, symptom_context)
     if turn_hint:
         prompt += turn_hint
     compounded_hint = compounded_symptom_turn_hint(user_message, symptom_context)

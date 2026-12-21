@@ -369,6 +369,21 @@ def main() -> int:
             "만 3세 미만 영유아 문의 → 조제약 불가 안내 문구·버튼 없음",
         )
         check(
+            ai_chat.INSOMNIA_HOSPITAL_MESSAGE == "심한 불면증은 신경과나 정신과 진료 보시고 약 처방 받으세요"
+            and ai_chat.INSOMNIA_HOSPITAL_MESSAGE in ai_chat.build_system_prompt()
+            and "내과·일반·소아·피부과 병원을 권하지 말고" in ai_chat.build_system_prompt()
+            and ai_chat.is_insomnia_related("불면증") is True
+            and ai_chat.is_insomnia_related("졸피뎀 있나요?") is True
+            and ai_chat.is_insomnia_related("두통이 있어요") is False
+            and ai_chat.hospital_turn_hint("불면증 병원 추천해줘") == ai_chat.INSOMNIA_HOSPITAL_TURN_HINT
+            and ai_chat.hospital_turn_hint("병원 추천해줘", "졸피뎀 있나요? 병원 추천해줘") == ai_chat.INSOMNIA_HOSPITAL_TURN_HINT
+            and "## 이번 손님 문의 — 심한 불면증·수면제 처방 관련 병원 안내" in ai_chat.build_system_prompt(
+                user_message="병원 추천해줘", symptom_context="졸피뎀 있나요? 병원 추천해줘"
+            )
+            and ai_chat.hospital_turn_hint("피부과 병원 추천해줘") == ai_chat.HOSPITAL_RECOMMEND_TURN_HINT,
+            "심한 불면증·수면제(졸피뎀) 처방 관련 병원 안내 → 내과·일반·피부과 대신 '심한 불면증은 신경과나 정신과 진료 보시고 약 처방 받으세요'",
+        )
+        check(
             set(ai_chat.recovery_categories_for_turn("속쓰림, 설사, 열"))
             == {"진통해열/소염제", "설사 지사제/위경련 및 복통약", "제산제/역류성식도염/소화제"}
             and ai_chat.recovery_categories_for_turn("조제약 추천이 없는데", "속쓰림, 설사, 열") == ["증상별 조제약"]
