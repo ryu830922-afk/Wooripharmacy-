@@ -2495,15 +2495,18 @@ def test_pin_and_zone_maps_use_carto_fallback_and_invalidate_size(client):
     chat_html = client.get("/chat").text
     admin_html = client.get("/admin").text
     for html in (chat_html, admin_html):
-        assert "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" in html
-        assert "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png" in html
+        assert "/api/map-tile/{z}/{x}/{y}.png" in html
+        assert "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}" in html
+        assert "carto.com" not in html
         assert "function addLeafletTiles(map)" in html
-        assert 'osmTiles.on("tileerror"' in html
-        assert 'osmTiles.on("tileload"' in html
-        assert "setTimeout(() => { if (!anyLoaded) switchToCarto(); }, 2500);" in html
-        assert "function switchToCarto()" in html and "cartoTiles.addTo(map)" in html
+        assert 'primaryTiles.on("tileerror"' in html
+        assert 'primaryTiles.on("tileload"' in html
+        assert "setTimeout(() => { if (!anyLoaded) switchToFallback(); }, 4000);" in html
+        assert "function switchToFallback()" in html and "fallbackTiles.addTo(map)" in html
         assert "function invalidateMapSoon(map)" in html
         assert "[100, 300, 600].forEach((ms) => setTimeout(() => { try { if (map) map.invalidateSize(); } catch (e) { /* ignore */ } }, ms));" in html
         assert "addLeafletTiles(map);" in html
     assert "invalidateMapSoon(pinState.map);" in chat_html
     assert "invalidateMapSoon(state.zoneMap);" in admin_html
+    bad_tile = client.get("/api/map-tile/99/0/0.png")
+    assert bad_tile.status_code == 404

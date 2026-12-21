@@ -805,37 +805,36 @@
     box.classList.toggle("hidden", !message);
   }
 
-  // 모바일 WebView에서 OSM 타일이 막히거나 회색으로 비면 CartoDB Voyager CDN 타일로 자동 폴백
-  const MAP_TILE_URL_OSM = "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
-  const MAP_TILE_URL_CARTO = "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png";
+  // 모바일 인앱 WebView에서 외부 타일이 막히거나 API KEY REQUIRED가 뜨지 않도록 우리 서버 동일 출처 프록시(/api/map-tile)를 기본 사용
+  const MAP_TILE_URL_PROXY = "/api/map-tile/{z}/{x}/{y}.png";
+  const MAP_TILE_URL_FALLBACK = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}";
   function invalidateMapSoon(map) {
     // 모달·탭이 열리는 애니메이션·모바일 WebView 타이밍 때문에 타일이 안 불려오지 않도록 여러 번 다시 계산한다.
     [100, 300, 600].forEach((ms) => setTimeout(() => { try { if (map) map.invalidateSize(); } catch (e) { /* ignore */ } }, ms));
   }
   function addLeafletTiles(map) {
-    let usingCarto = false;
+    let usingFallback = false;
     let anyLoaded = false;
-    const cartoTiles = L.tileLayer(MAP_TILE_URL_CARTO, {
-      maxZoom: 20,
-      subdomains: "abcd",
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions" target="_blank" rel="noopener">CARTO</a>'
+    const fallbackTiles = L.tileLayer(MAP_TILE_URL_FALLBACK, {
+      maxZoom: 19,
+      attribution: '&copy; Esri &copy; OpenStreetMap'
     });
-    const osmTiles = L.tileLayer(MAP_TILE_URL_OSM, {
+    const primaryTiles = L.tileLayer(MAP_TILE_URL_PROXY, {
       maxZoom: 19,
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>'
     });
-    function switchToCarto() {
-      if (usingCarto) return;
-      usingCarto = true;
-      try { map.removeLayer(osmTiles); } catch (e) { /* ignore */ }
-      cartoTiles.addTo(map);
+    function switchToFallback() {
+      if (usingFallback) return;
+      usingFallback = true;
+      try { map.removeLayer(primaryTiles); } catch (e) { /* ignore */ }
+      fallbackTiles.addTo(map);
       try { map.invalidateSize(); } catch (e) { /* ignore */ }
     }
-    osmTiles.on("tileload", () => { anyLoaded = true; });
-    osmTiles.on("tileerror", () => { switchToCarto(); });
-    osmTiles.addTo(map);
-    setTimeout(() => { if (!anyLoaded) switchToCarto(); }, 2500);
-    return { osmTiles, cartoTiles, switchToCarto };
+    primaryTiles.on("tileload", () => { anyLoaded = true; });
+    primaryTiles.on("tileerror", () => { switchToFallback(); });
+    primaryTiles.addTo(map);
+    setTimeout(() => { if (!anyLoaded) switchToFallback(); }, 4000);
+    return { primaryTiles, fallbackTiles, switchToFallback };
   }
 
   function ensureZoneMap() {

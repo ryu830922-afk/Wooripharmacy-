@@ -971,6 +971,56 @@ async def api_product(request: Request) -> Response:
     return JSONResponse({"ok": True, "product": product})
 
 
+_MAP_TILE_CACHE: dict[tuple[int, int, int], tuple[bytes, str]] = {}
+_MAP_TILE_CACHE_MAX = 512
+
+
+@mcp.custom_route("/api/map-tile/{z:int}/{x:int}/{y:int}.png", methods=["GET"])
+async def api_map_tile(request: Request) -> Response:
+    """모바일 인앱 WebView에서 외부 타일 서버가 막히는 문제를 피하기 위한 동일 출처 지도 타일 프록시.
+
+    1순위: OpenStreetMap 공식 타일, 실패 시 2순위: ArcGIS World Street Map (무료 · API 키 불필요).
+    """
+    z = int(request.path_params.get("z", 0))
+    x = int(request.path_params.get("x", 0))
+    y = int(request.path_params.get("y", 0))
+    if not (0 <= z <= 20) or x < 0 or y < 0 or x >= (1 << z) or y >= (1 << z):
+        return Response(status_code=404)
+    key = (z, x, y)
+    cached = _MAP_TILE_CACHE.get(key)
+    if cached is not None:
+        return Response(
+            content=cached[0],
+            media_type=cached[1],
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
+    sources = (
+        f"https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+        f"https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+    )
+    async with httpx.AsyncClient(
+        timeout=5.0,
+        headers={"User-Agent": "woori-pharmacy-claude-mcp/1.0 (+https://woori-pharmacy-claude-mcp.onrender.com)"},
+        follow_redirects=True,
+    ) as client:
+        for url in sources:
+            try:
+                resp = await client.get(url)
+                if resp.status_code == 200 and resp.content:
+                    ctype = resp.headers.get("content-type", "image/png").split(";")[0].strip() or "image/png"
+                    if len(_MAP_TILE_CACHE) >= _MAP_TILE_CACHE_MAX:
+                        _MAP_TILE_CACHE.pop(next(iter(_MAP_TILE_CACHE)))
+                    _MAP_TILE_CACHE[key] = (resp.content, ctype)
+                    return Response(
+                        content=resp.content,
+                        media_type=ctype,
+                        headers={"Cache-Control": "public, max-age=86400"},
+                    )
+            except Exception:  # noqa: BLE001
+                continue
+    return Response(status_code=502)
+
+
 @mcp.custom_route("/api/delivery-fee", methods=["POST"])
 async def api_delivery_fee(request: Request) -> Response:
     """손님 주소·지도 핀 좌표로 배달비를 계산한다. (계산 실패해도 주문을 막지 않도록 ok:true·0동 반환)
