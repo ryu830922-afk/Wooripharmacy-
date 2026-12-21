@@ -478,6 +478,11 @@ def main() -> int:
         check(mt_small.get("delivery_fee_vnd") == 30000 and mt_small.get("rule") == "midtown_zone" and mt_small.get("in_free_radius") is False, f"Midtown 300,000동 → 30,000동 ({mt_small.get('reason')})")
         mt_big = client.post("/api/delivery-fee", json={"lat": 10.7248, "lng": 106.7285, "subtotal_vnd": 500000}).json()
         check(mt_big.get("delivery_fee_vnd") == 0 and mt_big.get("rule") == "midtown_zone" and mt_big.get("in_free_radius") is False, f"Midtown 500,000동 → 무료 ({mt_big.get('reason')})")
+        # 특수 요금 구역 — Sunrise Riverside(Phước Kiển, Nhà Bè) 일대: 500,000동 미만 25,000동, 이상 무료
+        sr_small = client.post("/api/delivery-fee", json={"lat": 10.6975, "lng": 106.7060, "subtotal_vnd": 300000}).json()
+        check(sr_small.get("delivery_fee_vnd") == 25000 and sr_small.get("rule") == "sunrise_riverside_zone" and sr_small.get("in_free_radius") is False, f"Sunrise Riverside 300,000동 → 25,000동 ({sr_small.get('reason')})")
+        sr_big = client.post("/api/delivery-fee", json={"lat": 10.6975, "lng": 106.7060, "subtotal_vnd": 500000}).json()
+        check(sr_big.get("delivery_fee_vnd") == 0 and sr_big.get("rule") == "sunrise_riverside_zone" and sr_big.get("in_free_radius") is False, f"Sunrise Riverside 500,000동 → 무료 ({sr_big.get('reason')})")
         # 약국에서 도로거리 3km 초과(7군 남쪽) → 기본 15,000동 + 추가 2km당 10,000동
         far = client.post("/api/delivery-fee", json={"lat": 10.6950, "lng": 106.7200, "subtotal_vnd": 120000}).json()
         far_expected = expected_delivery_fee(far.get("distance_km"))

@@ -12,10 +12,11 @@
        steps = max(1, math.ceil((distance_km - 3.0) / 2.0))
        delivery_fee = 15_000 + (steps - 1) * 10_000
        (3.1~5.0km = 15,000동, 5.1~7.0km = 25,000동, 7.1~9.0km = 35,000동, 13.1~15.0km = 65,000동)
-    4) [특수 요금 구역] Sunrise City / Sunrise Cityview 일대(켄터강 남쪽·롯데마트~선라이즈 시티뷰) 와
-       Midtown Phú Mỹ Hưng 일대(M5/M6/M7/M8) — 3km 이내라도 상품 합계 500,000동 미만 → 30,000동
-       (rule="sunrise_city_zone" / "midtown_zone", in_free_radius=False), 500,000동 이상 → 무료(0동)
-       (빨간 구역 50만동 이상 무료 적용)
+    4) [특수 요금 구역] 3km 이내라도 상품 합계 500,000동 미만이면 정해진 특수 요금,
+       500,000동 이상 → 무료(0동) (빨간 구역 50만동 이상 무료 적용), in_free_radius=False
+       · Sunrise City / Sunrise Cityview 일대(켄터강 남쪽·롯데마트~선라이즈 시티뷰) — 미만 30,000동 (rule="sunrise_city_zone")
+       · Midtown Phú Mỹ Hưng 일대(M5/M6/M7/M8) — 미만 30,000동 (rule="midtown_zone")
+       · Sunrise Riverside 일대(Phước Kiển, Nhà Bè) — 미만 25,000동 (rule="sunrise_riverside_zone")
 
 도로 주행거리
 - OSRM 공개 API (https://router.project-osrm.org/route/v1/driving/{SHOP_LNG},{SHOP_LAT};{lng},{lat}?overview=false)
@@ -88,16 +89,21 @@ BASE_DELIVERY_FEE_VND = 15_000
 OVER_RADIUS_STEP_KM = 2.0
 OVER_RADIUS_STEP_VND = 10_000
 
-# 특수 요금 구역 (사장님 결정) — 3km 이내라도 500,000동 미만이면 30,000동, 500,000동 이상은 무료(0동)
+# 특수 요금 구역 (사장님 결정) — 3km 이내라도 500,000동 미만이면 구역별 특수 요금, 500,000동 이상은 무료(0동)
 # - 500,000동 이상: 빨간 구역(지정 구역) 50만동 이상 무료 적용 → 0동
-# - 500,000동 미만: 3km 이내여도 30,000동 (in_free_radius=False 로 처리해 /chat 에서도 배달료 안내 문구 표시)
+# - 500,000동 미만: 3km 이내여도 구역별 under_min_fee_vnd (in_free_radius=False 로 처리해 /chat 에서도 배달료 안내 문구 표시)
 # 판정 범위는 구역마다 경계 상자(lat_range × lng_range) 안 또는 centers 각 지점 반경 radius_m 안:
-#  · Sunrise City / Sunrise Cityview 일대 — lat 10.7350~10.7510, lng 106.6950~106.7060
+#  · Sunrise City / Sunrise Cityview 일대 — lat 10.7350~10.7510, lng 106.6950~106.7060, 미만 30,000동
 #    (켄터강 남쪽·롯데마트~선라이즈 시티뷰, Sunrise Cityview·Sunrise City 반경 500m)
-#  · Midtown Phú Mỹ Hưng 일대 — lat 10.7200~10.7280, lng 106.7245~106.7350
+#  · Midtown Phú Mỹ Hưng 일대 — lat 10.7200~10.7280, lng 106.7245~106.7350, 미만 30,000동
 #    (Midtown M5/M6/M7/M8, 중심 10.7248, 106.7285 반경 500m)
+#  · Sunrise Riverside 일대 — lat 10.6930~10.7030, lng 106.7000~106.7120, 미만 25,000동
+#    (Phước Kiển, Nhà Bè, 중심 10.6975, 106.7060 반경 500m)
 SUNRISE_CITY_RULE = "sunrise_city_zone"
 MIDTOWN_RULE = "midtown_zone"
+SUNRISE_RIVERSIDE_RULE = "sunrise_riverside_zone"
+SPECIAL_ZONE_MIN_SUBTOTAL_VND = ZONE_FREE_MIN_SUBTOTAL_VND  # 500,000동
+SPECIAL_ZONE_UNDER_MIN_FEE_VND = 30_000  # 기본값 (선라이즈 시티·미드타운)
 SPECIAL_ZONES: tuple[dict[str, Any], ...] = (
     {
         "rule": SUNRISE_CITY_RULE,
@@ -106,6 +112,7 @@ SPECIAL_ZONES: tuple[dict[str, Any], ...] = (
         "lng_range": (106.6950, 106.7060),
         "centers": ((10.7457, 106.7014), (10.7393, 106.7001)),  # Sunrise Cityview · Sunrise City
         "radius_m": 500.0,
+        "under_min_fee_vnd": SPECIAL_ZONE_UNDER_MIN_FEE_VND,
     },
     {
         "rule": MIDTOWN_RULE,
@@ -114,10 +121,18 @@ SPECIAL_ZONES: tuple[dict[str, Any], ...] = (
         "lng_range": (106.7245, 106.7350),
         "centers": ((10.7248, 106.7285),),  # Midtown M5/M6/M7/M8
         "radius_m": 500.0,
+        "under_min_fee_vnd": SPECIAL_ZONE_UNDER_MIN_FEE_VND,
+    },
+    {
+        "rule": SUNRISE_RIVERSIDE_RULE,
+        "name": "Sunrise Riverside 일대",
+        "lat_range": (10.6930, 10.7030),
+        "lng_range": (106.7000, 106.7120),
+        "centers": ((10.6975, 106.7060),),  # Sunrise Riverside (Phước Kiển, Nhà Bè)
+        "radius_m": 500.0,
+        "under_min_fee_vnd": 25_000,
     },
 )
-SPECIAL_ZONE_MIN_SUBTOTAL_VND = ZONE_FREE_MIN_SUBTOTAL_VND  # 500,000동
-SPECIAL_ZONE_UNDER_MIN_FEE_VND = 30_000
 
 # 도로 주행거리 (OSRM 공개 API) · 실패 시 직선거리 * 1.4 폴백
 OSRM_ROUTE_URL = "https://router.project-osrm.org/route/v1/driving"
@@ -177,6 +192,8 @@ HCMC_LANDMARK_COORDS: dict[str, tuple[float, float, str]] = {
     "선라이즈 시티뷰": (10.7457, 106.7014, "Sunrise Cityview, Nguyễn Hữu Thọ, Tân Hưng, Quận 7"),
     "sunrise city": (10.7393, 106.7001, "Sunrise City, Nguyễn Hữu Thọ, Tân Hưng, Quận 7"),
     "선라이즈 시티": (10.7393, 106.7001, "Sunrise City, Nguyễn Hữu Thọ, Tân Hưng, Quận 7"),
+    "sunrise riverside": (10.6975, 106.7060, "Sunrise Riverside, Phước Kiển, Nhà Bè"),
+    "선라이즈 리버사이드": (10.6975, 106.7060, "Sunrise Riverside, Phước Kiển, Nhà Bè"),
     # Happy Valley 단지 — 동별 좌표(사장님 사진 핀): A동(Nguyễn Văn Linh 북쪽 맞은편), I동, 단지 중앙
     "happy valley block a": (10.7289, 106.7155, "Happy Valley Block A, Phú Mỹ Hưng, Tân Phong, Quận 7"),
     "해피밸리 a동": (10.7289, 106.7155, "Happy Valley Block A, Phú Mỹ Hưng, Tân Phong, Quận 7"),
@@ -499,6 +516,12 @@ def in_midtown_area(lat: float, lng: float) -> bool:
     return bool(zone and zone["rule"] == MIDTOWN_RULE)
 
 
+def in_sunrise_riverside_area(lat: float, lng: float) -> bool:
+    """(lat, lng) 이 Sunrise Riverside(Phước Kiển, Nhà Bè) 일대인지."""
+    zone = find_special_zone(lat, lng)
+    return bool(zone and zone["rule"] == SUNRISE_RIVERSIDE_RULE)
+
+
 def zone_type(zone: Any) -> str:
     if not isinstance(zone, dict):
         return ""
@@ -658,8 +681,9 @@ def calculate_delivery_fee(
     else:
         distance_steps = max(1, int(math.ceil((dist - FREE_RADIUS_KM) / OVER_RADIUS_STEP_KM - RADIUS_EPS_KM)))
         distance_fee = BASE_DELIVERY_FEE_VND + (distance_steps - 1) * OVER_RADIUS_STEP_VND
+    special_fee = int(special["under_min_fee_vnd"]) if special else SPECIAL_ZONE_UNDER_MIN_FEE_VND
     if special:
-        fee_under_500k = SPECIAL_ZONE_UNDER_MIN_FEE_VND
+        fee_under_500k = special_fee
         fee_over_500k = 0
     else:
         fee_under_500k = distance_fee
@@ -669,7 +693,7 @@ def calculate_delivery_fee(
         summary = (
             f"현재 주소는 {special['name']}(도로거리 약 {km1}km)로, "
             f"주문금액 {SPECIAL_ZONE_MIN_SUBTOTAL_VND:,}동 이상 시 배달료 무료이며 "
-            f"{SPECIAL_ZONE_MIN_SUBTOTAL_VND:,}동 미만 시에는 배달료 {SPECIAL_ZONE_UNDER_MIN_FEE_VND:,}동이 청구됩니다."
+            f"{SPECIAL_ZONE_MIN_SUBTOTAL_VND:,}동 미만 시에는 배달료 {special_fee:,}동이 청구됩니다."
         )
     elif in_free_radius:
         summary = f"현재 주소는 도로거리 약 {km1}km(3km 이내)로 주문금액과 무관하게 배달비 무료입니다."
@@ -692,11 +716,11 @@ def calculate_delivery_fee(
             zone_free_applied = True
             reason = f"{where} · {special['name']} · 50만동 이상 무료 → 배달비 0동"
         else:
-            fee = SPECIAL_ZONE_UNDER_MIN_FEE_VND
+            fee = special_fee
             zone_free_applied = False
             reason = (
                 f"{where} · {special['name']} · {SPECIAL_ZONE_MIN_SUBTOTAL_VND:,}동 미만 → "
-                f"배달비 {SPECIAL_ZONE_UNDER_MIN_FEE_VND:,}동"
+                f"배달비 {special_fee:,}동"
             )
     elif in_free_radius:
         fee = 0
