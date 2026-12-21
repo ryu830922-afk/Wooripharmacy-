@@ -252,6 +252,54 @@ def test_min_order_boundary_100000_vnd(client, tmp_store, stub_dk):
     assert exact.json()["order"]["subtotal_vnd"] == 100000
 
 
+def test_pickup_order_under_min_order_is_accepted(client, tmp_store, stub_dk):
+    # 🛍️ 포장·방문예약(pickup)은 최소 주문금액 100,000동 제한 없이 100,000동 미만도 정상 접수(201)한다.
+    resp = _create(
+        client,
+        order_type="pickup",
+        address="",
+        visit_date="2026-12-22",
+        visit_time="15:30",
+        items=[{"id": "101", "name": "타이레놀 500mg", "price_vnd": 15000, "qty": 2}],
+    )
+    assert resp.status_code == 201, resp.text
+    order = resp.json()["order"]
+    assert order["order_type"] == "pickup"
+    assert order["subtotal_vnd"] == 30000
+    assert order["delivery_fee_vnd"] == 0
+    assert order["total_vnd"] == 30000
+    assert order["status"] == "pending"
+    assert order["visit_time"] == "2026-12-22 15:30"
+
+
+def test_pickup_order_just_below_min_order_is_accepted_but_delivery_is_blocked(client, tmp_store, stub_dk):
+    # 99,999동(100,000동 1동 미만) — pickup 은 201 접수, 같은 금액의 delivery 는 400 차단.
+    items = [{"id": "101", "name": "타이레놀 500mg", "price_vnd": 99999, "qty": 1}]
+    pickup = _create(client, order_type="pickup", address="", visit_time="2026-12-22 16:00", items=items)
+    assert pickup.status_code == 201, pickup.text
+    assert pickup.json()["order"]["subtotal_vnd"] == 99999
+
+    delivery = _create(client, order_type="delivery", items=items)
+    assert delivery.status_code == 400, delivery.text
+    data = delivery.json()
+    assert data["ok"] is False and data["code"] == "min_order"
+    assert "100,000동" in data["error"] and "1동 부족해요" in data["error"]
+
+
+def test_delivery_order_under_min_order_is_blocked_with_explicit_order_type(client, tmp_store, stub_dk):
+    # 🚚 배달 주문(order_type=delivery)은 기존처럼 100,000동 미만 차단(400 min_order)을 유지한다.
+    resp = _create(
+        client,
+        order_type="delivery",
+        items=[{"id": "101", "name": "타이레놀 500mg", "price_vnd": 15000, "qty": 2}],
+    )
+    assert resp.status_code == 400, resp.text
+    data = resp.json()
+    assert data["ok"] is False and data["code"] == "min_order"
+    assert "100,000동" in data["error"] and "30,000동" in data["error"] and "70,000동" in data["error"]
+    assert tmp_store.list_orders() == []
+
+
 def test_order_still_succeeds_when_deliveryk_is_down(client, tmp_store, monkeypatch):
     monkeypatch.setattr(server, "client", StubDeliveryK(fail=True))
     resp = _create(client)

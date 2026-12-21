@@ -8,6 +8,7 @@ import pytest
 import ai_settings
 import orders as orders_mod
 import server
+import shop_policy
 from conftest import StubDeliveryK
 from deliveryk import DeliveryKError
 
@@ -274,6 +275,9 @@ def test_api_shop_returns_live_fields_from_deliveryk_client(client, stub_dk):
     assert data["delivery"]["min_order_vnd"] == 100000
     assert data["delivery"]["min_order_text"] == "100,000동 이상"
     assert data["order_policy"]["min_order_vnd"] == 100000
+    assert data["order_policy"]["pickup_min_order_vnd"] == 0
+    assert data["order_policy"]["pickup_min_order_text"] == "제한 없음"
+    assert "포장·방문예약" in data["order_policy"]["pickup_min_order_policy"]
     assert "2.5km" in data["order_policy"]["delivery_fee_policy"]
     assert "700-027-731495" in data["order_policy"]["payment_policy"]
     assert data["order_policy"]["payment_accounts"]["vietnam"]["account_number"] == "700-027-731495"
@@ -537,4 +541,30 @@ def test_pickup_order_chat_and_admin_pages_share_visit_time_label(client):
     assert orders_mod.ORDER_TYPE_ALIASES["포장·방문예약"] == "pickup"
     assert orders_mod.PICKUP_STATUS_FLOW["preparing"]["next"] == ["ready_for_pickup", "cancelled"]
     assert orders_mod.PICKUP_STATUS_FLOW["ready_for_pickup"]["next"] == ["completed", "cancelled"]
+
+
+def test_chat_page_pickup_has_no_min_order_limit_but_delivery_keeps_100000(client):
+    """/chat 장바구니·주문서: 🛍️ 포장·방문예약은 최소주문금액 제한 없음, 🚚 배달 주문은 100,000동 미만 경고·차단 유지."""
+    html = client.get("/chat").text
+    assert shop_policy.min_order_vnd("delivery") == 100000
+    assert shop_policy.min_order_vnd("pickup") == 0
+    assert shop_policy.min_order_vnd() == 100000
+    # 장바구니 합계 — 포장·방문예약이면 부족 계산(shortfall)을 0으로 두고 '방문 포장 · 최소주문금액 제한 없음'으로 안내한다.
+    assert "방문 포장 · 최소주문금액 제한 없음" in html
+    assert "const shortfall = pickup ? 0 : Math.max(0, minOrder - subtotal);" in html
+    assert 'pickup ? "방문 포장 · 최소주문금액 제한 없음" : (fmtVnd(minOrder) + (shortfall > 0 ? " (" + fmtVnd(shortfall) + " 부족)" : " 충족"))' in html
+    assert 'if (!pickup && shortfall > 0) minVal.style.color = "var(--red)";' in html
+    # 주문서 제출 — 배달 주문일 때만 100,000동 미만을 차단한다.
+    submit_start = html.index("async function submitOrder()")
+    submit = html[submit_start:html.index("// ---- order tracker ----", submit_start)]
+    assert 'const orderType = currentOrderType();' in submit
+    assert 'const pickup = orderType === "pickup";' in submit
+    assert "if (!pickup && subtotal < minOrder) {" in submit
+    assert 'showFormError("최소 주문금액은 " + fmtVnd(minOrder) + " 이상이에요.' in submit
+    # 포장·방문예약 안내 문구·첫 인사에도 제한 없음이 안내된다.
+    assert "방문 포장 · 최소주문금액 제한 없음 · 약국에서 포장이 끝나면" in html
+    assert "🚚 배달 주문 기준 · 🛍️ 포장·방문예약은 제한 없음" in html
+    assert "배달 주문 100,000동 이상입니다(포장·방문예약은 제한 없음)" in html
+    # 포장 선택 시 남아 있던 최소주문금액 부족 안내는 지운다.
+    assert 'if (selected === "pickup" && errNode && errNode.textContent.indexOf("최소 주문금액") !== -1) showFormError("");' in html
 

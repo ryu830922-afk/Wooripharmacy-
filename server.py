@@ -437,10 +437,10 @@ def get_shop_info() -> str:
     - hours: 영업 시작/종료 시간(open/close), 브레이크타임, 배달 가능 시간, 정기휴무
     - delivery: 배달 여부, 배달 유형, 배달비 정책(호치민 전역 배달 가능 · 실제 도로거리 기준 2.5km 이내 무료 · 지정 구역 500,000동 이상 무료 ·
       그 외 도로거리 2.5km 초과 시 기본 30,000동 + 추가 2km당 10,000동 · 지정 무료구역 500,000동 미만 시 최대 100,000동 상한 ·
-      빈홈 그랜드파크(Vinhomes Grand Park) 정액 80,000동), 최소주문금액(100,000동 이상), 배달 예상시간, 결제방법, 우리약국 자체 주문 정책(policy_note)
+      빈홈 그랜드파크(Vinhomes Grand Park) 정액 80,000동), 최소주문금액(배달 주문 100,000동 이상 · 포장·방문예약 주문은 최소주문금액 제한 없음), 배달 예상시간, 결제방법, 우리약국 자체 주문 정책(policy_note)
     - order_policy: 자체 주문 정책 원문 (호치민 전역 배달 / 도로거리 2.5km 이내 무료 / 지정 구역 500,000동 이상 무료 /
       그 외 도로거리 2.5km 초과 시 기본 30,000동 + 추가 2km당 10,000동 / 지정 무료구역 내 500,000동 미만 최대 100,000동 상한 /
-      빈홈 그랜드파크 80,000동 / 최소주문 100,000동 이상 / 영업시간 08:00~22:00 / 결제·입금 계좌 / 배송중 주문취소 시 재주문 불가)
+      빈홈 그랜드파크 80,000동 / 최소주문 배달 주문 100,000동 이상·포장·방문예약 주문은 제한 없음 / 영업시간 08:00~22:00 / 결제·입금 계좌 / 배송중 주문취소 시 재주문 불가)
     - is_open / is_delivery_open: 우리약국 자체 기준(베트남 시간 월~토 08:00~21:40, 매주 일요일 정기휴무 · 2027년 1월 3일부터) 기준 지금 주문·배달 가능 여부
     - business_hours: {is_open, is_delivery_open, business_hours_label("08:00~22:00"), business_hours_full_label("영업시간: 월~토 08:00~22:00 · 배달 가능 시간: 08:00~21:40 · 일요일 정기휴무"), delivery_hours_label("08:00~21:40"), delivery_hours_full_label("월~토 08:00~21:40"), start, end, delivery_start, delivery_end, timezone, local_time, weekly_holiday, weekly_holiday_start_date}
     - shop: 상호·주소·전화번호·카카오톡 ID·평점
@@ -1840,7 +1840,9 @@ async def api_create_order(request: Request) -> Response:
     if is_pickup_order:
         delivery_fee_vnd = 0
         delivery_info = None
-    min_order = shop_policy.MIN_ORDER_VND
+    # 최소 주문금액 100,000동은 🚚 배달 주문(delivery)에만 적용한다.
+    # 🛍️ 포장·방문예약(pickup) 주문은 금액 제한 없이 정상 접수(201)한다.
+    min_order = shop_policy.min_order_vnd(clean.get("order_type"))
     if clean["subtotal_vnd"] < min_order:
         shortfall = min_order - clean["subtotal_vnd"]
         return JSONResponse(

@@ -491,6 +491,12 @@ def main() -> int:
             "최대 100,000동 상한 · 빈홈 그랜드파크 80,000동 정책",
         )
         check(shop.get("delivery", {}).get("min_order_vnd") == 100000, "최소주문금액 100,000동")
+        check(
+            shop.get("order_policy", {}).get("pickup_min_order_vnd") == 0
+            and shop.get("order_policy", {}).get("pickup_min_order_text") == "제한 없음"
+            and "포장·방문예약" in shop.get("order_policy", {}).get("pickup_min_order_policy", ""),
+            "order_policy: 포장·방문예약 최소주문금액 제한 없음 (0동)",
+        )
         check(shop.get("order_policy", {}).get("delivery_free_radius_km") == 2.5, "order_policy 2.5km")
         check(shop.get("delivery", {}).get("delivery_zone_free_min_vnd") == 500000 and shop.get("delivery", {}).get("delivery_over_step_vnd") == 10000, "지정 구역 500,000동·2km당 10,000동 정책")
         check(shop.get("delivery", {}).get("delivery_base_fee_vnd") == 30000 and shop.get("order_policy", {}).get("delivery_base_fee_vnd") == 30000, "배달비 기본 30,000동 정책")
@@ -1049,6 +1055,12 @@ def main() -> int:
             "/chat HTML: [🛍️ 포장 · 방문예약] 버튼 + 방문 날짜·시간 입력칸",
         )
         check(
+            "방문 포장 · 최소주문금액 제한 없음" in chat_html_now
+            and "const shortfall = pickup ? 0 : Math.max(0, minOrder - subtotal);" in chat_html_now
+            and "if (!pickup && subtotal < minOrder) {" in chat_html_now,
+            "/chat HTML: 포장·방문예약은 최소주문금액 제한 없음 · 배달 주문만 100,000동 미만 차단",
+        )
+        check(
             'status: "ready_for_pickup", label: "📦 포장 완료"' in admin_html_now
             and "pickup-visit-box" in admin_html_now and 'id="cnt-ready_for_pickup"' in admin_html_now,
             "/admin HTML: 🛍️ 포장·방문예약 배지·방문 예정 시간 + [📦 포장 완료] 버튼",
@@ -1096,6 +1108,31 @@ def main() -> int:
         check(
             [h.get("status") for h in (r_order.get("history") or [])] == ["pending", "preparing", "ready_for_pickup", "completed"],
             "포장 주문 상태 이력 4단계 (접수 대기 → 준비 중 → 📦 포장 완료 → 수령 완료)",
+        )
+        # 100,000동 미만 주문 — 🛍️ 포장·방문예약은 정상 접수(201), 🚚 배달 주문은 차단(400 min_order)
+        under_src = sale if 0 < int(sale.get("price_vnd") or 0) < 100000 else next(
+            (it for it in pain_items if it.get("status") == "판매중" and 0 < int(it.get("price_vnd") or 0) < 100000),
+            None,
+        )
+        under_items = [{"id": under_src["id"], "name": under_src["name"], "price_vnd": under_src["price_vnd"], "qty": 1}] if under_src else []
+        under_pickup_resp = client.post("/api/orders", json={**pickup_payload, "items": under_items}) if under_items else None
+        under_pickup_data = under_pickup_resp.json() if under_pickup_resp is not None else {}
+        under_pickup_order = under_pickup_data.get("order") or {}
+        check(
+            under_src is not None and under_pickup_resp.status_code == 201
+            and under_pickup_order.get("order_type") == "pickup"
+            and under_pickup_order.get("subtotal_vnd") == under_src["price_vnd"] < 100000
+            and under_pickup_order.get("delivery_fee_vnd") == 0
+            and under_pickup_order.get("total_vnd") == under_src["price_vnd"],
+            f"🛍️ 포장·방문예약 100,000동 미만 주문 정상 접수 201 ({under_src['price_vnd'] if under_src else 0:,}동)",
+        )
+        under_delivery_resp = client.post("/api/orders", json={**payload, "order_type": "delivery", "items": under_items}) if under_items else None
+        under_delivery_data = under_delivery_resp.json() if under_delivery_resp is not None else {}
+        check(
+            under_src is not None and under_delivery_resp.status_code == 400
+            and under_delivery_data.get("code") == "min_order"
+            and "100,000동" in str(under_delivery_data.get("error", "")),
+            f"🚚 배달 주문 100,000동 미만 차단 400 min_order ({under_delivery_data.get('error')})",
         )
 
         section("8. 서버 재시작 후 SQLite 영속성")

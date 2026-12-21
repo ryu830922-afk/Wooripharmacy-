@@ -499,6 +499,7 @@ def test_system_prompt_has_new_delivery_fee_and_min_order_policy():
     assert "실제 도로 주행거리 기준" in prompt
     assert "그랩(Grab) 요금 기준" not in prompt  # 예전 정책 문구는 사라졌다
     assert "최소 주문금액: 100,000동 이상" in prompt
+    assert "포장·방문예약 주문은 최소주문금액 제한이 없습니다" in prompt
     assert "500,000동 이상 구매 시" not in prompt
     assert "최소주문금액 없음" not in prompt
 
@@ -541,6 +542,10 @@ def test_get_shop_info_tool_result_includes_shop_policy(stub_dk):
     assert policy["delivery_over_step_km"] == 2 and policy["delivery_over_step_vnd"] == 10000
     assert policy["delivery_scope"] == "호치민 전역"
     assert policy["min_order_vnd"] == 100000
+    assert policy["pickup_min_order_vnd"] == 0
+    assert policy["pickup_min_order_text"] == "제한 없음"
+    assert "포장·방문예약" in policy["pickup_min_order_policy"]
+    assert "포장·방문예약 주문은 최소 주문금액 제한이 없습니다" in delivery["policy_note"]
     assert "호치민 전역" in policy["delivery_fee_policy"] and "2km당 10,000동" in policy["delivery_fee_policy"]
     assert "기본 30,000동" in policy["delivery_fee_policy"]
     assert "최대 100,000동" in policy["delivery_fee_policy"]

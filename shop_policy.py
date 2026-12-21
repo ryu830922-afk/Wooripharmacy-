@@ -19,7 +19,7 @@
        · 무료구역 밖은 상한 없이 거리 공식 그대로.
     4) 빈홈 그랜드파크(Vinhomes Grand Park) 일대 → 주문금액과 관계없이 정액 80,000동 (무료구역 밖)
   → 실제 계산은 delivery_fee.py 의 calculate_delivery_fee() 가 한다. (도로거리: OSRM, 실패 시 직선거리*1.4)
-- 최소 주문금액: 100,000동 이상
+- 최소 주문금액: 배달 주문(delivery)은 100,000동 이상, 포장·방문예약 주문(pickup)은 최소 주문금액 제한 없음
 - 결제: 계좌이체(입금 확인 후 배달 진행) 권장, 만나서 현금결제는 배달시간이 지연될 수 있음 (결제수단은 계좌이체·만나서 현금결제 2종)
 - 입금 계좌: (베트남계좌) SHINHAN BANK 700-027-731495 Ryu yeon wook /
             (한국계좌) 국민은행 574401-01-310736 류연욱 (네이버 환율로 입금)
@@ -48,6 +48,8 @@ DELIVERY_MAX_FEE_VND = 100_000
 # 빈홈 그랜드파크(Vinhomes Grand Park) 정액 배달료 (무료구역 밖이라 주문금액과 관계없이 80,000동)
 DELIVERY_VINHOMES_GRAND_PARK_FEE_VND = 80_000
 MIN_ORDER_VND = 100_000
+# 🛍️ 포장·방문예약(pickup) 주문은 최소 주문금액 제한이 없다 (0동 = 제한 없음).
+PICKUP_MIN_ORDER_VND = 0
 
 # 영업시간 — 베트남 시간(Asia/Ho_Chi_Minh, UTC+7) 기준 월~토 08:00~22:00
 # 배달 가능·주문 접수 시간 — 월~토 08:00 <= now < 21:40 (21:40부터는 배달 주문 차단)
@@ -167,6 +169,7 @@ DELIVERY_FEE_OVER_RADIUS_TEXT = "도로거리 2.5km 초과 시 기본 30,000동 
 DELIVERY_MAX_FEE_TEXT = "지정 무료구역 500,000동 미만 시 최대 100,000동 상한"
 DELIVERY_VINHOMES_GRAND_PARK_TEXT = "빈홈 그랜드파크(Vinhomes Grand Park) 정액 80,000동"
 MIN_ORDER_TEXT = "100,000동 이상"
+PICKUP_MIN_ORDER_TEXT = "제한 없음"
 
 # AI·매장 안내용 문장
 DELIVERY_FEE_POLICY_TEXT = (
@@ -180,7 +183,13 @@ DELIVERY_FEE_POLICY_TEXT = (
     "빈홈 그랜드파크(Vinhomes Grand Park) 일대는 무료구역 밖으로, 주문금액과 관계없이 정액 80,000동입니다. "
     "손님 주문서에서 주소를 입력하거나 지도에서 위치를 찍으면 배달비가 자동으로 계산됩니다."
 )
-MIN_ORDER_POLICY_TEXT = "최소 주문금액은 100,000동 이상입니다."
+MIN_ORDER_POLICY_TEXT = "최소 주문금액은 배달 주문 100,000동 이상입니다. 포장·방문예약 주문은 최소 주문금액 제한이 없습니다."
+PICKUP_MIN_ORDER_POLICY_TEXT = "포장·방문예약 주문은 최소 주문금액 제한이 없습니다."
+
+
+def min_order_vnd(order_type: str = "delivery") -> int:
+    """수령 방식별 최소 주문금액 — 🚚 배달 주문은 100,000동, 🛍️ 포장·방문예약(pickup)은 0동(제한 없음)."""
+    return PICKUP_MIN_ORDER_VND if str(order_type or "").strip().lower() == "pickup" else MIN_ORDER_VND
 
 # 결제 · 입금 계좌 안내 (첫 인사 공지와 같은 내용)
 PAYMENT_ACCOUNTS: dict[str, dict[str, str]] = {
@@ -212,7 +221,7 @@ POLICY_NOTE = (
     "그 외(또는 지정 구역이라도 500,000동 미만이고 도로거리 2.5km 초과)는 도로거리 2.5km 초과 시 기본 30,000동 + 추가 2km당 10,000동이 더해집니다. "
     "지정 무료구역(500,000동 이상 무료배달 지역) 안에서 500,000동 미만이면 최대 100,000동 상한이 적용되고(무료구역 밖은 상한 없음), "
     "빈홈 그랜드파크(Vinhomes Grand Park) 일대는 정액 80,000동입니다. "
-    "최소 주문금액은 100,000동 이상입니다. "
+    "최소 주문금액은 배달 주문 100,000동 이상이며, 포장·방문예약 주문은 최소 주문금액 제한이 없습니다. "
     "영업시간은 베트남 시간 기준 월~토 08:00~22:00, 배달 가능 시간은 월~토 08:00~21:40(21:40부터 배달 주문 차단)이며 매주 일요일은 정기휴무(2027년 1월 3일부터)로, 21:40~07:59 및 일요일에는 주문을 접수하지 않습니다. "
     "결제는 계좌이체(입금 확인 후 배달 진행) 또는 만나서 현금결제(배달 시간이 지연될 수 있음) 중 선택할 수 있습니다. "
     "배송중에 개인적인 사정으로 주문을 취소하는 경우 더이상 우리약국에서 주문하실 수 없습니다. "
@@ -273,6 +282,9 @@ def apply_shop_policy(info: dict) -> dict:
         "min_order_vnd": MIN_ORDER_VND,
         "min_order_text": MIN_ORDER_TEXT,
         "min_order_policy": MIN_ORDER_POLICY_TEXT,
+        "pickup_min_order_vnd": PICKUP_MIN_ORDER_VND,
+        "pickup_min_order_text": PICKUP_MIN_ORDER_TEXT,
+        "pickup_min_order_policy": PICKUP_MIN_ORDER_POLICY_TEXT,
         "business_hours_start": BUSINESS_HOURS_START_TEXT,
         "business_hours_end": BUSINESS_HOURS_END_TEXT,
         "business_hours_label": BUSINESS_HOURS_LABEL,
