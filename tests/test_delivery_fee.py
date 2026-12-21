@@ -912,8 +912,8 @@ def _no_network(monkeypatch):
         ("선라이즈 리버사이드", 10.6975, 106.7060, "Sunrise Riverside, Phước Kiển, Nhà Bè"),
         ("Sunrise Riverside Block A 1205", 10.6975, 106.7060, "Sunrise Riverside"),
         ("Happy Valley", 10.7294, 106.7135, "Happy Valley"),
-        ("Happy Valley Block A", 10.7295, 106.7145, "Happy Valley Block A"),
-        ("Happy Valley A", 10.7295, 106.7145, "Happy Valley Block A"),
+        ("Happy Valley Block A", 10.7297, 106.7145, "Happy Valley Block A"),
+        ("Happy Valley A", 10.7297, 106.7145, "Happy Valley Block A"),
         ("Happy Valley Block B", 10.7289, 106.7140, "Happy Valley Block B"),
         ("Happy Valley B", 10.7289, 106.7140, "Happy Valley Block B"),
         ("Happy Valley Block C", 10.7289, 106.7128, "Happy Valley Block C"),
@@ -935,9 +935,9 @@ def _no_network(monkeypatch):
         ("Happy Valley R15", 10.7304, 106.7121, "Happy Valley Gate R15"),
         ("Happy Valley Gate R18", 10.7293, 106.7121, "Happy Valley Gate R18"),
         ("Happy Valley R18", 10.7293, 106.7121, "Happy Valley Gate R18"),
-        ("해피밸리 A동", 10.7295, 106.7145, "Happy Valley Block A"),
-        ("해피밸리 A", 10.7295, 106.7145, "Happy Valley Block A"),
-        ("해피밸리A동 1205호", 10.7295, 106.7145, "Happy Valley Block A"),
+        ("해피밸리 A동", 10.7297, 106.7145, "Happy Valley Block A"),
+        ("해피밸리 A", 10.7297, 106.7145, "Happy Valley Block A"),
+        ("해피밸리A동 1205호", 10.7297, 106.7145, "Happy Valley Block A"),
         ("해피밸리 K동", 10.7299, 106.7125, "Happy Valley Block K"),
         ("해피밸리 K", 10.7299, 106.7125, "Happy Valley Block K"),
         ("해피밸리 P동", 10.7316, 106.7121, "Happy Valley Block P"),
@@ -1012,7 +1012,7 @@ def test_landmark_longest_key_first_and_standalone_rules():
 def test_happy_valley_blocks_have_explicit_landmark_coords():
     # GrabMaps 해피밸리 전체 동 위치 사진 핀 — 모든 블럭·동·게이트 좌표를 명시한다
     expected_blocks = {
-        "a": (10.7295, 106.7145),
+        "a": (10.7297, 106.7145),
         "b": (10.7289, 106.7140),
         "c": (10.7289, 106.7128),
         "h": (10.7299, 106.7141),
