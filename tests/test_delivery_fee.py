@@ -975,6 +975,8 @@ def _no_network(monkeypatch):
         ("빈홈 그랜드파크", 10.8430, 106.8407, "Vinhomes Grand Park"),
         ("빈홈그랜드파크 101동", 10.8430, 106.8407, "Vinhomes Grand Park"),
         ("Masteri Thao Dien", 10.8023, 106.7412, "Masteri"),
+        ("Materi thao dien tower5", 10.8028, 106.7424, "Masteri Thảo Điền - T5"),
+        ("Masteri Thao Dien Tower 5", 10.8028, 106.7424, "Masteri Thảo Điền - T5"),
         ("Estella", 10.8018, 106.7484, "Estella"),
         ("에스텔라", 10.8018, 106.7484, "Estella"),
         ("The Vista", 10.8026, 106.7524, "The Vista"),
