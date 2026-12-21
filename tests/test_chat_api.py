@@ -782,6 +782,42 @@ def test_chat_pharmacist_connect_request_replies_exact_message_without_cards(cli
     assert ai_chat.is_pharmacist_connect_request("찾으시는 약이 없는 경우") is True
 
 
+# ---------------------------------------------------------------------------
+# "한국인인가요?" 등 한국인 운영·관리 질문 → 정해진 안내 멘트
+# ---------------------------------------------------------------------------
+
+def test_korean_owner_message_exact_text():
+    assert ai_chat.KOREAN_OWNER_MESSAGE == "우리약국은 한국인이 운영하며 모든 주문과 상담을 관리합니다."
+
+
+def test_system_prompt_has_korean_owner_rule_and_no_old_staff_wording():
+    prompt = ai_chat.build_system_prompt()
+    # 한국인 운영·관리 질문에는 정해진 문구로 안내한다
+    assert "## 한국인 운영 안내" in prompt
+    assert '"한국인인가요?", "한국인이 운영하나요?", "사장님이 한국분인가요?", "한국어 되나요?"' in prompt
+    assert '"우리약국은 한국인이 운영하며 모든 주문과 상담을 관리합니다."' in prompt
+    assert "핵심 문구는 반드시 그대로 포함하세요" in prompt
+    # 기존 인력 구성 멘트(한국 약사·한국 간호사·베트남 약사가 조제)는 들어 있지 않다
+    assert "한국 약사" not in prompt
+    assert "한국 간호사" not in prompt
+    assert "베트남 약사" not in prompt
+    assert "한국인이 운영하며 모든 주문과 상담을 관리합니다." in prompt.splitlines()[1]
+
+
+def test_chat_korean_owner_question_system_prompt_has_rule(client, install_fake, stub_dk):
+    fake = install_fake([
+        FakeResponse([TextBlock("우리약국은 한국인이 운영하며 모든 주문과 상담을 관리합니다.")]),
+    ])
+    data = client.post("/api/chat", json=_user_msg("한국인인가요?")).json()
+    assert data["ok"] is True
+    assert data["reply"] == "우리약국은 한국인이 운영하며 모든 주문과 상담을 관리합니다."
+    assert data["products"] == []
+    system = fake.messages.calls[0]["system"]
+    assert "## 한국인 운영 안내" in system
+    assert ai_chat.KOREAN_OWNER_MESSAGE in system
+    assert "한국 약사" not in system and "한국 간호사" not in system and "베트남 약사" not in system
+
+
 def test_chat_recommendation_returns_only_in_stock_cards_with_add_button(client, install_fake, stub_dk):
     # 도구 결과에 품절(102)이 섞여 있고 AI가 품절 약까지 이름으로 언급해도, 카드에는 재고 있는 101만 붙는다
     install_fake([
