@@ -512,11 +512,14 @@ def test_store_defaults_to_builtin_zone_and_persists_saved_zones(tmp_path):
         assert z0["id"] == delivery_fee.DEFAULT_ZONE_ID == "default-hcmc-500k"
         assert z0["name"] == delivery_fee.DEFAULT_ZONE_NAME == "기본 50만동 이상 무료구역 (타오디엔·도심·7군·나베)"
         assert z0["type"] == "polygon" and z0["min_order_vnd"] == 500000
-        assert len(z0["points"]) == 16 and z0["points"] == delivery_fee.DEFAULT_ZONE_POINTS
+        assert len(z0["points"]) == 17 and z0["points"] == delivery_fee.DEFAULT_ZONE_POINTS
         # 돌려준 목록은 사본 — 고쳐도 내장 기본값은 그대로
         zones0[0]["points"].append([10.0, 106.0])
         zones0[0]["name"] = "바뀜"
-        assert len(delivery_fee.DEFAULT_DELIVERY_FREE_ZONES[0]["points"]) == 16
+        assert len(delivery_fee.DEFAULT_DELIVERY_FREE_ZONES[0]["points"]) == 17
+        estella = delivery_fee.match_landmark("에스테라 하이츠")
+        assert estella is not None and estella["lat"] == 10.8018 and estella["lng"] == 106.7484
+        assert delivery_fee.find_zone(10.8018, 106.7484, delivery_fee.DEFAULT_DELIVERY_FREE_ZONES) is not None
         assert delivery_fee.DEFAULT_ZONE_NAME != "바뀜"
 
         # 아직 아무것도 저장하지 않아 DB 에 delivery_free_zones 키가 없다

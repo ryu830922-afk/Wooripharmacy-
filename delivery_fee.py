@@ -280,7 +280,10 @@ HCMC_LANDMARK_COORDS: dict[str, tuple[float, float, str]] = {
     "빈홈그랜드파크": (10.8430, 106.8407, "Vinhomes Grand Park, Long Bình, Thủ Đức, Hồ Chí Minh"),
     "masteri thao dien": (10.8023, 106.7412, "Masteri Thảo Điền, Xa Lộ Hà Nội, Thảo Điền, Quận 2"),
     "마스테리 타오디엔": (10.8023, 106.7412, "Masteri Thảo Điền, Xa Lộ Hà Nội, Thảo Điền, Quận 2"),
-    "estella": (10.8012, 106.7469, "Estella Heights, Xa Lộ Hà Nội, An Phú, Quận 2"),
+    "estella": (10.8018, 106.7484, "Estella Heights, Xa Lộ Hà Nội, An Phú, Quận 2"),
+    "estella heights": (10.8018, 106.7484, "Estella Heights, Xa Lộ Hà Nội, An Phú, Quận 2"),
+    "에스테라 하이츠": (10.8018, 106.7484, "Estella Heights, Xa Lộ Hà Nội, An Phú, Quận 2"),
+    "에스텔라 하이츠": (10.8018, 106.7484, "Estella Heights, Xa Lộ Hà Nội, An Phú, Quận 2"),
     "에스텔라": (10.8012, 106.7469, "Estella Heights, Xa Lộ Hà Nội, An Phú, Quận 2"),
     "the vista": (10.8026, 106.7524, "The Vista, Xa Lộ Hà Nội, An Phú, Quận 2"),
     "더 비스타": (10.8026, 106.7524, "The Vista, Xa Lộ Hà Nội, An Phú, Quận 2"),
@@ -318,13 +321,14 @@ LANDMARK_GENERIC_WORDS = (
 SETTINGS_KEY = "delivery_free_zones"
 SETTINGS_UPDATED_KEY = "delivery_free_zones_updated_at"
 
-# 내장 기본 무료구역 — 사장님이 보내 준 빨간 테두리 지도(타오디엔·도심·7군·나베) 꼭짓점 16개 (시계 방향, [lat, lng])
+# 내장 기본 무료구역 — 사장님이 보내 준 빨간 테두리 지도(타오디엔·안푸 에스테라 하이츠·도심·7군·나베) 꼭짓점 17개 (시계 방향, [lat, lng])
 # 나베(Nhà Bè) 남쪽 삼각형(Phạm Hữu Lầu 이남, lat < 10.694 부근)은 50만동 무료구역에서 제외한다.
 DEFAULT_ZONE_ID = "default-hcmc-500k"
 DEFAULT_ZONE_NAME = "기본 50만동 이상 무료구역 (타오디엔·도심·7군·나베)"
 DEFAULT_ZONE_POINTS: list[list[float]] = [
     [10.8125, 106.7340],  # 타오디엔 최북단 강변
     [10.8060, 106.7435],  # 타오디엔 동쪽
+    [10.8045, 106.7510],  # 안푸 에스테라 하이츠 일대
     [10.7830, 106.7565],  # 안푸 / 레반틴 병원 서쪽
     [10.7680, 106.7680],  # 보찌꽁 / 깟라이 대교 인근
     [10.7420, 106.7540],  # 푸미 다리 동쪽

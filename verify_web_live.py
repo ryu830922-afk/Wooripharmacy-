@@ -603,8 +603,8 @@ def main() -> int:
             zones0.get("ok") is True and zones0.get("is_default") is True and len(zs0) == 1
             and zs0[0].get("id") == "default-hcmc-500k"
             and zs0[0].get("name") == "기본 50만동 이상 무료구역 (타오디엔·도심·7군·나베)"
-            and len(zs0[0].get("points") or []) == 16 and zs0[0].get("min_order_vnd") == 500000,
-            "저장 전 내장 기본 무료구역(타오디엔·도심·7군·나베, 꼭짓점 16개, 500,000동) 자동 적용",
+            and len(zs0[0].get("points") or []) == 17 and zs0[0].get("min_order_vnd") == 500000,
+            "저장 전 내장 기본 무료구역(타오디엔·안푸 에스테라 하이츠·도심·7군·나베, 꼭짓점 17개, 500,000동) 자동 적용",
         )
         nhabe_south = client.post("/api/delivery-fee", json={"lat": 10.6800, "lng": 106.7200, "subtotal_vnd": 500000}).json()
         check(
