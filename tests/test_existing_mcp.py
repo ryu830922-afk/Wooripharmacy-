@@ -40,7 +40,7 @@ def test_health_reports_new_web_endpoints(client):
     assert data["admin_endpoint"] == "/admin"
     assert data["ai_chat"] == "missing_api_key"
     assert data["admin_password"] == "default"
-    assert data["version"] == "1.1.0"
+    assert data["version"] == "1.2.0"
 
 
 def test_root_json_for_api_clients(client):

@@ -97,7 +97,24 @@ class StubDeliveryK:
                 "category_id": "1",
                 "category_name": "증상별 조제약",
                 "has_options": True,
-                "options_summary": "약물 알러지 유무 체크(택1): 알러지 없음, 알러지 있음",
+                "options_summary": "약물 알러지 유무 체크(택1): 약물 알러지 없음, 약물 알러지 있음 / 증상 및 약 추가(복수선택): 열(sốt), 두통(đau đầu), 항생제 추가함 (+200,000동)",
+                "options": [
+                    {
+                        "id": "10", "name": "약물 알러지 유무 체크", "type": "택1", "type_code": "single", "option_count": 2,
+                        "options": [
+                            {"id": "101", "name": "약물 알러지 없음", "extra_vnd": 0},
+                            {"id": "102", "name": "약물 알러지 있음", "extra_vnd": 0},
+                        ],
+                    },
+                    {
+                        "id": "11", "name": "증상 및 약 추가", "type": "복수선택", "type_code": "multi", "option_count": 3,
+                        "options": [
+                            {"id": "201", "name": "열(sốt)", "extra_vnd": 0},
+                            {"id": "202", "name": "두통(đau đầu)", "extra_vnd": 0},
+                            {"id": "203", "name": "항생제 추가함", "extra_vnd": 200000},
+                        ],
+                    },
+                ],
                 "image_url": "",
             },
         ]
@@ -171,6 +188,13 @@ class StubDeliveryK:
             "items": items[:limit],
         }
 
+    def get_product_detail(self, product_id):
+        self._record("get_product_detail", product_id)
+        for product in self.products:
+            if str(product.get("id")) == str(product_id):
+                return dict(product)
+        return None
+
     def get_categories(self):
         self._record("get_categories")
         return {
@@ -192,6 +216,15 @@ class StubDeliveryK:
                 "category": {"id": "2", "name": "진통해열/소염제", "products_count": 2},
                 "total_in_category": 2,
                 "returned": len(items),
+                "items": items,
+            }
+        if category_name == "증상별 조제약":
+            items = [self.products[2]]
+            return {
+                "shop_id": "7537",
+                "category": {"id": "52616", "name": "증상별15세이상성인조제약(전문의약품)", "grid_name": "증상별 조제약", "products_count": 1},
+                "total_in_category": 1,
+                "returned": 1,
                 "items": items,
             }
         return {"error": f"'{category_name}' 카테고리를 찾지 못했습니다.", "available_categories": ["진통해열/소염제", "증상별 조제약"]}

@@ -356,6 +356,8 @@ def main() -> int:
             check("약물 알러지 유무 체크(택1)" in summary, "옵션 요약 택1")
             check("항생제 추가함 (+200,000동)" in summary, "옵션 추가금 표시")
             check(adult.get("options", [{}])[1]["options"][0]["extra_vnd"] == 200000, "옵션 구조화 금액")
+            check(adult["options"][0].get("type_code") == "single" and adult["options"][1].get("type_code") == "multi", "옵션 그룹 type_code(single/multi)")
+            check(adult["options"][0]["id"] == "10" and adult["options"][0]["options"][0]["id"] == "101", "옵션 그룹·항목 ID 보존")
             check("기본 3일분" in adult.get("description", ""), "조제약 설명")
 
         res3 = client.search_products("타이레놀", limit=2)
@@ -394,6 +396,26 @@ def main() -> int:
         check("error" in missing and len(missing["available_categories"]) == 3, "없는 카테고리 → 안내 + 전체 목록")
         ambiguous = client.get_category_items("약")
         check("error" in ambiguous and len(ambiguous.get("candidates", [])) > 1, "여러 개 일치 → 후보 목록")
+
+        # ------------------------------------------------------------------
+        section("5-1. 상품 상세 옵션 (get_product_detail · /api/product/{id})")
+        detail = client.get_product_detail("104")
+        check(detail is not None and detail["id"] == "104" and detail["price_vnd"] == 350000, "상품 상세 가격·ID")
+        check(detail.get("has_options") is True and len(detail.get("options", [])) == 2, "상세 옵션 그룹 2개")
+        check([g["type_code"] for g in detail["options"]] == ["single", "multi"], "상세 옵션 그룹 single/multi")
+        check(detail["options"][1]["options"][0] == {"id": "111", "name": "항생제 추가함", "extra_vnd": 200000}, "상세 옵션 추가 금액 200,000동")
+        check(detail.get("category_name") == "증상별15세이상성인조제약(전문의약품)", "상세 카테고리 이름 연결")
+        check(detail.get("from_cache") is True, "검색에서 받아 둔 상세 캐시 재사용")
+        detail_again = client.get_product_detail("104")
+        check(detail_again.get("from_cache") is True, "상세 옵션은 캐시(PRODUCT_DETAIL_TTL)에서 재사용")
+        detail_calls = [r for r in fake.requests if r["path"].endswith("/product-display-v2/104")]
+        check(len(detail_calls) == 1, "TTL 안에는 상세 API 1회만 호출")
+        check(client.get_product_detail("999999") is None, "없는 상품 상세 → None")
+        try:
+            client.get_product_detail("  ")
+            check(False, "빈 상품 ID는 오류")
+        except ValueError:
+            check(True, "빈 상품 ID는 오류")
 
         # ------------------------------------------------------------------
         section("6. 품절·판매중지 (get_sold_out_items)")

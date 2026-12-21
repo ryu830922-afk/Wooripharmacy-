@@ -40,7 +40,7 @@ from deliveryk import DeliveryKClient, DeliveryKError, now_iso
 from notifications import new_order_message, send_telegram, telegram_configured
 from rate_limit import SlidingWindowLimiter
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 TOOL_NAMES = [
     "get_shop_info",
     "search_menu",
@@ -375,6 +375,39 @@ async def api_shop(request: Request) -> Response:
         "welcome_notice": welcome_notice,
         "fetched_at": info.get("fetched_at"),
     })
+
+
+@mcp.custom_route("/api/product/{product_id}", methods=["GET"])
+async def api_product(request: Request) -> Response:
+    """상품 상세·옵션 그룹(증상 체크·추가 약·추가 금액) — /chat 옵션 선택 모달용.
+
+    배달K 상품 상세(product-display-v2)를 5분 캐시로 읽어 옵션 groups 를 돌려준다.
+    """
+    product_id = str(request.path_params.get("product_id") or "").strip()
+    if not product_id.isdigit() or len(product_id) > 20:
+        return JSONResponse(
+            {"ok": False, "code": "bad_product_id", "error": "상품 ID가 올바르지 않습니다."},
+            status_code=400,
+        )
+    try:
+        product = await run_in_threadpool(client.get_product_detail, product_id)
+    except DeliveryKError as exc:
+        return JSONResponse(
+            {"ok": False, "code": "deliveryk_error", "error": f"상품 옵션을 불러오지 못했습니다: {exc}"},
+            status_code=502,
+        )
+    except Exception as exc:  # noqa: BLE001
+        log.exception("api_product 실패")
+        return JSONResponse(
+            {"ok": False, "code": "deliveryk_error", "error": f"상품 옵션을 불러오지 못했습니다: {exc}"},
+            status_code=502,
+        )
+    if product is None:
+        return JSONResponse(
+            {"ok": False, "code": "not_found", "error": "상품을 찾을 수 없습니다."},
+            status_code=404,
+        )
+    return JSONResponse({"ok": True, "product": product})
 
 
 @mcp.custom_route("/api/chat", methods=["POST"])

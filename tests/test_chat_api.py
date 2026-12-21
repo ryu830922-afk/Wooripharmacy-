@@ -498,7 +498,8 @@ def test_system_prompt_has_payment_accounts_and_cancellation_policy():
     assert "국민은행 574401-01-310736 류연욱" in prompt
     assert "네이버 환율" in prompt
     assert "입금 확인 후 배달" in prompt
-    assert "현금 결제 시 배달 시간이 지연될 수" in prompt
+    assert "만나서 현금결제" in prompt and "배달 시간이 지연될 수" in prompt
+    assert "배달 시 결제" not in prompt  # 결제수단은 계좌이체·만나서 현금결제 2종만 안내
     assert "주문을 취소하는 경우 더이상 우리약국에서 주문하실 수 없습니다" in prompt
 
 

@@ -39,6 +39,32 @@ def send_telegram(text: str) -> bool:
         return False
 
 
+def item_option_lines(item: dict) -> list[str]:
+    """주문 상품에 선택한 옵션(증상 체크·추가 약 등)을 그룹별 한 줄로 정리한다."""
+    lines: list[str] = []
+    groups = item.get("selected_options")
+    if isinstance(groups, list) and groups:
+        for group in groups:
+            if not isinstance(group, dict):
+                continue
+            label = str(group.get("group") or group.get("name") or "옵션")
+            names: list[str] = []
+            for opt in group.get("options") or []:
+                if not isinstance(opt, dict):
+                    continue
+                name = str(opt.get("name") or "")
+                extra = int(opt.get("extra_vnd") or 0)
+                if extra:
+                    name += f" (+{extra:,}동)"
+                if name:
+                    names.append(name)
+            if names:
+                lines.append(f"{label}: {', '.join(names)}")
+    elif item.get("options_text"):
+        lines.extend(p.strip() for p in str(item["options_text"]).split(" / ") if p.strip())
+    return lines
+
+
 def new_order_message(order: dict) -> str:
     lines = [
         f"🛒 새 주문 {order['order_id']}",
@@ -50,6 +76,12 @@ def new_order_message(order: dict) -> str:
     for item in order.get("items") or []:
         option = f" [{item['option_note']}]" if item.get("option_note") else ""
         lines.append(f"- {item['name']}{option} ×{item['qty']} ({item['line_total_vnd']:,}동)")
+        extra = int(item.get("options_extra_vnd") or 0)
+        if extra:
+            base = int(item.get("price_vnd") or 0)
+            lines.append(f"    (기본 {base:,}동 + 옵션 {extra:,}동)")
+        for opt_line in item_option_lines(item):
+            lines.append(f"    · {opt_line}")
     lines.append(
         f"배달비: {order['delivery_fee_vnd']:,}동 (3km 이내 무료 · 3km 이상은 그랩 요금 기준) / 합계: {order['total_vnd']:,}동"
     )

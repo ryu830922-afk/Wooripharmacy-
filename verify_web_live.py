@@ -130,6 +130,8 @@ def main() -> int:
         check("white-space: pre-line" in chat_html.text and "/shinhan-qr.jpg" in chat_html.text, "/chat HTML 에 줄바꿈 공지·VietQR 코드")
         check('data-payment="bank_transfer"' in chat_html.text and 'data-payment="cash"' in chat_html.text, "/chat HTML 에 결제수단 버튼(계좌이체/현금결제)")
         check("700-027-731495" in chat_html.text and "574401-01-310736" in chat_html.text, "/chat HTML 에 입금 계좌 안내")
+        check("optionModal" in chat_html.text and "openOptionPicker" in chat_html.text and "/api/product/" in chat_html.text and "selected_options" in chat_html.text and "unit_price_vnd" in chat_html.text, "/chat HTML 에 조제약 옵션 선택 시트(증상·추가 약·추가 금액)")
+        check("만나서 현금결제" in chat_html.text and "배달 시 결제" not in chat_html.text, "/chat HTML 결제수단은 계좌이체·만나서 현금결제 2종만 안내")
         qr_resp = client.get("/shinhan-qr.jpg")
         check(qr_resp.status_code == 200 and qr_resp.headers.get("content-type", "").startswith("image/jpeg") and len(qr_resp.content) > 1000, "GET /shinhan-qr.jpg 200 JPEG 이미지")
         admin_html = client.get("/admin")
@@ -137,6 +139,7 @@ def main() -> int:
         check("AI 답변 설정" in admin_html.text and "/api/admin/ai-settings" in admin_html.text and "비우기" in admin_html.text, "/admin HTML 에 ⚙️ AI 답변 설정 폼")
         check('<textarea id="welcomeNotice"' in admin_html.text and 'maxlength="1000"' in admin_html.text, "/admin 첫 인사 공지 여러 줄 입력칸(최대 1,000자)")
         check("google.com/maps/search/?api=1&query=" in admin_html.text and "google.com/maps/dir/?api=1&origin=" in admin_html.text and "약국에서 거리·경로" in admin_html.text, "/admin 주문 주소 → 구글지도 링크·경로 버튼")
+        check("selected_options" in admin_html.text and "opt-line" in admin_html.text and "options_text" in admin_html.text, "/admin HTML 에 조제약 옵션 표시 코드")
         status = client.get("/api/status").json()
         check(status.get("ai_configured") is False and status.get("chat_model") == "claude-sonnet-5-5", "/api/status: AI 미설정·기본 모델")
 
@@ -154,6 +157,8 @@ def main() -> int:
         check(shop.get("order_policy", {}).get("payment_accounts", {}).get("vietnam", {}).get("account_number") == "700-027-731495", "order_policy 베트남 계좌")
         check(shop.get("order_policy", {}).get("payment_accounts", {}).get("korea", {}).get("account_number") == "574401-01-310736", "order_policy 한국 계좌")
         check("주문을 취소" in shop.get("order_policy", {}).get("cancellation_policy", ""), "order_policy 배송중 취소 재주문 불가")
+        pay_policy = shop.get("order_policy", {}).get("payment_policy", "")
+        check("만나서 현금결제" in pay_policy and "배달 시 결제" not in pay_policy, "order_policy 결제수단 계좌이체·만나서 현금결제 2종")
         check(shop.get("welcome_notice") == ai_settings.DEFAULT_WELCOME_NOTICE, "/api/shop 기본 첫 인사 공지 = 기본 공지")
 
         section("4. /api/chat (키 없음 → 친절 안내)")
@@ -264,6 +269,89 @@ def main() -> int:
         cash_id = cash_data.get("order_id")
         admin_orders2 = admin.get("/api/admin/orders").json().get("orders", [])
         check(any(o.get("order_id") == cash_id and o.get("payment_label") == "만나서 현금결제" for o in admin_orders2), "/admin 주문 목록에 만나서 현금결제 표시")
+
+        section("7-1. 조제약 옵션 (/api/product/{id}) · 옵션 선택 주문")
+        cat = dk.get_category_items("증상별 조제약", on_sale_only=True)
+        opt_item = next((it for it in cat.get("items", []) if it.get("has_options") and it.get("status") == "판매중"), None)
+        check(opt_item is not None, f"옵션 있는 조제약 상품 조회: {opt_item.get('name') if opt_item else None}")
+        pid = str(opt_item["id"]) if opt_item else ""
+        prod_resp = client.get(f"/api/product/{pid}")
+        prod_data = prod_resp.json()
+        product = prod_data.get("product") or {}
+        check(prod_resp.status_code == 200 and prod_data.get("ok") is True, f"GET /api/product/{pid} 200")
+        groups = product.get("options") or []
+        types = [g.get("type_code") for g in groups]
+        check(len(groups) >= 1 and all(t in ("single", "multi") for t in types), f"옵션 그룹 {len(groups)}개 (type_code: {types})")
+        check("single" in types and "multi" in types, "조제약에 택1(single)·복수선택(multi) 옵션 그룹 모두 있음")
+        all_opts = [o for g in groups for o in (g.get("options") or [])]
+        extra_opt = next((o for o in all_opts if int(o.get("extra_vnd") or 0) > 0), None)
+        check(extra_opt is not None, f"추가 금액 옵션 파싱: {extra_opt.get('name')} (+{int(extra_opt.get('extra_vnd') or 0):,}동)" if extra_opt else "추가 금액 옵션이 있음")
+        print("  옵션 그룹:", [(g.get("name"), g.get("type"), len(g.get("options") or [])) for g in groups])
+        check(client.get("/api/product/abc").status_code == 400, "잘못된 상품 ID → 400")
+        check(client.get("/api/product/999999999").status_code == 404, "없는 상품 ID → 404")
+
+        # 각 그룹에서 옵션 선택 (추가 금액 옵션이 있으면 하나 포함)
+        selected_groups = []
+        used_extra = False
+        for g in groups:
+            enabled = [o for o in (g.get("options") or []) if not o.get("disabled")]
+            if not enabled:
+                continue
+            extra = next((o for o in enabled if int(o.get("extra_vnd") or 0) > 0), None)
+            if g.get("type_code") == "single":
+                picks = [extra] if (extra is not None and not used_extra) else [enabled[0]]
+                if picks and picks[0] is extra:
+                    used_extra = True
+            else:
+                free = [o for o in enabled if int(o.get("extra_vnd") or 0) == 0]
+                picks = free[:1]
+                if extra is not None and not used_extra:
+                    picks.append(extra)
+                    used_extra = True
+                if not picks:
+                    picks = [enabled[0]]
+            selected_groups.append({
+                "group": g.get("name") or "옵션",
+                "type": g.get("type_code") or "multi",
+                "options": [{"id": o.get("id") or "", "name": o.get("name") or "", "extra_vnd": int(o.get("extra_vnd") or 0)} for o in picks],
+            })
+        extra_total = sum(o["extra_vnd"] for g in selected_groups for o in g["options"])
+        unit_price = int(product.get("price_vnd") or 0) + extra_total
+        opt_text = " / ".join(
+            f"{g['group']}: " + ", ".join(o["name"] + (f" (+{o['extra_vnd']:,}동)" if o["extra_vnd"] else "") for o in g["options"])
+            for g in selected_groups
+        )
+        opt_items = [{
+            "id": product.get("id"), "name": product.get("name"), "price_vnd": int(product.get("price_vnd") or 0), "qty": 1,
+            "selected_options": selected_groups, "options_text": opt_text,
+            "options_extra_vnd": extra_total, "unit_price_vnd": unit_price,
+        }]
+        while unit_price * opt_items[0]["qty"] < 100000:
+            opt_items[0]["qty"] += 1
+        opt_payload = {
+            "customer_name": "옵션 E2E 검증",
+            "phone": "+84 366 551 106",
+            "address": "푸미흥 Happy Valley Block I, 옵션 검증 주소",
+            "payment_method": "bank_transfer",
+            "note": "조제약 옵션 검증 주문입니다",
+            "items": opt_items,
+        }
+        opt_resp = client.post("/api/orders", json=opt_payload)
+        opt_data = opt_resp.json()
+        opt_order = opt_data.get("order") or {}
+        check(opt_resp.status_code == 201 and opt_data.get("ok") is True, f"옵션 주문 생성 201 ({product.get('name')})")
+        check(opt_order.get("subtotal_vnd") == unit_price * opt_items[0]["qty"], f"옵션 추가금 합산 소계: {unit_price:,}동 × {opt_items[0]['qty']} = {unit_price * opt_items[0]['qty']:,}동 (기본 {product.get('price_vnd'):,}동 + 옵션 {extra_total:,}동)")
+        check(opt_order.get("total_vnd") == opt_order.get("subtotal_vnd"), "합계 = 옵션 포함 소계")
+        opt_saved = (opt_order.get("items") or [{}])[0]
+        check(opt_saved.get("options_extra_vnd") == extra_total and opt_saved.get("unit_price_vnd") == unit_price and opt_saved.get("line_total_vnd") == unit_price * opt_items[0]["qty"], "옵션 추가금·단가·라인 합계 저장")
+        check(len(opt_saved.get("selected_options") or []) == len(selected_groups) and bool(opt_saved.get("options_text")), "selected_options · options_text 저장")
+        print("  옵션 주문:", opt_data.get("order_id"), "|", opt_saved.get("options_text", "")[:160])
+        admin_opt = next((o for o in admin.get("/api/admin/orders").json().get("orders", []) if o["order_id"] == opt_data.get("order_id")), None)
+        check(admin_opt is not None and bool((admin_opt["items"][0]).get("selected_options")), "/admin 주문 목록에 선택 옵션(selected_options) 포함")
+        # 옵션 금액이 단가와 맞지 않으면 거절
+        bad_unit = {**opt_payload, "items": [{**opt_items[0], "unit_price_vnd": int(product.get("price_vnd") or 0)}]}
+        bad_resp = client.post("/api/orders", json=bad_unit)
+        check(bad_resp.status_code == 400 and bad_resp.json().get("code") == "invalid_unit_price", "옵션 합계와 단가가 맞지 않으면 400 (invalid_unit_price)")
 
         section("8. 서버 재시작 후 SQLite 영속성")
         stop_server(proc)

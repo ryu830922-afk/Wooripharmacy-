@@ -80,6 +80,10 @@ PAYMENT_ALIASES = {
 
 MAX_ITEMS = 30
 MAX_QTY = 99
+MAX_OPTION_GROUPS = 12
+MAX_OPTIONS_PER_GROUP = 40
+MAX_OPTION_EXTRA_VND = 50_000_000
+MAX_OPTIONS_TEXT = 500
 
 
 class OrderError(ValueError):
@@ -176,6 +180,100 @@ def _int_in(value: Any, lo: int, hi: int, field: str) -> int:
     return number
 
 
+def _clean_selected_options(raw: Any, item_name: str) -> list[dict]:
+    """주문 상품의 선택 옵션(증상 체크·추가 약 등)을 검증해 정규화한다.
+
+    입력 예 (배달K option_sets 구조를 그대로 줄여 보낸 모양):
+        [{"group": "증상 및 약 추가", "type": "multi",
+          "options": [{"name": "열(sốt)", "extra_vnd": 0}, {"name": "항생제 추가", "extra_vnd": 200000}]}]
+    """
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise OrderError(f"'{item_name}' 옵션 형식이 올바르지 않습니다.", code="invalid_options")
+    if len(raw) > MAX_OPTION_GROUPS:
+        raise OrderError(
+            f"'{item_name}' 옵션은 최대 {MAX_OPTION_GROUPS}개 그룹까지 선택할 수 있습니다.",
+            code="invalid_options",
+        )
+    groups: list[dict] = []
+    for g_idx, raw_group in enumerate(raw, start=1):
+        if not isinstance(raw_group, dict):
+            raise OrderError(f"'{item_name}' {g_idx}번째 옵션 그룹 형식이 올바르지 않습니다.", code="invalid_options")
+        group_name = _text(
+            raw_group.get("group") or raw_group.get("group_name") or raw_group.get("name") or f"옵션 {g_idx}",
+            field=f"'{item_name}' {g_idx}번째 옵션 그룹 이름",
+            min_len=1,
+            max_len=120,
+        )
+        type_raw = str(raw_group.get("type") or raw_group.get("type_code") or "").strip().lower()
+        type_code = "single" if type_raw in ("single", "택1", "radio", "one") else "multi"
+        raw_options = raw_group.get("options")
+        if not isinstance(raw_options, list) or not raw_options:
+            raise OrderError(
+                f"'{item_name}'의 '{group_name}' 옵션에 선택한 항목이 없습니다.",
+                code="invalid_options",
+            )
+        if len(raw_options) > MAX_OPTIONS_PER_GROUP:
+            raise OrderError(
+                f"'{item_name}'의 '{group_name}' 옵션은 한 그룹당 최대 {MAX_OPTIONS_PER_GROUP}개까지 선택할 수 있습니다.",
+                code="invalid_options",
+            )
+        if type_code == "single" and len(raw_options) > 1:
+            raise OrderError(
+                f"'{item_name}'의 '{group_name}'은(는) 한 항목만 선택할 수 있습니다.",
+                code="invalid_options",
+            )
+        options: list[dict] = []
+        for o_idx, raw_opt in enumerate(raw_options, start=1):
+            if not isinstance(raw_opt, dict):
+                raise OrderError(
+                    f"'{item_name}'의 '{group_name}' {o_idx}번째 옵션 항목 형식이 올바르지 않습니다.",
+                    code="invalid_options",
+                )
+            opt_name = _text(
+                raw_opt.get("name"),
+                field=f"'{item_name}'의 '{group_name}' {o_idx}번째 옵션 이름",
+                min_len=1,
+                max_len=160,
+            )
+            extra_raw = raw_opt.get("extra_vnd", raw_opt.get("price_vnd", raw_opt.get("price", 0)))
+            extra = _int_in(0 if extra_raw is None else extra_raw, 0, MAX_OPTION_EXTRA_VND, "옵션 추가 금액")
+            entry: dict[str, Any] = {"name": opt_name, "extra_vnd": extra}
+            opt_id = str(raw_opt.get("id") or "").strip()[:64]
+            if opt_id:
+                entry["id"] = opt_id
+            options.append(entry)
+        groups.append({"group": group_name, "type": type_code, "options": options})
+    return groups
+
+
+def selected_options_extra(groups: list[dict]) -> int:
+    """선택한 옵션들의 추가 금액 합계(단위: 동)."""
+    return sum(int(o.get("extra_vnd") or 0) for g in groups for o in (g.get("options") or []))
+
+
+def options_text_from_groups(groups: list[dict]) -> str:
+    """선택 옵션을 사람이 읽는 한 줄 텍스트로 만든다.
+
+    예: '증상 및 약 추가: 열(sốt), 두통(đau đầu) / 항생제 추가 체크: 항생제 추가함 (+200,000동)'
+    """
+    parts: list[str] = []
+    for group in groups:
+        labels: list[str] = []
+        for opt in group.get("options") or []:
+            label = str(opt.get("name") or "")
+            extra = int(opt.get("extra_vnd") or 0)
+            if extra:
+                label += f" (+{extra:,}동)"
+            labels.append(label)
+        parts.append(f"{group.get('group') or '옵션'}: " + ", ".join(labels))
+    text = " / ".join(parts)
+    if len(text) > MAX_OPTIONS_TEXT:
+        text = text[: MAX_OPTIONS_TEXT - 1].rstrip() + "…"
+    return text
+
+
 def validate_order_payload(payload: Any) -> dict:
     """주문 요청 본문을 검증하고 정규화한 dict를 돌려준다."""
     if not isinstance(payload, dict):
@@ -211,17 +309,52 @@ def validate_order_payload(payload: Any) -> dict:
         option_note = _text(
             raw.get("option_note"), field=f"'{name}' 옵션 메모", max_len=200, required=False
         )
-        item = {
+        selected_options = _clean_selected_options(raw.get("selected_options"), name)
+        options_extra = selected_options_extra(selected_options)
+        raw_extra = raw.get("options_extra_vnd")
+        if raw_extra is not None:
+            provided_extra = _int_in(raw_extra, 0, MAX_OPTION_EXTRA_VND, "옵션 추가 금액")
+            if selected_options and provided_extra != options_extra:
+                raise OrderError(
+                    f"'{name}' 옵션 추가 금액 합계가 선택한 옵션과 맞지 않습니다.",
+                    code="invalid_options",
+                )
+            if not selected_options:
+                options_extra = provided_extra
+        options_text = _text(
+            raw.get("options_text"),
+            field=f"'{name}' 옵션 내용",
+            max_len=MAX_OPTIONS_TEXT,
+            required=False,
+        )
+        if selected_options and not options_text:
+            options_text = options_text_from_groups(selected_options)
+        unit_price = price + options_extra
+        raw_unit_price = raw.get("unit_price_vnd", raw.get("unit_price"))
+        if raw_unit_price is not None:
+            provided_unit = _int_in(raw_unit_price, 0, 100_000_000, "상품 단가")
+            if provided_unit != unit_price:
+                raise OrderError(
+                    f"'{name}' 단가가 상품 가격과 옵션 추가 금액의 합({unit_price:,}동)과 맞지 않습니다.",
+                    code="invalid_unit_price",
+                )
+        item: dict[str, Any] = {
             "id": pid,
             "name": name,
             "price_vnd": price,
             "qty": qty,
-            "line_total_vnd": price * qty,
+            "unit_price_vnd": unit_price,
+            "options_extra_vnd": options_extra,
+            "line_total_vnd": unit_price * qty,
         }
+        if selected_options:
+            item["selected_options"] = selected_options
+        if options_text:
+            item["options_text"] = options_text
         if option_note:
             item["option_note"] = option_note
         items.append(item)
-        subtotal += price * qty
+        subtotal += unit_price * qty
         if subtotal > 200_000_000:
             raise OrderError("주문 금액이 너무 큽니다.", code="amount_too_large")
 

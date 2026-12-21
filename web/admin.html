@@ -140,6 +140,12 @@
   .items li { display: flex; justify-content: space-between; gap: 10px; font-size: 13.5px; }
   .items .nm { font-weight: 600; word-break: break-word; }
   .items .opt { display: block; font-size: 11.5px; color: var(--amber); font-weight: 600; }
+  .items .opts { display: flex; flex-direction: column; gap: 3px; margin-top: 4px; }
+  .items .opt-line { display: block; font-size: 12px; color: #78350f; background: #fff7e6; border: 1px solid #fde68a; border-radius: 7px; padding: 3px 7px; font-weight: 700; line-height: 1.4; word-break: break-word; overflow-wrap: anywhere; }
+  .items .opt-line b { color: #92400e; }
+  .items .opt-line .extra { color: var(--amber); }
+  .items .opt-note { display: block; font-size: 11.5px; color: var(--amber); font-weight: 600; margin-top: 2px; }
+  .items .price-break { display: block; font-size: 11px; color: var(--muted); font-weight: 600; margin-top: 2px; }
   .items .qty { color: var(--muted); font-weight: 700; margin-left: 3px; }
   .items .amt { white-space: nowrap; font-weight: 700; }
   .oc-total { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; font-size: 12.5px; color: var(--muted); }
@@ -683,7 +689,28 @@
       const left = el("span", "nm");
       left.appendChild(document.createTextNode(it.name || "상품"));
       left.appendChild(el("span", "qty", "×" + it.qty));
-      if (it.option_note) left.appendChild(el("span", "opt", "옵션: " + it.option_note));
+      const optGroups = Array.isArray(it.selected_options) ? it.selected_options : [];
+      if (optGroups.length) {
+        // 조제약처럼 손님이 체크한 증상·추가 약을 그룹별로 한눈에 보이게 표시한다
+        const wrap = el("span", "opts");
+        optGroups.forEach((g) => {
+          const line = el("span", "opt-line");
+          line.appendChild(el("b", null, (g.group || "옵션") + ": "));
+          const extra = (g.options || []).reduce((s, o) => s + Number(o.extra_vnd || 0), 0);
+          line.appendChild(document.createTextNode((g.options || []).map((o) => o.name).join(", ")));
+          if (extra > 0) line.appendChild(el("span", "extra", " (+" + fmtVnd(extra) + ")"));
+          wrap.appendChild(line);
+        });
+        left.appendChild(wrap);
+      } else if (it.options_text) {
+        left.appendChild(el("span", "opt", "옵션: " + it.options_text));
+      }
+      if (it.option_note) left.appendChild(el("span", "opt-note", "옵션 메모: " + it.option_note));
+      const extraVnd = Number(it.options_extra_vnd || 0);
+      if (extraVnd > 0) {
+        const unit = it.unit_price_vnd !== undefined ? it.unit_price_vnd : Number(it.price_vnd || 0) + extraVnd;
+        left.appendChild(el("span", "price-break", "기본 " + fmtVnd(it.price_vnd) + " + 옵션 " + fmtVnd(extraVnd) + " = " + fmtVnd(unit) + " × " + it.qty));
+      }
       li.appendChild(left);
       li.appendChild(el("span", "amt", fmtVnd(it.line_total_vnd !== undefined ? it.line_total_vnd : it.price_vnd * it.qty)));
       items.appendChild(li);

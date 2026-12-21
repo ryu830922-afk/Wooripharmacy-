@@ -184,13 +184,21 @@ def derive_status(product: dict) -> str:
     return "판매중"
 
 
-def option_groups(product: dict, max_options_per_group: int = 25) -> list[dict]:
-    """option_sets 를 Claude가 읽기 쉬운 구조로 바꾼다."""
+def option_groups(product: dict, max_options_per_group: int = 40) -> list[dict]:
+    """option_sets 를 Claude·주문 화면이 함께 읽기 쉬운 구조로 바꾼다.
+
+    배달K `option_sets` 구조
+    - type: "single"(택1, 라디오) / "multi"(복수 선택, 체크박스)
+    - options[].price: 옵션 추가 금액(동). 0 이면 추가금 없음
+    - options[].disabled: true 이면 선택 불가
+    """
     groups: list[dict] = []
     for group in product.get("option_sets") or []:
+        type_code = "single" if group.get("type") == "single" else "multi"
         options = []
         for opt in (group.get("options") or [])[:max_options_per_group]:
             item = {
+                "id": str(opt.get("id") or ""),
                 "name": opt.get("name") or "",
                 "extra_vnd": vnd(opt.get("price")),
             }
@@ -198,15 +206,17 @@ def option_groups(product: dict, max_options_per_group: int = 25) -> list[dict]:
                 item["disabled"] = True
             options.append(item)
         groups.append({
-            "name": group.get("name") or "",
-            "type": "택1" if group.get("type") == "single" else "복수선택",
+            "id": str(group.get("id") or ""),
+            "name": group.get("name") or "옵션",
+            "type": "택1" if type_code == "single" else "복수선택",
+            "type_code": type_code,
             "option_count": len(group.get("options") or []),
             "options": options,
         })
     return groups
 
 
-def options_summary(product: dict, max_options_per_group: int = 12) -> str:
+def options_summary(product: dict, max_options_per_group: int = 20) -> str:
     """옵션 그룹을 한 줄 요약으로 만든다. 예: '약물 알러지 유무 체크(택1): 약물 알러지 없음, 약물 알러지 있음 / ...'."""
     parts: list[str] = []
     for group in product.get("option_sets") or []:
@@ -580,6 +590,46 @@ class DeliveryKClient:
             self.cache_ttl,
             lambda: self._request_json(f"/shops/{self.shop_id}/product-search-v2", params),
         )
+
+    def get_product_detail(self, product_id: str) -> dict | None:
+        """상품 상세(product-display-v2)에서 옵션 그룹·옵션명·추가 금액까지 파싱해 돌려준다.
+
+        `/chat` 상품 카드의 [담기] → 옵션 선택 모달이 쓰는 데이터입니다.
+        상세 API 는 PRODUCT_DETAIL_TTL(5분) 동안 캐시되어 자주 호출해도 부담이 없습니다.
+        없는 상품이면 None.
+        """
+        pid = str(product_id or "").strip()
+        if not pid:
+            raise ValueError("상품 ID가 비어 있습니다.")
+        try:
+            detail, ts, cached = self._cached(
+                f"product:{self.shop_id}:{pid}",
+                PRODUCT_DETAIL_TTL,
+                lambda: self._request_json(f"/product-display-v2/{pid}"),
+            )
+        except DeliveryKError as exc:
+            # 배달K 상세 API는 없는 상품에 422(상품이 없습니다) 또는 404를 돌려준다.
+            if "HTTP 404" in str(exc) or "HTTP 422" in str(exc):
+                return None
+            raise
+        if not isinstance(detail, dict) or not detail.get("id"):
+            return None
+        category_name = ""
+        try:
+            category = self._category_map().get(str(detail.get("category_id") or ""))
+            if category:
+                category_name = category["name"]
+        except DeliveryKError as exc:
+            log.warning("상품 상세의 카테고리 이름 조회 실패 %s: %s", pid, exc)
+        item = product_item(
+            detail,
+            category_name,
+            include_options=True,
+            description=html_to_text(detail.get("description")),
+        )
+        item["from_cache"] = bool(cached)
+        item["fetched_at"] = epoch_to_iso(ts)
+        return item
 
     def _fetch_details(self, ids: list[str]) -> dict[str, dict | None]:
         """상품 상세(product-display-v2)를 동시에 조회해 캐시한다. 실패한 상품은 None."""

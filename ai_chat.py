@@ -38,7 +38,7 @@ MAX_TOOL_ROUNDS = 5
 MAX_TOKENS = 1600
 MAX_HISTORY_MESSAGES = 24
 MAX_USER_CHARS = 2000
-MAX_TOOL_RESULT_CHARS = 14000
+MAX_TOOL_RESULT_CHARS = 28000
 MAX_CARD_PRODUCTS = 8
 WEEKDAYS_KO = ["월", "화", "수", "목", "금", "토", "일"]
 
@@ -71,8 +71,10 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "description": (
             "우리약국(호치민) 배달K 메뉴에서 상품명·태그 키워드로 실시간 검색한다. "
             "각 상품에 id, 상품명(name), 가격(price_vnd, price_text), 판매상태(status: 판매중/품절/판매중지), "
-            "지금 주문 가능한지(orderable_now), 재고(stock), 카테고리(category_name), 옵션 요약(options_summary), "
-            "설명(description), 사진(image_url)이 포함된다. 가격 단위는 베트남 동(VND)."
+            "지금 주문 가능한지(orderable_now), 재고(stock), 카테고리(category_name), 옵션 여부(has_options), "
+            "옵션 요약(options_summary), 옵션 상세(options: [{name(그룹명), type(택1/복수선택), options:[{name, extra_vnd}]}]), "
+            "설명(description), 사진(image_url)이 포함된다. 가격 단위는 베트남 동(VND). "
+            "증상별 조제약은 옵션(약물 알러지 유무, 증상 체크, 항생제·연고 등 추가 약)이 있으니 options_summary 로 안내한다."
         ),
         "input_schema": {
             "type": "object",
@@ -103,7 +105,9 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "name": "get_category_items",
         "description": (
             "카테고리 하나에 속한 상품 전체를 실시간 가격·재고 상태와 함께 조회한다. "
-            "각 상품에는 id, 상품명, 가격(price_vnd), 판매상태(status), orderable_now, 재고, 옵션 요약, 사진이 포함된다. "
+            "각 상품에는 id, 상품명, 가격(price_vnd), 판매상태(status), orderable_now, 재고, 옵션 여부(has_options), "
+            "옵션 요약(options_summary), 사진이 포함된다. "
+            "증상별 조제약은 이 도구로 category_name=\"증상별 조제약\" 을 조회하면 된다(어린이 조제약은 \"어린이조제약\"). "
             "여러 카테고리가 일치하면 candidates 를, 없으면 available_categories(전체 이름)를 돌려준다."
         ),
         "input_schema": {
@@ -111,7 +115,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "properties": {
                 "category_name": {
                     "type": "string",
-                    "description": "카테고리 이름(정확한 이름, 짧은 표시명, 일부 키워드 모두 가능). 예: \"진통해열/소염제\", \"증상별 조제약\", \"감기\"",
+                    "description": "카테고리 이름(정확한 이름, 짧은 표시명, 일부 키워드 모두 가능). 예: \"진통해열/소염제\", \"증상별 조제약\", \"어린이조제약\", \"감기\"",
                 },
                 "on_sale_only": {
                     "type": "boolean",
@@ -192,18 +196,26 @@ def build_system_prompt(
 
 ## 약국·주문 안내 (사실만)
 - 주문 방법: 답변 아래 상품 카드의 [담기] 버튼 → 장바구니에서 이름·전화번호·배달 주소·결제 방법 입력 → [주문 접수].
+- 옵션이 있는 상품(증상별 조제약 등)은 상품 카드의 [담기]를 누르면 증상과 추가 약을 체크하실 수 있어요. 선택 창에서 고른 옵션과 추가 금액은 장바구니와 주문 내역에 그대로 표시되고 합계에 합산됩니다.
 - 주문 접수 후 화면에 주문번호와 진행 상태가 5초마다 실시간으로 표시됩니다: 접수 대기 → 준비 중 → 배달 출발 → 배달 완료.
 - AI는 주문을 확정하거나 접수하지 않습니다. 고객이 주문서를 보내기 전에는 "주문 완료"라고 말하지 마세요.
+- 결제 방법은 계좌이체와 만나서 현금결제 두 가지입니다. 계좌이체를 권장합니다.
 - 결제·계좌: {shop_policy.PAYMENT_POLICY_TEXT}
-- 현금 결제는 약국 기사 배달 시에만 가능하며(그랩 배달 불가, 배달까지 1~2시간 걸릴 수 있음), 현금 결제 시 배달 시간이 지연될 수 있습니다.
+- 만나서 현금결제는 약국 기사가 직접 배달할 때만 가능하며(그랩 배달 불가, 배달까지 1~2시간 걸릴 수 있음), 배달 시간이 지연될 수 있습니다.
 - 계좌이체는 한국계좌→한국계좌, 베트남계좌→베트남계좌만 가능(한국계좌→베트남계좌 불가). 입금 후 캡처본을 채팅으로 보내 달라고 안내하세요.
 - 손님이 계좌번호를 물으면 위의 베트남계좌(SHINHAN BANK 700-027-731495 Ryu yeon wook)와 한국계좌(국민은행 574401-01-310736 류연욱, 네이버 환율)를 정확히 안내하세요. 계좌번호를 지어내지 마세요.
 - 배달비: {shop_policy.DELIVERY_FEE_POLICY_TEXT}
-- 최소 주문금액: 100,000동 이상부터 주문할 수 있습니다. 100,000동 미만이면 주문 접수가 되지 않으니, 장바구니 합계와 부족한 금액을 함께 안내하세요.
+- 최소 주문금액: 100,000동 이상부터 주문할 수 있습니다. 옵션 추가 금액을 포함한 장바구니 합계가 100,000동 미만이면 주문 접수가 되지 않으니, 장바구니 합계와 부족한 금액을 함께 안내하세요.
 - 주문 취소: {shop_policy.CANCELLATION_POLICY_TEXT}
 - 증상별 조제약은 질환별 가격이 정해져 있고 조제 후 교환·취소·환불이 불가합니다. 배달 출발 후 취소 시 약값이 청구될 수 있습니다.
 - 다이어트주사제(마운자로/위고비) 등 문의는 주문 전 상담이 필요하다고 안내하세요.
 - 자세한 주문 전 안내문은 get_shop_info의 notices.order_notice 를 참고해 요약해 주세요.
+
+## 증상별 조제약 · 옵션 안내
+- 고객이 증상·조제약·감기약·감기 조제 등을 물으면 get_category_items(category_name="증상별 조제약") 또는 search_menu 로 조제약 상품을 찾아, 도구 결과에 나온 상품명을 정확히 답변에 적어 상품 카드가 바로 뜨게 해 주세요. (어린이 조제약은 category_name="어린이조제약")
+- 조제약을 원하시면 "상품 카드의 [담기]를 누르면 증상과 추가 약을 체크하실 수 있어요" 라고 안내하세요. 선택 창에서 약물 알러지 유무(택1), 증상 체크(복수 선택), 항생제·연고 등 추가 약을 고르고 추가 금액이 합산됩니다.
+- 옵션 그룹·옵션명·추가 금액은 도구 결과의 options / options_summary 에 있는 값만 말하고 추측하지 마세요. (예: 항생제 추가 +200,000동)
+- 고객이 이미 고른 증상·옵션을 말하면 그 내용을 확인해 주고, 카드의 [담기] → 옵션 선택 창에서 체크하도록 안내하세요.
 
 ## 약사 상담 원칙
 - 의학적 진단을 하지 않습니다. 증상에 맞는 일반약 후보와 복약 정보를 안내하는 역할입니다.
@@ -237,11 +249,13 @@ def _cart_context(cart: list[dict]) -> str:
         except (TypeError, ValueError):
             qty = 1
         try:
-            price = max(0, int(raw.get("price_vnd") or 0))
+            unit = max(0, int(raw.get("unit_price_vnd") or raw.get("price_vnd") or 0))
         except (TypeError, ValueError):
-            price = 0
-        total += price * qty
-        lines.append(f"- {name} ×{qty} ({price * qty:,}동)")
+            unit = 0
+        total += unit * qty
+        options_text = str(raw.get("options_text") or "").strip()[:300]
+        suffix = f" [{options_text}]" if options_text else ""
+        lines.append(f"- {name}{suffix} ×{qty} ({unit * qty:,}동)")
     if not lines:
         return "현재 고객 장바구니: 비어 있음"
     return "현재 고객 장바구니:\n" + "\n".join(lines) + f"\n장바구니 상품 합계: {total:,}동"
@@ -334,6 +348,7 @@ def _norm(text: Any) -> str:
 def to_card(item: dict) -> dict:
     status = str(item.get("status") or "")
     price = int(item.get("price_vnd") or 0)
+    options = item.get("options")
     card = {
         "id": str(item.get("id") or ""),
         "name": str(item.get("name") or ""),
@@ -342,7 +357,7 @@ def to_card(item: dict) -> dict:
         "image_url": str(item.get("image_url") or ""),
         "category_name": str(item.get("category_name") or ""),
         "description": str(item.get("description") or "")[:180],
-        "options_summary": str(item.get("options_summary") or "")[:300],
+        "options_summary": str(item.get("options_summary") or "")[:400],
         "has_options": bool(item.get("has_options") or item.get("options_summary")),
         "status": status,
         "sold_out": status == "품절",
@@ -350,6 +365,9 @@ def to_card(item: dict) -> dict:
         "available": status == "판매중",
         "orderable_now": bool(item.get("orderable_now")),
     }
+    if isinstance(options, list) and options:
+        # 상품 카드의 [담기] → 옵션 선택 모달이 바로 쓸 수 있게 옵션 그룹을 그대로 싣는다.
+        card["options"] = options
     return card
 
 
@@ -481,10 +499,12 @@ class PharmacyChat:
 
     # -- 도구 실행 ----------------------------------------------------------
 
-    def _run_tool(self, name: str, tool_input: Any) -> tuple[str, bool]:
+    def _run_tool(self, name: str, tool_input: Any) -> tuple[str, bool, str]:
+        """도구를 실행하고 (모델에 보낼 텍스트, 오류 여부, 잘리지 않은 원문)을 돌려준다."""
         fn = self.tools.get(name)
         if fn is None:
-            return json.dumps({"error": f"알 수 없는 도구입니다: {name}"}, ensure_ascii=False), True
+            message = json.dumps({"error": f"알 수 없는 도구입니다: {name}"}, ensure_ascii=False)
+            return message, True, message
         if not isinstance(tool_input, dict):
             tool_input = {}
         try:
@@ -497,22 +517,25 @@ class PharmacyChat:
             else:
                 clean = {}
             result = fn(**clean)
-            text = result if isinstance(result, str) else json.dumps(result, ensure_ascii=False)
+            raw_text = result if isinstance(result, str) else json.dumps(result, ensure_ascii=False)
+            text = raw_text
             if len(text) > MAX_TOOL_RESULT_CHARS:
                 text = text[:MAX_TOOL_RESULT_CHARS] + "\n…(결과가 길어 일부만 표시했습니다. 필요하면 더 좁혀서 다시 조회하세요.)"
             is_error = False
             try:
-                parsed = json.loads(text[:MAX_TOOL_RESULT_CHARS])
+                parsed = json.loads(raw_text[:MAX_TOOL_RESULT_CHARS])
                 is_error = isinstance(parsed, dict) and "error" in parsed
             except (ValueError, TypeError):
                 is_error = False
-            return text, is_error
+            return text, is_error, raw_text
         except TypeError as exc:
             log.warning("도구 %s 인자 오류: %s", name, exc)
-            return json.dumps({"error": f"도구 인자 오류: {exc}"}, ensure_ascii=False), True
+            message = json.dumps({"error": f"도구 인자 오류: {exc}"}, ensure_ascii=False)
+            return message, True, message
         except Exception as exc:  # noqa: BLE001 - 도구 오류는 모델에게 돌려준다
             log.exception("도구 %s 실행 실패", name)
-            return json.dumps({"error": f"도구 실행 실패: {exc}"}, ensure_ascii=False), True
+            message = json.dumps({"error": f"도구 실행 실패: {exc}"}, ensure_ascii=False)
+            return message, True, message
 
     # -- 메인 ---------------------------------------------------------------
 
@@ -580,8 +603,9 @@ class PharmacyChat:
                     if tu_input is None and isinstance(tu, dict):
                         tu_input = tu.get("input")
                     tools_used.append(name)
-                    result_text, is_error = self._run_tool(name, tu_input)
-                    _collect_products(name, result_text, found, shop_box)
+                    result_text, is_error, raw_text = self._run_tool(name, tu_input)
+                    # 상품 카드 선택은 잘리지 않은 원문에서 한다 (긴 카테고리 목록도 카드가 빠지지 않게).
+                    _collect_products(name, raw_text, found, shop_box)
                     block: dict[str, Any] = {"type": "tool_result", "tool_use_id": tu_id, "content": result_text}
                     if is_error:
                         block["is_error"] = True
