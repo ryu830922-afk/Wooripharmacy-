@@ -364,6 +364,93 @@ def main() -> int:
             "빈혈·간영양제·숙취해소제 추천 규칙 · 영양제/건강기능식품/음료 문의에는 조제약 추천 버튼 미표시",
         )
         check(
+            ai_chat.is_multivitamin_request("종합영양제 추천해줘")
+            and ai_chat.is_multivitamin_request("멀티 비타민")
+            and ai_chat.MULTIVITAMIN_QUESTION_TEXT
+            == "복용하실 분의 나이와 성별을 알려주시면(예: 30대 여성, 50대 남성) 딱 맞는 멀티비타민을 추천해 드릴게요!"
+            and "## 이번 손님 메시지 — 종합영양제/멀티비타민 (1단계: 나이·성별 먼저 확인)"
+            in ai_chat.build_system_prompt(user_message="종합영양제 추천해줘")
+            and ai_chat.extract_age_sex_profile("50대 남성")["is_senior"]
+            and ai_chat.extract_age_sex_profile("50대 남성")["gender"] == "male"
+            and ai_chat.extract_age_sex_profile("30대 여자")["gender"] == "female"
+            and ai_chat.extract_age_sex_profile("7살 여아")["is_child"]
+            and ai_chat.select_product_cards(
+                [{"id": "1", "name": "Centrum Silver 50+   센트륨 50세이상 섭취  1박스 30정", "category_name": "건강기능식품/마시는수액", "status": "판매중", "in_stock": True}],
+                ai_chat.MULTIVITAMIN_QUESTION_TEXT,
+            ) == []
+            and "## 이번 손님 메시지 — 종합영양제/멀티비타민 맞춤 추천 (2단계: 나이·성별 확인됨)"
+            in ai_chat.build_system_prompt(user_message="50대 남성", symptom_context="종합영양제 추천해줘")
+            and "## 종합영양제 · 멀티비타민 나이·성별 맞춤 추천 · 어린이 영양제 규칙" in ai_chat.build_system_prompt()
+            and ai_chat.is_unavailable_specific_product_request("종합비타민 있나요?", [], ["search_menu"]) is False
+            and ai_chat.is_child_supplement_request("어린이 영양제 추천해줘")
+            and "## 이번 손님 메시지 — 어린이 영양제 (텐텐츄정 · 챔큐 비타시럽 우선)"
+            in ai_chat.build_system_prompt(user_message="어린이 영양제 추천해줘")
+            and "챔프비타" in ai_chat.build_system_prompt()
+            and ai_chat.should_show_severe_symptom_button(
+                "어린이 영양제 추천해줘",
+                [{"id": "1", "name": "챔큐 비타시럽 어린이 종합영양 1박스 10포", "category_name": "어린이영양제"}],
+                "챔큐 비타시럽 어린이 종합영양 1박스 10포를 추천해요.",
+            ) is False,
+            "종합영양제·멀티비타민 2단계(1단계 나이·성별 질문 카드 0개 → 2단계 나이·성별 맞춤) · 어린이 영양제(텐텐츄정·챔큐 비타시럽) 규칙",
+        )
+        check(
+            ai_chat.is_mosquito_query("모기 기피제 추천해줘")
+            and ai_chat.is_mosquito_query("벌레 물렸을 때")
+            and ai_chat.is_mosquito_query("모기 물렸을 때")
+            and not ai_chat.is_mosquito_query("두통이 있어요")
+            and "## 모기 기피제 · 벌레 물림 규칙 (일반제품만 · 조제약 절대 금지)" in ai_chat.build_system_prompt()
+            and "## 이번 손님 메시지 — 모기 기피제·벌레 물림 문의 (일반제품만 · 조제약 절대 금지)"
+            in ai_chat.build_system_prompt(user_message="모기 기피제 추천해줘")
+            and ai_chat.recovery_categories_for_turn("모기 물렸어요") == [ai_chat.MOSQUITO_CATEGORY_NAME]
+            and ai_chat.recovery_categories_for_turn(
+                ai_chat.SEVERE_SYMPTOM_BUTTON_MESSAGE, symptom_context="모기 물렸어요", is_compounded=True
+            ) == [ai_chat.MOSQUITO_CATEGORY_NAME]
+            and ai_chat.should_show_severe_symptom_button(
+                "모기 물렸을 때",
+                [{"id": "1", "name": "버물리키드 25g", "category_name": "벌레물렸을때바르는약/모기기피제/개미약"}],
+                "버물리키드를 추천해요.",
+            ) is False
+            and ai_chat.should_show_severe_symptom_button(
+                "모기 기피제 추천해줘",
+                [{"id": "2", "name": "레모스 라벤더 모기 기피제 스프레이 150ml/병", "category_name": "벌레물렸을때바르는약/모기기피제/개미약"}],
+                "레모스 모기 기피제를 추천해요.",
+            ) is False,
+            "모기 기피제·벌레 물림 문의 — 일반제품만 · 조제약 금지 · 조제약 버튼 미표시",
+        )
+        check(
+            len(ai_chat.ADULT_COMPOUNDED_INDICATIONS) == 24
+            and [code for code, _n, _k in ai_chat.ADULT_COMPOUNDED_INDICATIONS] == [f"L{i}" for i in range(1, 25)]
+            and all(
+                ai_chat.has_adult_compounded_indication(msg)
+                for msg in (
+                    "감기", "몸살이 나요", "기침", "가래", "콧물", "목통증", "인후통", "열이 나요", "두통이 있어요",
+                    "편두통", "장염", "설사만 있어요", "복통", "위경련", "소화불량", "속쓰림", "구내염", "눈다래끼",
+                    "결막염", "방광염", "질염", "피부염", "두드러기", "대상포진", "여드름", "치질", "관절염좌",
+                    "근육통", "담 걸렸어요", "허리디스크", "통풍",
+                )
+            )
+            and all(
+                not ai_chat.has_adult_compounded_indication(msg)
+                for msg in (
+                    "모기 기피제 추천해줘", "벌레 물렸어요", "모기 물렸을 때", "아티소 있나요?", "비타민D 있어요?",
+                    "종합영양제 추천해줘", "어린이 영양제 추천해줘", "상처연고 추천해줘", "타이레놀 있어요?",
+                )
+            )
+            and ai_chat.should_show_severe_symptom_button(
+                "두통이 있어요", [{"id": "1", "name": "타이레놀 500mg", "category_name": "진통해열/소염제"}], "타이레놀 500mg을 추천해요."
+            ) is True
+            and ai_chat.should_show_severe_symptom_button(
+                "관절염좌로 아파요", [{"id": "1", "name": "타이레놀 500mg", "category_name": "진통해열/소염제"}], "타이레놀 500mg을 추천해요."
+            ) is True
+            and ai_chat.should_show_severe_symptom_button(
+                "타이레놀 있어요?", [{"id": "1", "name": "타이레놀 500mg", "category_name": "진통해열/소염제"}], "타이레놀 500mg을 추천해요."
+            ) is False
+            and ai_chat.should_show_severe_symptom_button(
+                "상처연고 추천해줘", [{"id": "1", "name": "마데카솔연고", "category_name": "약성분연고 및 크림/무좀약/비판텐제품"}], "마데카솔연고를 추천해요."
+            ) is False,
+            "'증상이 심한 경우' 버튼 — 배달K 성인 조제약 24종(L1~L24) 증상 화이트리스트 · 모기·영양제·상처연고·단순 구매 제외",
+        )
+        check(
             "show_severe_symptom_button" in chat_html.text and ".severe-symptom-btn" in chat_html.text
             and 'const SEVERE_SYMPTOM_BUTTON_LABEL = "💊 증상이 심한 경우 (조제약 추천)";' in chat_html.text
             and 'const SEVERE_SYMPTOM_BUTTON_MESSAGE = "증상이 심한 경우예요. 말씀드린 증상에 맞는 조제약으로 추천해 주세요.";' in chat_html.text
@@ -705,6 +792,60 @@ def main() -> int:
             and any("아티소" in n for n in hangover_names)
             and bool(hangover_items) and hangover_items[0].get("in_stock") is True,
             f"MCP search_menu('숙취해소제') → 숙취해소제+아티소 카테고리 확장: {hangover_names[:4]}",
+        )
+        mcp_multi = mcp_call(client, "search_menu", {"query": "멀티비타민", "limit": 10})
+        multi_items = mcp_multi.get("items") or []
+        multi_names = [it.get("name") for it in multi_items]
+        check(
+            mcp_multi.get("matched_category", {}).get("name") == "건강기능식품/마시는수액"
+            and any(
+                k in n for n in multi_names
+                for k in ("멀티비타민", "멀티팩", "센트륨", "Centrum", "종합비타민")
+            )
+            and bool(multi_items) and multi_items[0].get("in_stock") is True,
+            f"MCP search_menu('멀티비타민') → 건강기능식품 멀티비타민 우선: {multi_names[:3]}",
+        )
+        mcp_multi_m = mcp_call(client, "search_menu", {"query": "50대 남성 멀티비타민", "limit": 10})
+        multi_m_items = mcp_multi_m.get("items") or []
+        multi_m_names = [it.get("name") for it in multi_m_items]
+        check(
+            mcp_multi_m.get("profile") == "50대 남성"
+            and bool(multi_m_names) and ("50+" in multi_m_names[0] or "Silver" in multi_m_names[0])
+            and all("여성 멀티비타민" not in n and "우먼" not in n for n in multi_m_names[:3])
+            and all(it.get("in_stock") is True for it in multi_m_items[:3]),
+            f"MCP search_menu('50대 남성 멀티비타민') → 50대 이상 우선·여성용 제외: {multi_m_names[:3]}",
+        )
+        mcp_child = mcp_call(client, "search_menu", {"query": "어린이 영양제", "limit": 10})
+        child_items = mcp_child.get("items") or []
+        child_names = [it.get("name") for it in child_items]
+        check(
+            mcp_child.get("matched_category", {}).get("name") == "어린이영양제"
+            and mcp_child.get("priority_keywords") == ["텐텐츄정", "챔큐 비타시럽"]
+            and any("챔큐 비타시럽" in n for n in child_names)
+            and any("텐텐츄정" in n for n in child_names)
+            and bool(child_items) and child_items[0].get("in_stock") is True,
+            f"MCP search_menu('어린이 영양제') → 어린이영양제(텐텐츄정·챔큐 비타시럽): {child_names[:3]}",
+        )
+        mcp_champ = mcp_call(client, "search_menu", {"query": "챔프비타", "limit": 10})
+        champ_names = [it.get("name") for it in (mcp_champ.get("items") or [])]
+        check(
+            bool(champ_names) and any("챔큐 비타시럽" in n for n in champ_names),
+            f"MCP search_menu('챔프비타') → 배달K 등록명 '챔큐 비타시럽' 확인: {champ_names[:2]}",
+        )
+        mcp_mosq = mcp_call(client, "search_menu", {"query": "모기 기피제", "limit": 10})
+        mosq_items = mcp_mosq.get("items") or []
+        mosq_names = [it.get("name") for it in mosq_items]
+        check(
+            mcp_mosq.get("matched_category", {}).get("name") == "벌레물렸을때바르는약/모기기피제/개미약"
+            and any("모기" in n for n in mosq_names)
+            and bool(mosq_items) and mosq_items[0].get("in_stock") is True,
+            f"MCP search_menu('모기 기피제') → 모기기피제 카테고리 확장: {mosq_names[:3]}",
+        )
+        mcp_comp = mcp_call(client, "get_category_items", {"category_name": "증상별 조제약"})
+        comp_items = mcp_comp.get("items") or []
+        check(
+            len(comp_items) == 24 and len(ai_chat.ADULT_COMPOUNDED_INDICATIONS) == 24,
+            f"MCP get_category_items('증상별 조제약') → 성인 조제약 24종 (화이트리스트 기준)",
         )
         found = dk.search_products("타이레놀", limit=5)
         sale = next((it for it in found.get("items", []) if it.get("status") == "판매중"), None) or (found.get("items") or [None])[0]

@@ -397,6 +397,10 @@ _GENERIC_AVAILABILITY_TERMS = (
     "엽산", "엽산제", "유산균", "유산균제", "빈혈", "빈혈약", "철결핍", "간영양", "간영양제",
     "간보호제", "간보호", "간약", "간장약", "숙취", "숙취해소", "숙취해소제", "숙취제",
     "피로회복제", "영양",
+    # 종합영양제·멀티비타민·어린이 영양제 — 일반 명사(특정 브랜드명이 아니다)
+    "종합영양", "종합영양제", "종합비타민", "종합비타민제", "멀티비타민", "멀티비타민제",
+    "멀티영양", "멀티영양제", "어린이영양제", "어린이종합비타민", "어린이멀티비타민",
+    "아이영양제", "아이종합비타민", "아이멀티비타민", "키즈영양제", "키즈비타민",
 )
 _AVAILABILITY_FILLER_WORDS = (
     "혹시", "혹시나", "저기", "저기요", "여기", "거기", "근데", "그런데", "그거", "이거", "저거",
@@ -487,6 +491,9 @@ def is_unavailable_specific_product_request(
         return False
 
     items = [p for p in (found_products or []) if isinstance(p, dict) and p.get("name")]
+    # '챔프비타'는 배달K 등록명 '챔큐 비타시럽'을 손님이 부르는 이름이다(텐텐츄정도 같은 어린이 영양제).
+    if _matches_child_supplement_alias(term, items):
+        return False
     used = set(tools_used or [])
     if not items:
         return bool(used & {"search_menu", "get_category_items"})
@@ -1050,7 +1057,8 @@ def momsal_only_turn_hint(user_message: Any) -> str:
 def symptom_turn_hint(user_message: Any, symptom_context: str = "") -> str:
     """이번 손님 메시지에 맞는 성인 증상별 동적 시스템 안내를 모아 돌려준다."""
     return (
-        throat_pain_turn_hint(user_message)
+        mosquito_turn_hint(user_message, symptom_context)
+        + throat_pain_turn_hint(user_message)
         + pain_fever_turn_hint(user_message)
         + momsal_only_turn_hint(user_message)
         + diarrhea_only_turn_hint(user_message)
@@ -1137,10 +1145,12 @@ def compounded_symptom_turn_hint(user_message: Any, symptom_context: str = "") -
     if is_sold_out_question(text) or is_pharmacist_connect_request(text):
         return ""
     context = f"{symptom_context} {text}"
+    # 모기·벌레 물림 문맥에서는 조제약 안내를 붙이지 않는다.
+    if is_mosquito_query(context):
+        return ""
     if is_diarrhea_symptom(context):
         return DIARRHEA_COMPOUNDED_TURN_HINT
     return ""
-
 
 # ---------------------------------------------------------------------------
 # 성분명(~제·~약) · 빈혈(철분제) · 간영양제 · 숙취해소제 검색 확장
@@ -1252,15 +1262,602 @@ def hangover_turn_hint(user_message: Any) -> str:
     return HANGOVER_TURN_HINT
 
 
+# ---------------------------------------------------------------------------
+# 종합영양제 · 멀티비타민 나이·성별 맞춤 추천 (2단계)
+#   · 1단계: 나이·성별이 없으면 상품 카드 0개로 나이·성별을 먼저 묻는다
+#   · 2단계: 나이·성별에 맞춰 남성용/여성용/50대 이상/성인 공용/어린이용을 구분 추천
+#   · 어린이 영양제: 텐텐츄정 · 챔큐 비타시럽('챔프비타') 우선
+# ---------------------------------------------------------------------------
+MULTIVITAMIN_CATEGORY_NAME = "건강기능식품/마시는수액"
+CHILD_SUPPLEMENT_CATEGORY_NAME = "어린이영양제"
+CHILD_OTC_CATEGORY_NAME = "어린이 일반의약품/어린이 제품"
+MULTIVITAMIN_KEYWORDS = (
+    "종합영양제", "종합영양", "종합비타민", "종합비타민제", "멀티비타민", "멀티비타민제",
+    "멀티영양제", "멀티영양", "multivitamin", "multi vitamin",
+)
+CHILD_SUPPLEMENT_PRODUCT_ALIASES = (
+    "챔프비타", "챔프 비타", "챔큐", "챔큐비타", "비타시럽", "텐텐", "텐텐츄정",
+)
+_CHILD_SUPPLEMENT_QUERY_WORDS = (
+    "영양제", "종합비타민", "멀티비타민", "종합영양제", "종합영양",
+    "키즈비타민", "어린이비타민", "아이비타민",
+)
+_MULTIVITAMIN_RECOMMEND_INTENT = (
+    "추천", "골라", "골라줘", "좋은", "좋은거", "어떤", "무슨", "먹을", "먹어야", "드시",
+    "선택", "알려", "뭐가", "베스트", "인기", "맞는", "맞춤",
+)
+MULTIVITAMIN_QUESTION_TEXT = (
+    "복용하실 분의 나이와 성별을 알려주시면(예: 30대 여성, 50대 남성) 딱 맞는 멀티비타민을 추천해 드릴게요!"
+)
+
+
+def is_multivitamin_request(text: Any) -> bool:
+    """손님 메시지가 종합영양제·멀티비타민(종합비타민) 문의인지 (간영양제 등 다른 영양제는 제외)."""
+    compact = _compact_text(text)
+    if not compact:
+        return False
+    return any(k.replace(" ", "").lower() in compact for k in MULTIVITAMIN_KEYWORDS)
+
+
+def is_multivitamin_recommendation_request(text: Any) -> bool:
+    """종합영양제·멀티비타민 '추천' 요청인지 (단순 유무·가격 질문 '멀티비타민 있나요?'는 제외)."""
+    if not is_multivitamin_request(text):
+        return False
+    compact = _compact_text(text)
+    if any(k.replace(" ", "").lower() in compact for k in _MULTIVITAMIN_RECOMMEND_INTENT):
+        return True
+    if any(k.replace(" ", "").lower() in compact for k in _PRODUCT_AVAILABILITY_MARKERS):
+        return False
+    return True
+
+
+def is_child_supplement_request(text: Any) -> bool:
+    """손님 메시지가 어린이 영양제·아이 영양제·어린이 종합비타민 문의인지."""
+    raw = str(text or "")
+    compact = _compact_text(raw)
+    if not compact:
+        return False
+    if not _has_child_word(raw):
+        return False
+    if not any(k.replace(" ", "").lower() in compact for k in _CHILD_SUPPLEMENT_QUERY_WORDS):
+        return False
+    # '어린이 비타민D'처럼 단일 성분 비타민 문의는 멀티비타민 문의가 아니다.
+    single_vitamin = any(k in compact for k in ("비타민d", "비타민c", "비타민b", "비타민e", "비타민k"))
+    if single_vitamin and not any(k in compact for k in ("멀티", "종합", "영양제", "종합영양")):
+        return False
+    return True
+
+
+def is_child_supplement_product_query(query: Any) -> bool:
+    """검색어가 어린이 영양제 제품명·별칭(텐텐츄정·챔프비타·챔큐·비타시럽)인지."""
+    compact = _compact_text(query)
+    if not compact:
+        return False
+    return any(_compact_text(a) in compact for a in CHILD_SUPPLEMENT_PRODUCT_ALIASES)
+
+
+def _matches_child_supplement_alias(term: Any, items: list[dict] | None) -> bool:
+    """'챔프비타'처럼 손님이 부르는 이름이 실제 등록 상품(챔큐 비타시럽·텐텐츄정)과
+    같은 어린이 영양제인지 — 미보유 한 문장 가드에서 예외로 둔다."""
+    compact = _compact_text(term)
+    if not compact or not items:
+        return False
+    names = " ".join(_compact_text(it.get("name")) for it in items if isinstance(it, dict))
+    if any(k in compact for k in ("챔프비타", "챔프", "챔큐", "비타시럽")) and (
+        "챔큐" in names or "비타시럽" in names or "챔프비타" in names
+    ):
+        return True
+    if "텐텐" in compact and "텐텐" in names:
+        return True
+    return False
+
+
+def _has_child_word(text: Any) -> bool:
+    raw = str(text or "")
+    if not raw:
+        return False
+    if _mentions_child(raw):
+        return True
+    return any(k in raw for k in ("초등학생", "초등학교", "초등", "초딩", "학령기"))
+
+
+_PROFILE_FEMALE_RE = re.compile(
+    r"여성|여자|여아|딸(?!기)|엄마|어머니|할머니|아내|와이프|누나|언니|아줌마|아주머니|"
+    r"female|woman|women|girl|wife|mother",
+    re.IGNORECASE,
+)
+_PROFILE_MALE_RE = re.compile(
+    r"남성|남자|남아(?!있|오|서|는|야|왔)|아들|아빠|아버지|할아버지|남편|아저씨|"
+    r"(?<![a-z])male(?![a-z])|(?<![a-z])man(?![a-z])|(?<![a-z])men(?![a-z])|"
+    r"(?<![a-z])boy(?![a-z])|husband|father",
+    re.IGNORECASE,
+)
+_KOREAN_DECADE_RE = re.compile(r"(팔십|칠십|육십|오십|사십|삼십|이십|십)\s*대")
+_KOREAN_DECADE_MAP = {
+    "십": 10, "이십": 20, "삼십": 30, "사십": 40, "오십": 50, "육십": 60, "칠십": 70, "팔십": 80,
+}
+_CHILD_WORD_RE = re.compile(
+    r"초등학생|초등학교|초등|초딩|영유아|어린이|아이(?!스|패드|폰|비|템)|아기|소아|유아|키즈|아동"
+)
+
+
+def _collect_age_entries(raw: str) -> list[dict]:
+    entries: list[dict] = []
+    # 50대 · 30대
+    for m in re.finditer(r"(?<!\d)(\d{1,2})\s*대", raw):
+        n = int(m.group(1))
+        if 1 <= n <= 9:
+            age = n * 10
+        elif 10 <= n <= 90 and n % 10 == 0:
+            age = n
+        else:
+            continue
+        entries.append({"pos": m.end(), "age": age, "label": f"{age}대", "child": False, "senior": age >= 50})
+    # 50세 · 50살 · 만 7세
+    for m in re.finditer(r"(?:만\s*)?(?<!\d)(\d{1,2})\s*(?:세|살)", raw):
+        n = int(m.group(1))
+        if 1 <= n <= 99:
+            entries.append({"pos": m.end(), "age": n, "label": f"{n}세", "child": n < 15, "senior": n >= 50})
+    # 50+ · 50플러스
+    for m in re.finditer(r"(?<!\d)(\d{1,2})\s*(?:\+|플러스|plus)", raw, re.IGNORECASE):
+        n = int(m.group(1))
+        if 1 <= n <= 99:
+            entries.append({"pos": m.end(), "age": n, "label": f"{n}세 이상", "child": n < 15, "senior": n >= 50})
+    # 개월 (36개월 등 어린이)
+    for m in re.finditer(r"(?<!\d)(\d{1,3})\s*개월", raw):
+        months = int(m.group(1))
+        if 1 <= months <= 216:
+            entries.append({
+                "pos": m.end(), "age": int(months // 12), "label": f"{months}개월",
+                "child": months < 180, "senior": False,
+            })
+    # 오십대 · 삼십대
+    for m in _KOREAN_DECADE_RE.finditer(raw):
+        age = _KOREAN_DECADE_MAP.get(m.group(1))
+        if age:
+            entries.append({"pos": m.end(), "age": age, "label": f"{age}대", "child": age < 15, "senior": age >= 50})
+    # 초등학생 · 어린이 · 아이 · 키즈 등
+    for m in _CHILD_WORD_RE.finditer(raw):
+        word = m.group(0)
+        label = "초등학생" if word.startswith("초") else ("어린이" if word in ("영유아", "아동") else word)
+        entries.append({"pos": m.end(), "age": None, "label": label, "child": True, "senior": False})
+    return entries
+
+
+def extract_age_sex_profile(text: Any) -> dict | None:
+    """대화 텍스트에서 나이·성별(어린이 포함) 정보를 뽑아 돌려준다.
+
+    예: "50대 남성" → age=50, age_label="50대", gender="male", is_senior=True
+        "30대 여자" → age=30, age_label="30대", gender="female"
+        "7살 여아" / "초등학생" → is_child=True
+    나이·성별·어린이 표기가 전혀 없으면 None.
+    """
+    raw = str(text or "")
+    if not raw.strip():
+        return None
+    entries = _collect_age_entries(raw)
+    age_entry = max(entries, key=lambda e: e["pos"]) if entries else None
+
+    gender: str | None = None
+    gender_pos = -1
+    for m in _PROFILE_FEMALE_RE.finditer(raw):
+        if m.start() >= gender_pos:
+            gender_pos = m.start()
+            gender = "female"
+    for m in _PROFILE_MALE_RE.finditer(raw):
+        if m.start() >= gender_pos:
+            gender_pos = m.start()
+            gender = "male"
+
+    age = age_entry["age"] if age_entry else None
+    age_label = age_entry["label"] if age_entry else ""
+    is_child = bool(age_entry and age_entry["child"])
+    if not is_child and _has_child_word(raw) and (age is None or age < 15):
+        is_child = True
+        if not age_label:
+            m = _CHILD_WORD_RE.search(raw)
+            age_label = "초등학생" if (m and m.group(0).startswith("초")) else "어린이"
+    is_senior = bool(age_entry and age_entry["senior"]) or (
+        age is not None and age >= 50
+    ) or ("50+" in _compact_text(raw))
+    if is_child:
+        is_senior = False
+    has_age = age is not None or is_child
+    has_gender = gender is not None
+    if not (has_age or has_gender):
+        return None
+    return {
+        "age": age,
+        "age_label": age_label,
+        "gender": gender,
+        "gender_label": "남성" if gender == "male" else ("여성" if gender == "female" else ""),
+        "is_child": is_child,
+        "is_senior": is_senior,
+        "has_age": has_age,
+        "has_gender": has_gender,
+        "actionable": bool(is_child or (has_age and has_gender)),
+    }
+
+
+def format_age_sex_profile(profile: dict | None) -> str:
+    """프로필을 '50대 남성'·'30대 여성'·'7세 여아'·'초등학생'처럼 표시한다."""
+    if not isinstance(profile, dict):
+        return ""
+    gender = profile.get("gender")
+    age_label = str(profile.get("age_label") or "")
+    if profile.get("is_child"):
+        if not age_label:
+            age_label = "어린이"
+        g = "남아" if gender == "male" else ("여아" if gender == "female" else "")
+        return f"{age_label} {g}".strip() if g else age_label
+    g_label = "남성" if gender == "male" else ("여성" if gender == "female" else "")
+    return f"{age_label} {g_label}".strip() or g_label
+
+
+def is_age_sex_profile_question(reply_text: Any) -> bool:
+    """답변이 나이·성별을 묻는 1단계 질문인지 — 이 답변에는 상품 카드를 붙이지 않는다."""
+    compact = _compact_text(reply_text)
+    if not compact:
+        return False
+    age_hint = any(k in compact for k in ("나이", "연령", "몇살", "연세"))
+    sex_hint = any(k in compact for k in ("성별", "남성", "여성", "남자", "여자"))
+    ask_hint = any(
+        k in compact
+        for k in (
+            "알려주시면", "알려주세요", "알려줘", "말씀해주시면", "말씀해주세요", "말씀해줘",
+            "되시나요", "되세요", "이신가요", "어떠신가요", "어떻게되", "무엇인지", "뭔지",
+            "궁금", "여쭤", "선택해주세요", "입력해주세요", "알고싶",
+        )
+    )
+    return bool(age_hint and sex_hint and ask_hint)
+
+
+MULTIVITAMIN_STAGE1_TURN_HINT = (
+    "\n\n## 이번 손님 메시지 — 종합영양제/멀티비타민 (1단계: 나이·성별 먼저 확인)\n"
+    "- 이번 손님은 종합영양제·멀티비타민을 추천받고 싶어 하지만 아직 복용할 분의 나이와 성별을 말하지 않았습니다.\n"
+    "- 이번 턴에서는 상품을 검색·조회하거나 상품명을 언급하지 말고(도구 호출 금지), 먼저 나이와 성별을 물어보세요.\n"
+    f"- 정확히 이렇게 안내하세요: \"{MULTIVITAMIN_QUESTION_TEXT}\"\n"
+    "- 이 질문 턴에는 상품 카드와 \"증상이 심한 경우\" 조제약 버튼이 붙지 않습니다."
+)
+MULTIVITAMIN_AVAILABILITY_TURN_HINT = (
+    "\n\n## 이번 손님 메시지 — 종합영양제/멀티비타민 (일반 명사 문의)\n"
+    "- 종합영양제·종합비타민·멀티비타민은 일반 명사이므로 \"저희 약국에는 해당 약이 없습니다.\" 미보유 규칙을 적용하지 마세요.\n"
+    "- get_category_items(category_name=\"건강기능식품/마시는수액\") 또는 search_menu 로 지금 재고 있는(in_stock: true) "
+    "멀티비타민·종합비타민 상품을 확인해 안내하세요.\n"
+    "- 나이와 성별(예: 30대 여성, 50대 남성)을 알려주시면 남성용/여성용/50대 이상 제품을 구분해 더 딱 맞게 "
+    "추천해 드릴 수 있다고 짧게 안내해도 됩니다. \"증상이 심한 경우\" 조제약 버튼은 안내하지 마세요."
+)
+MULTIVITAMIN_PROFILE_RULE = (
+    "- get_category_items(category_name=\"건강기능식품/마시는수액\") 결과에서 지금 재고 있는(in_stock: true) "
+    "멀티비타민·종합비타민 상품만 고르세요. 품절·판매중지 상품은 추천하지 말고, 정확한 상품명은 도구 결과 그대로 적으세요.\n"
+)
+
+
+def build_multivitamin_profile_hint(profile: dict) -> str:
+    """2단계 — 나이·성별에 맞는 멀티비타민 추천 동적 안내."""
+    label = format_age_sex_profile(profile)
+    lines = [
+        "\n\n## 이번 손님 메시지 — 종합영양제/멀티비타민 맞춤 추천 (2단계: 나이·성별 확인됨)",
+        f"- 복용할 분: {label}",
+        MULTIVITAMIN_PROFILE_RULE.rstrip("\n"),
+    ]
+    if profile.get("is_senior"):
+        lines.append(
+            "- 50대 이상이므로 50대 이상·시니어용(상품명에 50+·Silver·50세이상 섭취, 예: "
+            "Centrum Silver 50+   센트륨 50세이상 섭취  1박스 30정) 제품을 우선 추천하세요."
+        )
+    else:
+        lines.append(
+            "- 50대 미만이므로 50대 이상 전용(50+·Silver·50세이상 섭취) 제품은 추천하지 마세요."
+        )
+    gender = profile.get("gender")
+    if gender == "male":
+        lines.append(
+            "- 남성용 제품(상품명에 남성·Men·포맨, 예: 대상웰라이프 올인원 포맨 멀티팩)을 우선 추천하고, "
+            "여성용(여성·Women·우먼) 제품은 추천하지 마세요."
+        )
+    elif gender == "female":
+        lines.append(
+            "- 여성용 제품(상품명에 여성·Women·우먼, 예: 여성 멀티비타민+프로바이오틱스Women's multivitamin, "
+            "대상웰라이프 올인원 우먼 멀티팩)을 우선 추천하고, 남성용(포맨·남성·Men) 제품은 추천하지 마세요."
+        )
+    else:
+        lines.append(
+            "- 성별 정보가 없으므로 남성용·여성용 전용 제품은 피하고 성인 공용 멀티비타민만 추천하세요."
+        )
+    lines.append(
+        "- 성별·연령 전용 표기가 없는 성인 공용 멀티비타민(Centrum 센트륨도, 올인원 이뮨비타 멀티팩, "
+        "Vacomin ActiZ, 컨디션멀티 등)은 나이·성별에 맞게 함께 추천해도 됩니다. 실제 상품명·설명으로 확인해 "
+        "딱 맞는 제품만 1~3개 추천하세요."
+    )
+    lines.append("- 영양제 문의이므로 \"증상이 심한 경우\" 조제약 버튼을 안내하지 마세요.")
+    return "\n".join(lines)
+
+
+def child_supplement_turn_hint(profile: dict | None = None) -> str:
+    label = format_age_sex_profile(profile) if profile else ""
+    lead = f"\n- 복용할 어린이: {label}" if label else ""
+    return (
+        "\n\n## 이번 손님 메시지 — 어린이 영양제 (텐텐츄정 · 챔큐 비타시럽 우선)\n"
+        "- 이번 손님은 15세 미만 어린이 영양제·어린이 종합비타민을 찾고 있습니다."
+        + lead
+        + "\n- get_category_items(category_name=\"어린이영양제\"), get_category_items(category_name=\"어린이 일반의약품/어린이 제품\"), "
+        "get_category_items(category_name=\"건강기능식품/마시는수액\") 결과에서 지금 재고 있는(in_stock: true) "
+        "어린이용 영양제·비타민만 고르세요.\n"
+        "- 재고 있는 '텐텐츄정'과 '챔큐 비타시럽 어린이 종합영양 1박스 10포'(손님이 말하는 '챔프비타'의 배달K 실제 등록명)를 "
+        "우선 추천하세요. 텐텐츄정이 판매중지·품절이면 \"텐텐츄정은 현재 판매중지(품절)라 주문이 어려워요\"라고 정확히 "
+        "안내하고, 재고 있는 챔큐 비타시럽 어린이 종합영양 1박스 10포를 추천하세요.\n"
+        "- 그 밖에 재고 있는 어린이 멀티비타민(예: Vitatree Kids Immunity Support 60정)을 함께 안내해도 됩니다. "
+        "성인용 멀티비타민(Centrum, 포맨, 우먼 등)은 어린이에게 추천하지 마세요.\n"
+        "- 재고 있는 상품만 정확한 상품명 그대로 적고, 품절·판매중지 상품은 추천하지 마세요. "
+        "영양제 문의이므로 \"증상이 심한 경우\" 조제약 버튼은 안내하지 마세요."
+    )
+
+
+def multivitamin_turn_hint(user_message: Any, symptom_context: str = "") -> str:
+    """이번 턴이 종합영양제/멀티비타민(1단계 나이·성별 질문 / 2단계 맞춤 추천) 또는
+    어린이 영양제 문의면 동적 시스템 안내를 돌려준다."""
+    text = str(user_message or "")
+    if is_compounded_request(text) or is_sold_out_question(text) or is_pharmacist_connect_request(text):
+        return ""
+    context = str(symptom_context or "")
+    combined = f"{context} {text}".strip()
+    child_direct = is_child_supplement_request(text)
+    multi_now = is_multivitamin_request(text)
+    multi_ctx = is_multivitamin_request(context)
+    profile_now = extract_age_sex_profile(text)
+    profile_ctx = extract_age_sex_profile(combined)
+
+    # 어린이 영양제 직접 문의 또는 나이·성별 답변에서 어린이를 밝힌 경우
+    if child_direct or (profile_now and profile_now.get("is_child") and multi_ctx) or (
+        multi_now and profile_ctx and profile_ctx.get("is_child")
+    ):
+        return child_supplement_turn_hint(profile_ctx if profile_ctx and profile_ctx.get("is_child") else profile_now)
+
+    # 2단계 — 현재 메시지에 나이·성별이 있거나, 앞선 종합영양제 문의에 이어 나이·성별을 답한 경우
+    profile_answer = bool(profile_now and profile_now.get("actionable") and (multi_now or multi_ctx))
+    if multi_now or profile_answer:
+        if profile_ctx and profile_ctx.get("actionable"):
+            return build_multivitamin_profile_hint(profile_ctx)
+        if multi_now and not is_multivitamin_recommendation_request(text):
+            return MULTIVITAMIN_AVAILABILITY_TURN_HINT
+        return MULTIVITAMIN_STAGE1_TURN_HINT
+    return ""
+
+
+def is_multivitamin_or_child_supplement_product(item: Any) -> bool:
+    """멀티비타민·종합비타민·어린이 영양제 상품인지 (나이·성별 맞춤 카드 필터용)."""
+    if not isinstance(item, dict):
+        return False
+    cat = _compact_text(item.get("category_name"))
+    name = _compact_text(item.get("name"))
+    if "어린이영양제" in cat:
+        return True
+    if "어린이일반의약품" in cat or "어린이제품" in cat:
+        return any(k in name for k in ("비타민", "영양", "텐텐", "챔큐", "챔프비타"))
+    if "건강기능식품" in cat:
+        return any(
+            k in name
+            for k in ("멀티비타민", "종합비타민", "멀티팩", "센트륨", "centrum", "컨디션멀티", "베로카", "berocca", "토코맥스")
+        )
+    return False
+
+
+def is_multivitamin_profile_mismatch(item: Any, profile: dict | None) -> bool:
+    """나이·성별 프로필과 맞지 않는 멀티비타민·어린이 영양제 상품인지."""
+    if not isinstance(profile, dict) or not is_multivitamin_or_child_supplement_product(item):
+        return False
+    cat = _compact_text(item.get("category_name"))
+    name = _compact_text(item.get("name"))
+    if profile.get("is_child"):
+        childish = (
+            "어린이영양제" in cat
+            or ("어린이일반의약품" in cat or "어린이제품" in cat)
+            or any(k in name for k in ("텐텐", "챔큐", "챔프비타", "키즈", "어린이"))
+        )
+        return not childish
+    if "어린이영양제" in cat:
+        return True
+    if any(k in name for k in ("텐텐", "챔큐", "챔프비타")):
+        return True
+    female = any(k in name for k in ("여성", "우먼", "women", "woman", "걸스", "girls"))
+    male_text = name
+    for f in ("women's", "womens", "women", "woman", "girls", "걸스"):
+        male_text = male_text.replace(f, " ")
+    male = any(k in male_text for k in ("남성", "남자", "포맨", "men's", "mens", "보이즈", "boys"))
+    gender = profile.get("gender")
+    if gender == "male" and female and not male:
+        return True
+    if gender == "female" and male and not female:
+        return True
+    senior = any(k in name for k in ("50+", "50세이상", "silver", "실버", "시니어", "senior"))
+    if senior and not profile.get("is_senior"):
+        return True
+    return False
+
+
+# ---------------------------------------------------------------------------
+# 모기 기피제 · 벌레 물림 — 일반제품만 추천, 조제약·조제약 버튼 절대 금지
+# ---------------------------------------------------------------------------
+MOSQUITO_CATEGORY_NAME = "벌레물렸을때바르는약/모기기피제/개미약"
+_MOSQUITO_QUERY_KEYWORDS = (
+    "기피제", "모기퇴치", "모기약", "방충제", "모기방지", "모기스프레이", "모기크림",
+    "벌레퇴치", "개미약", "물린디", "버물리", "써버쿨",
+)
+_MOSQUITO_PRODUCT_NAME_KEYWORDS = (
+    "모기", "벌레", "버물리", "써버쿨", "물린디", "기피제", "개미약", "soffell", "소펠",
+    "remos", "레모스",
+)
+_MOSQUITO_PRODUCT_CATEGORY_KEYWORDS = ("벌레물렸", "모기기피", "개미약")
+
+
+def is_mosquito_query(text: Any) -> bool:
+    """손님 메시지가 모기 기피제·모기 퇴치·벌레(모기) 물림 문의인지."""
+    compact = _compact_text(text)
+    if not compact:
+        return False
+    if "모기" in compact and "모기지" not in compact:
+        return True
+    if "벌레" in compact or "개미" in compact:
+        return True
+    return any(k.replace(" ", "").lower() in compact for k in _MOSQUITO_QUERY_KEYWORDS)
+
+
+def is_mosquito_product(item: Any) -> bool:
+    """모기 기피제·벌레 물림 카테고리/상품(모기·벌레·버물리·소펠·레모스 등)인지."""
+    if not isinstance(item, dict):
+        return False
+    cat = _compact_text(item.get("category_name"))
+    name = _compact_text(item.get("name"))
+    text = f"{cat} {name}"
+    if any(k.replace(" ", "").lower() in text for k in _MOSQUITO_PRODUCT_CATEGORY_KEYWORDS):
+        return True
+    return any(k.replace(" ", "").lower() in text for k in _MOSQUITO_PRODUCT_NAME_KEYWORDS)
+
+
+MOSQUITO_TURN_HINT = (
+    "\n\n## 이번 손님 메시지 — 모기 기피제·벌레 물림 문의 (일반제품만 · 조제약 절대 금지)\n"
+    "- 이번 손님은 모기 기피제·모기 퇴치·벌레(모기) 물림 문의입니다.\n"
+    "- 첫 도구로 get_category_items(category_name=\"벌레물렸을때바르는약/모기기피제/개미약\")을 호출해 "
+    "지금 재고 있는(in_stock: true) 제품만 확인하세요.\n"
+    "- 모기 기피제(레모스·소펠 Soffell 스프레이/크림 등)나 벌레 물림 제품(버물리키드·둥근머리 버물리 에스겔·"
+    "버물리에스액 등)만 추천하세요.\n"
+    "- 조제약(증상별 조제약·어린이조제약)은 절대 추천하거나 이름·상품명을 언급하지 말고, 조제약 카테고리를 "
+    "조회하지도 마세요. \"증상이 심한 경우\" 조제약 버튼도 안내하지 마세요.\n"
+    "- 재고 있는 상품만 정확한 상품명 그대로 적으세요. 품절·판매중지 상품은 추천하지 마세요."
+)
+
+
+def mosquito_turn_hint(user_message: Any, symptom_context: str = "") -> str:
+    text = str(user_message or "")
+    if not text.strip():
+        return ""
+    if is_mosquito_query(text):
+        return MOSQUITO_TURN_HINT
+    # 모기·벌레 문의 뒤에 '증상이 심한 경우' 버튼·조제약을 눌러도 조제약 대신 일반제품만 안내한다.
+    if is_compounded_request(text) and is_mosquito_query(symptom_context):
+        return MOSQUITO_TURN_HINT
+    return ""
+
+
+def is_mosquito_conversation(user_message: Any, symptom_context: str = "") -> bool:
+    """이번 턴 또는 직전 문맥이 모기·벌레 물림 문의인지 (조제약 추천 차단용)."""
+    text = str(user_message or "")
+    if is_mosquito_query(text):
+        return True
+    if is_compounded_request(text) and is_mosquito_query(symptom_context):
+        return True
+    return False
+
+
+# ---------------------------------------------------------------------------
+# '증상이 심한 경우' 조제약 버튼 — 화이트리스트
+#   배달K '증상별15세이상성인조제약(전문의약품)(category_id=52616)' 24종에
+#   실제로 해당하는 증상일 때만 버튼을 보여준다.
+# ---------------------------------------------------------------------------
+ADULT_COMPOUNDED_CATEGORY_NAME = "증상별15세이상성인조제약(전문의약품)"
+ADULT_COMPOUNDED_INDICATIONS = (
+    ("L1", "감기약 1일 2회 아침/저녁 3일분 (L1)", (
+        "감기", "몸살", "기침", "가래", "콧물", "코막힘", "코가막", "재채기", "목통증", "목이아프", "목이아파",
+        "목아프", "목아파", "목따가", "목따끔", "목칼칼", "목감기", "인후통", "인후염", "편도", "목이붓", "목붓",
+        "침삼킬", "열이나", "열이", "열나", "발열", "오한", "두통", "머리아프", "머리아파", "머리가아프",
+        "머리가아파", "머리지끈", "머리쑤시", "머리가뻑뻑", "감기기운",
+    )),
+    ("L2", "중이염 1일 2회 아침/저녁 4일분(항생제 포함)(L2)", ("중이염", "귀가아프", "귀아프", "귀통증", "귀가먹먹")),
+    ("L3", "외이도염 하루 2회 5일분 (L3)", ("외이도염", "외이도")),
+    ("L4", "관절 염좌 및 근육통/담 걸렸을때 1일 2회/2일분 ( L4)", (
+        "관절염좌", "염좌", "근육통", "담걸렸", "담걸린", "담이걸", "삐었", "삔것", "접질렸",
+        "관절통", "근육이아프", "근육아파", "허리삐", "허리를삐",
+    )),
+    ("L5", "아킬레스건염, 1일 3회 3일분(L5)", ("아킬레스",)),
+    # L6 외상(상처)치료약 — '상처연고'처럼 단순 제품 구매 문의는 제외하고 외상·찰과상만 인정
+    ("L6", "외상(상처)치료약 1일 2회 3일분(항생제포함)(L6)", ("외상", "찰과상", "다쳤어", "다쳤어요", "다쳐서", "넘어져다쳐")),
+    ("L7", "역류성 식도염 1일 3회 2일분 (L7)", ("역류", "속쓰림", "속쓰", "위산", "신물", "역류성")),
+    ("L8", "위경련/복통/소화불량 1일 3회 2일 (L8)", (
+        "위경련", "복통", "배아프", "배가아프", "배아파", "배가아파", "배아픈", "소화불량", "소화가안",
+        "체했", "더부룩", "위통",
+    )),
+    ("L9", "장염약 1일 3회/2일분 (증상체크필수)(L9)", ("장염", "설사", "묽은변", "물변", "묽은대변", "배탈")),
+    ("L10", "몸/입술타투 시술 후 조제약 1일 3회 5일분 (L10)", ("타투", "문신")),
+    ("L11", "종기 1일 2회  7일분 (항생제포함) (L11)", ("종기", "고름", "여드름")),
+    ("L12", "눈 다래끼 1일 2회 3일분 (L12)", ("다래끼", "눈다래끼")),
+    ("L13", "축농증(부비동염) 1일 3회 5일분 (L13)(항생제포함)", ("축농증", "부비동염", "부비동")),
+    ("L14", "방광염약 1일 2회 5일분 (L14)", ("방광염", "방광", "질염")),
+    ("L15", "치질약 1일 3회 7일분 (L15)", ("치질", "치핵")),
+    ("L16", "잇몸질환약 하루 아침/저녁 2회 5일분(항생제포함) (L16)", ("잇몸", "구내염", "입안이헐", "입병", "구강")),
+    ("L17", "알러지약 1일 3회 1일분 (L17)", (
+        "알러지", "알레르기", "두드러기", "피부염", "발진", "가려움", "가렵", "결막염",
+    )),
+    ("L18", "디스크약(허리/목) 1일 3회 3일분 (L18)", ("디스크", "허리디스크", "목디스크", "허리가아프", "허리아프")),
+    ("L19", "통풍약 1일 3회 아침/점심/저녁  5일분 (L19)", ("통풍",)),
+    ("L20", "헤르페스 1 ,2형약  1일 3회/ 5일분 (L20)", ("헤르페스", "대상포진")),
+    ("L21", "편두통 1일 2회 1일분 (L21)", ("편두통",)),
+    ("L22", "요도염 1일 2회 5일분(항생제포함) (L22)", ("요도염", "요도")),
+    ("L23", "성병약 1일 2회 아침/저녁 7일분(항생제포함) (L23)", ("성병", "임질", "매독", "클라미디아")),
+    ("L24", "해피벌룬 후 증상 완화약 1일 2회 5일분 (L24)", ("해피벌룬", "웃음가스")),
+)
+
+
+def matched_adult_compounded_indications(text: Any) -> list[str]:
+    """메시지가 배달K 성인 조제약 24종의 어느 증상에 해당하는지 코드 목록(L1 등)을 돌려준다."""
+    compact = _compact_text(text)
+    if not compact:
+        return []
+    found: list[str] = []
+    for code, _product, keywords in ADULT_COMPOUNDED_INDICATIONS:
+        if any(_compact_text(k) in compact for k in keywords):
+            found.append(code)
+    return found
+
+
+def has_adult_compounded_indication(text: Any) -> bool:
+    """손님이 물어본 증상이 '증상별15세이상성인조제약(전문의약품)' 24종에 있는 증상인지.
+
+    모기 기피제·벌레 물림, 영양제·건강기능식품, 단순 제품 구매 문의 등 24종에 없는 문의는 False.
+    """
+    if is_mosquito_query(text):
+        return False
+    if is_supplement_question(text) or is_multivitamin_request(text) or is_child_supplement_request(text):
+        return False
+    return bool(matched_adult_compounded_indications(text))
+
+
 def recovery_categories_for_turn(user_message: Any, symptom_context: str = "", reply_text: str = "", is_compounded: bool = False) -> list[str]:
     """도구 결과가 비어 카드가 누락될 때 보강 조회할 카테고리 목록을 돌려준다."""
     text = str(user_message or "")
     reply = str(reply_text or "")
     if is_pharmacist_connect_request(text) or is_sold_out_question(text):
         return []
+    # 1단계 나이·성별 질문 답변에는 상품 카드를 붙이지 않는다.
+    # 모기 기피제·벌레 물림 문의 — 조제약 대신 모기/벌레 카테고리만 보강한다.
+    context = str(symptom_context or "")
+    mosquito_now = is_mosquito_query(text)
+    mosquito_ctx = is_mosquito_query(context)
+    if mosquito_now or (mosquito_ctx and (is_compounded or is_compounded_request(text))):
+        return [MOSQUITO_CATEGORY_NAME]
+    if is_age_sex_profile_question(reply):
+        return []
+    # 어린이 영양제 문의(직접 문의 또는 나이·성별 답변에 어린이 포함)
+    profile_now = extract_age_sex_profile(text)
+    profile_ctx = extract_age_sex_profile(f"{context} {text}")
+    if is_child_supplement_request(text) or (
+        profile_now and profile_now.get("is_child") and is_multivitamin_request(context)
+    ):
+        return [CHILD_SUPPLEMENT_CATEGORY_NAME, CHILD_OTC_CATEGORY_NAME, MULTIVITAMIN_CATEGORY_NAME]
+    # 종합영양제·멀티비타민 문의 — 나이·성별이 확인되면 해당 카테고리를 보강한다.
+    if is_multivitamin_request(text) or (
+        profile_now and profile_now.get("actionable") and is_multivitamin_request(context)
+    ):
+        if profile_ctx and profile_ctx.get("is_child"):
+            return [CHILD_SUPPLEMENT_CATEGORY_NAME, CHILD_OTC_CATEGORY_NAME, MULTIVITAMIN_CATEGORY_NAME]
+        if profile_ctx and profile_ctx.get("actionable"):
+            return [MULTIVITAMIN_CATEGORY_NAME]
+        if is_multivitamin_recommendation_request(text):
+            return []
+        return [MULTIVITAMIN_CATEGORY_NAME]
     if is_compounded or is_compounded_request(text):
-        context = f"{symptom_context} {text} {reply}"
-        return ["어린이조제약" if _mentions_child(context) else "증상별 조제약"]
+        context_c = f"{symptom_context} {text} {reply}"
+        return ["어린이조제약" if _mentions_child(context_c) else "증상별 조제약"]
     cats: list[str] = []
     if is_throat_pain_symptom(text):
         cats.append(THROAT_CATEGORY_NAME)
@@ -1326,6 +1923,7 @@ _NON_MEDICINE_NAME_KEYWORDS = (
     "칼슘", "마그네슘", "비타민", "아연", "유산균", "숙취해소제", "영양제", "멀티비타민",
     "오메가", "루테인", "콜라겐", "글루코사민", "코엔자임", "피쉬오일", "feroglobin", "iron",
     "징코", "비오틴", "센트륨", "centrum", "컨디션", "milk thistle",
+    "멀티팩", "텐텐", "챔큐", "챔프비타", "포맨",
 )
 _SUPPLEMENT_QUERY_KEYWORDS = (
     "아티소", "밀크씨슬", "밀크시슬", "우루사", "바코민", "헤비트", "철분", "철분제", "빈혈",
@@ -1378,7 +1976,10 @@ def should_show_severe_symptom_button(
     - 조제약 추천 턴('조제약'/'증상이 심한 경우' 요청), 1단계 증상 질문, 품절 질문,
       배달비 질문(check_delivery_fee 포함), 직원 연결 요청에는 버튼을 붙이지 않는다.
     - 만 3세 미만 영유아 문의 안내에는 버튼을 붙이지 않는다.
-    - 영양제·건강기능식품·철분제·아티소·밀크씨슬·우루사·숙취해소제 등 영양제/성분 문의에는 절대 붙이지 않는다.
+    - 영양제·건강기능식품·청분제·아티소·밀크씨슬·우루사·숙취해소제 등 영양제/성분 문의에는 절대 붙이지 않는다.
+    - 모기 기피제·벌레 물림 문의와 모기/벌레 상품에는 붙이지 않는다.
+    - 화이트리스트: 손님이 말한 증상이 배달K '증상별15세이상성인조제약(전문의약품)' 24종에 실제로 있는
+      증상일 때만 붙인다. 모기·벌레 물림, 영양제, 상처연고, 단순 제품 구매 등 24종에 없는 문의에는 붙이지 않는다.
     """
     cards = [p for p in (products or []) if isinstance(p, dict)]
     if is_compounded_request(user_message):
@@ -1391,14 +1992,20 @@ def should_show_severe_symptom_button(
         return False
     if is_pharmacist_connect_request(user_message):
         return False
-    if _is_symptom_question(reply_text):
+    if _is_symptom_question(reply_text) or is_age_sex_profile_question(reply_text):
+        return False
+    # 모기 기피제·벌레 물림 문의·상품에는 조제약 버튼을 절대 붙이지 않는다.
+    if is_mosquito_query(user_message):
         return False
     # 영양제·건강기능식품·성분 문의는 조제약 증상 문맥이 없는 한 버튼을 띄우지 않는다.
     if is_supplement_question(user_message) and not has_compounded_symptom_context(user_message):
         return False
+    # 화이트리스트 — 배달K 성인 조제약 24종에 해당하는 증상일 때만 버튼을 띄운다.
+    if not has_adult_compounded_indication(user_message):
+        return False
     if cards:
         return any(
-            not is_compounded_product(p) and not is_supplement_product(p)
+            not is_compounded_product(p) and not is_supplement_product(p) and not is_mosquito_product(p)
             for p in cards
         )
     # 카드가 누락되더라도 답변 문구가 조제약 추천 버튼을 직접 안내했고 증상 상담이면 버튼을 보여준다.
@@ -1598,6 +2205,24 @@ def build_system_prompt(
 - "철분제", "칼슘제", "영양제", "유산균", "숙취해소제", "간영양제"처럼 ~제·~약으로 끝나는 성분·효능·종류 명사는 특정 브랜드명이 아니므로 "저희 약국에는 해당 약이 없습니다." 미보유 규칙을 적용하지 말고, 검색 결과에서 재고 있는 제품을 추천하세요.
 - 영양제·건강기능식품·음료·생활용품 상품을 추천할 때는 "증상이 심한 경우" 조제약 버튼을 안내하지 마세요.
 
+## 종합영양제 · 멀티비타민 나이·성별 맞춤 추천 · 어린이 영양제 규칙
+- 손님이 "종합영양제", "종합 영양제", "종합비타민", "멀티비타민", "멀티 비타민"을 추천해 달라고 하면(단순 유무·가격 질문 제외), 대화에 아직 나이와 성별이 없을 때는 상품을 조회·추천하지 말고 먼저 이렇게 물어보세요: "복용하실 분의 나이와 성별을 알려주시면(예: 30대 여성, 50대 남성) 딱 맞는 멀티비타민을 추천해 드릴게요!" (이 질문 턴에는 상품 카드 0개·조제약 버튼 0개)
+- 나이와 성별을 알려주면(예: "50대 남성", "30대 여자", 처음부터 "50대 남성 멀티비타민 추천해줘"), get_category_items(category_name="건강기능식품/마시는수액")으로 지금 재고 있는(in_stock: true) 멀티비타민·종합비타민 상품을 조회해 실제 상품명·설명으로 확인한 뒤 딱 맞는 1~3개만 추천하세요:
+  - 남성용(상품명에 남성·Men·포맨 등, 예: 대상웰라이프 올인원 포맨 멀티팩)과 여성용(여성·Women·우먼 등, 예: 여성 멀티비타민+프로바이오틱스Women's multivitamin, 대상웰라이프 올인원 우먼 멀티팩)을 구분해 손님 성별에 맞는 제품만 추천하고, 반대 성별용 제품은 추천하지 마세요.
+  - 50대 이상·시니어용(50+·Silver·50세이상 섭취, 예: Centrum Silver 50+   센트륨 50세이상 섭취  1박스 30정)은 50대 이상 손님에게 우선 추천하고, 50세 미만 손님에게는 추천하지 마세요.
+  - 성별·연령 전용 표기가 없는 성인 공용(예: Centrum 센트륨도, 올인원 이뮨비타 멀티팩, Vacomin ActiZ, 컨디션멀티)은 나이·성별에 맞게 함께 추천할 수 있습니다. 품절·판매중지 상품은 추천하지 말고 정확한 상품명은 도구 결과 그대로 적으세요.
+- 손님이 "어린이 영양제"·"아이 영양제"·"어린이 종합비타민"을 묻거나, 나이·성별 질문에 어린이(소아·유아·초등학생·15세 미만 나이)를 알려주면: get_category_items(category_name="어린이영양제")·"어린이 일반의약품/어린이 제품"·"건강기능식품/마시는수액"에서 지금 재고 있는(in_stock: true) 텐텐츄정과 챔큐 비타시럽 어린이 종합영양 1박스 10포(손님이 말하는 "챔프비타"의 배달K 실제 등록명)를 우선 추천하세요. 텐텐츄정이 판매중지·품절이면 그렇다고 안내하고 재고 있는 챔큐 비타시럽을 추천하세요. 성인용 멀티비타민은 추천하지 마세요.
+- "종합영양제", "종합비타민", "멀티비타민", "어린이 영양제"는 일반 명사이므로 "저희 약국에는 해당 약이 없습니다." 미보유 규칙을 적용하지 마세요. 영양제·건강기능식품 문의에는 "증상이 심한 경우" 조제약 버튼을 안내하지 마세요.
+
+## 모기 기피제 · 벌레 물림 규칙 (일반제품만 · 조제약 절대 금지)
+- 손님이 "모기 기피제", "모기약", "모기 퇴치", "벌레 물렸을 때", "모기 물렸을 때", "벌레 물린 데" 등을 물으면 get_category_items(category_name="벌레물렸을때바르는약/모기기피제/개미약")을 조회해 지금 재고 있는(in_stock: true) 일반제품(모기 기피제: 레모스 라벤더·레모스 베이비·소펠 Soffell 스프레이/크림, 벌레 물림: 버물리키드·둥근머리 버물리 에스겔·버물리에스액 등)만 추천하세요.
+- 모기·벌레 물림 문의에는 조제약(증상별 조제약·어린이조제약)을 절대 추천하거나 이름·상품명을 언급하지 말고, 조제약 카테고리를 조회하지도 마세요. 이 문의에는 "증상이 심한 경우" 조제약 버튼을 안내하지 마세요.
+- 정확한 상품명은 도구 결과 그대로 적고, 품절·판매중지 상품은 추천하지 마세요.
+
+## "증상이 심한 경우" 조제약 버튼 표시 기준
+- 버튼은 손님이 말한 증상이 배달K "증상별15세이상성인조제약(전문의약품)" 24종에 실제로 있는 증상일 때만 자동으로 붙습니다(예: 감기·몸살·기침·가래·콧물·코막힘·목통증·인후통·열·두통·편두통·장염·설사·복통·위경련·소화불량·속쓰림·구내염·눈다래끼·결막염·방광염·질염·피부염·두드러기·대상포진·여드름·치질·관절염좌·근육통·담·디스크·통풍 등).
+- 모기 기피제·벌레 물림·영양제·비타민·아티소·상처연고·단순 제품 구매 등 24종 조제약에 없는 문의에는 버튼이 붙지 않으므로 버튼을 안내하지 마세요.
+
 ## 사진 첨부 상담 (약 포장·처방전·증상·피부·계좌이체 확인증)
 - 손님이 사진을 첨부하면 사진에서 확인되는 내용만 안전하게 설명하고, 사진만으로 진단하지 마세요.
 - 약 포장·약 봉투·처방전 사진: 사진에서 약 이름·성분·용량을 읽어 알려 주고, 매장에 재고 있는 동일·유사 일반의약품을 search_menu(또는 카테고리 조회)로 확인해 정확한 상품명 그대로 안내해 [담기] 카드가 뜨게 하세요. 처방전이 필요한 약은 약사 확인 후 안내한다고 말하세요. 사진 속 약이 매장 메뉴에 없으면 "지금 메뉴에 없어요"라고 정확히 말하고 재고 있는 대체 일반의약품을 찾아 제안하세요.
@@ -1628,6 +2253,9 @@ def build_system_prompt(
     compounded_hint = compounded_symptom_turn_hint(user_message, symptom_context)
     if compounded_hint:
         prompt += compounded_hint
+    multivitamin_hint = multivitamin_turn_hint(user_message, symptom_context)
+    if multivitamin_hint:
+        prompt += multivitamin_hint
     return prompt
 
 
@@ -1971,9 +2599,9 @@ def select_product_cards(
     """
     if not products:
         return []
-    # 조제약 1단계(증상 질문) 답변에는 어떤 경우에도 카드를 붙이지 않는다.
+    # 조제약 1단계(증상 질문)·종합영양제 1단계(나이·성별 질문) 답변에는 어떤 경우에도 카드를 붙이지 않는다.
     # (예시 문구에 "감기"·"조제약" 같은 낱말이 들어 있어 이름 매칭으로 카드가 뜨는 것을 막는다)
-    if _is_symptom_question(reply_text):
+    if _is_symptom_question(reply_text) or is_age_sex_profile_question(reply_text):
         return []
 
     # 손님이 조제약을 요청하기 전에는 일반의약품만 먼저 추천한다 (조제약은 함께 띄우지 않는다).
@@ -1986,6 +2614,15 @@ def select_product_cards(
         compounded_only = [p for p in products if is_compounded_product(p)]
         if compounded_only and ("조제약" in reply_text or "장염약" in reply_text or "디스크약" in reply_text):
             products = compounded_only
+
+    # 나이·성별에 맞지 않는 멀티비타민·어린이 영양제는 카드를 붙이지 않는다.
+    profile = extract_age_sex_profile(user_message)
+    if profile and (profile.get("is_child") or profile.get("gender") or profile.get("has_age")):
+        filtered = [p for p in products if not is_multivitamin_profile_mismatch(p, profile)]
+        if len(filtered) != len(products):
+            products = filtered
+            if not products:
+                return []
 
     allow_out_of_stock = is_sold_out_question(user_message)
     candidates = list(products) if allow_out_of_stock else [p for p in products if _is_in_stock(p)]
@@ -2583,7 +3220,7 @@ class PharmacyChat:
         )
         if missing_specific_product:
             reply_text = normalize_chat_reply(NOT_AVAILABLE_MESSAGE)
-        compounded_turn = is_compounded_request(user_message) or is_compounded_follow_up(messages)
+        compounded_turn = (is_compounded_request(user_message) or is_compounded_follow_up(messages)) and not is_mosquito_conversation(user_message, symptom_context)
         cards = (
             []
             if missing_specific_product
@@ -2595,6 +3232,7 @@ class PharmacyChat:
             not missing_specific_product
             and not cards
             and not _is_symptom_question(reply_text)
+            and not is_age_sex_profile_question(reply_text)
             and "get_category_items" in self.tools
         ):
             for cat in recovery_categories_for_turn(user_message, symptom_context, reply_text=reply_text, is_compounded=compounded_turn)[:4]:
@@ -2605,6 +3243,7 @@ class PharmacyChat:
             not missing_specific_product
             and not cards
             and not _is_symptom_question(reply_text)
+            and not is_age_sex_profile_question(reply_text)
             and "search_menu" in self.tools
             and any(k in reply_text for k in ("상품 카드", "[담기", "추천드려요", "추천해 드려요"))
         ):

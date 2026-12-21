@@ -532,6 +532,34 @@ def main() -> int:
             and t_iron["items"] and "바코민 헤비트" in t_iron["items"][0]["name"],
             "search_menu('철분제') → '철분' 확장 검색으로 바코민 헤비트",
         )
+        import ai_chat  # noqa: E402
+        check(
+            ai_chat.is_multivitamin_request("종합영양제 추천해줘")
+            and ai_chat.MULTIVITAMIN_QUESTION_TEXT in ai_chat.build_system_prompt(user_message="종합영양제 추천해줘")
+            and "## 이번 손님 메시지 — 종합영양제/멀티비타민 (1단계: 나이·성별 먼저 확인)"
+            in ai_chat.build_system_prompt(user_message="종합영양제 추천해줘")
+            and ai_chat.extract_age_sex_profile("50대 남성")["is_senior"]
+            and "## 이번 손님 메시지 — 종합영양제/멀티비타민 맞춤 추천 (2단계: 나이·성별 확인됨)"
+            in ai_chat.build_system_prompt(user_message="50대 남성", symptom_context="종합영양제 추천해줘")
+            and ai_chat.is_child_supplement_request("어린이 영양제 추천해줘")
+            and "## 이번 손님 메시지 — 어린이 영양제 (텐텐츄정 · 챔큐 비타시럽 우선)"
+            in ai_chat.build_system_prompt(user_message="어린이 영양제 추천해줘")
+            and ai_chat.is_mosquito_query("모기 기피제 추천해줘")
+            and "## 이번 손님 메시지 — 모기 기피제·벌레 물림 문의 (일반제품만 · 조제약 절대 금지)"
+            in ai_chat.build_system_prompt(user_message="모기 기피제 추천해줘")
+            and ai_chat.recovery_categories_for_turn("모기 물렸어요") == [ai_chat.MOSQUITO_CATEGORY_NAME]
+            and ai_chat.should_show_severe_symptom_button(
+                "모기 물렸을 때",
+                [{"id": "1", "name": "버물리키드 25g", "category_name": "벌레물렸을때바르는약/모기기피제/개미약"}],
+                "버물리키드를 추천해요.",
+            ) is False
+            and len(ai_chat.ADULT_COMPOUNDED_INDICATIONS) == 24
+            and ai_chat.has_adult_compounded_indication("두통이 있어요")
+            and not ai_chat.has_adult_compounded_indication("모기 기피제 추천해줘")
+            and not ai_chat.has_adult_compounded_indication("상처연고 추천해줘")
+            and not ai_chat.has_adult_compounded_indication("타이레놀 있어요?"),
+            "종합영양제 2단계·어린이 영양제·모기/벌레 물림 조제약 금지·조제약 버튼 24종 화이트리스트(오프라인)",
+        )
         t_cats = json.loads(server.list_categories())
         check(t_cats["category_count"] == 3, "list_categories 도구 JSON 응답")
         t_cat = json.loads(server.get_category_items("진통해열/소염제"))

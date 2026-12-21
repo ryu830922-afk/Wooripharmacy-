@@ -395,6 +395,8 @@ def _simple_category_search(
 HEALTH_SUPPLEMENT_CATEGORY_NAME = "건강기능식품/마시는수액"
 HANGOVER_CATEGORY_NAME = "숙취해소제/아티소"
 CHILD_OTC_CATEGORY_NAME = "어린이 일반의약품/어린이 제품"
+CHILD_SUPPLEMENT_CATEGORY_NAME = "어린이영양제"
+MOSQUITO_CATEGORY_NAME = "벌레물렸을때바르는약/모기기피제/개미약"
 _STATUS_NOTE = (
     "status: 판매중=메뉴 노출·구매가능, 품절=재고 0, 판매중지=매장이 주문 스위치를 끔. "
     "orderable_now=true 는 지금(영업 중·주문 가능 시간) 바로 주문할 수 있다는 뜻입니다."
@@ -639,6 +641,342 @@ def _hangover_search(query: str, limit: int = 10) -> dict | None:
     }
 
 
+# ---------------------------------------------------------------------------
+# 종합영양제·멀티비타민 나이·성별 맞춤 / 어린이 영양제 / 모기 기피제·벌레 물림
+# ---------------------------------------------------------------------------
+_MULTIVITAMIN_ITEM_KEYWORDS = (
+    "멀티비타민", "종합비타민", "멀티팩", "센트륨", "centrum", "컨디션멀티", "conditionmulti",
+    "베로카", "berocca", "토코맥스", "tocomax",
+)
+_MULTIVITAMIN_FEMALE_KEYWORDS = ("여성", "여자", "우먼", "woman", "women", "걸스", "girls", "female")
+_MULTIVITAMIN_MALE_KEYWORDS = ("남성", "남자", "포맨", "men's", "mens", "for men", "for man", "보이즈", "boys", "male")
+_MULTIVITAMIN_SENIOR_KEYWORDS = ("50+", "50세이상", "실버", "silver", "시니어", "senior")
+_MULTIVITAMIN_SEARCH_TERMS = ("멀티비타민", "종합비타민", "센트륨", "베로카")
+_CHILD_SUPPLEMENT_SEARCH_TERMS = ("텐텐", "챔큐", "어린이 영양제")
+
+
+def _item_text_for_match(item: dict) -> str:
+    return _compact_name(f"{item.get('name') or ''} {item.get('tags') or ''} {item.get('description') or ''}").lower()
+
+
+def _is_multivitamin_item(item: dict) -> bool:
+    """멀티비타민·종합비타민·올인원 멀티팩·센트륨(Centrum)·컨디션멀티·베로카 등 종합비타민 상품인지."""
+    if not isinstance(item, dict) or not item.get("name"):
+        return False
+    text = _item_text_for_match(item)
+    return any(k.replace(" ", "").lower() in text for k in _MULTIVITAMIN_ITEM_KEYWORDS)
+
+
+def _multivitamin_item_gender(item: dict) -> str:
+    """상품명·태그·설명 기준 남성용/여성용/공용 구분."""
+    text = _item_text_for_match(item)
+    female = any(k.replace(" ", "").lower() in text for k in _MULTIVITAMIN_FEMALE_KEYWORDS)
+    male_text = text
+    for f in ("women's", "womens", "women", "woman", "female"):
+        male_text = male_text.replace(f, " ")
+    male = any(k.replace(" ", "").lower() in male_text for k in _MULTIVITAMIN_MALE_KEYWORDS)
+    if female and not male:
+        return "female"
+    if male and not female:
+        return "male"
+    return "unisex"
+
+
+def _is_senior_multivitamin_item(item: dict) -> bool:
+    """50대 이상·시니어용(50+·Silver·50세이상 섭취) 멀티비타민인지."""
+    text = _item_text_for_match(item)
+    return any(k.replace(" ", "").lower() in text for k in _MULTIVITAMIN_SENIOR_KEYWORDS)
+
+
+def _multivitamin_item_tier(item: dict, profile: dict | None = None) -> int:
+    """나이·성별 프로필에 맞는 멀티비타민 순서(낮을수록 우선)."""
+    senior = _is_senior_multivitamin_item(item)
+    gender = _multivitamin_item_gender(item)
+    if not profile:
+        if senior:
+            return 2
+        return 0 if gender == "unisex" else 1
+    if profile.get("is_child"):
+        return 9
+    p_gender = profile.get("gender")
+    p_senior = bool(profile.get("is_senior"))
+    if p_gender == "male" and gender == "female":
+        return 50
+    if p_gender == "female" and gender == "male":
+        return 50
+    if not p_senior and senior:
+        return 40
+    gender_match = p_gender in ("male", "female") and gender == p_gender
+    if p_senior:
+        if senior:
+            return 0
+        if gender_match:
+            return 1
+        return 2 if gender == "unisex" else 3
+    if gender_match:
+        return 0
+    return 1
+
+
+def _multivitamin_allowed_by_profile(item: dict, profile: dict | None) -> bool:
+    if not profile:
+        return True
+    if profile.get("is_child"):
+        return False
+    gender = _multivitamin_item_gender(item)
+    p_gender = profile.get("gender")
+    if p_gender == "male" and gender == "female":
+        return False
+    if p_gender == "female" and gender == "male":
+        return False
+    if profile.get("has_age") and not profile.get("is_senior") and _is_senior_multivitamin_item(item):
+        return False
+    return True
+
+
+def _is_child_supplement_item(item: dict) -> bool:
+    """어린이 영양제(텐텐츄정·챔큐 비타시럽·어린이 멀티비타민·어린이 비타민 시럽 등) 상품인지."""
+    if not isinstance(item, dict) or not item.get("name"):
+        return False
+    cat = _compact_name(item.get("category_name"))
+    name = _compact_name(item.get("name"))
+    if "어린이영양제" in cat:
+        return True
+    if "어린이일반의약품" in cat or "어린이제품" in cat:
+        return "비타민" in name or "종합영양" in name or "영양제" in name
+    return any(k in name for k in ("텐텐", "챔큐", "챔프비타", "비타시럽")) and (
+        "어린이" in name or "키즈" in name or "비타시럽" in name or "텐텐" in name
+    )
+
+
+def _child_supplement_tier(item: dict) -> int:
+    """어린이 영양제 정렬: 텐텐츄정 → 챔큐 비타시럽('챔프비타') → 기타 어린이영양제 → 어린이 비타민."""
+    name = _compact_name(item.get("name"))
+    cat = _compact_name(item.get("category_name"))
+    if "텐텐" in name:
+        return 0
+    if any(k in name for k in ("챔큐", "챔프비타", "비타시럽")):
+        return 1
+    if "어린이영양제" in cat:
+        return 2
+    return 3
+
+
+def _multivitamin_search(query: str, limit: int = 10) -> dict | None:
+    """종합영양제·멀티비타민 검색어를 '건강기능식품/마시는수액'의 멀티비타민 상품으로 확장한다.
+    검색어에 나이·성별(예: 50대 남성 멀티비타민)이 있으면 해당 프로필에 맞는 상품을 우선 정렬한다."""
+    limit = max(1, min(int(limit or 10), 30))
+    profile = ai_chat.extract_age_sex_profile(query)
+    if profile and profile.get("is_child"):
+        return _child_supplement_search(query, limit=limit)
+    collected: dict[str, dict] = {}
+    categories: list[dict] = []
+    meta: dict = {}
+
+    def add(it: dict) -> None:
+        if not isinstance(it, dict) or not it.get("name"):
+            return
+        if not _is_multivitamin_item(it):
+            return
+        cat = _compact_name(it.get("category_name"))
+        if cat and "건강기능식품" not in cat:
+            return
+        if not _multivitamin_allowed_by_profile(it, profile):
+            return
+        key = str(it.get("id") or "") or _compact_name(it.get("name"))
+        if key and key not in collected:
+            collected[key] = it
+
+    res = client.get_category_items(HEALTH_SUPPLEMENT_CATEGORY_NAME)
+    if not res.get("error"):
+        meta = res
+        cat = res.get("category") or {}
+        categories.append({"id": cat.get("id") or "", "name": cat.get("name") or HEALTH_SUPPLEMENT_CATEGORY_NAME})
+        for it in res.get("items") or []:
+            add(it)
+    for kw in _MULTIVITAMIN_SEARCH_TERMS:
+        try:
+            sr = client.search_products(kw, limit=limit)
+        except DeliveryKError:
+            continue
+        if not meta:
+            meta = sr
+        for it in sr.get("items") or []:
+            add(it)
+    if not collected:
+        return None
+    ranked = _rank_items(list(collected.values()), lambda it: _multivitamin_item_tier(it, profile))
+    first_cat = categories[0] if categories else {"id": "", "name": HEALTH_SUPPLEMENT_CATEGORY_NAME}
+    label = ai_chat.format_age_sex_profile(profile)
+    if profile and profile.get("is_senior"):
+        keywords = ["Centrum Silver 50+", "50세이상 섭취", "포맨" if profile.get("gender") == "male" else "우먼"]
+    elif profile and profile.get("gender") == "male":
+        keywords = ["올인원 포맨", "남성", "Centrum 센트륨도"]
+    elif profile and profile.get("gender") == "female":
+        keywords = ["여성 멀티비타민", "올인원 우먼", "Centrum 센트륨도"]
+    else:
+        keywords = ["Centrum", "센트륨", "멀티비타민"]
+    if label:
+        note = (
+            f"'{query}' 검색어에서 '{label}' 프로필을 확인해 '건강기능식품/마시는수액'의 멀티비타민·종합비타민 "
+            "상품으로 추려 정렬했습니다. 남성용/여성용/50대 이상(50+·Silver·50세이상 섭취)/성인 공용을 구분해 "
+            "프로필에 맞는 재고 있는(in_stock: true) 상품 1~3개만 추천하세요. 품절·판매중지 상품은 추천하지 마세요. "
+            + _STATUS_NOTE
+        )
+    else:
+        note = (
+            "종합영양제·멀티비타민 검색어를 '건강기능식품/마시는수액'의 멀티비타민·종합비타민 상품으로 추려 "
+            "정렬했습니다. 아직 나이·성별을 모르면 먼저 복용할 분의 나이와 성별(예: 30대 여성, 50대 남성)을 "
+            "물어보고, 확인되면 남성용(포맨·남성)/여성용(우먼·여성 멀티비타민)/50대 이상(50+·Silver)/성인 공용을 "
+            "구분해 재고 있는(in_stock: true) 상품 1~3개만 추천하세요. 품절·판매중지 상품은 추천하지 마세요. "
+            + _STATUS_NOTE
+        )
+    return {
+        "shop_id": meta.get("shop_id"),
+        "query": query,
+        "expanded_from": query,
+        "profile": label or None,
+        "matched_category": first_cat,
+        "matched_categories": categories,
+        "priority_keywords": keywords,
+        "total_matches": len(ranked),
+        "returned": len(ranked[:limit]),
+        "currency": "VND",
+        "shop_open_now": meta.get("shop_open_now"),
+        "shop_status_summary": meta.get("shop_status_summary"),
+        "note": note,
+        "items": ranked[:limit],
+        "fetched_at": meta.get("fetched_at"),
+        "from_cache": meta.get("from_cache"),
+    }
+
+
+def _child_supplement_search(query: str, limit: int = 10) -> dict | None:
+    """어린이 영양제 검색어(어린이 영양제·아이 영양제·텐텐츄정·챔프비타 등)를
+    '어린이영양제'·'어린이 일반의약품/어린이 제품'·'건강기능식품/마시는수액' 조회로 확장한다."""
+    limit = max(1, min(int(limit or 10), 30))
+    collected: dict[str, dict] = {}
+    categories: list[dict] = []
+    meta: dict = {}
+
+    def add(it: dict) -> None:
+        if not isinstance(it, dict) or not it.get("name"):
+            return
+        if not _is_child_supplement_item(it):
+            return
+        key = str(it.get("id") or "") or _compact_name(it.get("name"))
+        if key and key not in collected:
+            collected[key] = it
+
+    for cat_name in (CHILD_SUPPLEMENT_CATEGORY_NAME, CHILD_OTC_CATEGORY_NAME, HEALTH_SUPPLEMENT_CATEGORY_NAME):
+        res = client.get_category_items(cat_name)
+        if res.get("error"):
+            continue
+        if not meta:
+            meta = res
+        cat = res.get("category") or {}
+        categories.append({"id": cat.get("id") or "", "name": cat.get("name") or cat_name})
+        for it in res.get("items") or []:
+            add(it)
+    for kw in _CHILD_SUPPLEMENT_SEARCH_TERMS:
+        try:
+            sr = client.search_products(kw, limit=limit)
+        except DeliveryKError:
+            continue
+        if not meta:
+            meta = sr
+        for it in sr.get("items") or []:
+            add(it)
+    if not collected:
+        return None
+    ranked = _rank_items(list(collected.values()), _child_supplement_tier)
+    first_cat = categories[0] if categories else {"id": "", "name": CHILD_SUPPLEMENT_CATEGORY_NAME}
+    return {
+        "shop_id": meta.get("shop_id"),
+        "query": query,
+        "expanded_from": query,
+        "matched_category": first_cat,
+        "matched_categories": categories,
+        "priority_keywords": ["텐텐츄정", "챔큐 비타시럽"],
+        "total_matches": len(ranked),
+        "returned": len(ranked[:limit]),
+        "currency": "VND",
+        "shop_open_now": meta.get("shop_open_now"),
+        "shop_status_summary": meta.get("shop_status_summary"),
+        "note": (
+            "어린이 영양제 검색어를 '어린이영양제'·'어린이 일반의약품/어린이 제품'·'건강기능식품/마시는수액' "
+            "카테고리 조회로 확장했습니다. 재고 있는(in_stock: true) '텐텐츄정'과 '챔큐 비타시럽 어린이 종합영양 "
+            "1박스 10포'(손님이 말하는 '챔프비타'의 배달K 실제 등록명)를 우선 추천하고, 판매중지·품절 상품은 "
+            "추천하지 않습니다. 성인용 멀티비타민은 어린이에게 추천하지 마세요. "
+            + _STATUS_NOTE
+        ),
+        "items": ranked[:limit],
+        "fetched_at": meta.get("fetched_at"),
+        "from_cache": meta.get("from_cache"),
+    }
+
+
+def _mosquito_item_tier(item: dict) -> int:
+    """모기 기피제·벌레 물림 카테고리 정렬: 기피제 → 벌레 물림 제품 → 기타."""
+    name = _compact_name(item.get("name"))
+    if "기피" in name:
+        return 0
+    if any(k in name for k in ("버물리", "써버쿨", "물린", "벌레")):
+        return 1
+    return 2
+
+
+def _mosquito_search(query: str, limit: int = 10) -> dict | None:
+    """모기 기피제·모기약·벌레 물림 검색어를 '벌레물렸을때바르는약/모기기피제/개미약' 조회로 확장한다."""
+    limit = max(1, min(int(limit or 10), 30))
+    res = client.get_category_items(MOSQUITO_CATEGORY_NAME)
+    if res.get("error"):
+        return None
+    ranked = _rank_items(list(res.get("items") or []), _mosquito_item_tier)
+    cat = res.get("category") or {}
+    return {
+        "shop_id": res.get("shop_id"),
+        "query": query,
+        "expanded_from": query,
+        "matched_category": {"id": cat.get("id") or "", "name": cat.get("name") or MOSQUITO_CATEGORY_NAME},
+        "priority_keywords": ["모기 기피제", "레모스", "소펠", "버물리"],
+        "total_matches": len(ranked),
+        "returned": len(ranked[:limit]),
+        "currency": "VND",
+        "shop_open_now": res.get("shop_open_now"),
+        "shop_status_summary": res.get("shop_status_summary"),
+        "note": (
+            "모기 기피제·벌레 물림 검색어를 '벌레물렸을때바르는약/모기기피제/개미약' 카테고리 조회로 확장했습니다. "
+            "재고 있는(in_stock: true) 일반제품(모기 기피제: 레모스·소펠, 벌레 물림: 버물리키드·둥근머리 버물리 "
+            "에스겔·버물리에스액 등)만 추천하고, 조제약(증상별 조제약·어린이조제약)은 절대 추천하거나 언급하지 "
+            "마세요. 품절·판매중지 상품은 추천하지 않습니다. "
+            + _STATUS_NOTE
+        ),
+        "items": ranked[:limit],
+        "fetched_at": res.get("fetched_at"),
+        "from_cache": res.get("from_cache"),
+    }
+
+
+def _is_health_supplement_category(cat_name: Any) -> bool:
+    compact = _compact_name(cat_name)
+    return "건강기능식품" in compact or "마시는수액" in compact
+
+
+def _is_child_supplement_category(cat_name: Any) -> bool:
+    return "어린이영양제" in _compact_name(cat_name)
+
+
+def _is_mosquito_category(cat_name: Any) -> bool:
+    compact = _compact_name(cat_name)
+    return "벌레물렸" in compact or "모기기피" in compact
+
+
+def _health_supplement_item_tier(item: dict) -> int:
+    """건강기능식품 카테고리 정렬: 멀티비타민·종합비타민 상품을 앞에."""
+    return 0 if _is_multivitamin_item(item) else 1
+
+
 def _ingredient_expanded_search(query: str, base: str, limit: int = 10) -> dict | None:
     """'철분제'→'철분'처럼 ~제·~약 성분·효능 명사 검색어를 기본 성분명으로도 함께 검색한다."""
     limit = max(1, min(int(limit or 10), 30))
@@ -691,6 +1029,18 @@ def _ingredient_expanded_search(query: str, base: str, limit: int = 10) -> dict 
 
 def _expand_symptom_search(query: str, limit: int = 10) -> dict | None:
     """증상·성분명·영양제 검색어면 해당 카테고리/성분 조회로 확장한 결과를, 아니면 None을 돌려준다."""
+    if ai_chat.is_mosquito_query(query):
+        result = _mosquito_search(query, limit=limit)
+        if result is not None:
+            return result
+    if ai_chat.is_child_supplement_request(query) or ai_chat.is_child_supplement_product_query(query):
+        result = _child_supplement_search(query, limit=limit)
+        if result is not None:
+            return result
+    if ai_chat.is_multivitamin_request(query):
+        result = _multivitamin_search(query, limit=limit)
+        if result is not None:
+            return result
     if ai_chat.is_throat_search_term(query):
         return _throat_category_search(query, limit=limit)
     if ai_chat.is_momsal_only_symptom(query):
@@ -785,6 +1135,12 @@ def search_menu(query: str, limit: int = 10) -> str:
     접미사를 뗀 성분명('철분'·'칼슘'·'비타민'·'유산균'·'해열'·'변비')으로도 함께 검색합니다.
     빈혈 검색어는 철분제(바코민 헤비트 우선), 간영양제 검색어는 밀크씨슬·우루사·아티소,
     숙취해소제·숙취 검색어는 '숙취해소제/아티소' 카테고리(숙취해소제+아티소) 조회로 확장됩니다.
+    종합영양제·종합비타민·멀티비타민 검색어는 '건강기능식품/마시는수액'의 멀티비타민 상품으로 추려 정렬하며,
+    검색어에 나이·성별(예: 50대 남성 멀티비타민)이 있으면 남성용/여성용/50대 이상/성인 공용을 구분해 우선 정렬합니다.
+    '어린이 영양제'·'아이 영양제'·'텐텐츄정'·'챔프비타'(배달K 등록명 '챔큐 비타시럽') 검색어는 '어린이영양제'·
+    '어린이 일반의약품/어린이 제품'·'건강기능식품/마시는수액' 조회로 확장되어 텐텐츄정·챔큐 비타시럽을 우선 정렬합니다.
+    '모기 기피제'·'모기약'·'벌레 물렸을 때'·'버물리' 검색어는 '벌레물렸을때바르는약/모기기피제/개미약' 카테고리 조회로
+    확장됩니다(조제약 추천 금지).
 
     Args:
         query: 검색 키워드 (예: "타이레놀", "감기약", "비타민", "연고", "목통증", "두통"). 상품명과 태그에서 찾습니다.
@@ -891,6 +1247,32 @@ def get_category_items(category_name: str, on_sale_only: bool = False) -> str:
                 result["priority_note"] = (
                     "제산제/역류성식도염/소화제 카테고리입니다. 속쓰림·소화불량에는 재고 있는(in_stock: true) 제산제·"
                     "소화제를 우선 추천하고, 품절·판매중지 상품은 추천하지 않습니다."
+                )
+            elif _is_health_supplement_category(cat_name):
+                result["items"] = _rank_items(items, _health_supplement_item_tier)
+                result["priority_keywords"] = ["Centrum 센트륨도", "Centrum Silver 50+", "여성 멀티비타민", "올인원 포맨", "올인원 우먼"]
+                result["priority_note"] = (
+                    "건강기능식품/마시는수액 카테고리입니다. 종합영양제·멀티비타민 문의에는 먼저 복용할 분의 나이와 성별을 확인하세요. "
+                    "남성용(상품명에 남성·Men·포맨, 예: 대상웰라이프 올인원 포맨 멀티팩)·여성용(여성·Women·우먼, 예: 여성 멀티비타민+프로바이오틱스, "
+                    "대상웰라이프 올인원 우먼 멀티팩)·50대 이상(50+·Silver·50세이상 섭취, 예: Centrum Silver 50+   센트륨 50세이상 섭취  1박스 30정)·"
+                    "성인 공용(Centrum 센트륨도, 올인원 이뮨비타 멀티팩, Vacomin ActiZ, 컨디션멀티)을 구분해 나이·성별에 맞는 재고 있는"
+                    "(in_stock: true) 상품 1~3개만 추천하세요. 반대 성별·50세 미만에게 50+ 제품은 추천하지 마세요. 품절·판매중지 상품은 추천하지 않습니다."
+                )
+            elif _is_child_supplement_category(cat_name):
+                result["items"] = _rank_items(items, _child_supplement_tier)
+                result["priority_keywords"] = ["텐텐츄정", "챔큐 비타시럽"]
+                result["priority_note"] = (
+                    "어린이 영양제 카테고리입니다. 재고 있는(in_stock: true) '텐텐츄정'과 '챔큐 비타시럽 어린이 종합영양 1박스 10포'"
+                    "(손님이 말하는 '챔프비타'의 배달K 실제 등록명)를 우선 추천하세요. 텐텐츄정이 판매중지·품절이면 그렇다고 안내하고 "
+                    "재고 있는 챔큐 비타시럽을 추천하세요. 성인용 멀티비타민은 추천하지 마세요."
+                )
+            elif _is_mosquito_category(cat_name):
+                result["items"] = _rank_items(items, _mosquito_item_tier)
+                result["priority_keywords"] = ["모기 기피제", "레모스", "소펠", "버물리"]
+                result["priority_note"] = (
+                    "벌레물렸을때바르는약/모기기피제/개미약 카테고리입니다. 모기 기피제(레모스·소펠)와 벌레 물림 제품"
+                    "(버물리키드·둥근머리 버물리 에스겔·버물리에스액 등)만 추천하고, 조제약(증상별 조제약·어린이조제약)은 절대 추천하거나 "
+                    "언급하지 마세요. \"증상이 심한 경우\" 조제약 버튼도 안내하지 마세요."
                 )
             elif "조제약" in cat_name and ("증상별" in cat_name or "어린이" in cat_name):
                 result["priority_note"] = (
