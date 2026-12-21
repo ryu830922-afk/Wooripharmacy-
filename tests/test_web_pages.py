@@ -29,6 +29,10 @@ def test_chat_page_served_as_mobile_html(client):
     assert "100,000동 이상" in html
     assert "MIN_ORDER_VND = 100000" in html
     assert "최소 주문금액은 " in html and "이상이에요" in html
+    # 사장님 첫 인사 공지(welcome_notice) → 첫 인사 말풍선 안 공지 박스
+    assert "welcome_notice" in html
+    assert "welcome-notice" in html
+    assert "wn-head" in html and "wn-text" in html
 
 
 def test_admin_page_served_as_html(client):
@@ -42,6 +46,15 @@ def test_admin_page_served_as_html(client):
     assert "알림음 테스트" in html
     assert "AudioContext" in html
     assert "noindex" in html
+    # ⚙️ AI 답변 설정 섹션 (지침·첫 인사 공지 입력 + 저장·비우기 + API)
+    assert "AI 답변 설정" in html
+    assert "/api/admin/ai-settings" in html
+    assert "customInstructions" in html and "custom_instructions" in html
+    assert "welcomeNotice" in html and "welcome_notice" in html
+    assert "사장님 추가 안내 지침" in html
+    assert "첫 인사 공지" in html
+    assert "비우기" in html
+    assert "오늘 오후 2~4시 임시 휴무입니다" in html  # placeholder 예시
 
 
 def test_api_status_without_api_key(client, monkeypatch):
@@ -79,6 +92,7 @@ def test_api_shop_returns_live_fields_from_deliveryk_client(client, stub_dk):
     assert data["order_policy"]["min_order_vnd"] == 100000
     assert "3km" in data["order_policy"]["delivery_fee_policy"]
     assert "phone" in data["shop"]
+    assert data["welcome_notice"] == ""  # 사장님 첫 인사 공지 (기본은 비어 있음)
 
 
 def test_api_shop_reports_delivery_error_friendly(client, monkeypatch):

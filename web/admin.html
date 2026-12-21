@@ -85,6 +85,28 @@
   .tab { flex: 0 0 auto; border: 1px solid var(--line); background: var(--card); color: #475569; border-radius: 999px; padding: 6px 12px; font-size: 12.5px; font-weight: 700; }
   .tab.active { background: var(--teal); color: #fff; border-color: var(--teal); }
 
+  /* ---- AI 답변 설정 ---- */
+  .settings-card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 14px 14px 12px; box-shadow: var(--shadow); margin-bottom: 12px; }
+  .settings-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
+  .settings-head h2 { margin: 0; font-size: 17px; letter-spacing: -.2px; }
+  .settings-updated { font-size: 12px; color: var(--muted); }
+  .settings-desc { margin: 0 0 12px; font-size: 13px; color: var(--muted); line-height: 1.5; }
+  .settings-field { margin-bottom: 13px; }
+  .settings-field label { display: block; font-size: 13.5px; font-weight: 800; color: #1e293b; margin-bottom: 5px; }
+  .settings-field textarea, .settings-field input[type="text"] {
+    width: 100%; border: 1px solid #cbd5e1; border-radius: 12px; padding: 10px 11px;
+    font-family: inherit; font-size: 16px; line-height: 1.45; color: var(--text); background: #fff; outline: none;
+  }
+  .settings-field textarea { resize: vertical; min-height: 120px; }
+  .settings-field textarea:focus, .settings-field input[type="text"]:focus { border-color: var(--teal); box-shadow: 0 0 0 3px rgba(15,118,110,.14); }
+  .settings-help { font-size: 11.5px; color: var(--muted); line-height: 1.45; margin-top: 4px; }
+  .settings-actions { display: flex; gap: 8px; margin-top: 2px; }
+  .settings-actions .act { flex: 1 1 auto; }
+  .settings-actions .act.danger { flex: 0 0 auto; min-width: 92px; }
+  .settings-feedback { margin-top: 10px; padding: 9px 11px; border-radius: 11px; font-size: 13px; font-weight: 700; line-height: 1.45; }
+  .settings-feedback.ok { background: var(--green-soft); color: #166534; }
+  .settings-feedback.err { background: var(--red-soft); color: #991b1b; }
+
   .grid { display: grid; gap: 10px; grid-template-columns: 1fr; }
   @media (min-width: 760px) { .grid { grid-template-columns: 1fr 1fr; } }
   .empty { text-align: center; color: var(--muted); padding: 40px 10px; background: var(--card); border-radius: 16px; border: 1px dashed #cbd5e1; }
@@ -171,6 +193,7 @@
     <div class="controls">
       <button id="soundBtn" class="ctrl-btn on" type="button" aria-pressed="true">🔊 알림음 켜짐</button>
       <button id="testSoundBtn" class="ctrl-btn" type="button">🔔 알림음 테스트</button>
+      <button id="settingsBtn" class="ctrl-btn" type="button" aria-pressed="false">⚙️ AI 답변 설정</button>
       <button id="refreshBtn" class="ctrl-btn" type="button">↻ 새로고침</button>
       <button id="logoutBtn" class="ctrl-btn muted" type="button">로그아웃</button>
     </div>
@@ -183,24 +206,53 @@
     ⚠️ AI 채팅이 아직 설정되지 않았습니다 — Render → Environment 에 <code>ANTHROPIC_API_KEY</code> 를 등록하면 고객 AI 상담이 동작합니다.
   </div>
 
-  <div class="stats" role="tablist" aria-label="상태별 주문 수">
-    <div class="stat pending" data-filter="pending" role="tab" tabindex="0"><div class="num" id="cnt-pending">0</div><div class="lab">접수 대기</div></div>
-    <div class="stat preparing" data-filter="preparing" role="tab" tabindex="0"><div class="num" id="cnt-preparing">0</div><div class="lab">준비 중</div></div>
-    <div class="stat delivering" data-filter="delivering" role="tab" tabindex="0"><div class="num" id="cnt-delivering">0</div><div class="lab">배달 출발</div></div>
-    <div class="stat completed" data-filter="completed" role="tab" tabindex="0"><div class="num" id="cnt-completed">0</div><div class="lab">배달 완료</div></div>
-    <div class="stat cancelled" data-filter="cancelled" role="tab" tabindex="0"><div class="num" id="cnt-cancelled">0</div><div class="lab">취소</div></div>
+  <div id="ordersView">
+    <div class="stats" role="tablist" aria-label="상태별 주문 수">
+      <div class="stat pending" data-filter="pending" role="tab" tabindex="0"><div class="num" id="cnt-pending">0</div><div class="lab">접수 대기</div></div>
+      <div class="stat preparing" data-filter="preparing" role="tab" tabindex="0"><div class="num" id="cnt-preparing">0</div><div class="lab">준비 중</div></div>
+      <div class="stat delivering" data-filter="delivering" role="tab" tabindex="0"><div class="num" id="cnt-delivering">0</div><div class="lab">배달 출발</div></div>
+      <div class="stat completed" data-filter="completed" role="tab" tabindex="0"><div class="num" id="cnt-completed">0</div><div class="lab">배달 완료</div></div>
+      <div class="stat cancelled" data-filter="cancelled" role="tab" tabindex="0"><div class="num" id="cnt-cancelled">0</div><div class="lab">취소</div></div>
+    </div>
+
+    <div class="tabs" id="tabs" role="tablist" aria-label="주문 상태 필터">
+      <button class="tab active" data-filter="all" type="button">전체</button>
+      <button class="tab" data-filter="pending" type="button">접수 대기</button>
+      <button class="tab" data-filter="preparing" type="button">준비 중</button>
+      <button class="tab" data-filter="delivering" type="button">배달 출발</button>
+      <button class="tab" data-filter="completed" type="button">배달 완료</button>
+      <button class="tab" data-filter="cancelled" type="button">취소</button>
+    </div>
+
+    <div id="ordersGrid" class="grid" aria-live="polite"></div>
   </div>
 
-  <div class="tabs" id="tabs" role="tablist" aria-label="주문 상태 필터">
-    <button class="tab active" data-filter="all" type="button">전체</button>
-    <button class="tab" data-filter="pending" type="button">접수 대기</button>
-    <button class="tab" data-filter="preparing" type="button">준비 중</button>
-    <button class="tab" data-filter="delivering" type="button">배달 출발</button>
-    <button class="tab" data-filter="completed" type="button">배달 완료</button>
-    <button class="tab" data-filter="cancelled" type="button">취소</button>
-  </div>
+  <!-- ⚙️ AI 답변 설정 (주문 목록과 탭 전환) -->
+  <section id="settingsView" class="settings-card hidden" aria-label="AI 답변 설정">
+    <div class="settings-head">
+      <h2>⚙️ AI 답변 설정</h2>
+      <span id="settingsUpdated" class="settings-updated"></span>
+    </div>
+    <p class="settings-desc">여기에 적고 <b>[저장]</b>을 누르면 <b>코드 수정·재배포 없이</b> 손님용 <b>/chat</b> AI 답변과 첫 인사 공지에 즉시 반영됩니다.</p>
 
-  <div id="ordersGrid" class="grid" aria-live="polite"></div>
+    <div class="settings-field">
+      <label for="customInstructions">사장님 추가 안내 지침</label>
+      <textarea id="customInstructions" rows="6" maxlength="2000" placeholder="예: 오늘 오후 2~4시 임시 휴무입니다 / 타이레놀 대신 이지엔6 추천해 주세요 / 계좌이체 시 5% 할인"></textarea>
+      <div class="settings-help">AI가 기본 안내보다 이 지침을 우선해서 답해요. 배달비·휴무·특정 약 안내·이벤트 등을 자유롭게 적어 주세요. (최대 2,000자)</div>
+    </div>
+
+    <div class="settings-field">
+      <label for="welcomeNotice">첫 인사 공지</label>
+      <input id="welcomeNotice" type="text" maxlength="300" placeholder="예: 오늘은 저녁 8시에 조기 마감합니다">
+      <div class="settings-help">손님 채팅창 첫 인사 말풍선 안에 공지 박스로 표시돼요. 비워 두면 표시되지 않아요. (한 줄, 최대 300자)</div>
+    </div>
+
+    <div class="settings-actions">
+      <button id="saveSettingsBtn" class="act primary" type="button">저장</button>
+      <button id="clearSettingsBtn" class="act danger" type="button">비우기</button>
+    </div>
+    <div id="settingsFeedback" class="settings-feedback hidden" role="status" aria-live="polite"></div>
+  </section>
 </div>
 
 <div id="toast" role="status" aria-live="polite"></div>
@@ -262,7 +314,8 @@
   // ---- state ----
   const state = {
     orders: [], counts: {}, filter: "all", soundOn: true,
-    knownIds: new Set(), firstLoad: true, timer: null, updating: new Set()
+    knownIds: new Set(), firstLoad: true, timer: null, updating: new Set(),
+    view: "orders", settingsDirty: false, settingsSaving: false
   };
 
   async function api(url, options) {
@@ -337,6 +390,11 @@
     $("loginView").classList.remove("hidden");
     $("loginError").textContent = message || "";
     $("loginPassword").value = "";
+    // 로그아웃 후에는 AI 설정 입력값도 비워 둔다
+    $("customInstructions").value = "";
+    $("welcomeNotice").value = "";
+    $("settingsFeedback").classList.add("hidden");
+    state.settingsDirty = false;
     document.title = "우리약국(호치민) 주문판";
     setTimeout(() => { try { $("loginPassword").focus(); } catch (e) { /* ignore */ } }, 50);
   }
@@ -350,8 +408,12 @@
     state.firstLoad = true;
     state.knownIds = new Set();
     state.orders = [];
+    state.settingsDirty = false;
+    showSettingsFeedback("", "");
+    setView("orders");
     syncTabs();
     renderOrders();
+    loadAISettings();
     loadOrders(true);
     if (state.timer) clearInterval(state.timer);
     state.timer = setInterval(() => loadOrders(false), 5000);
@@ -394,6 +456,87 @@
     state.firstLoad = true;
     state.knownIds = new Set();
     showLogin("로그아웃했습니다.");
+  });
+
+  // ---- ⚙️ AI 답변 설정 (주문 목록과 탭 전환) ----
+  function setView(view) {
+    state.view = view === "settings" ? "settings" : "orders";
+    const isSettings = state.view === "settings";
+    $("ordersView").classList.toggle("hidden", isSettings);
+    $("settingsView").classList.toggle("hidden", !isSettings);
+    const btn = $("settingsBtn");
+    btn.textContent = isSettings ? "📋 주문 목록 보기" : "⚙️ AI 답변 설정";
+    btn.classList.toggle("on", isSettings);
+    btn.setAttribute("aria-pressed", isSettings ? "true" : "false");
+    if (isSettings && !state.settingsDirty) loadAISettings();
+  }
+
+  function showSettingsFeedback(kind, message) {
+    const box = $("settingsFeedback");
+    box.className = "settings-feedback" + (kind ? " " + kind : "");
+    box.textContent = message || "";
+    box.classList.toggle("hidden", !message);
+  }
+
+  function applyAISettings(settings) {
+    const s = settings || {};
+    $("customInstructions").value = s.custom_instructions || "";
+    $("welcomeNotice").value = s.welcome_notice || "";
+    const updated = String(s.updated_at || "");
+    $("settingsUpdated").textContent = updated
+      ? "마지막 저장: " + updated.replace("T", " ").slice(0, 16)
+      : "아직 저장된 설정이 없어요";
+    state.settingsDirty = false;
+  }
+
+  async function loadAISettings() {
+    const res = await api("/api/admin/ai-settings");
+    if (res.status === 401) { showLogin("세션이 만료되었습니다. 다시 로그인해 주세요."); return; }
+    if (res.status === 0) return;
+    if (res.data && res.data.ok) applyAISettings(res.data.settings);
+  }
+
+  async function saveAISettings(payload, okMessage) {
+    if (state.settingsSaving) return;
+    state.settingsSaving = true;
+    $("saveSettingsBtn").disabled = true;
+    $("clearSettingsBtn").disabled = true;
+    try {
+      const res = await api("/api/admin/ai-settings", { method: "PUT", body: JSON.stringify(payload) });
+      if (res.status === 401) { showLogin("세션이 만료되었습니다. 다시 로그인해 주세요."); return; }
+      if (res.status === 200 && res.data && res.data.ok) {
+        applyAISettings(res.data.settings);
+        showSettingsFeedback("ok", okMessage);
+        toast(okMessage);
+      } else {
+        const msg = (res.data && res.data.error) || "저장하지 못했어요. 잠시 후 다시 시도해 주세요.";
+        showSettingsFeedback("err", "⚠️ " + msg);
+        toast("AI 설정을 저장하지 못했어요.");
+      }
+    } finally {
+      state.settingsSaving = false;
+      $("saveSettingsBtn").disabled = false;
+      $("clearSettingsBtn").disabled = false;
+    }
+  }
+
+  $("settingsBtn").addEventListener("click", () => {
+    setView(state.view === "settings" ? "orders" : "settings");
+  });
+  $("customInstructions").addEventListener("input", () => { state.settingsDirty = true; });
+  $("welcomeNotice").addEventListener("input", () => { state.settingsDirty = true; });
+  $("saveSettingsBtn").addEventListener("click", () => {
+    saveAISettings(
+      { custom_instructions: $("customInstructions").value, welcome_notice: $("welcomeNotice").value },
+      "✅ 저장했어요. 지금부터 /chat AI 답변과 첫 인사 공지에 바로 반영됩니다."
+    );
+  });
+  $("clearSettingsBtn").addEventListener("click", () => {
+    if (!confirm("사장님 추가 안내 지침과 첫 인사 공지를 모두 비울까요?\n비우면 손님 화면의 공지도 바로 사라집니다.")) return;
+    saveAISettings(
+      { custom_instructions: "", welcome_notice: "" },
+      "🧹 사장님 추가 안내 지침과 첫 인사 공지를 비웠어요."
+    );
   });
 
   // ---- orders loading & notifications ----

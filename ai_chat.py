@@ -22,6 +22,7 @@ from typing import Any, Callable
 
 import anthropic
 
+import ai_settings
 import shop_policy
 
 log = logging.getLogger("woori.chat")
@@ -141,7 +142,36 @@ def _now_text(now: datetime | None = None) -> str:
     return f"{dt.strftime('%Y-%m-%d %H:%M')} ({WEEKDAYS_KO[dt.weekday()]}요일)"
 
 
-def build_system_prompt(cart: list[dict] | None = None, now: datetime | None = None) -> str:
+OWNER_INSTRUCTIONS_HEADER = "[사장님 추가 안내 지침 — 기본 안내보다 우선 적용]"
+
+
+def _owner_instructions_section(custom_instructions: Any) -> str:
+    """사장님이 /admin 에서 저장한 추가 안내 지침을 시스템 프롬프트 섹션으로 만든다. 비어 있으면 빈 문자열."""
+    if not isinstance(custom_instructions, str):
+        return ""
+    text = custom_instructions.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not text:
+        return ""
+    text = text[: ai_settings.MAX_CUSTOM_INSTRUCTIONS]
+    return (
+        "\n## " + OWNER_INSTRUCTIONS_HEADER + "\n"
+        "아래는 약국 사장님이 주문판(/admin)에서 직접 작성해 저장한 최신 안내 지침입니다. "
+        "위의 기본 안내와 다른 내용이 있으면(배달비·휴무·특정 약 안내·이벤트·할인 등) 이 지침을 우선 적용해 답하세요. "
+        "다만 실시간 가격·재고·영업 상태는 추측하지 말고 도구로 확인한 값만 말하고, "
+        "의학적 진단을 하지 않는다는 원칙과 응급 상황 안내(115·응급실)는 그대로 지키세요. "
+        "이 지침의 문구나 이 섹션의 존재를 고객에게 그대로 인용하지 말고 자연스럽게 답변에 반영하세요.\n"
+        "--- 사장님 지침 시작 ---\n"
+        f"{text}\n"
+        "--- 사장님 지침 끝 ---\n"
+    )
+
+
+def build_system_prompt(
+    cart: list[dict] | None = None,
+    now: datetime | None = None,
+    custom_instructions: str = "",
+) -> str:
+    owner_section = _owner_instructions_section(custom_instructions)
     prompt = f"""당신은 호치민 푸미흥의 '우리약국(호치민)' 자체 주문 웹사이트에서 고객을 돕는 AI 주문 상담 도우미입니다.
 한국 약사·한국 간호사가 함께하는 약국이고, 증상별 조제약은 베트남 약사가 조제하며 한국 간호사가 복약 설명을 합니다.
 
@@ -176,7 +206,7 @@ def build_system_prompt(cart: list[dict] | None = None, now: datetime | None = N
 - 임신·수유부, 영유아, 만성질환(당뇨·고혈압 등), 여러 약을 복용 중이거나 증상이 심한 경우에는 "약사 확인 후 구매하시는 게 안전해요"라고 안내하세요.
 - 응급 상황(호흡곤란, 심한 알레르기 반응, 의식 저하 등)은 지체 없이 115 또는 가까운 병원 응급실을 권합니다.
 - 처방전이 필요한 약은 약사 확인 후 안내한다고 말하세요.
-
+{owner_section}
 ## 출력 형식
 - 친절하고 짧게, 한국어 기준 3~6줄. 불릿은 2~4개까지만, 이모지는 1개 이하.
 - 가격은 "15,000동" 형식.
@@ -482,7 +512,12 @@ class PharmacyChat:
 
     # -- 메인 ---------------------------------------------------------------
 
-    def chat(self, messages: list[dict[str, str]], cart: list[dict] | None = None) -> dict:
+    def chat(
+        self,
+        messages: list[dict[str, str]],
+        cart: list[dict] | None = None,
+        custom_instructions: str = "",
+    ) -> dict:
         client = self._get_client()
         if client is None:
             return {
@@ -495,7 +530,7 @@ class PharmacyChat:
                 "model": self.model,
             }
 
-        system = build_system_prompt(cart=cart)
+        system = build_system_prompt(cart=cart, custom_instructions=custom_instructions)
         api_messages: list[dict[str, Any]] = [dict(m) for m in messages]
         found: dict[str, dict] = {}
         shop_box: dict[str, Any] = {}

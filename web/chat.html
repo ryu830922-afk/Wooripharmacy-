@@ -106,6 +106,14 @@
   .bubble li { margin: 2px 0; }
   .bubble code { background: rgba(15,118,110,.09); padding: 1px 5px; border-radius: 5px; font-size: 13px; }
   .msg.user .bubble code { background: rgba(255,255,255,.2); }
+  /* 사장님이 /admin [AI 답변 설정]에서 저장한 첫 인사 공지 박스 */
+  .bubble .welcome-notice {
+    margin-top: 9px; padding: 9px 11px; border-radius: 11px;
+    background: #fff7e6; border: 1px solid #fcd34d; border-left: 4px solid #f59e0b;
+    color: #78350f;
+  }
+  .bubble .welcome-notice .wn-head { font-size: 11.5px; font-weight: 800; color: var(--amber); letter-spacing: .2px; margin-bottom: 2px; }
+  .bubble .welcome-notice .wn-text { font-size: 13.5px; font-weight: 700; line-height: 1.45; white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; }
 
   /* product cards */
   .cards {
@@ -418,6 +426,7 @@
   let history = [];            // [{role, content}] for /api/chat
   let cart = [];               // [{id, name, price_vnd, image_url, qty, option_note}]
   let shopInfo = null;         // {status, hours, delivery, shop}
+  let welcomeNotice = "";      // /api/shop 이 준 첫 인사 공지 (사장님 설정)
   let aiConfigured = true;
   let sending = false;
   let tracker = { orderId: null, token: null, order: null, timer: null };
@@ -463,7 +472,7 @@
   }
 
   // ---- chat bubbles ----
-  function addMessage(role, text, products) {
+  function addMessage(role, text, products, notice) {
     const row = el("div", "msg " + role);
     if (role === "assistant") {
       const av = el("span", "avatar", "약");
@@ -473,6 +482,14 @@
     const body = el("div", "msg-body");
     const bubble = el("div", "bubble");
     bubble.innerHTML = formatReply(text);
+    if (role === "assistant" && notice) {
+      // 첫 인사 말풍선 안에 눈에 잘 띄는 공지 박스로 표시
+      const box = el("div", "welcome-notice");
+      box.setAttribute("role", "note");
+      box.appendChild(el("div", "wn-head", "📢 약국 공지"));
+      box.appendChild(el("div", "wn-text", notice));
+      bubble.appendChild(box);
+    }
     body.appendChild(bubble);
 
     if (role === "assistant" && Array.isArray(products) && products.length) {
@@ -623,6 +640,7 @@
   function applyShopInfo(info) {
     if (!info) return;
     shopInfo = info;
+    if (typeof info.welcome_notice === "string") welcomeNotice = info.welcome_notice.trim();
     const status = info.status || {};
     const hours = info.hours || {};
     const dot = $("shopDot");
@@ -991,7 +1009,7 @@
     text += "\n\n- 배달비: " + (d.delivery_fee_text || DELIVERY_FEE_TEXT);
     text += " · 최소주문 " + fmtVnd(Math.max(MIN_ORDER_VND, Number(d.min_order_vnd || 0))) + " 이상";
     if (d.estimated_time_text) text += " · 배달 예상 " + d.estimated_time_text;
-    addMessage("assistant", text);
+    addMessage("assistant", text, null, welcomeNotice);
   }
 
   // ---- events ----

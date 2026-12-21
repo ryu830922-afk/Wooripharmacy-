@@ -32,6 +32,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 import admin_auth
 import ai_chat
+import ai_settings
 import orders
 import shop_policy
 from ai_chat import PharmacyChat
@@ -264,6 +265,8 @@ def _env_int(name: str, default: int) -> int:
 
 
 order_store = orders.OrderStore()
+# AI 답변 설정(사장님 추가 지침·첫 인사 공지) — 주문과 같은 SQLite 파일의 settings 테이블에 저장
+ai_settings_store = ai_settings.AISettingsStore()
 chat_limiter = SlidingWindowLimiter(_env_int("CHAT_RATE_LIMIT", 30), 60.0)
 order_limiter = SlidingWindowLimiter(_env_int("ORDER_RATE_LIMIT", 20), 60.0)
 
@@ -347,6 +350,11 @@ async def api_shop(request: Request) -> Response:
         log.exception("api_shop 실패")
         return JSONResponse({"ok": False, "code": "deliveryk_error", "error": f"매장 정보를 불러오지 못했습니다: {exc}"}, status_code=502)
     info = shop_policy.apply_shop_policy(info)
+    try:
+        welcome_notice = ai_settings_store.get().get("welcome_notice", "")
+    except Exception:  # noqa: BLE001 - 설정을 못 읽어도 매장 정보는 돌려준다
+        log.exception("AI 설정(welcome_notice)을 읽지 못했습니다")
+        welcome_notice = ""
     return JSONResponse({
         "ok": True,
         "shop": info.get("shop") or {},
@@ -354,6 +362,7 @@ async def api_shop(request: Request) -> Response:
         "hours": info.get("hours") or {},
         "delivery": info.get("delivery") or {},
         "order_policy": info.get("order_policy") or {},
+        "welcome_notice": welcome_notice,
         "fetched_at": info.get("fetched_at"),
     })
 
@@ -381,8 +390,18 @@ async def api_chat(request: Request) -> Response:
         )
 
     cart = payload.get("cart") if isinstance(payload.get("cart"), list) else None
-    result = await run_in_threadpool(chat_service.chat, messages, cart)
+    result = await run_in_threadpool(_chat_with_owner_instructions, messages, cart)
     return JSONResponse(result)
+
+
+def _chat_with_owner_instructions(messages: list[dict[str, str]], cart: list[dict] | None) -> dict:
+    """매 요청마다 저장된 사장님 지침을 새로 읽어 시스템 프롬프트에 반영한다."""
+    try:
+        custom_instructions = ai_settings_store.get().get("custom_instructions", "")
+    except Exception:  # noqa: BLE001 - 설정을 못 읽어도 기본 지침으로 상담은 계속한다
+        log.exception("AI 답변 설정을 읽지 못했습니다(기본 지침으로 진행)")
+        custom_instructions = ""
+    return chat_service.chat(messages, cart, custom_instructions=custom_instructions)
 
 
 @mcp.custom_route("/api/orders", methods=["POST"])
@@ -539,6 +558,42 @@ async def admin_order_status(request: Request) -> Response:
     except orders.OrderError as exc:
         return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
     return JSONResponse({"ok": True, "changed": changed, "order": order, "server_time": now_iso()})
+
+
+@mcp.custom_route("/api/admin/ai-settings", methods=["GET", "PUT"])
+async def admin_ai_settings(request: Request) -> Response:
+    """사장님 AI 답변 설정 조회(GET) · 저장(PUT) — 관리자 세션 인증 필요."""
+    if not _admin_authed(request):
+        return _unauthorized()
+    if request.method == "GET":
+        try:
+            settings = await run_in_threadpool(ai_settings_store.get)
+        except Exception:  # noqa: BLE001
+            log.exception("AI 답변 설정 조회 실패")
+            return JSONResponse(
+                {"ok": False, "code": "settings_error", "error": "AI 답변 설정을 불러오지 못했습니다."},
+                status_code=500,
+            )
+        return JSONResponse({"ok": True, "settings": settings, "server_time": now_iso()})
+
+    try:
+        payload = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse(
+            {"ok": False, "code": "bad_json", "error": "요청 형식이 올바르지 않습니다."},
+            status_code=400,
+        )
+    try:
+        settings = await run_in_threadpool(ai_settings_store.update, payload)
+    except ai_settings.AISettingsError as exc:
+        return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
+    except Exception:  # noqa: BLE001
+        log.exception("AI 답변 설정 저장 실패")
+        return JSONResponse(
+            {"ok": False, "code": "settings_error", "error": "AI 답변 설정을 저장하지 못했습니다."},
+            status_code=500,
+        )
+    return JSONResponse({"ok": True, "settings": settings, "server_time": now_iso()})
 
 
 # ---------------------------------------------------------------------------

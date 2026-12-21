@@ -32,6 +32,7 @@ from starlette.testclient import TestClient  # noqa: E402
 
 import admin_auth  # noqa: E402
 import ai_chat  # noqa: E402
+import ai_settings  # noqa: E402
 import orders as orders_mod  # noqa: E402
 import server  # noqa: E402
 from deliveryk import DeliveryKError  # noqa: E402
@@ -216,13 +217,15 @@ def client():
 
 @pytest.fixture(autouse=True)
 def _clean_state(client):
-    """매 테스트 전: 쿠키·요청 제한·로그인 실패 기록 초기화."""
+    """매 테스트 전: 쿠키·요청 제한·로그인 실패 기록·AI 답변 설정 초기화."""
     client.cookies.clear()
     server.chat_limiter.reset()
     server.order_limiter.reset()
     admin_auth.reset_rate_limits()
     server.chat_service.reset_client()
+    server.ai_settings_store.reset()
     yield
+    server.ai_settings_store.reset()
 
 
 @pytest.fixture()
@@ -232,6 +235,16 @@ def tmp_store(tmp_path):
     server.order_store = store
     yield store
     server.order_store = previous
+    store.close()
+
+
+@pytest.fixture()
+def tmp_settings(tmp_path):
+    store = ai_settings.AISettingsStore(str(tmp_path / "orders.db"))
+    previous = server.ai_settings_store
+    server.ai_settings_store = store
+    yield store
+    server.ai_settings_store = previous
     store.close()
 
 

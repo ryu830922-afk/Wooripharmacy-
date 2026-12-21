@@ -125,8 +125,10 @@ def main() -> int:
         section("2. /chat · /admin HTML · /api/status")
         chat_html = client.get("/chat")
         check(chat_html.status_code == 200 and "우리약국" in chat_html.text and "/api/chat" in chat_html.text, "/chat HTML 200")
+        check("welcome_notice" in chat_html.text and "welcome-notice" in chat_html.text, "/chat HTML 에 첫 인사 공지 박스 코드")
         admin_html = client.get("/admin")
         check(admin_html.status_code == 200 and "주문판" in admin_html.text and "/api/admin/login" in admin_html.text, "/admin HTML 200")
+        check("AI 답변 설정" in admin_html.text and "/api/admin/ai-settings" in admin_html.text and "비우기" in admin_html.text, "/admin HTML 에 ⚙️ AI 답변 설정 폼")
         status = client.get("/api/status").json()
         check(status.get("ai_configured") is False and status.get("chat_model") == "claude-sonnet-5-5", "/api/status: AI 미설정·기본 모델")
 
@@ -201,6 +203,26 @@ def main() -> int:
         check(orders_data.get("ok") is True and any(o["order_id"] == order_id for o in orders_data.get("orders", [])), "주문 목록에 새 주문 포함")
         check(orders_data.get("counts", {}).get("pending", 0) >= 1, "접수 대기 카운트 ≥ 1")
 
+        section("6-1. ⚙️ AI 답변 설정 (/api/admin/ai-settings · /api/shop 공지)")
+        check(client.get("/api/admin/ai-settings").status_code == 401, "로그인 없이 AI 설정 조회 → 401")
+        check(client.put("/api/admin/ai-settings", json={"custom_instructions": "x"}).status_code == 401, "로그인 없이 AI 설정 저장 → 401")
+        settings0 = admin.get("/api/admin/ai-settings").json()
+        check(settings0.get("ok") is True and settings0["settings"] == {"custom_instructions": "", "welcome_notice": "", "updated_at": ""}, "기본 AI 설정은 빈 값")
+        check(client.get("/api/shop").json().get("welcome_notice") == "", "/api/shop 기본 welcome_notice 빈 값")
+        notice_text = "오늘은 저녁 8시에 조기 마감합니다"
+        instruction_text = "오늘 오후 2~4시 임시 휴무입니다\n계좌이체 시 5% 할인"
+        put = admin.put("/api/admin/ai-settings", json={"custom_instructions": instruction_text, "welcome_notice": notice_text})
+        put_data = put.json()
+        check(put.status_code == 200 and put_data.get("ok") is True, "AI 설정 저장 200")
+        check(put_data.get("settings", {}).get("custom_instructions") == instruction_text, "custom_instructions 저장")
+        check(put_data.get("settings", {}).get("welcome_notice") == notice_text, "welcome_notice 저장")
+        check(str(put_data.get("settings", {}).get("updated_at", "")).endswith("+07:00"), "updated_at 기록(+07:00)")
+        check(admin.get("/api/admin/ai-settings").json().get("settings") == put_data.get("settings"), "저장된 AI 설정 다시 조회")
+        check(client.get("/api/shop").json().get("welcome_notice") == notice_text, "/api/shop 에 welcome_notice 반영")
+        check(admin.put("/api/admin/ai-settings", json={"custom_instructions": "가" * 2001}).status_code == 400, "너무 긴 지침 → 400")
+        check(admin.put("/api/admin/ai-settings", json={}).status_code == 400, "빈 요청 → 400")
+        check(admin.get("/api/admin/ai-settings").json()["settings"]["welcome_notice"] == notice_text, "실패한 저장은 기존 값을 유지")
+
         section("7. 상태 변경 → 고객 폴링 반영")
         r = admin.post(f"/api/admin/orders/{order_id}/status", json={"status": "preparing"})
         check(r.status_code == 200 and r.json()["order"]["status"] == "preparing", "접수 확인 → 준비 중")
@@ -233,6 +255,9 @@ def main() -> int:
         relogin = admin.post("/api/admin/login", json={"password": "woori7537"})
         check(relogin.status_code == 200, "재시작 후 관리자 로그인")
         check(any(o["order_id"] == order_id for o in admin.get("/api/admin/orders").json()["orders"]), "재시작 후 주문 목록 유지")
+        persisted = admin.get("/api/admin/ai-settings").json().get("settings", {})
+        check(persisted.get("custom_instructions") == instruction_text and persisted.get("welcome_notice") == notice_text, "재시작 후에도 AI 답변 설정 유지 (같은 SQLite)")
+        check(client.get("/api/shop").json().get("welcome_notice") == notice_text, "재시작 후에도 /api/shop 공지 유지")
 
         check(not (ROOT / "orders.db").exists(), "저장소 폴더에 orders.db 가 생기지 않음 (ORDERS_DB_PATH 사용)")
     except Exception as exc:  # noqa: BLE001

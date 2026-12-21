@@ -6,6 +6,7 @@
    클로드 폰 앱·웹에서 **우리약국(호치민)의 배달K 매장(shop 7537) 공개 정보를 실시간으로 물어볼 수 있게** 해 줍니다. (MCP = Model Context Protocol, Streamable HTTP 방식)
 2. **자체 AI 주문 웹** — 고객용 AI 주문 상담 채팅(`/chat`)과 약사용 주문판(`/admin`).
    Claude API(`ANTHROPIC_API_KEY`)의 Tool Use로 배달K 실시간 가격·재고를 확인해 답하고, 고객이 장바구니로 주문하면 SQLite에 저장해 약사 주문판에서 상태를 바꾸면 고객 화면에 5초마다 실시간 반영됩니다.
+   `/admin` 의 **[⚙️ AI 답변 설정]** 에서 사장님이 안내 지침·첫 인사 공지를 적어 저장하면 코드 수정·재배포 없이 `/chat` AI 답변에 바로 반영됩니다.
 
 > **읽기 전용 원칙**은 그대로입니다. 서버는 배달K 공개 스토어프론트에 **GET 요청만** 보내며,
 > 배달K 로그인·주문·결제·가격 수정·재고 변경은 절대 하지 않습니다.
@@ -35,14 +36,15 @@ woori-pharmacy-claude-mcp/
 ├─ server.py              서버 (FastMCP + Streamable HTTP: /mcp · /health, 웹: /chat · /admin · /api/*)
 ├─ deliveryk.py           배달K 공개 API 읽기 전용 클라이언트 + 45초 캐시 + 상태 판정
 ├─ ai_chat.py             Claude Tool Use AI 주문 상담 (배달K 실시간 도구 5개 연결, 상품 카드 선택)
+├─ ai_settings.py         사장님 AI 답변 설정 저장소 (같은 SQLite의 settings 테이블: 추가 지침·첫 인사 공지)
 ├─ shop_policy.py         자체 주문 정책 (배달비 3km 이내 무료·3km 이상 그랩 요금 기준, 최소주문금액 100,000동)
 ├─ orders.py              주문 저장소 (SQLite, 주문번호 WR-YYYYMMDD-NNN, 상태 전이 규칙)
 ├─ admin_auth.py          관리자 비밀번호·서명 세션 쿠키·로그인 시도 제한
 ├─ rate_limit.py          공개 API 요청 제한 (분당)
 ├─ notifications.py       선택적 Telegram 새 주문 알림
-├─ web/chat.html          고객용 AI 주문 상담 페이지 (모바일 우선, 장바구니·주문서·5초 상태 추적)
-├─ web/admin.html         약사용 주문판 (로그인, 5초 폴링, Web Audio 알림음, 원탭 상태 변경)
-├─ tests/                 pytest 자동 테스트 (86개)
+├─ web/chat.html          고객용 AI 주문 상담 페이지 (모바일 우선, 장바구니·주문서·5초 상태 추적, 첫 인사 공지 박스)
+├─ web/admin.html         약사용 주문판 (로그인, 5초 폴링, Web Audio 알림음, 원탭 상태 변경, ⚙️ AI 답변 설정)
+├─ tests/                 pytest 자동 테스트 (106개)
 ├─ requirements.txt       필요한 파이썬 패키지
 ├─ requirements-dev.txt   테스트용 (pytest)
 ├─ render.yaml            Render 1클릭 Blueprint 배포 설정 (plan: free)
@@ -171,7 +173,7 @@ Render 주소가 공개 인터넷(HTTPS 443)에서 열려 있으면 됩니다. R
 | 주소 | 누가 | 하는 일 |
 |---|---|---|
 | `/chat` | 고객 (휴대폰) | AI 주문 상담 — 실시간 가격·재고로 추천, 상품 카드 [담기], 장바구니·주문서, 주문번호로 5초마다 상태 확인 |
-| `/admin` | 약사·운영자 | 주문판 — 로그인, 5초마다 새 주문 확인, 새 주문 알림음(Web Audio), 원탭 상태 변경 |
+| `/admin` | 약사·운영자 | 주문판 — 로그인, 5초마다 새 주문 확인, 새 주문 알림음(Web Audio), 원탭 상태 변경, ⚙️ AI 답변 설정(추가 지침·첫 인사 공지) |
 | `/mcp` | 클로드 커넥터 | 기존 배달K 실시간 조회 MCP (변경 없음) |
 | `/health` | Render 헬스체크 | 서버 상태 JSON |
 | `/` | 브라우저 | `/chat` 으로 안내 (API 클라이언트에는 기존 JSON 안내) |
@@ -204,6 +206,15 @@ Render 주소가 공개 인터넷(HTTPS 443)에서 열려 있으면 됩니다. R
 
 - **배달비**: 약국에서 **3km 이내 무료배송**, **3km 이상은 그랩(Grab) 요금 기준**으로 배달비 청구 (주문 접수 시 배달비 0동 저장, 3km 이상 주소는 약사가 그랩 요금을 확인해 안내)
 - **최소 주문금액**: **100,000동 이상** — 미만이면 `/chat` 장바구니와 `POST /api/orders` 가 `min_order` 오류로 안내합니다.
+
+### 4-2-2. ⚙️ AI 답변 설정 — 사장님이 폰에서 바로 바꾸기 (`/admin`)
+
+`/admin` 로그인 → 상단 **[⚙️ AI 답변 설정]** 버튼(주문 목록과 탭 전환)에서 두 가지를 적고 **[저장]** 하면, 코드 수정·재배포 없이 다음 `/chat` 답변부터 바로 반영됩니다. (주문 목록은 [📋 주문 목록 보기] 로 돌아오면 그대로 유지됩니다.)
+
+- **사장님 추가 안내 지침** (`custom_instructions`, 최대 2,000자): AI가 기본 안내보다 우선 적용하는 지침. 예) 오늘 오후 2~4시 임시 휴무입니다 / 타이레놀 대신 이지엔6 추천해 주세요 / 계좌이체 시 5% 할인. `/api/chat` 호출 때마다 새로 읽어 시스템 프롬프트의 `[사장님 추가 안내 지침 — 기본 안내보다 우선 적용]` 섹션으로 넣습니다.
+- **첫 인사 공지** (`welcome_notice`, 한 줄·최대 300자): `/chat` 첫 인사 말풍선 안에 노란 공지 박스로 표시됩니다. 비워 두면 표시되지 않습니다. (`GET /api/shop` 응답의 `welcome_notice` 로 전달)
+- **[비우기]**: 지침과 공지를 모두 빈 값으로 저장합니다.
+- 저장 위치: 주문과 같은 SQLite(`ORDERS_DB_PATH`, 기본 `orders.db`)의 `settings` 테이블. 저장·조회 API 는 `GET`/`PUT /api/admin/ai-settings` 이며 `/admin` 세션 인증이 필요합니다.
 
 ### 4-3. 알아 둘 점
 
