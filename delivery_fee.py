@@ -212,8 +212,8 @@ HCMC_LANDMARK_COORDS: dict[str, tuple[float, float, str]] = {
     "sunrise riverside": (10.6975, 106.7060, "Sunrise Riverside, Phước Kiển, Nhà Bè"),
     "선라이즈 리버사이드": (10.6975, 106.7060, "Sunrise Riverside, Phước Kiển, Nhà Bè"),
     # Happy Valley 단지 — 동별 좌표(사장님 사진 핀): A동(Nguyễn Văn Linh 북쪽 맞은편), I동, 단지 중앙
-    "happy valley block a": (10.7289, 106.7155, "Happy Valley Block A, Phú Mỹ Hưng, Tân Phong, Quận 7"),
-    "해피밸리 a동": (10.7289, 106.7155, "Happy Valley Block A, Phú Mỹ Hưng, Tân Phong, Quận 7"),
+    "happy valley block a": (10.7294, 106.7145, "Happy Valley Block A, Phú Mỹ Hưng, Tân Phong, Quận 7"),
+    "해피밸리 a동": (10.7294, 106.7145, "Happy Valley Block A, Phú Mỹ Hưng, Tân Phong, Quận 7"),
     "happy valley block i": (10.7299, 106.7131, "Happy Valley Block I, Phú Mỹ Hưng, Tân Phong, Quận 7"),
     "해피밸리 i동": (10.7299, 106.7131, "Happy Valley Block I, Phú Mỹ Hưng, Tân Phong, Quận 7"),
     "happy valley": (10.7294, 106.7135, "Happy Valley, Phú Mỹ Hưng, Tân Phong, Quận 7"),

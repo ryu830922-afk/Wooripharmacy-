@@ -885,11 +885,11 @@ def _no_network(monkeypatch):
         ("선라이즈 리버사이드", 10.6975, 106.7060, "Sunrise Riverside, Phước Kiển, Nhà Bè"),
         ("Sunrise Riverside Block A 1205", 10.6975, 106.7060, "Sunrise Riverside"),
         ("Happy Valley", 10.7294, 106.7135, "Happy Valley"),
-        ("Happy Valley Block A", 10.7289, 106.7155, "Happy Valley Block A"),
+        ("Happy Valley Block A", 10.7294, 106.7145, "Happy Valley Block A"),
         ("Happy Valley Block I", 10.7299, 106.7131, "Happy Valley Block I"),
         ("Happy Valley Block I, B-12-05", 10.7299, 106.7131, "Happy Valley Block I"),
-        ("해피밸리 A동", 10.7289, 106.7155, "Happy Valley Block A"),
-        ("해피밸리A동 1205호", 10.7289, 106.7155, "Happy Valley Block A"),
+        ("해피밸리 A동", 10.7294, 106.7145, "Happy Valley Block A"),
+        ("해피밸리A동 1205호", 10.7294, 106.7145, "Happy Valley Block A"),
         ("Sunrise Cityview Block A 1205", 10.7457, 106.7014, "Sunrise Cityview"),
         ("Sunrise Cityview Block B 1205호", 10.7457, 106.7014, "Sunrise Cityview"),
         ("Sunrise Cityview B1205", 10.7457, 106.7014, "Sunrise Cityview"),
@@ -952,8 +952,8 @@ def test_landmark_longest_key_first_and_standalone_rules():
 
 def test_happy_valley_blocks_have_explicit_landmark_coords():
     # 구글지도에서 Happy Valley 동이 엉뚱한 곳으로 잡히지 않도록 동별 좌표를 명시한다 (사장님 사진 핀)
-    assert delivery_fee.HCMC_LANDMARK_COORDS["happy valley block a"][:2] == (10.7289, 106.7155)
-    assert delivery_fee.HCMC_LANDMARK_COORDS["해피밸리 a동"][:2] == (10.7289, 106.7155)
+    assert delivery_fee.HCMC_LANDMARK_COORDS["happy valley block a"][:2] == (10.7294, 106.7145)
+    assert delivery_fee.HCMC_LANDMARK_COORDS["해피밸리 a동"][:2] == (10.7294, 106.7145)
     assert delivery_fee.HCMC_LANDMARK_COORDS["happy valley block i"][:2] == (10.7299, 106.7131)
     assert delivery_fee.HCMC_LANDMARK_COORDS["해피밸리 i동"][:2] == (10.7299, 106.7131)
     assert delivery_fee.HCMC_LANDMARK_COORDS["happy valley"][:2] == (10.7294, 106.7135)
@@ -963,10 +963,10 @@ def test_happy_valley_blocks_have_explicit_landmark_coords():
     hit_i_ko = delivery_fee.match_landmark("해피밸리 I동 1205호")
     assert hit_i_ko["lat"] == 10.7299 and hit_i_ko["lng"] == 106.7131
     hit_a = delivery_fee.match_landmark("Happy Valley Block A 1205")
-    assert hit_a["lat"] == 10.7289 and hit_a["lng"] == 106.7155
+    assert hit_a["lat"] == 10.7294 and hit_a["lng"] == 106.7145
     assert "Block A" in hit_a["display_name"]
     hit_a_ko = delivery_fee.match_landmark("해피밸리 A동")
-    assert hit_a_ko["lat"] == 10.7289 and hit_a_ko["lng"] == 106.7155
+    assert hit_a_ko["lat"] == 10.7294 and hit_a_ko["lng"] == 106.7145
     # 동을 지정하지 않은 'Happy Valley' 는 단지 중앙 좌표
     center = delivery_fee.match_landmark("Happy Valley")
     assert center["lat"] == 10.7294 and center["lng"] == 106.7135
