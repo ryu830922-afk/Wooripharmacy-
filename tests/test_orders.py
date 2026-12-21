@@ -344,6 +344,16 @@ def test_store_can_cancel_until_final(tmp_store):
     assert exc.value.status_code == 409
 
 
+def test_store_cannot_cancel_after_delivering(tmp_store):
+    validated = orders_mod.validate_order_payload(order_payload())
+    order, _ = tmp_store.create_order(validated, 0)
+    tmp_store.update_status(order["order_id"], "preparing")
+    tmp_store.update_status(order["order_id"], "delivering")
+    with pytest.raises(orders_mod.OrderError) as exc:
+        tmp_store.update_status(order["order_id"], "cancelled")
+    assert exc.value.status_code == 409
+
+
 # ---------------------------------------------------------------------------
 # 주문서 사진 첨부 (photo_data_url)
 # ---------------------------------------------------------------------------

@@ -28,7 +28,7 @@ VN_TZ = timezone(timedelta(hours=7))
 STATUS_FLOW: dict[str, dict[str, Any]] = {
     "pending": {"label": "접수 대기", "next": ["preparing", "cancelled"]},
     "preparing": {"label": "준비 중", "next": ["delivering", "cancelled"]},
-    "delivering": {"label": "배달 출발", "next": ["completed", "cancelled"]},
+    "delivering": {"label": "배달 출발", "next": ["completed"]},
     "completed": {"label": "배달 완료", "next": []},
     "cancelled": {"label": "취소", "next": []},
 }
