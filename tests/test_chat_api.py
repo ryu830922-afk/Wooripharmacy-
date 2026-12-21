@@ -1353,3 +1353,296 @@ def test_system_prompt_has_photo_attachment_guidance():
     assert "search_menu" in prompt and "[담기]" in prompt
     assert "다시 찍어 보내" in prompt
     assert ai_chat.SEVERE_SYMPTOM_BUTTON_LABEL in prompt
+
+
+# ---------------------------------------------------------------------------
+# 목 통증·목감기 → '기침,가래 목 감기약'(목감기 코너) 코프류 일반의약품 우선
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("목통증", True),
+        ("목 통증", True),
+        ("목이 아파요", True),
+        ("목 아파요", True),
+        ("목이 아프다", True),
+        ("목 따가워요", True),
+        ("목이 따가워요", True),
+        ("인후통", True),
+        ("인후염", True),
+        ("침 삼킬 때 아파요", True),
+        ("목감기", True),
+        ("목이 칼칼해요", True),
+        ("sore throat", True),
+        ("đau họng", True),
+        ("두통이 있어요", False),
+        ("허리 통증이 있어요", False),
+        ("타이레놀 있어요?", False),
+        ("", False),
+    ],
+)
+def test_is_throat_pain_symptom_detects_signs(text, expected):
+    assert ai_chat.is_throat_pain_symptom(text) is expected
+
+
+def test_system_prompt_has_throat_pain_category_rules():
+    prompt = ai_chat.build_system_prompt()
+    assert "## 목 통증 · 목감기 증상 추천 규칙" in prompt
+    assert 'get_category_items(category_name="기침,가래 목 감기약")' in prompt
+    assert 'search_menu(query="목통증")' in prompt
+    assert "화이투벤 코프연질캡슐" in prompt
+    assert "코프 계열 일반의약품을 최우선으로" in prompt
+    assert "살롱파스·타이레놀" in prompt
+    assert "15세 미만 어린이의 목 통증·목감기" in prompt
+
+
+def test_build_system_prompt_adds_throat_turn_hint_only_for_adult_throat_symptoms():
+    throat = ai_chat.build_system_prompt(user_message="목통증")
+    assert "## 이번 손님 메시지 — 목 통증·목감기 증상 감지" in throat
+    assert 'get_category_items(category_name="기침,가래 목 감기약")' in throat
+    assert "## 이번 손님 메시지 — 목 통증·목감기 증상 감지" not in ai_chat.build_system_prompt(user_message="두통이 있어요")
+    # 어린이·조제약 요청 턴에는 성인 목감기 동적 안내를 붙이지 않는다
+    assert "## 이번 손님 메시지 — 목 통증·목감기 증상 감지" not in ai_chat.build_system_prompt(user_message="아이 목이 아파요")
+    assert "## 이번 손님 메시지 — 목 통증·목감기 증상 감지" not in ai_chat.build_system_prompt(user_message="목통증 조제약 원해요")
+
+
+@pytest.mark.parametrize("query", ["목통증", "목이 아파요", "목 따가워요", "인후통", "침 삼킬 때 아파요", "목감기", "코프", "화이투벤"])
+def test_search_menu_expands_throat_queries_to_throat_category(stub_dk, query):
+    result = json.loads(server.search_menu(query))
+    assert result["matched_category"]["name"] == "기침,가래 목 감기약"
+    assert stub_dk.calls[0][0] == "get_category_items"
+    assert stub_dk.calls[0][1] == ("기침,가래 목 감기약",)
+    items = result["items"]
+    # 재고 있는 화이투벤 코프가 맨 앞, 코프 계열이 인후통 제품보다 우선
+    assert items[0]["name"] == "화이투벤 코프연질캡슐 1박스 10캡슐"
+    assert items[0]["category_name"] == "기침,가래 목 감기약"
+    assert items[0]["in_stock"] is True
+    in_stock_flags = [bool(it.get("in_stock")) for it in items]
+    assert in_stock_flags == sorted(in_stock_flags, reverse=True)  # 재고 있는 약만 앞에
+    names = [it["name"] for it in items]
+    assert names.index("모드코프S 한박스 10캡슐") < names.index("스트렙실 오리지널 트로키 Strepsils (1박스 24개)")
+    assert all(it["status"] == "판매중" for it in items[:3])
+
+
+def test_search_menu_leaves_unrelated_query_on_normal_search(stub_dk):
+    result = json.loads(server.search_menu("타이레놀"))
+    assert stub_dk.calls[0][0] == "search_products"
+    assert result["query"] == "타이레놀"
+    assert "matched_category" not in result
+
+
+def test_get_category_items_ranks_throat_and_pain_categories(stub_dk):
+    throat = json.loads(server.get_category_items("기침,가래 목 감기약"))
+    assert throat["priority_note"] and throat["priority_keywords"] == ["코프", "화이투벤"]
+    assert throat["items"][0]["name"] == "화이투벤 코프연질캡슐 1박스 10캡슐"
+    assert [it["in_stock"] for it in throat["items"]] == [True, True, True, True, True, False, False]
+
+    pain = json.loads(server.get_category_items("진통해열/소염제"))
+    assert pain["priority_note"] and "타이레놀 500mg" in pain["priority_keywords"]
+    names = [it["name"] for it in pain["items"]]
+    assert names[:4] == [
+        "타이레놀 500mg",
+        "타이레놀 이알 650mg(진통해열제) 박스 손상있음 구매시 참고해주세요!",
+        "탁센 400 이부프로펜(진통해열소염제)",
+        "탁센 덱시연질캡슐(진통해열소염제)",
+    ]
+    # 품절·판매중지 상품은 뒤로
+    tail = pain["items"][-2:]
+    assert {it["name"] for it in tail} == {"타이레놀 160mg 어린이", "애드빌 1박스 10캡슐(진통해열소염제)"}
+    assert all(it["in_stock"] is False for it in tail)
+    assert names.index("탁센 나프록센 1박스 10캡슐(진통소염제) 박스손상 있음 구매시 참고해주세요!") < names.index("타이레놀 160mg 어린이")
+
+
+@pytest.mark.parametrize("message", ["목통증", "목이 아파요", "인후통", "침 삼킬 때 아파요"])
+def test_chat_throat_pain_queries_throat_category_and_recommends_cough_otc(client, install_fake, stub_dk, message):
+    fake = install_fake([
+        FakeResponse([ToolUseBlock("tu_1", "get_category_items", {"category_name": "기침,가래 목 감기약"})], stop_reason="tool_use"),
+        FakeResponse([TextBlock(
+            "목통증에는 화이투벤 코프연질캡슐 1박스 10캡슐과 모드코프S 한박스 10캡슐을 우선 추천해요. "
+            "인후통에는 스트렙실 오리지널 트로키 Strepsils (1박스 24개)도 도움이 돼요."
+        )]),
+    ])
+    data = client.post("/api/chat", json=_user_msg(message)).json()
+    assert data["ok"] is True
+    assert data["tools_used"] == ["get_category_items"]
+    assert stub_dk.calls[0][0] == "get_category_items"
+    assert stub_dk.calls[0][1] == ("기침,가래 목 감기약",)
+    assert [c["id"] for c in data["products"]] == ["501", "502", "504"]
+    assert all(c["category_name"] == "기침,가래 목 감기약" for c in data["products"])
+    assert all(c["available"] is True for c in data["products"])
+    assert data["show_severe_symptom_button"] is True
+    system = fake.messages.calls[0]["system"]
+    assert 'get_category_items(category_name="기침,가래 목 감기약")' in system
+    assert "## 이번 손님 메시지 — 목 통증·목감기 증상 감지" in system
+
+
+def test_chat_throat_pain_via_search_menu_returns_ranked_throat_category(client, install_fake, stub_dk):
+    install_fake([
+        FakeResponse([ToolUseBlock("tu_1", "search_menu", {"query": "목통증"})], stop_reason="tool_use"),
+        FakeResponse([TextBlock("목통증에는 화이투벤 코프연질캡슐 1박스 10캡슐을 추천해요.")]),
+    ])
+    data = client.post("/api/chat", json=_user_msg("목통증")).json()
+    assert data["ok"] is True
+    assert data["tools_used"] == ["search_menu"]
+    assert [c["id"] for c in data["products"]] == ["501"]
+    assert data["products"][0]["category_name"] == "기침,가래 목 감기약"
+    assert data["show_severe_symptom_button"] is True
+
+
+# ---------------------------------------------------------------------------
+# 두통·몸살·열 → 진통소염제 코너(타이레놀 500mg·타이레놀 이알·탁센 이부프로펜·탁센 덱시)
+# 단독 몸살 → 탁센 나프록센 또는 몸살감기약 combo
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize(
+    "text, pain_fever, momsal_only",
+    [
+        ("두통", True, False),
+        ("두통이 있어요", True, False),
+        ("머리가 아파요", True, False),
+        ("열이 나요", True, False),
+        ("고열이에요", True, False),
+        ("몸살에 열도 나요", True, False),
+        ("몸살하고 두통이 있어요", True, False),
+        ("몸살만 있어요", False, True),
+        ("몸살기운만 있어요", False, True),
+        ("근육통만 있어요", False, True),
+        ("몸살인데 열은 없고 두통도 없어요", False, True),
+        ("허리 통증이 있어요", False, False),
+        ("타이레놀 있어요?", False, False),
+    ],
+)
+def test_pain_fever_and_momsal_only_classification(text, pain_fever, momsal_only):
+    assert ai_chat.is_pain_fever_symptom(text) is pain_fever
+    assert ai_chat.is_momsal_only_symptom(text) is momsal_only
+
+
+def test_system_prompt_has_pain_fever_and_momsal_only_rules():
+    prompt = ai_chat.build_system_prompt()
+    assert "## 두통 · 몸살 · 열 증상 추천 규칙" in prompt
+    assert 'get_category_items(category_name="진통해열/소염제")' in prompt
+    for name in ("타이레놀 500mg", "타이레놀 이알", "탁센 이부프로펜", "탁센 덱시"):
+        assert name in prompt
+    assert "단독 몸살" in prompt
+    assert "탁센 나프록센" in prompt and "몸살감기약 combo" in prompt
+    assert 'get_category_items(category_name="감기/장염약 combo(일반의약품)")' in prompt
+    assert "15세 미만 어린이·소아·유아의 두통·열·몸살" in prompt
+
+
+def test_build_system_prompt_adds_pain_or_momsal_turn_hint_for_adults_only():
+    pain = ai_chat.build_system_prompt(user_message="두통이 있어요")
+    assert "## 이번 손님 메시지 — 두통·몸살·열 증상 감지" in pain
+    assert "타이레놀 500mg, 타이레놀 이알" in pain
+    assert "## 이번 손님 메시지 — 단독 몸살·몸살기운 감지" not in pain
+
+    momsal = ai_chat.build_system_prompt(user_message="몸살만 있어요")
+    assert "## 이번 손님 메시지 — 단독 몸살·몸살기운 감지" in momsal
+    assert "탁센 나프록센" in momsal and "몸살감기약 combo" in momsal
+    assert "## 이번 손님 메시지 — 두통·몸살·열 증상 감지" not in momsal
+
+    # 어린이 증상은 기존 어린이 일반의약품 규칙 유지 — 어른용 동적 안내를 붙이지 않는다
+    child = ai_chat.build_system_prompt(user_message="아이 열이 나요")
+    assert "## 이번 손님 메시지 — 두통·몸살·열 증상 감지" not in child
+    assert "## 이번 손님 메시지 — 단독 몸살·몸살기운 감지" not in child
+
+
+@pytest.mark.parametrize("query", ["두통", "두통이 있어요", "머리가 아파요", "열이 나요", "몸살에 열도 나요"])
+def test_search_menu_expands_pain_fever_queries_to_pain_category(stub_dk, query):
+    result = json.loads(server.search_menu(query))
+    assert result["matched_category"]["name"] == "진통해열/소염제"
+    assert stub_dk.calls[0][0] == "get_category_items"
+    assert stub_dk.calls[0][1] == ("진통해열/소염제",)
+    names = [it["name"] for it in result["items"]]
+    assert names[:4] == [
+        "타이레놀 500mg",
+        "타이레놀 이알 650mg(진통해열제) 박스 손상있음 구매시 참고해주세요!",
+        "탁센 400 이부프로펜(진통해열소염제)",
+        "탁센 덱시연질캡슐(진통해열소염제)",
+    ]
+    assert result["items"][0]["in_stock"] is True
+    assert all(it["in_stock"] is True for it in result["items"][:6])
+    assert {it["status"] for it in result["items"][-2:]} == {"품절", "판매중지"}
+
+
+@pytest.mark.parametrize("query", ["몸살만 있어요", "몸살기운만 있어요", "근육통만 있어요"])
+def test_search_menu_expands_momsal_only_queries_to_naproxen_and_combo(stub_dk, query):
+    result = json.loads(server.search_menu(query))
+    assert [c["name"] for c in result["matched_categories"]] == [
+        "진통해열/소염제",
+        "감기/장염약 combo(일반의약품)",
+    ]
+    assert [c[0] for c in stub_dk.calls] == ["get_category_items", "get_category_items"]
+    assert stub_dk.calls[0][1] == ("진통해열/소염제",)
+    assert stub_dk.calls[1][1] == ("감기/장염약 combo(일반의약품)",)
+    names = [it["name"] for it in result["items"]]
+    assert names[0].startswith("탁센 나프록센")
+    assert names[1].startswith("탁센 나프록센")
+    assert names[2] == "몸살감기약 combo"
+    assert all(it["in_stock"] is True for it in result["items"][:3])
+
+
+@pytest.mark.parametrize("message", ["두통이 있어요", "열이 나요", "몸살에 열도 나요"])
+def test_chat_pain_fever_recommends_pain_category_first_line_without_sold_out(client, install_fake, stub_dk, message):
+    fake = install_fake([
+        FakeResponse([ToolUseBlock("tu_1", "get_category_items", {"category_name": "진통해열/소염제"})], stop_reason="tool_use"),
+        FakeResponse([TextBlock(
+            "말씀하신 증상에는 타이레놀 500mg, 타이레놀 이알 650mg(진통해열제) 박스 손상있음 구매시 참고해주세요!, "
+            "탁센 400 이부프로펜(진통해열소염제), 탁센 덱시연질캡슐(진통해열소염제)을 우선 추천해요. "
+            "애드빌 1박스 10캡슐(진통해열소염제)은 지금 판매중지예요."
+        )]),
+    ])
+    data = client.post("/api/chat", json=_user_msg(message)).json()
+    assert data["ok"] is True
+    assert data["tools_used"] == ["get_category_items"]
+    assert stub_dk.calls[0][0] == "get_category_items"
+    assert stub_dk.calls[0][1] == ("진통해열/소염제",)
+    # 재고 있는 타이레놀 500mg·타이레놀 이알·탁센 이부프로펜·탁센 덱시만 카드로, 판매중지 애드빌은 제외
+    assert [c["id"] for c in data["products"]] == ["101", "602", "603", "604"]
+    assert all(c["category_name"] == "진통해열/소염제" for c in data["products"])
+    assert all(c["available"] is True for c in data["products"])
+    assert "608" not in [c["id"] for c in data["products"]]
+    assert data["show_severe_symptom_button"] is True
+    system = fake.messages.calls[0]["system"]
+    assert 'get_category_items(category_name="진통해열/소염제")' in system
+    assert "## 이번 손님 메시지 — 두통·몸살·열 증상 감지" in system
+
+
+def test_chat_momsal_only_recommends_naproxen_or_momsal_combo(client, install_fake, stub_dk):
+    fake = install_fake([
+        FakeResponse([ToolUseBlock("tu_1", "search_menu", {"query": "몸살만 있어요"})], stop_reason="tool_use"),
+        FakeResponse([TextBlock(
+            "몸살만 있으실 때는 탁센 나프록센 1박스 10캡슐(진통소염제) 박스손상 있음 구매시 참고해주세요! 또는 "
+            "몸살감기약 combo를 우선 추천해요."
+        )]),
+    ])
+    data = client.post("/api/chat", json=_user_msg("몸살만 있어요")).json()
+    assert data["ok"] is True
+    assert data["tools_used"] == ["search_menu"]
+    assert [c[0] for c in stub_dk.calls] == ["get_category_items", "get_category_items"]
+    assert stub_dk.calls[0][1] == ("진통해열/소염제",)
+    assert stub_dk.calls[1][1] == ("감기/장염약 combo(일반의약품)",)
+    assert [c["id"] for c in data["products"]] == ["605", "701"]
+    assert data["products"][0]["category_name"] == "진통해열/소염제"
+    assert data["products"][1]["name"] == "몸살감기약 combo"
+    assert all(c["available"] is True for c in data["products"])
+    assert data["show_severe_symptom_button"] is True
+    system = fake.messages.calls[0]["system"]
+    assert "## 이번 손님 메시지 — 단독 몸살·몸살기운 감지" in system
+    assert "## 이번 손님 메시지 — 두통·몸살·열 증상 감지" not in system
+
+
+def test_chat_child_fever_keeps_child_rule_without_adult_pain_turn_hint(client, install_fake, stub_dk):
+    fake = install_fake([
+        FakeResponse([ToolUseBlock("tu_1", "get_category_items", {"category_name": "어린이 일반의약품"})], stop_reason="tool_use"),
+        FakeResponse([TextBlock("아이 열에는 누로펜 시럽(이부프로펜) 100MG/5ML 1병 60ml을 먼저 추천해요.")]),
+    ])
+    data = client.post("/api/chat", json=_user_msg("아이 열이 나요")).json()
+    assert data["ok"] is True
+    assert stub_dk.calls[0][0] == "get_category_items"
+    assert stub_dk.calls[0][1] == ("어린이 일반의약품",)
+    assert [c["id"] for c in data["products"]] == ["301"]
+    assert data["show_severe_symptom_button"] is True
+    system = fake.messages.calls[0]["system"]
+    assert "## 두통 · 몸살 · 열 증상 추천 규칙" in system  # 정적 규칙은 있음
+    assert "## 이번 손님 메시지 — 두통·몸살·열 증상 감지" not in system  # 어른용 동적 안내는 없음

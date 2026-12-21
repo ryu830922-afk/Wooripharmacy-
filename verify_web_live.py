@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import os
 import re
@@ -57,6 +58,18 @@ def check(condition: bool, label: str) -> None:
 
 def section(title: str) -> None:
     print(f"\n== {title}")
+
+
+def mcp_call(client, name: str, arguments: dict, req_id: int = 1) -> dict:
+    """MCP /mcp tools/call 응답의 JSON 텍스트를 dict 로 돌려준다."""
+    resp = client.post(
+        "/mcp",
+        json={"jsonrpc": "2.0", "id": req_id, "method": "tools/call", "params": {"name": name, "arguments": arguments}},
+        headers={"Content-Type": "application/json", "Accept": "application/json, text/event-stream"},
+    )
+    resp.raise_for_status()
+    text = resp.json()["result"]["content"][0]["text"]
+    return json.loads(text)
 
 
 def port_open(port: int) -> bool:
@@ -213,6 +226,32 @@ def main() -> int:
             "/api/chat 일반의약품 추천 카드 → '증상이 심한 경우' 버튼 플래그 판정",
         )
         check('id="quickReplies"' in admin_html.text and "빠른 질문 버튼 (한 줄에 하나씩, 최대 8개)" in admin_html.text and "quick_replies" in admin_html.text and "찾으시는 약이 없는 경우" in admin_html.text, "/admin HTML 빠른 질문 버튼 입력칸(기본 6개 버튼 안내)")
+        check(
+            ai_chat.is_throat_pain_symptom("목통증") is True
+            and ai_chat.is_throat_pain_symptom("목이 아파요") is True
+            and ai_chat.is_throat_pain_symptom("목 따가워요") is True
+            and ai_chat.is_throat_pain_symptom("인후통") is True
+            and ai_chat.is_throat_pain_symptom("침 삼킬 때 아파요") is True
+            and ai_chat.is_throat_pain_symptom("두통이 있어요") is False
+            and 'get_category_items(category_name="기침,가래 목 감기약")' in ai_chat.build_system_prompt()
+            and "화이투벤 코프연질캡슐" in ai_chat.build_system_prompt()
+            and "## 이번 손님 메시지 — 목 통증·목감기 증상 감지" in ai_chat.build_system_prompt(user_message="목통증"),
+            "목 통증·목감기 증상 → '기침,가래 목 감기약'(목감기 코너) 코프류 우선 시스템 프롬프트·동적 안내",
+        )
+        check(
+            ai_chat.is_pain_fever_symptom("두통이 있어요") is True
+            and ai_chat.is_pain_fever_symptom("열이 나요") is True
+            and ai_chat.is_pain_fever_symptom("몸살에 열도 나요") is True
+            and ai_chat.is_momsal_only_symptom("몸살만 있어요") is True
+            and ai_chat.is_momsal_only_symptom("근육통만 있어요") is True
+            and ai_chat.is_momsal_only_symptom("몸살에 열도 나요") is False
+            and ai_chat.symptom_turn_hint("아이 열이 나요") == ""
+            and 'get_category_items(category_name="진통해열/소염제")' in ai_chat.build_system_prompt()
+            and "몸살감기약 combo" in ai_chat.build_system_prompt()
+            and "## 이번 손님 메시지 — 두통·몸살·열 증상 감지" in ai_chat.build_system_prompt(user_message="두통이 있어요")
+            and "## 이번 손님 메시지 — 단독 몸살·몸살기운 감지" in ai_chat.build_system_prompt(user_message="몸살만 있어요"),
+            "두통·몸살·열 → 진통소염제 코너 / 단독 몸살 → 탁센 나프록센·몸살감기약 combo 규칙",
+        )
         status = client.get("/api/status").json()
         check(status.get("ai_configured") is False and status.get("chat_model") == "claude-sonnet-5-5", "/api/status: AI 미설정·기본 모델")
 
@@ -262,6 +301,49 @@ def main() -> int:
 
         section("5. 실제 배달K 상품으로 주문 생성")
         dk = DeliveryKClient(cache_ttl=45)
+        # 목감기 코너·진통소염제 코너·몸살감기약 combo 실제 재고 확인 + MCP search_menu 증상 검색 확장 확인
+        throat_cat = dk.get_category_items("기침,가래 목 감기약")
+        throat_items = throat_cat.get("items") or []
+        hit_to_cough = next((it for it in throat_items if "화이투벤" in it.get("name", "") and "코프" in it.get("name", "")), None)
+        check(
+            hit_to_cough is not None and hit_to_cough.get("in_stock") is True,
+            f"목감기 코너 '기침,가래 목 감기약' 재고 화이투벤 코프 확인: {hit_to_cough.get('name') if hit_to_cough else None}",
+        )
+        pain_cat = dk.get_category_items("진통해열/소염제")
+        pain_items = pain_cat.get("items") or []
+        for label, predicate in (
+            ("타이레놀 500mg", lambda n: "타이레놀" in n and "500mg" in n),
+            ("타이레놀 이알", lambda n: "타이레놀이알" in n.replace(" ", "")),
+            ("탁센 이부프로펜", lambda n: "탁센" in n and "이부프로펜" in n),
+            ("탁센 덱시", lambda n: "탁센" in n and "덱시" in n),
+            ("탁센 나프록센", lambda n: "탁센" in n and "나프록센" in n),
+        ):
+            hit = next((it for it in pain_items if predicate(it.get("name", ""))), None)
+            check(hit is not None and hit.get("in_stock") is True, f"진통소염제 코너 재고 상품 확인 · {label}: {hit.get('name') if hit else None}")
+        combo_cat = dk.get_category_items("감기/장염약 combo(일반의약품)")
+        combo_hit = next((it for it in (combo_cat.get("items") or []) if it.get("name") == "몸살감기약 combo"), None)
+        check(combo_hit is not None and combo_hit.get("in_stock") is True, f"몸살감기약 combo 재고 확인: {combo_hit.get('name') if combo_hit else None}")
+
+        mcp_throat = mcp_call(client, "search_menu", {"query": "목통증", "limit": 10})
+        throat_names = [it.get("name") for it in mcp_throat.get("items", [])]
+        check(
+            mcp_throat.get("matched_category", {}).get("name") == "기침,가래 목 감기약"
+            and throat_names and "화이투벤" in throat_names[0] and "코프" in throat_names[0],
+            f"MCP search_menu('목통증') → 목감기 코너 확장·화이투벤 코프 우선: {throat_names[0] if throat_names else None}",
+        )
+        mcp_pain = mcp_call(client, "search_menu", {"query": "두통", "limit": 10})
+        pain_names = [it.get("name") for it in mcp_pain.get("items", [])]
+        check(
+            mcp_pain.get("matched_category", {}).get("name") == "진통해열/소염제"
+            and pain_names and "타이레놀 500mg" in pain_names[0],
+            f"MCP search_menu('두통') → 진통소염제 코너 확장·타이레놀 500mg 우선: {pain_names[0] if pain_names else None}",
+        )
+        mcp_momsal = mcp_call(client, "search_menu", {"query": "몸살만 있어요", "limit": 10})
+        momsal_names = [it.get("name") for it in mcp_momsal.get("items", [])]
+        check(
+            momsal_names and "탁센 나프록센" in momsal_names[0] and "몸살감기약 combo" in momsal_names[:3],
+            f"MCP search_menu('몸살만 있어요') → 탁센 나프록센·몸살감기약 combo 우선: {momsal_names[:3]}",
+        )
         found = dk.search_products("타이레놀", limit=5)
         sale = next((it for it in found.get("items", []) if it.get("status") == "판매중"), None) or (found.get("items") or [None])[0]
         check(sale is not None and sale.get("status") == "판매중", f"실제 판매중 상품 조회: {sale.get('name') if sale else None} ({sale.get('price_text') if sale else ''}, orderable_now={sale.get('orderable_now') if sale else None})")

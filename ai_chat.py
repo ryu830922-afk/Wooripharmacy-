@@ -83,7 +83,12 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "지금 주문 가능한지(orderable_now), 재고(stock), 카테고리(category_name), 옵션 여부(has_options), "
             "옵션 요약(options_summary), 옵션 상세(options: [{name(그룹명), type(택1/복수선택), options:[{name, extra_vnd}]}]), "
             "설명(description), 사진(image_url)이 포함된다. 가격 단위는 베트남 동(VND). "
-            "증상별 조제약은 옵션(약물 알러지 유무, 증상 체크, 항생제·연고 등 추가 약)이 있으니 options_summary 로 안내한다."
+            "증상별 조제약은 옵션(약물 알러지 유무, 증상 체크, 항생제·연고 등 추가 약)이 있으니 options_summary 로 안내한다. "
+            "'목통증'·'목이 아파요'·'목 따가워요'·'인후통'·'침 삼킬 때 아파요'·'목감기' 같은 목 통증 표현이나 "
+            "'코프'·'화이투벤' 검색어는 배달K '기침,가래 목 감기약'(목감기 코너) 카테고리 조회로 확장되어 "
+            "재고 있는 코프 계열 일반의약품(화이투벤 코프연질캡슐 등)이 앞에 정렬돼 돌아온다. "
+            "'두통'·'열'·'몸살' 같은 표현은 '진통해열/소염제'(진통소염제 코너) 조회로 확장되고, "
+            "단독 몸살 표현은 탁센 나프록센·몸살감기약 combo가 앞에 정렬돼 돌아온다."
         ),
         "input_schema": {
             "type": "object",
@@ -118,6 +123,8 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "옵션 요약(options_summary), 사진이 포함된다. "
             "증상별 조제약은 이 도구로 category_name=\"증상별 조제약\" 을 조회하면 된다(어린이 조제약은 \"어린이조제약\", 어린이 일반의약품은 \"어린이 일반의약품\"). "
             "증상별 조제약·어린이조제약 조회는 손님이 \"증상이 심한 경우\" 버튼을 누르거나 조제약을 직접 요청한 턴에서만 한다. "
+            "목 통증·목감기·인후통 손님에게는 category_name=\"기침,가래 목 감기약\"(목감기 코너)을 조회해 재고 있는 코프 계열 일반의약품(화이투벤 코프연질캡슐 등)을 우선 추천한다. "
+            "두통·몸살·열 손님에게는 category_name=\"진통해열/소염제\"(진통소염제 코너)을 조회해 타이레놀 500mg·타이레놀 이알·탁센 이부프로펜·탁센 덱시를 우선 추천하고, 단독 몸살에는 탁센 나프록센 또는 몸살감기약 combo를 우선 추천한다. "
             "여러 카테고리가 일치하면 candidates 를, 없으면 available_categories(전체 이름)를 돌려준다."
         ),
         "input_schema": {
@@ -125,7 +132,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "properties": {
                 "category_name": {
                     "type": "string",
-                    "description": "카테고리 이름(정확한 이름, 짧은 표시명, 일부 키워드 모두 가능). 예: \"진통해열/소염제\", \"증상별 조제약\", \"어린이조제약\", \"어린이 일반의약품\", \"감기\"",
+                    "description": "카테고리 이름(정확한 이름, 짧은 표시명, 일부 키워드 모두 가능). 예: \"진통해열/소염제\", \"기침,가래 목 감기약\", \"증상별 조제약\", \"어린이조제약\", \"어린이 일반의약품\", \"감기\"",
                 },
                 "on_sale_only": {
                     "type": "boolean",
@@ -257,6 +264,230 @@ def is_compounded_product(item: Any) -> bool:
     return "조제약" in text
 
 
+# ---------------------------------------------------------------------------
+# 목 통증 · 목감기 증상 → '목감기 코너' 우선 조회
+# 배달K 실제 카테고리 이름은 "기침,가래 목 감기약" (손님들이 말하는 '목감기 코너')
+# ---------------------------------------------------------------------------
+THROAT_CATEGORY_NAME = "기침,가래 목 감기약"
+THROAT_PAIN_KEYWORDS = (
+    "목통증", "목에통증", "목이아프", "목아프", "목이아파", "목아파",
+    "목이따가", "목따가", "목이따끔", "목따끔", "목이칼칼", "목칼칼",
+    "목이붓", "목붓", "목이부어", "목부어", "인후통", "인후염", "목감기",
+    "침삼킬", "침을삼킬", "침넘길", "편도염", "목에가래", "목에뭐가걸린",
+    "목이잠겼", "쉰목소리",
+)
+THROAT_PAIN_PHRASES = (
+    "sore throat", "throat pain", "throat ache",
+    "đau họng", "viêm họng", "đau cổ họng",
+)
+THROAT_SEARCH_KEYWORDS = ("화이투벤", "코프")
+CHILD_MENTION_PREFIXES = (
+    "어린이", "아이", "아기", "소아", "유아", "영유아", "아동", "키즈",
+    "child", "kid", "baby",
+)
+CHILD_MENTION_EXCEPTIONS = ("아이스", "아이패드", "아이폰", "아이비", "아이템")
+
+# 목 통증·목감기 증상이 감지된 턴에만 시스템 프롬프트 끝에 덧붙이는 동적 안내
+THROAT_PAIN_TURN_HINT = (
+    "\n\n## 이번 손님 메시지 — 목 통증·목감기 증상 감지 (목감기 코너 우선)\n"
+    "- 이번 손님 메시지는 목 통증·목감기·인후통 증상입니다.\n"
+    "- 첫 도구로 get_category_items(category_name=\"기침,가래 목 감기약\") 을 호출해 지금 재고 있는 상품을 확인한 뒤, "
+    "상품명에 \"코프\"가 들어간 코프 계열 일반의약품(화이투벤 코프연질캡슐 등)을 최우선으로 2~3개 추천하고, "
+    "인후통·목감기 일반의약품(스트렙실·목 스프레이·가글·인후염 캔디)을 1개 이내로 덧붙이세요.\n"
+    "- search_menu(\"목통증\") 결과의 파스·진통제는 이번 추천에서 제외하세요. 재고 있는 약(in_stock: true)만 정확한 상품명 그대로 적으세요."
+)
+
+
+def _compact_text(text: Any) -> str:
+    return re.sub(r"\s+", "", str(text or "")).lower()
+
+
+def is_throat_pain_symptom(text: Any) -> bool:
+    """손님 메시지가 목 통증·목감기·인후통 증상인지 (띄어쓰기 변형 포함)."""
+    raw = str(text or "").strip().lower()
+    if not raw:
+        return False
+    compact = _compact_text(raw)
+    if any(keyword in compact for keyword in THROAT_PAIN_KEYWORDS):
+        return True
+    spaced = re.sub(r"\s+", " ", raw)
+    return any(phrase in spaced for phrase in THROAT_PAIN_PHRASES)
+
+
+def is_throat_search_term(query: Any) -> bool:
+    """search_menu 검색어가 목 통증·목감기 증상 또는 코프·화이투벤 관련인지 (목감기 코너로 확장)."""
+    if is_throat_pain_symptom(query):
+        return True
+    compact = _compact_text(query)
+    return any(keyword in compact for keyword in THROAT_SEARCH_KEYWORDS)
+
+
+def _mentions_child(text: Any) -> bool:
+    """메시지가 15세 미만 어린이·아이 증상을 말하는지 (어린이 규칙을 우선 적용)."""
+    raw = str(text or "").lower()
+    if not raw:
+        return False
+    tokens = [t for t in re.split(r"[\s,./·()\[\]~!?\"'…-]+", raw) if t]
+    for token in tokens:
+        if token.startswith(CHILD_MENTION_EXCEPTIONS):
+            continue
+        if any(token.startswith(prefix) for prefix in CHILD_MENTION_PREFIXES):
+            return True
+    return False
+
+
+def is_throat_category_name(name: Any) -> bool:
+    """카테고리 이름이 목감기 코너(기침,가래 목 감기약)인지."""
+    compact = _compact_text(name)
+    return compact in ("기침,가래목감기약", "기침·가래목감기약") or ("목감기" in compact and "조제약" not in compact)
+
+
+def throat_pain_turn_hint(user_message: Any) -> str:
+    """이번 손님 메시지가 성인 목 통증·목감기 증상일 때만 추가하는 동적 시스템 안내."""
+    text = str(user_message or "")
+    if not is_throat_pain_symptom(text):
+        return ""
+    if is_compounded_request(text) or is_sold_out_question(text) or is_pharmacist_connect_request(text):
+        return ""
+    if _mentions_child(text):
+        return ""
+    return THROAT_PAIN_TURN_HINT
+
+
+# ---------------------------------------------------------------------------
+# 두통 · 몸살 · 열 증상 → '진통소염제 코너' / 단독 몸살 → 탁센 나프록센 · 몸살감기약 combo
+# 배달K 실제 카테고리 이름: "진통해열/소염제", "감기/장염약 combo(일반의약품)"
+# ---------------------------------------------------------------------------
+PAIN_CATEGORY_NAME = "진통해열/소염제"
+MOMSAL_COMBO_CATEGORY_NAME = "감기/장염약 combo(일반의약품)"
+HEADACHE_KEYWORDS = (
+    "두통", "편두통", "머리아프", "머리아파", "머리가아프", "머리가아파",
+    "머리아픈", "머리아플", "머리지끈", "머리쑤시", "머리가뻑뻑", "headache",
+)
+FEVER_KEYWORDS = (
+    "발열", "고열", "미열", "열이나", "열이있", "열나요", "열나서", "열났",
+    "열이높", "열높", "열이많", "열떨어", "열동반", "열증상", "열기운",
+    "열이심", "오한", "fever", "sốt",
+)
+FEVER_STANDALONE_TOKENS = ("열", "열이", "열은", "열을", "열도", "열과", "열만", "열이랑", "열까지")
+MOMSAL_KEYWORDS = (
+    "몸살", "근육통", "몸이쑤시", "몸이쑤셔", "몸이아프", "몸이아파",
+    "온몸이아파", "온몸이쑤시", "온몸이쑤셔", "몸이으슬", "으슬으슬",
+    "몸에힘", "bodyache", "body ache", "đau mình", "nhức mỏi",
+)
+COMPOSITE_EXTRA_KEYWORDS = (
+    "기침", "콧물", "코막힘", "재채기", "가래", "코감기", "감기", "설사",
+    "구토", "메스꺼", "배탈", "속쓰", "복통", "어지러",
+)
+_NEGATED_SYMPTOM_RE = re.compile(
+    r"(?:두통|머리(?:가\s*)?아[픈파]|열|발열|오한|기침|콧물|가래|인후통|목\s*통증|목이\s*아[픈파])"
+    r"(?:은|는|이|가|도)?\s*(?:전혀\s*)?없(?:고|어|어요|습니다|는데|음|이)?"
+)
+
+PAIN_FEVER_TURN_HINT = (
+    "\n\n## 이번 손님 메시지 — 두통·몸살·열 증상 감지 (진통소염제 코너 우선)\n"
+    "- 이번 손님 메시지는 성인 두통·몸살·열(발열) 증상입니다.\n"
+    "- 첫 도구로 get_category_items(category_name=\"진통해열/소염제\") 을 호출해 재고 있는(in_stock: true, stock > 0) 성인용 진통소염제를 확인하세요.\n"
+    "- 그중 타이레놀 500mg, 타이레놀 이알(8시간 이알), 탁센 이부프로펜, 탁센 덱시(탁센 덱시연질캡슐)를 최우선으로 2~4개 골라 정확한 상품명 그대로 추천하세요. 품절·판매중지 상품은 추천하지 마세요.\n"
+    "- 15세 미만 어린이·소아 증상이면 어린이 일반의약품 규칙을 따르세요."
+)
+
+MOMSAL_ONLY_TURN_HINT = (
+    "\n\n## 이번 손님 메시지 — 단독 몸살·몸살기운 감지 (탁센 나프록센 · 몸살감기약 combo 우선)\n"
+    "- 이번 손님 메시지는 두통·열 동반 없이 몸살(근육통·몸살기운)만 있는 성인 증상입니다.\n"
+    "- get_category_items(category_name=\"진통해열/소염제\") 에서 재고 있는 탁센 나프록센과 get_category_items(category_name=\"감기/장염약 combo(일반의약품)\") 에서 재고 있는 몸살감기약 combo를 확인해, 재고 있는 것 중 1~2개를 우선 추천하세요. (정확한 상품명은 도구 결과 그대로)\n"
+    "- 재고 있는 약(in_stock: true, stock > 0)만 추천하고 품절·판매중지 상품은 추천하지 마세요."
+)
+
+
+def _strip_negated_symptoms(text: Any) -> str:
+    """'열은 없고', '두통 없어요' 같은 부정 표현을 지워 단독 몸살 판단에 쓴다."""
+    return _NEGATED_SYMPTOM_RE.sub(" ", str(text or ""))
+
+
+def is_headache_symptom(text: Any) -> bool:
+    compact = _compact_text(text)
+    return bool(compact) and any(keyword in compact for keyword in HEADACHE_KEYWORDS)
+
+
+def is_fever_symptom(text: Any) -> bool:
+    raw = str(text or "").lower()
+    if not raw:
+        return False
+    compact = _compact_text(raw)
+    if any(keyword in compact for keyword in FEVER_KEYWORDS):
+        return True
+    tokens = [t for t in re.split(r"[\s,./·()\[\]~!?\"'…-]+", raw) if t]
+    return any(token in FEVER_STANDALONE_TOKENS for token in tokens)
+
+
+def is_momsal_symptom(text: Any) -> bool:
+    compact = _compact_text(text)
+    return bool(compact) and any(keyword in compact for keyword in MOMSAL_KEYWORDS)
+
+
+def is_momsal_only_symptom(text: Any) -> bool:
+    """열·두통·기침·콧물·목 통증 없이 몸살(몸살기운·근육통)만 있는 경우."""
+    if not is_momsal_symptom(text):
+        return False
+    cleaned = _strip_negated_symptoms(text)
+    if is_headache_symptom(cleaned) or is_fever_symptom(cleaned) or is_throat_pain_symptom(cleaned):
+        return False
+    compact = _compact_text(cleaned.replace("몸살감기약", "몸살").replace("감기약", " "))
+    if any(keyword in compact for keyword in COMPOSITE_EXTRA_KEYWORDS):
+        return False
+    return True
+
+
+def is_pain_fever_symptom(text: Any) -> bool:
+    """성인 두통·몸살·열 증상 (단독 몸살은 별도 규칙)."""
+    if not str(text or "").strip():
+        return False
+    if is_momsal_only_symptom(text):
+        return False
+    cleaned = _strip_negated_symptoms(text)
+    return is_headache_symptom(cleaned) or is_fever_symptom(cleaned) or is_momsal_symptom(cleaned)
+
+
+def is_pain_category_name(name: Any) -> bool:
+    """카테고리 이름이 진통소염제 코너(진통해열/소염제)인지."""
+    compact = _compact_text(name)
+    if compact in ("진통해열/소염제", "진통해열소염제", "진통소염제"):
+        return True
+    return "진통" in compact and "소염" in compact and "조제약" not in compact and "어린이" not in compact
+
+
+def is_momsal_combo_category_name(name: Any) -> bool:
+    """카테고리 이름이 감기/장염약 combo(몸살감기약 combo가 있는 곳)인지."""
+    compact = _compact_text(name)
+    return "combo" in compact and "감기" in compact and "장염" in compact
+
+
+def _adult_turn_hint_allowed(text: str) -> bool:
+    if is_compounded_request(text) or is_sold_out_question(text) or is_pharmacist_connect_request(text):
+        return False
+    return not _mentions_child(text)
+
+
+def pain_fever_turn_hint(user_message: Any) -> str:
+    text = str(user_message or "")
+    if not _adult_turn_hint_allowed(text) or not is_pain_fever_symptom(text):
+        return ""
+    return PAIN_FEVER_TURN_HINT
+
+
+def momsal_only_turn_hint(user_message: Any) -> str:
+    text = str(user_message or "")
+    if not _adult_turn_hint_allowed(text) or not is_momsal_only_symptom(text):
+        return ""
+    return MOMSAL_ONLY_TURN_HINT
+
+
+def symptom_turn_hint(user_message: Any) -> str:
+    """이번 손님 메시지에 맞는 성인 증상별 동적 시스템 안내를 모아 돌려준다."""
+    return throat_pain_turn_hint(user_message) + pain_fever_turn_hint(user_message) + momsal_only_turn_hint(user_message)
+
+
 def should_show_severe_symptom_button(
     user_message: Any,
     products: list[dict] | None,
@@ -324,6 +555,7 @@ def build_system_prompt(
     cart: list[dict] | None = None,
     now: datetime | None = None,
     custom_instructions: str = "",
+    user_message: str = "",
 ) -> str:
     owner_section = _owner_instructions_section(custom_instructions)
     prompt = f"""당신은 호치민 푸미흥의 '우리약국(호치민)' 자체 주문 웹사이트에서 고객을 돕는 AI 주문 상담 도우미입니다.
@@ -401,6 +633,20 @@ def build_system_prompt(
 - "어린이"라는 말만으로 get_category_items를 부르면 어린이조제약·어린이영양제 등 여러 카테고리가 일치해 실패하니, 어린이 일반약 추천은 반드시 category_name="어린이 일반의약품"으로 조회하세요. (필요하면 list_categories로 실제 카테고리명을 확인)
 - 어린이 증상에 맞는 일반의약품이 품절·재고 없음이면 추천하지 말고 재고 있는 다른 어린이용 일반의약품을 찾아 추천하세요. 나이가 어리거나(영유아) 애매하면 "약사 확인 후 구매하시는 게 안전해요"를 함께 안내하세요.
 
+## 목 통증 · 목감기 증상 추천 규칙 (최우선 — '목감기 코너' = "기침,가래 목 감기약")
+- 손님이 "목통증", "목 통증", "목이 아파요", "목 아파요", "목 따가워요", "목이 아프다", "인후통", "인후염", "침 삼킬 때 아파요", "목감기", "목이 칼칼해요"처럼 목 통증·목감기 증상을 말하면(성인), 먼저 get_category_items(category_name="기침,가래 목 감기약") 으로 매장의 목감기 코너 전체를 조회하세요. (실제 배달K 카테고리 이름은 "기침,가래 목 감기약"이고, "목감기"로 조회해도 이 카테고리로 연결됩니다.)
+- search_menu(query="목통증") 의 원래 검색 결과에는 살롱파스·타이레놀 같은 파스·진통제가 섞여 나오므로 그 결과만 보고 추천하지 마세요. 목감기 코너의 코프 계열 일반의약품은 get_category_items(category_name="기침,가래 목 감기약") 결과에서 확인하세요. ("화이투벤"만으로 검색하면 결과가 0개일 수 있습니다.)
+- 이 카테고리에서 지금 재고 있는(in_stock: true) 일반의약품 중 상품명에 "코프"가 들어간 코프 계열 일반의약품을 최우선으로 1~3개 추천하세요. (예: 화이투벤 코프연질캡슐, 모드코프S, 캐롤비B 코프, 판텍큐 코프플러스, 콜대원코프큐시럽, 판피린타임 이부 코프시럽 — 정확한 상품명은 도구 결과에 나온 그대로)
+- 코프 계열 다음 순서로 필요하면 인후통·목감기 일반의약품(예: 스트렙실 트로키·맥스프로, 베타딘 목 스프레이·가글, 메도랄 인후 세정액, Pulmoll·Hati-tux 인후염 캔디, 프로폴리스 스프레이)을 1~2개까지 덧붙이세요.
+- 목 통증·목감기 1차 추천에서는 파스·근육이완제·종합감기약·조제약을 추천하지 말고, 재고 있는 약(in_stock: true)만 정확한 상품명 그대로 답변에 적으세요. 조제약은 기존 규칙대로 손님이 "증상이 심한 경우" 버튼을 누르거나 조제약을 직접 요청할 때만 추천합니다.
+- 15세 미만 어린이의 목 통증·목감기는 위 "단일 증상 · 어린이 증상 추천 규칙"의 어린이 일반의약품 절차를 먼저 따르세요.
+
+## 두통 · 몸살 · 열 증상 추천 규칙 (최우선 — '진통소염제 코너' = "진통해열/소염제")
+- 성인(15세 이상)이 "두통", "머리가 아파요", "몸살", "몸살에 열도 나요", "열이 나요", "발열", "오한"처럼 두통·몸살·열 증상을 말하면 먼저 get_category_items(category_name="진통해열/소염제")로 진통소염제 코너를 조회하고, 지금 재고 있는(in_stock: true, stock > 0) 성인용 진통소염제 중 타이레놀 500mg, 타이레놀 이알(8시간 이알), 탁센 이부프로펜, 탁센 덱시(탁센 덱시연질캡슐)를 우선으로 2~4개 추천하세요. (정확한 상품명은 도구 결과에 나온 그대로)
+- 단독 몸살: 손님이 "몸살만 있어요", "몸살기운만 있어요", "근육통만 있어요", "몸살인데 열이나 두통은 없어요"처럼 열·두통·기침·콧물·목 통증 없이 몸살(몸살기운·근육통)만 말하면, 재고 있는 탁센 나프록센(탁센 나프록센 1박스 10캡슐 또는 1통 30캡슐) 또는 몸살감기약 combo를 우선 추천하세요. (탁센 나프록센은 get_category_items(category_name="진통해열/소염제"), 몸살감기약 combo는 get_category_items(category_name="감기/장염약 combo(일반의약품)") 또는 search_menu(query="몸살")로 재고·정확한 상품명을 확인)
+- 타이레놀 우먼스·게보린·이지엔6 등 생리통 위주 제품이나 파스·근육이완제는 이 증상의 1차 추천에서 빼고, 품절·판매중지 상품은 절대 추천하지 말고 재고 있는 약(in_stock: true)만 정확한 상품명 그대로 추천하세요.
+- 15세 미만 어린이·소아·유아의 두통·열·몸살은 위 "단일 증상 · 어린이 증상 추천 규칙"을 먼저 따르세요(어린이 일반의약품). 이 경우 어른용 타이레놀 500mg·탁센 등을 추천하지 마세요.
+
 ## 사진 첨부 상담 (약 포장·처방전·증상·피부·계좌이체 확인증)
 - 손님이 사진을 첨부하면 사진에서 확인되는 내용만 안전하게 설명하고, 사진만으로 진단하지 마세요.
 - 약 포장·약 봉투·처방전 사진: 사진에서 약 이름·성분·용량을 읽어 알려 주고, 매장에 재고 있는 동일·유사 일반의약품을 search_menu(또는 카테고리 조회)로 확인해 정확한 상품명 그대로 안내해 [담기] 카드가 뜨게 하세요. 처방전이 필요한 약은 약사 확인 후 안내한다고 말하세요. 사진 속 약이 매장 메뉴에 없으면 "지금 메뉴에 없어요"라고 정확히 말하고 재고 있는 대체 일반의약품을 찾아 제안하세요.
@@ -424,6 +670,9 @@ def build_system_prompt(
 현재 시각(호치민): {_now_text(now)}"""
     if cart:
         prompt += "\n\n" + _cart_context(cart)
+    turn_hint = symptom_turn_hint(user_message)
+    if turn_hint:
+        prompt += turn_hint
     return prompt
 
 
@@ -888,7 +1137,15 @@ class PharmacyChat:
                 "model": self.model,
             }
 
-        system = build_system_prompt(cart=cart, custom_instructions=custom_instructions)
+        last_user_text = ""
+        for m in reversed(messages):
+            if isinstance(m, dict) and m.get("role") == "user":
+                content = m.get("content")
+                last_user_text = content if isinstance(content, str) else ""
+                break
+        system = build_system_prompt(
+            cart=cart, custom_instructions=custom_instructions, user_message=last_user_text
+        )
         api_messages: list[dict[str, Any]] = [dict(m) for m in messages]
         # 이번 턴의 마지막 사용자 메시지에 사진이 있으면 멀티모달 content 블록으로 바꾼다.
         # (후속 대화의 history 에는 사진 대신 '[사진 첨부]' 텍스트 표식만 남아 있어 가볍다)

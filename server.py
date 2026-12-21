@@ -20,6 +20,7 @@ import hmac
 import json
 import logging
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -91,6 +92,163 @@ def _error(message: str, **extra) -> str:
 
 
 # ---------------------------------------------------------------------------
+# 증상 → 카테고리/우선순위 확장 (목감기 코너 · 진통소염제 코너 · 단독 몸살)
+# ---------------------------------------------------------------------------
+
+def _compact_name(value: Any) -> str:
+    return re.sub(r"\s+", "", str(value or "")).lower()
+
+
+def _rank_items(items: list[dict], tier_fn) -> list[dict]:
+    """재고 있는 상품(in_stock: true)을 먼저, 같은 재고 상태끼리는 tier_fn 순으로 정렬."""
+    return sorted(
+        (it for it in items if isinstance(it, dict)),
+        key=lambda it: (
+            0 if ai_chat._is_in_stock(it) else 1,
+            int(tier_fn(it)),
+            str(it.get("name") or ""),
+        ),
+    )
+
+
+def _throat_item_tier(item: dict) -> int:
+    """목감기 코너 정렬: 화이투벤 → 코프 계열 → 인후통·목 일반의약품 → 기타."""
+    name = _compact_name(item.get("name"))
+    if "화이투벤" in name:
+        return 0
+    if "코프" in name:
+        return 1
+    if any(k in name for k in ("인후", "스트렙실", "목스프레이", "가글", "트로키", "캔디", "프로폴리스", "스프레이", "세정액")):
+        return 2
+    return 3
+
+
+def _pain_item_tier(item: dict) -> int:
+    """진통소염제 코너 정렬: 타이레놀 500mg → 타이레놀 이알 → 탁센 이부프로펜 → 탁센 덱시 → 탁센 나프록센 → 기타."""
+    name = _compact_name(item.get("name"))
+    if "타이레놀500mg" in name:
+        return 0
+    if "타이레놀이알" in name:
+        return 1
+    if "탁센" in name and "이부프로펜" in name:
+        return 2
+    if "탁센덱시" in name:
+        return 3
+    if "탁센나프록센" in name:
+        return 4
+    return 5
+
+
+def _throat_category_search(query: str, limit: int = 10) -> dict | None:
+    """목 통증·목감기·인후통(또는 코프·화이투벤) 검색어를 '기침,가래 목 감기약' 카테고리 조회로 확장."""
+    limit = max(1, min(int(limit or 10), 30))
+    result = client.get_category_items(ai_chat.THROAT_CATEGORY_NAME)
+    if result.get("error"):
+        return None
+    items = list(result.get("items") or [])
+    ranked = _rank_items(items, _throat_item_tier)
+    cat = result.get("category") or {}
+    return {
+        "shop_id": result.get("shop_id"),
+        "query": query,
+        "expanded_from": query,
+        "matched_category": {
+            "id": cat.get("id") or "",
+            "name": cat.get("name") or ai_chat.THROAT_CATEGORY_NAME,
+        },
+        "total_matches": len(ranked),
+        "returned": len(ranked[:limit]),
+        "currency": "VND",
+        "shop_open_now": result.get("shop_open_now"),
+        "shop_status_summary": result.get("shop_status_summary"),
+        "note": (
+            "손님의 목 통증·목감기·인후통 표현(또는 코프·화이투벤 검색어)을 배달K '기침,가래 목 감기약' "
+            "카테고리(목감기 코너) 조회로 확장했습니다. 재고 있는(in_stock: true) 코프 계열 일반의약품"
+            "(화이투벤 코프연질캡슐 등)이 앞에 오도록 정렬했으니, 재고 있는 약만 추천하세요."
+        ),
+        "items": ranked[:limit],
+        "fetched_at": result.get("fetched_at"),
+        "from_cache": result.get("from_cache"),
+    }
+
+
+def _pain_category_search(query: str, limit: int = 10, *, moms_only: bool = False) -> dict | None:
+    """두통·몸살·열 검색어를 '진통해열/소염제' 카테고리 조회로 확장.
+
+    moms_only=True(단독 몸살·근육통)면 탁센 나프록센과 몸살감기약 combo를 맨 앞에 둔다.
+    """
+    limit = max(1, min(int(limit or 10), 30))
+    pain_res = client.get_category_items(ai_chat.PAIN_CATEGORY_NAME)
+    if pain_res.get("error"):
+        return None
+    pain_items = list(pain_res.get("items") or [])
+    cat = pain_res.get("category") or {}
+    combo_items: list[dict] = []
+    combo_cat: dict = {}
+    if moms_only:
+        combo_res = client.get_category_items(ai_chat.MOMSAL_COMBO_CATEGORY_NAME)
+        if not combo_res.get("error"):
+            combo_items = list(combo_res.get("items") or [])
+            combo_cat = combo_res.get("category") or {}
+        ranked_pain = _rank_items(
+            pain_items,
+            lambda it: 0 if "탁센나프록센" in _compact_name(it.get("name")) else 5,
+        )
+        ranked_combo = _rank_items(
+            combo_items,
+            lambda it: 0 if "몸살감기약" in _compact_name(it.get("name")) else 5,
+        )
+        head = [it for it in ranked_pain if "탁센나프록센" in _compact_name(it.get("name")) and ai_chat._is_in_stock(it)]
+        head += [it for it in ranked_combo if "몸살감기약" in _compact_name(it.get("name")) and ai_chat._is_in_stock(it)]
+        head_ids = {str(it.get("id")) for it in head}
+        rest = [it for it in ranked_pain + ranked_combo if str(it.get("id")) not in head_ids]
+        ranked = head + _rank_items(rest, _pain_item_tier)
+        matched_categories = [{"id": cat.get("id") or "", "name": cat.get("name") or ai_chat.PAIN_CATEGORY_NAME}]
+        if combo_cat:
+            matched_categories.append({"id": combo_cat.get("id") or "", "name": combo_cat.get("name") or ai_chat.MOMSAL_COMBO_CATEGORY_NAME})
+        note = (
+            "단독 몸살·몸살기운·근육통 검색어를 '진통해열/소염제'와 '감기/장염약 combo(일반의약품)' "
+            "카테고리 조회로 확장했습니다. 재고 있는(in_stock: true) 탁센 나프록센과 몸살감기약 combo를 "
+            "맨 앞에 정렬했으니, 재고 있는 약만 추천하세요."
+        )
+    else:
+        ranked = _rank_items(pain_items, _pain_item_tier)
+        matched_categories = [{"id": cat.get("id") or "", "name": cat.get("name") or ai_chat.PAIN_CATEGORY_NAME}]
+        note = (
+            "두통·몸살·열 검색어를 배달K '진통해열/소염제'(진통소염제 코너) 카테고리 조회로 확장했습니다. "
+            "재고 있는(in_stock: true) 타이레놀 500mg·타이레놀 이알·탁센 이부프로펜·탁센 덱시가 앞에 "
+            "오도록 정렬했으니, 재고 있는 약만 추천하세요."
+        )
+    return {
+        "shop_id": pain_res.get("shop_id"),
+        "query": query,
+        "expanded_from": query,
+        "matched_category": matched_categories[0],
+        "matched_categories": matched_categories,
+        "total_matches": len(ranked),
+        "returned": len(ranked[:limit]),
+        "currency": "VND",
+        "shop_open_now": pain_res.get("shop_open_now"),
+        "shop_status_summary": pain_res.get("shop_status_summary"),
+        "note": note,
+        "items": ranked[:limit],
+        "fetched_at": pain_res.get("fetched_at"),
+        "from_cache": pain_res.get("from_cache"),
+    }
+
+
+def _expand_symptom_search(query: str, limit: int = 10) -> dict | None:
+    """증상 검색어면 해당 카테고리로 확장한 결과를, 아니면 None을 돌려준다."""
+    if ai_chat.is_throat_search_term(query):
+        return _throat_category_search(query, limit=limit)
+    if ai_chat.is_momsal_only_symptom(query):
+        return _pain_category_search(query, limit=limit, moms_only=True)
+    if ai_chat.is_pain_fever_symptom(query):
+        return _pain_category_search(query, limit=limit, moms_only=False)
+    return None
+
+
+# ---------------------------------------------------------------------------
 # MCP 도구 (모두 읽기 전용)
 # ---------------------------------------------------------------------------
 
@@ -126,8 +284,15 @@ def get_shop_info() -> str:
 def search_menu(query: str, limit: int = 10) -> str:
     """우리약국(호치민) 배달K 메뉴에서 상품명·태그 키워드로 실시간 검색합니다.
 
+    목 통증·목감기·인후통('목통증', '목이 아파요', '인후통', '목감기', '코프', '화이투벤') 검색어는
+    배달K '기침,가래 목 감기약'(목감기 코너) 카테고리 조회로 확장되어 재고 있는 코프 계열
+    일반의약품(화이투벤 코프연질캡슐 등)이 우선 정렬됩니다.
+    두통·몸살·열 검색어는 '진통해열/소염제'(진통소염제 코너) 조회로 확장되어 타이레놀 500mg·
+    타이레놀 이알·탁센 이부프로펜·탁센 덱시가 우선 정렬되고, 단독 몸살('몸살만 있어요', '근육통만 있어요')은
+    탁센 나프록센·몸살감기약 combo가 우선 정렬됩니다.
+
     Args:
-        query: 검색 키워드 (예: "타이레놀", "감기약", "비타민", "연고"). 상품명과 태그에서 찾습니다.
+        query: 검색 키워드 (예: "타이레놀", "감기약", "비타민", "연고", "목통증", "두통"). 상품명과 태그에서 찾습니다.
         limit: 돌려줄 최대 상품 수 (기본 10, 최대 30).
 
     각 상품에 id, 상품명(name), 가격(price_vnd, price_text), 판매 상태(status: 판매중/품절/판매중지),
@@ -140,6 +305,9 @@ def search_menu(query: str, limit: int = 10) -> str:
     if not query:
         return _error("검색어(query)를 입력해 주세요. 예: 타이레놀")
     try:
+        expanded = _expand_symptom_search(query, limit=limit)
+        if expanded is not None:
+            return _dumps(expanded)
         return _dumps(client.search_products(query, limit=limit))
     except DeliveryKError as exc:
         return _error(f"배달K 메뉴 검색에 실패했습니다: {exc}")
@@ -171,8 +339,12 @@ def get_category_items(category_name: str, on_sale_only: bool = False) -> str:
 
     Args:
         category_name: 카테고리 이름(정확한 이름, 짧은 표시명, 일부 키워드 모두 가능).
-            예: "진통해열/소염제", "증상별 조제약", "어린이 일반의약품", "감기", "다이어트주사제"
+            예: "진통해열/소염제", "기침,가래 목 감기약", "증상별 조제약", "어린이 일반의약품", "감기", "다이어트주사제"
         on_sale_only: true 이면 현재 판매중인 상품만 돌려줍니다 (기본 false: 판매중지·품절 포함).
+
+    목감기 코너("기침,가래 목 감기약")는 재고 있는 코프 계열(화이투벤 코프연질캡슐 등)이,
+    진통소염제 코너("진통해열/소염제")는 타이레놀 500mg·타이레놀 이알·탁센 이부프로펜·탁센 덱시가
+    우선 정렬되고, priority_note 로 추천 기준을 함께 돌려줍니다.
 
     여러 카테고리가 일치하면 candidates 목록을, 없으면 available_categories(전체 이름)를 돌려줍니다.
     각 상품에는 id, 상품명, 가격(price_vnd), 판매 상태(status), 재고 있음·판매중 여부(in_stock), 품절 여부(is_sold_out), orderable_now, 재고(stock), 옵션 요약이 포함됩니다.
@@ -184,6 +356,36 @@ def get_category_items(category_name: str, on_sale_only: bool = False) -> str:
         result = client.get_category_items(category_name, on_sale_only=bool(on_sale_only))
         if result.get("error"):
             result["fetched_at"] = now_iso()
+            return _dumps(result)
+        category = result.get("category") or {}
+        cat_name = category.get("name") or ""
+        items = result.get("items")
+        if isinstance(items, list):
+            if ai_chat.is_throat_category_name(cat_name):
+                result["items"] = _rank_items(items, _throat_item_tier)
+                result["priority_keywords"] = ["코프", "화이투벤"]
+                result["priority_note"] = (
+                    "목감기 코너(기침,가래 목 감기약)입니다. 목 통증·목감기·인후통 손님에게는 재고 있는(in_stock: true) "
+                    "코프 계열 일반의약품(상품명에 '코프', 예: 화이투벤 코프연질캡슐)을 최우선으로, 다음으로 인후통·목감기 "
+                    "일반의약품을 1~2개 추천하세요. 품절·판매중지 상품은 추천하지 않습니다."
+                )
+            elif ai_chat.is_pain_category_name(cat_name):
+                result["items"] = _rank_items(items, _pain_item_tier)
+                result["priority_keywords"] = ["타이레놀 500mg", "타이레놀 이알", "탁센 이부프로펜", "탁센 덱시", "탁센 나프록센"]
+                result["priority_note"] = (
+                    "진통소염제 코너(진통해열/소염제)입니다. 성인 두통·몸살·열에는 재고 있는(in_stock: true) 타이레놀 500mg, "
+                    "타이레놀 이알(8시간 이알), 탁센 이부프로펜, 탁센 덱시를 우선으로 추천하고, 단독 몸살에는 탁센 나프록센 "
+                    "또는 몸살감기약 combo를 우선 추천하세요. 품절·판매중지 상품은 추천하지 않습니다."
+                )
+            elif ai_chat.is_momsal_combo_category_name(cat_name):
+                result["items"] = _rank_items(
+                    items, lambda it: 0 if "몸살감기약" in _compact_name(it.get("name")) else 5
+                )
+                result["priority_keywords"] = ["몸살감기약 combo"]
+                result["priority_note"] = (
+                    "단독 몸살(열·두통 없이 몸살·몸살기운·근육통만) 손님에게는 이 카테고리의 재고 있는 '몸살감기약 combo'를 "
+                    "탁센 나프록센과 함께 우선 추천하세요. 품절·판매중지 상품은 추천하지 않습니다."
+                )
         return _dumps(result)
     except DeliveryKError as exc:
         return _error(f"배달K 카테고리 상품을 불러오지 못했습니다: {exc}")
