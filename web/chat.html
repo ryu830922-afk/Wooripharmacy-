@@ -259,6 +259,13 @@
   .field textarea { resize: vertical; min-height: 58px; }
   .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
   .form-note { font-size: 11.5px; color: var(--muted); line-height: 1.45; margin-top: 4px; }
+  /* 한국 번호 주문 안내 — 주문서 전화번호 아래·주문 진행 상태 강조 박스 */
+  .korean-phone-notice {
+    margin-top: 6px; padding: 9px 11px; border-radius: 11px;
+    background: #fff7e6; border: 1px solid #fcd34d; border-left: 4px solid #f59e0b;
+    color: #78350f; font-size: 12.5px; font-weight: 700; line-height: 1.5;
+    word-break: break-word; overflow-wrap: anywhere;
+  }
   .form-error { color: var(--red); font-size: 12.5px; margin-top: 6px; font-weight: 600; }
   /* 결제수단 버튼 (계좌이체 / 현금결제) + 계좌이체 시 입금 계좌·QR 안내 */
   .pay-options { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -466,6 +473,8 @@
         <div class="field">
           <label for="fPhone">전화번호 *</label>
           <input id="fPhone" name="phone" type="tel" maxlength="25" placeholder="예: 090 123 4567" autocomplete="tel">
+          <div id="koreanPhoneNotice" class="korean-phone-notice hidden" role="note" aria-live="polite"></div>
+          <div class="form-note" id="phoneHint">베트남 번호 권장 (한국 번호 010/+82 입력 시 채팅창 도착 안내)</div>
         </div>
       </div>
       <div class="field">
@@ -524,6 +533,7 @@
     <h2>주문 진행 상태</h2>
     <div class="order-id">주문번호 <b id="trOrderId">-</b></div>
     <div id="trStatus" class="status-current">불러오는 중…</div>
+    <div id="trKoreanPhoneNotice" class="korean-phone-notice hidden" role="note" aria-live="polite"></div>
     <div id="trSteps" class="steps"></div>
     <div id="trSummary" class="tracker-summary"></div>
     <div id="trMeta" class="tracker-meta"></div>
@@ -623,6 +633,8 @@
   const MAX_PHOTO_SIDE = 1200;
   const PHOTO_JPEG_QUALITY = 0.82;
   const PHOTO_TARGET_CHARS = 560000; // data URL 이 약 400KB 를 넘으면 화질을 낮춰 다시 압축
+  // 한국 번호 주문 안내 — 배달기사가 전화 연락이 어려워 채팅창으로 도착 안내를 드린다
+  const KOREAN_PHONE_NOTICE_TEXT = "📢 한국 번호는 배달기사가 전화 연락이 어려워 채팅창으로 도착 안내를 드립니다. 도착 후 10분 이상 지연 시 주문이 취소될 수 있으며, 재주문 시 배달료가 추가되오니 알림 소리를 설정해 주세요.";
 
   const $ = (id) => document.getElementById(id);
   const el = (tag, cls, text) => {
@@ -640,6 +652,22 @@
   };
   const fmtVnd = (n) => Number(n || 0).toLocaleString("ko-KR") + "동";
   const norm = (s) => String(s || "").replace(/\s+/g, "").toLowerCase();
+  // 한국 전화번호 감지: 공백·하이픈을 뺀 뒤 010·011·016·017·018·019·+82·8210·0082 로 시작하면 한국 번호
+  function isKoreanPhoneNumber(phone) {
+    const compact = String(phone || "").replace(/[\s\-().]/g, "");
+    const digits = String(phone || "").replace(/\D/g, "");
+    return /^(\+82|0082)/.test(compact)
+      || /^(8210|010|011|016|017|018|019)/.test(digits);
+  }
+  // 주문서 전화번호 아래 한국 번호 강조 박스 표시/숨김
+  function updateKoreanPhoneNotice() {
+    const box = $("koreanPhoneNotice");
+    if (!box) return false;
+    const isKorean = isKoreanPhoneNumber($("fPhone").value);
+    box.textContent = isKorean ? KOREAN_PHONE_NOTICE_TEXT : "";
+    box.classList.toggle("hidden", !isKorean);
+    return isKorean;
+  }
 
   // ---- state ----
   let history = [];            // [{role, content}] for /api/chat
@@ -1911,6 +1939,8 @@
     node.classList.toggle("hidden", !message);
   }
 
+  $("fPhone").addEventListener("input", updateKoreanPhoneNotice);
+
   // ---- 결제수단 버튼 (계좌이체 ↔ 현금결제) ----
   function setPaymentMethod(value) {
     const isCash = value === "cash";
@@ -1971,6 +2001,7 @@
 
     if (!name) { showFormError("주문자 이름을 입력해 주세요."); $("fName").focus(); return; }
     if (!phone || phone.replace(/\D/g, "").length < 8) { showFormError("전화번호를 정확히 입력해 주세요. (예: +84 366 551 106)"); $("fPhone").focus(); return; }
+    const koreanPhone = isKoreanPhoneNumber(phone);
     if (address.length < 5) { showFormError("배달 주소를 자세히 입력해 주세요. (동·호수까지)"); $("fAddress").focus(); return; }
 
     // 배달비: 지도 핀 위치가 있으면 그대로, 없으면 현재 주소로 자동 계산을 한 번 더 시도한다.
@@ -2029,6 +2060,10 @@
       clearOrderPhoto();
       closeDrawer();
       toast("주문이 접수되었어요 · " + data.order_id);
+      if (koreanPhone) {
+        addMessage("assistant", KOREAN_PHONE_NOTICE_TEXT);
+        history.push({ role: "assistant", content: KOREAN_PHONE_NOTICE_TEXT });
+      }
       startTracker(data.order_id, data.order_token, data.order);
     } catch (err) {
       showFormError("네트워크 연결이 원활하지 않아요. 다시 시도해 주세요.");
@@ -2112,6 +2147,13 @@
     } else {
       statusBox.className = "status-current";
       statusBox.textContent = "현재 상태: " + (order.status_label || STATUS_LABELS[status] || status);
+    }
+
+    const koreanNotice = $("trKoreanPhoneNotice");
+    if (koreanNotice) {
+      const koreanPhone = isKoreanPhoneNumber(order.phone);
+      koreanNotice.textContent = koreanPhone ? KOREAN_PHONE_NOTICE_TEXT : "";
+      koreanNotice.classList.toggle("hidden", !koreanPhone);
     }
 
     const times = {};

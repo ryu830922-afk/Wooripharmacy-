@@ -126,6 +126,56 @@ def test_chat_pin_confirm_shows_delivery_notice_only_over_2_5km(client):
     assert "closePinMap();" in confirm
 
 
+def test_chat_korean_phone_shows_chat_delivery_notice(client):
+    """/chat 주문서: 한국 번호 입력 시 채팅창 도착 안내 문구를 전화번호 아래·주문 완료 말풍선·주문 진행 상태에 표시."""
+    html = client.get("/chat").text
+    # 전화번호 칸 아래 상시 안내 + 한국 번호 감지 시 강조 박스
+    phone_input = html.index('id="fPhone"')
+    notice_box = html.index('id="koreanPhoneNotice"')
+    hint = html.index("베트남 번호 권장 (한국 번호 010/+82 입력 시 채팅창 도착 안내)")
+    assert phone_input < notice_box < hint
+    assert 'id="koreanPhoneNotice" class="korean-phone-notice hidden"' in html
+    assert ".korean-phone-notice" in html and "#fff7e6" in html and "#f59e0b" in html
+    # 한국 번호 감지 헬퍼
+    assert "function isKoreanPhoneNumber(phone)" in html
+    helper_start = html.index("function isKoreanPhoneNumber(phone)")
+    helper_end = html.index("// 주문서 전화번호 아래 한국 번호 강조 박스", helper_start)
+    helper = html[helper_start:helper_end]
+    assert "const compact = String(phone || \"\").replace(/[\\s\\-().]/g, \"\");" in helper
+    assert 'const digits = String(phone || "").replace(/\\D/g, "");' in helper
+    assert "return /^(\\+82|0082)/.test(compact)" in helper
+    assert "|| /^(8210|010|011|016|017|018|019)/.test(digits);" in helper
+    # 안내 문구 원문
+    assert (
+        'const KOREAN_PHONE_NOTICE_TEXT = "📢 한국 번호는 배달기사가 전화 연락이 어려워 채팅창으로 도착 안내를 드립니다. '
+        '도착 후 10분 이상 지연 시 주문이 취소될 수 있으며, 재주문 시 배달료가 추가되오니 알림 소리를 설정해 주세요.";'
+    ) in html
+    # 입력할 때마다 강조 박스 표시/숨김
+    assert 'function updateKoreanPhoneNotice()' in html
+    assert 'const isKorean = isKoreanPhoneNumber($("fPhone").value);' in html
+    assert 'box.textContent = isKorean ? KOREAN_PHONE_NOTICE_TEXT : "";' in html
+    assert 'box.classList.toggle("hidden", !isKorean);' in html
+    assert '$("fPhone").addEventListener("input", updateKoreanPhoneNotice);' in html
+    # 주문 접수 시 한국 번호면 주문 완료 말풍선에도 안내 문구 표시
+    submit_start = html.index("async function submitOrder()")
+    submit_end = html.index("// ---- order tracker ----", submit_start)
+    submit = html[submit_start:submit_end]
+    assert "const koreanPhone = isKoreanPhoneNumber(phone);" in submit
+    assert 'addMessage("assistant", KOREAN_PHONE_NOTICE_TEXT);' in submit
+    assert 'toast("주문이 접수되었어요 · " + data.order_id);' in submit
+    assert submit.index('addMessage("assistant", KOREAN_PHONE_NOTICE_TEXT);') < submit.index("startTracker(data.order_id")
+    # 하단 주문 진행 상태(tracker)에도 한국 번호면 안내 문구 표시
+    assert 'id="trKoreanPhoneNotice" class="korean-phone-notice hidden"' in html
+    assert 'id="trKoreanPhoneNotice"' in html
+    render_start = html.index("function renderTracker()")
+    render_end = html.index("function restoreTracker()", render_start)
+    render = html[render_start:render_end]
+    assert 'const koreanNotice = $("trKoreanPhoneNotice");' in render
+    assert "const koreanPhone = isKoreanPhoneNumber(order.phone);" in render
+    assert 'koreanNotice.textContent = koreanPhone ? KOREAN_PHONE_NOTICE_TEXT : "";' in render
+    assert 'koreanNotice.classList.toggle("hidden", !koreanPhone);' in render
+
+
 def test_admin_page_served_as_html(client):
     resp = client.get("/admin")
     assert resp.status_code == 200
