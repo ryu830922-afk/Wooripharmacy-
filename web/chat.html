@@ -386,6 +386,24 @@
   .pin-search { display: flex; gap: 6px; margin-bottom: 8px; }
   .pin-search input { flex: 1 1 auto; min-width: 0; border: 1px solid #cbd5e1; border-radius: 10px; padding: 8px 10px; font-size: 14px; }
   .pin-search button { flex: 0 0 auto; border: none; border-radius: 10px; background: var(--teal); color: #fff; padding: 8px 12px; font-size: 13px; font-weight: 800; }
+  /* ---- 실시간 주소·아파트 자동완성 드롭다운 ---- */
+  .addr-autocomplete { position: relative; }
+  .pin-search { margin-bottom: 0; }
+  .pin-body .addr-autocomplete { margin-bottom: 8px; }
+  .addr-suggestions {
+    position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 60;
+    background: #fff; border: 1px solid #e2e8f0; border-radius: 12px;
+    box-shadow: 0 10px 28px rgba(15,23,42,.18); max-height: 280px; overflow-y: auto; padding: 4px;
+  }
+  .addr-suggestions.hidden { display: none; }
+  .addr-suggestion {
+    display: block; width: 100%; text-align: left; border: none; background: transparent;
+    padding: 9px 10px; border-radius: 9px; cursor: pointer; color: var(--text);
+  }
+  .addr-suggestion + .addr-suggestion { border-top: 1px solid #f1f5f9; }
+  .addr-suggestion:hover, .addr-suggestion:active, .addr-suggestion:focus { background: var(--teal-soft); outline: none; }
+  .addr-suggestion-main { font-size: 14px; font-weight: 800; line-height: 1.35; color: #0f172a; word-break: break-word; }
+  .addr-suggestion-sub { font-size: 12px; font-weight: 500; line-height: 1.35; color: #64748b; margin-top: 2px; word-break: break-word; }
   .pin-map { height: 320px; width: 100%; border-radius: 13px; border: 1px solid var(--line); background: #e8eef0; overflow: hidden; }
   .pin-result { margin-top: 8px; padding: 9px 11px; border-radius: 11px; font-size: 13px; font-weight: 700; line-height: 1.45; background: #f1f5f9; color: #334155; min-height: 20px; }
   .pin-result.ok { background: var(--green-soft); color: #166534; }
@@ -507,7 +525,10 @@
       </div>
       <div class="field">
         <label for="fAddress">배달 주소 (호치민 전역 · 푸미흥) *</label>
-        <textarea id="fAddress" name="address" maxlength="300" placeholder="예: 996 Đường Nguyễn Văn Linh, Phú Mỹ Hưng (또는 Happy Valley Block I, B-12-05)"></textarea>
+        <div class="addr-autocomplete">
+          <textarea id="fAddress" name="address" maxlength="300" placeholder="예: 996 Đường Nguyễn Văn Linh, Phú Mỹ Hưng (또는 Happy Valley Block I, B-12-05)" autocomplete="off"></textarea>
+          <div id="addressSuggestions" class="addr-suggestions hidden" role="listbox" aria-label="주소·아파트 후보"></div>
+        </div>
         <button type="button" id="openPinMap" class="fee-btn">📍 지도에서 위치 찍기 / 배달비 계산</button>
         <div id="feeResult" class="fee-result hidden" role="status" aria-live="polite"></div>
         <div class="form-note" id="feePolicyNote">호치민 전역 배달 가능 · 약국(996 Nguyễn Văn Linh)에서 도로거리 2.5km 이내 무료 · 지정 구역 안이면서 상품 합계 500,000동 이상이면 무료 · 그 외 도로거리 2.5km 초과 시 기본 30,000동 + 추가 2km당 10,000동 · 빈홈 그랜드파크 80,000동 · 지정 무료구역 500,000동 미만 시 최대 100,000동 · 최소 주문금액은 100,000동 이상입니다.</div>
@@ -642,9 +663,12 @@
       <button id="pinClose" class="icon-btn" type="button" aria-label="지도 닫기">✕</button>
     </div>
     <div class="pin-body">
-      <div class="pin-search">
-        <input id="pinSearchInput" type="text" maxlength="200" placeholder="주소로 찾기 (예: Happy Valley, Tân Phong)" aria-label="주소로 위치 찾기">
-        <button id="pinSearchBtn" type="button">검색</button>
+      <div class="addr-autocomplete">
+        <div class="pin-search">
+          <input id="pinSearchInput" type="text" maxlength="200" placeholder="주소로 찾기 (예: Happy Valley, Tân Phong)" aria-label="주소로 위치 찾기" autocomplete="off">
+          <button id="pinSearchBtn" type="button">검색</button>
+        </div>
+        <div id="pinSuggestions" class="addr-suggestions hidden" role="listbox" aria-label="주소·아파트 후보"></div>
       </div>
       <div id="pinMap" class="pin-map" role="application" aria-label="배달 위치 지도"></div>
       <div id="pinResult" class="pin-result">지도를 눌러 배달 위치를 찍어 주세요.</div>
@@ -2099,12 +2123,13 @@
     pinState.marker.bindTooltip("배달 위치 (끌어서 옮기기)", { direction: "top", offset: [0, -10] }).openTooltip();
   }
 
-  function placePinAt(lat, lng, preData) {
+  function placePinAt(lat, lng, preData, addressText) {
     ensurePinMarker(lat, lng);
     if (preData && preData.estimated) {
+      if (addressText) pinState.addressText = addressText;
       applyPinData(preData);
     } else {
-      calculatePinFee(lat, lng);
+      calculatePinFee(lat, lng, addressText);
     }
   }
 
@@ -2129,10 +2154,10 @@
     $("pinConfirm").disabled = false;
   }
 
-  async function calculatePinFee(lat, lng) {
+  async function calculatePinFee(lat, lng, addressText) {
     const seq = ++pinState.seq;
     pinState.quote = null;
-    pinState.addressText = "";
+    pinState.addressText = addressText || "";
     $("pinConfirm").disabled = true;
     $("pinResult").className = "pin-result";
     $("pinResult").textContent = "배달비를 계산하고 있어요…";
@@ -2158,6 +2183,7 @@
   }
 
   async function searchPinAddress(address) {
+    hideAddressSuggestions("pinSuggestions");
     const text = String(address || "").trim();
     if (text.length < 3) return;
     const seq = ++pinState.seq;
@@ -2189,6 +2215,7 @@
   }
 
   function openPinMap() {
+    hideAddressSuggestions("pinSuggestions");
     $("pinModal").classList.remove("hidden");
     document.body.style.overflow = "hidden";
     pinState.quote = null;
@@ -2263,6 +2290,198 @@
   $("pinSearchInput").addEventListener("keydown", (ev) => {
     if (ev.key === "Enter" && !ev.isComposing) { ev.preventDefault(); searchPinAddress(ev.target.value); }
   });
+
+  // 실시간 주소·아파트 자동완성 (지도 모달 검색창 · 주문서 주소 입력창)
+  setupAddressSuggestions("pinSearchInput", "pinSuggestions", pickPinSuggestion);
+  setupAddressSuggestions("fAddress", "addressSuggestions", pickAddressSuggestion);
+
+  // ---- 실시간 주소·아파트 자동완성 드롭다운 (지도 검색창 · 주문서 주소) ----
+  const ADDRESS_SUGGEST_DEBOUNCE_MS = 250;
+  const ADDRESS_SUGGEST_MIN_CHARS = 2;
+
+  function hideAddressSuggestions(listId) {
+    const list = $(listId);
+    if (!list) return;
+    list.classList.add("hidden");
+    list.innerHTML = "";
+  }
+
+  function suggestionMainText(item) {
+    return String((item && (item.label || item.main_text || item.description)) || "").trim();
+  }
+
+  function suggestionSubText(item) {
+    const main = suggestionMainText(item);
+    const sub = String((item && (item.sublabel || item.secondary_text)) || "").trim();
+    if (sub && sub !== main) return sub;
+    const desc = String((item && item.description) || "").trim();
+    if (desc && desc !== main) return desc;
+    return "";
+  }
+
+  function setupAddressSuggestions(inputId, listId, onPick) {
+    const input = $(inputId);
+    const list = $(listId);
+    if (!input || !list) return null;
+    let timer = null;
+    let seq = 0;
+    function render(items) {
+      list.innerHTML = "";
+      const seen = new Set();
+      let shown = 0;
+      items.forEach((item) => {
+        const main = suggestionMainText(item);
+        const sub = suggestionSubText(item);
+        if (!main) return;
+        const key = (main + "|" + sub).toLowerCase();
+        if (seen.has(key)) return;
+        seen.add(key);
+        const row = el("button", "addr-suggestion");
+        row.type = "button";
+        row.setAttribute("role", "option");
+        row.appendChild(el("div", "addr-suggestion-main", main));
+        if (sub) row.appendChild(el("div", "addr-suggestion-sub", sub));
+        row.addEventListener("mousedown", (ev) => { ev.preventDefault(); });
+        row.addEventListener("click", (ev) => {
+          ev.preventDefault();
+          hideAddressSuggestions(listId);
+          seq += 1;
+          onPick(item);
+        });
+        list.appendChild(row);
+        shown += 1;
+      });
+      if (shown) list.classList.remove("hidden");
+      else hideAddressSuggestions(listId);
+    }
+    input.addEventListener("input", () => {
+      clearTimeout(timer);
+      const q = input.value.trim();
+      const mySeq = ++seq;
+      if (q.length < ADDRESS_SUGGEST_MIN_CHARS) { hideAddressSuggestions(listId); return; }
+      timer = setTimeout(async () => {
+        try {
+          const resp = await fetch("/api/address-autocomplete?q=" + encodeURIComponent(q));
+          const data = await resp.json().catch(() => null);
+          if (mySeq !== seq) return;
+          if (!data || !data.ok || !Array.isArray(data.suggestions)) { hideAddressSuggestions(listId); return; }
+          render(data.suggestions);
+        } catch (e) {
+          if (mySeq === seq) hideAddressSuggestions(listId);
+        }
+      }, ADDRESS_SUGGEST_DEBOUNCE_MS);
+    });
+    input.addEventListener("keydown", (ev) => { if (ev.key === "Escape") hideAddressSuggestions(listId); });
+    document.addEventListener("click", (ev) => {
+      if (ev.target === input || list.contains(ev.target)) return;
+      hideAddressSuggestions(listId);
+    });
+    return { hide: () => hideAddressSuggestions(listId) };
+  }
+
+  async function fetchPlaceDetail(placeId) {
+    if (!placeId) return null;
+    try {
+      const resp = await fetch("/api/address-detail?place_id=" + encodeURIComponent(placeId));
+      const data = await resp.json().catch(() => null);
+      if (!data || !data.ok) return null;
+      const lat = Number(data.lat), lng = Number(data.lng);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+      return {
+        lat: lat, lng: lng,
+        address: String(data.address || data.formatted_address || data.name || "").trim(),
+        name: String(data.name || "")
+      };
+    } catch (e) { return null; }
+  }
+
+  async function pickPinSuggestion(item) {
+    const main = suggestionMainText(item);
+    const sub = suggestionSubText(item);
+    const desc = String(item.description || "").trim() || (sub ? main + ", " + sub : main);
+    const lat = item.lat !== undefined && item.lat !== null ? Number(item.lat) : NaN;
+    const lng = item.lng !== undefined && item.lng !== null ? Number(item.lng) : NaN;
+    if (Number.isFinite(lat) && Number.isFinite(lng)) {
+      $("pinSearchInput").value = desc;
+      pinState.addressText = desc;
+      if (pinState.map) pinState.map.setView([lat, lng], 16);
+      placePinAt(lat, lng, null, desc);
+      return;
+    }
+    if (item.place_id) {
+      const seq = ++pinState.seq;
+      pinState.quote = null;
+      $("pinConfirm").disabled = true;
+      $("pinResult").className = "pin-result";
+      $("pinResult").textContent = "위치를 확인하고 있어요…";
+      const detail = await fetchPlaceDetail(item.place_id);
+      if (seq !== pinState.seq) return;
+      if (!detail) {
+        $("pinResult").className = "pin-result warn";
+        $("pinResult").textContent = "장소 정보를 불러오지 못했어요. 주소를 직접 검색하거나 지도를 눌러 주세요.";
+        return;
+      }
+      const addrText = detail.address || desc;
+      $("pinSearchInput").value = addrText;
+      pinState.addressText = addrText;
+      if (pinState.map) pinState.map.setView([detail.lat, detail.lng], 16);
+      placePinAt(detail.lat, detail.lng, null, addrText);
+      return;
+    }
+    $("pinSearchInput").value = desc;
+    searchPinAddress(desc);
+  }
+
+  async function requestFeeByCoords(lat, lng, addressText) {
+    if (deliveryQuote && deliveryQuote.mode === "pin") return null;
+    const text = String(addressText || "").trim();
+    const seq = ++feeLookupSeq;
+    try {
+      const resp = await fetch("/api/delivery-fee", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lat: lat, lng: lng, address: text, subtotal_vnd: cartSubtotal() })
+      });
+      const data = await resp.json().catch(() => null);
+      if (seq !== feeLookupSeq) return null;
+      if (!data || !data.ok) return null;
+      if (deliveryQuote && deliveryQuote.mode === "pin") return null;
+      applyFeeQuote(data, "address", text);
+      return data;
+    } catch (e) {
+      showFeeResult("warn", "배달비를 계산하지 못했어요. 📍 지도에서 위치를 직접 찍어 주세요.", true);
+      return null;
+    }
+  }
+
+  async function pickAddressSuggestion(item) {
+    clearTimeout(addressTimer);
+    const main = suggestionMainText(item);
+    const sub = suggestionSubText(item);
+    let addr = String(item.description || "").trim() || (sub ? main + ", " + sub : main);
+    const lat = item.lat !== undefined && item.lat !== null ? Number(item.lat) : NaN;
+    const lng = item.lng !== undefined && item.lng !== null ? Number(item.lng) : NaN;
+    if (Number.isFinite(lat) && Number.isFinite(lng)) {
+      $("fAddress").value = addr;
+      requestFeeByCoords(lat, lng, addr);
+      return;
+    }
+    if (item.place_id) {
+      const box = $("feeResult");
+      box.className = "fee-result";
+      box.textContent = "주소 위치를 확인하고 있어요…";
+      box.classList.remove("hidden");
+      const detail = await fetchPlaceDetail(item.place_id);
+      if (detail && Number.isFinite(detail.lat) && Number.isFinite(detail.lng)) {
+        addr = detail.address || addr;
+        $("fAddress").value = addr;
+        requestFeeByCoords(detail.lat, detail.lng, addr);
+        return;
+      }
+    }
+    $("fAddress").value = addr;
+    requestFeeByAddress(addr);
+  }
 
   function showFormError(message) {
     const node = $("formError");

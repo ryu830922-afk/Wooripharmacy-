@@ -1123,6 +1123,54 @@ async def api_delivery_fee(request: Request) -> Response:
     return JSONResponse(result)
 
 
+@mcp.custom_route("/api/address-autocomplete", methods=["GET"])
+async def api_address_autocomplete(request: Request) -> Response:
+    """그랩 스타일 실시간 주소·아파트 자동완성 후보. GET /api/address-autocomplete?q=mas"""
+    q = (request.query_params.get("q") or "").strip()[:200]
+    if len(q) < delivery_fee.ADDRESS_AUTOCOMPLETE_MIN_CHARS:
+        return JSONResponse({"ok": True, "suggestions": []}, headers={"Cache-Control": "no-store"})
+    raw_limit = request.query_params.get("limit")
+    try:
+        limit = int(raw_limit) if raw_limit else delivery_fee.ADDRESS_AUTOCOMPLETE_LIMIT
+    except (TypeError, ValueError):
+        limit = delivery_fee.ADDRESS_AUTOCOMPLETE_LIMIT
+    try:
+        suggestions = await run_in_threadpool(delivery_fee.autocomplete_address, q, limit)
+    except Exception:  # noqa: BLE001 - 자동완성 실패해도 입력을 막지 않는다
+        log.exception("주소 자동완성 조회 실패")
+        suggestions = []
+    return JSONResponse({"ok": True, "suggestions": suggestions}, headers={"Cache-Control": "no-store"})
+
+
+@mcp.custom_route("/api/address-detail", methods=["GET"])
+async def api_address_detail(request: Request) -> Response:
+    """Goong place_id → 좌표·주소. GET /api/address-detail?place_id=..."""
+    place_id = (request.query_params.get("place_id") or "").strip()[:300]
+    if not place_id:
+        return JSONResponse(
+            {"ok": False, "code": "missing_place_id", "error": "place_id 가 필요합니다."},
+            status_code=400,
+        )
+    try:
+        detail = await run_in_threadpool(delivery_fee.get_place_detail, place_id)
+    except Exception:  # noqa: BLE001
+        log.exception("장소 상세 조회 실패")
+        detail = None
+    if not detail:
+        return JSONResponse(
+            {"ok": False, "code": "not_found", "error": "장소 정보를 찾지 못했습니다."},
+            status_code=404,
+        )
+    return JSONResponse({
+        "ok": True,
+        "lat": detail.get("lat"),
+        "lng": detail.get("lng"),
+        "address": detail.get("formatted_address") or detail.get("name") or "",
+        "name": detail.get("name") or "",
+        "formatted_address": detail.get("formatted_address") or "",
+    }, headers={"Cache-Control": "no-store"})
+
+
 @mcp.custom_route("/api/admin/delivery-zones", methods=["GET", "PUT"])
 async def admin_delivery_zones(request: Request) -> Response:
     """사장님 배달 무료 지정 구역 조회(GET) · 저장(PUT) — 관리자 세션 인증 필요."""

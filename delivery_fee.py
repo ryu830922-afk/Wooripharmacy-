@@ -278,13 +278,38 @@ HCMC_LANDMARK_COORDS: dict[str, tuple[float, float, str]] = {
     "vinhomes grand park": (10.8430, 106.8407, "Vinhomes Grand Park, Long Bình, Thủ Đức, Hồ Chí Minh"),
     "빈홈 그랜드파크": (10.8430, 106.8407, "Vinhomes Grand Park, Long Bình, Thủ Đức, Hồ Chí Minh"),
     "빈홈그랜드파크": (10.8430, 106.8407, "Vinhomes Grand Park, Long Bình, Thủ Đức, Hồ Chí Minh"),
+    # Masteri 단지들 — 'mas' 만 쳐도 Grab 스타일로 주르륵 (Goong Place/Detail 실측 좌표)
+    "masteri an phu": (10.803612, 106.747184, "Masteri An Phú, Xa Lộ Hà Nội, Thảo Điền, Thủ Đức"),
+    "masteri an phú": (10.803612, 106.747184, "Masteri An Phú, Xa Lộ Hà Nội, Thảo Điền, Thủ Đức"),
+    "마스테리 안푸": (10.803612, 106.747184, "Masteri An Phú, Xa Lộ Hà Nội, Thảo Điền, Thủ Đức"),
+    "masteri centre point": (10.799635, 106.750145, "Masteri Centre Point, An Phú, Thủ Đức"),
+    "masteri center point": (10.799635, 106.750145, "Masteri Centre Point, An Phú, Thủ Đức"),
+    "마스테리 센터포인트": (10.799635, 106.750145, "Masteri Centre Point, An Phú, Thủ Đức"),
+    "masteri centre point vinhomes grand park": (10.840617, 106.840059, "Masteri Centre Point - Vinhomes Grand Park, Long Bình, Thủ Đức"),
+    "masteri grand view": (10.803325, 106.777618, "Masteri Grand View, An Phú, Thủ Đức"),
+    "masteri grandview": (10.803325, 106.777618, "Masteri Grand View, An Phú, Thủ Đức"),
+    "마스테리 그랜드뷰": (10.803325, 106.777618, "Masteri Grand View, An Phú, Thủ Đức"),
+    "masteri parkland": (10.803786, 106.748496, "Masteri Parkland, An Phú, Thủ Đức"),
+    "마스테리 파크랜드": (10.803786, 106.748496, "Masteri Parkland, An Phú, Thủ Đức"),
     "masteri thao dien": (10.8023, 106.7412, "Masteri Thảo Điền, Xa Lộ Hà Nội, Thảo Điền, Quận 2"),
+    "masteri thao dien tower 5": (10.8028, 106.7424, "Masteri Thảo Điền - T5"),
+    "masteri thao dien tower5": (10.8028, 106.7424, "Masteri Thảo Điền - T5"),
+    "masteri thao dien t5": (10.8028, 106.7424, "Masteri Thảo Điền - T5"),
+    "masteri thao dien - t5": (10.8028, 106.7424, "Masteri Thảo Điền - T5"),
+    "masteri thảo điền - t5": (10.8028, 106.7424, "Masteri Thảo Điền - T5"),
+    "materi thao dien tower 5": (10.8028, 106.7424, "Masteri Thảo Điền - T5"),
+    "materi thao dien tower5": (10.8028, 106.7424, "Masteri Thảo Điền - T5"),
+    "materi thao dien t5": (10.8028, 106.7424, "Masteri Thảo Điền - T5"),
+    "materi thao dien": (10.8023, 106.7412, "Masteri Thảo Điền, Xa Lộ Hà Nội, Thảo Điền, Quận 2"),
+    "materi": (10.8023, 106.7412, "Masteri Thảo Điền, Xa Lộ Hà Nội, Thảo Điền, Quận 2"),
     "마스테리 타오디엔": (10.8023, 106.7412, "Masteri Thảo Điền, Xa Lộ Hà Nội, Thảo Điền, Quận 2"),
+    "마스테리 타오디엔 5": (10.8028, 106.7424, "Masteri Thảo Điền - T5"),
+    "마스테리 타오디엔 t5": (10.8028, 106.7424, "Masteri Thảo Điền - T5"),
     "estella": (10.8018, 106.7484, "Estella Heights, Xa Lộ Hà Nội, An Phú, Quận 2"),
     "estella heights": (10.8018, 106.7484, "Estella Heights, Xa Lộ Hà Nội, An Phú, Quận 2"),
     "에스테라 하이츠": (10.8018, 106.7484, "Estella Heights, Xa Lộ Hà Nội, An Phú, Quận 2"),
     "에스텔라 하이츠": (10.8018, 106.7484, "Estella Heights, Xa Lộ Hà Nội, An Phú, Quận 2"),
-    "에스텔라": (10.8012, 106.7469, "Estella Heights, Xa Lộ Hà Nội, An Phú, Quận 2"),
+    "에스텔라": (10.8018, 106.7484, "Estella Heights, Xa Lộ Hà Nội, An Phú, Quận 2"),
     "the vista": (10.8026, 106.7524, "The Vista, Xa Lộ Hà Nội, An Phú, Quận 2"),
     "더 비스타": (10.8026, 106.7524, "The Vista, Xa Lộ Hà Nội, An Phú, Quận 2"),
     "diamond island": (10.7810, 106.7453, "Diamond Island, Bình Trưng Tây, Quận 2"),
@@ -475,6 +500,266 @@ def get_road_distance_info(lat: float, lng: float, timeout: float = OSRM_TIMEOUT
     with _OSRM_LOCK:
         _OSRM_CACHE[key] = (time.time(), info)
     return dict(info)
+
+
+# ---------------------------------------------------------------------------
+# 주소·아파트 실시간 자동완성 (그랩 스타일) — 내장 랜드마크 + Goong Place/AutoComplete + Photon 폴백
+# ---------------------------------------------------------------------------
+
+ADDRESS_AUTOCOMPLETE_LIMIT = 6
+ADDRESS_AUTOCOMPLETE_MIN_CHARS = 2
+ADDRESS_AUTOCOMPLETE_LOCATION = "10.7293,106.7070"  # 푸미흥(약국) 기준
+ADDRESS_AUTOCOMPLETE_RADIUS_M = 30000
+
+
+def _split_landmark_display_name(display_name: str) -> tuple[str, str]:
+    """'Happy Valley Block A, Phú Mỹ Hưng, ...' → ('Happy Valley Block A', 'Phú Mỹ Hưng, ...')."""
+    text = str(display_name or "").strip()
+    if "," in text:
+        head, tail = text.split(",", 1)
+        return head.strip(), tail.strip()
+    return text, ""
+
+
+def _landmark_autocomplete(query: str, limit: int) -> list[dict]:
+    """내장 HCMC_LANDMARK_COORDS 에서 query 부분 일치 후보를 우선 추림."""
+    norm_q = _normalize_landmark_text(query)
+    if not norm_q:
+        return []
+    compact_q = norm_q.replace(" ", "")
+    scored: list[tuple[int, int, int, str]] = []
+    for idx, key in enumerate(HCMC_LANDMARK_COORDS):
+        norm_key = _LANDMARK_NORM_KEYS[key]
+        compact_key = norm_key.replace(" ", "")
+        if norm_q in norm_key:
+            rank = 0 if norm_key.startswith(norm_q) else 1
+        elif compact_q and compact_q in compact_key:
+            rank = 2 if compact_key.startswith(compact_q) else 3
+        else:
+            continue
+        scored.append((rank, len(norm_key), idx, key))
+    scored.sort()
+    out: list[dict] = []
+    seen: set[tuple] = set()
+    for _, _, _, key in scored:
+        lat, lng, display_name = HCMC_LANDMARK_COORDS[key]
+        label, sublabel = _split_landmark_display_name(display_name)
+        dedupe_key = (round(float(lat), 5), round(float(lng), 5), label.lower())
+        if dedupe_key in seen:
+            continue
+        seen.add(dedupe_key)
+        out.append({
+            "label": label,
+            "sublabel": sublabel,
+            "lat": lat,
+            "lng": lng,
+            "source": "landmark",
+        })
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _goong_autocomplete(query: str, api_key: str, limit: int, timeout: float) -> list[dict]:
+    """Goong Place/AutoComplete → 후보 목록. 실패 시 빈 목록."""
+    payload = _goong_get_json(
+        GOONG_AUTOCOMPLETE_URL,
+        {
+            "input": query,
+            "location": ADDRESS_AUTOCOMPLETE_LOCATION,
+            "radius": str(ADDRESS_AUTOCOMPLETE_RADIUS_M),
+            "limit": str(limit),
+            "api_key": api_key,
+        },
+        timeout,
+    )
+    if not isinstance(payload, dict):
+        return []
+    predictions = payload.get("predictions")
+    if not isinstance(predictions, list):
+        return []
+    out: list[dict] = []
+    for item in predictions:
+        if not isinstance(item, dict):
+            continue
+        description = str(item.get("description") or "").strip()
+        formatting = item.get("structured_formatting") if isinstance(item.get("structured_formatting"), dict) else {}
+        main_text = str(formatting.get("main_text") or "").strip()
+        secondary_text = str(formatting.get("secondary_text") or "").strip()
+        if not main_text and description:
+            main_text = description.split(",")[0].strip()
+        if not secondary_text and description:
+            if description.startswith(main_text):
+                secondary_text = description[len(main_text):].lstrip(", ").strip()
+            else:
+                secondary_text = description
+        if not description:
+            description = ", ".join(part for part in (main_text, secondary_text) if part)
+        if not (main_text or description):
+            continue
+        out.append({
+            "label": main_text or description,
+            "sublabel": secondary_text,
+            "main_text": main_text or description,
+            "secondary_text": secondary_text,
+            "description": description,
+            "place_id": str(item.get("place_id") or "").strip(),
+            "source": "goong",
+        })
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _photon_autocomplete(query: str, limit: int, timeout: float) -> list[dict]:
+    """Photon(photon.komoot.io) 폴백 — 호치민 인근 후보 목록. 실패 시 빈 목록."""
+    params = {
+        "q": query,
+        "lat": str(SHOP_LAT),
+        "lon": str(SHOP_LNG),
+        "limit": str(limit),
+    }
+    url = PHOTON_URL + "?" + urllib.parse.urlencode(params)
+    request = urllib.request.Request(
+        url,
+        headers={"User-Agent": PHOTON_USER_AGENT, "Accept": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - 고정 https 주소
+            body = response.read().decode("utf-8", "ignore")
+        payload = json.loads(body)
+    except Exception:  # noqa: BLE001 - 자동완성 실패는 예외 대신 빈 목록
+        return []
+    if not isinstance(payload, dict):
+        return []
+    features = payload.get("features")
+    if not isinstance(features, list) or not features:
+        return []
+    out: list[dict] = []
+    seen: set[tuple] = set()
+    for feature in features:
+        if not isinstance(feature, dict):
+            continue
+        geometry = feature.get("geometry")
+        coords = geometry.get("coordinates") if isinstance(geometry, dict) else None
+        if not isinstance(coords, (list, tuple)) or len(coords) < 2:
+            continue
+        # GeoJSON 좌표는 [경도(lon), 위도(lat)]
+        pair = parse_coords(coords[1], coords[0])
+        if pair is None:
+            continue
+        lat, lng = pair
+        if not _in_hcmc_range(lat, lng):
+            continue
+        props = feature.get("properties") if isinstance(feature.get("properties"), dict) else {}
+        osm_key = str(props.get("osm_key") or "")
+        osm_value = str(props.get("osm_value") or "")
+        norm_name = _normalize_landmark_text(props.get("name"))
+        if norm_name in PHOTON_CITY_SKIP_NAMES and (osm_key == "place" or not osm_key):
+            continue
+        display_name = _photon_display_name(props)
+        street = " ".join(
+            part for part in (str(props.get("housenumber") or "").strip(), str(props.get("street") or "").strip()) if part
+        )
+        label = str(props.get("name") or "").strip() or street or str(props.get("district") or "").strip() or str(props.get("city") or "").strip() or display_name
+        label, fallback_sub = _split_landmark_display_name(label)
+        sub_parts: list[str] = []
+        for part in (street if street != label else "", str(props.get("district") or "").strip(), str(props.get("city") or "").strip()):
+            if part and part != label and part not in sub_parts:
+                sub_parts.append(part)
+        sublabel = ", ".join(sub_parts) if sub_parts else fallback_sub
+        dedupe_key = (round(round(lat, 6), 5), round(round(lng, 6), 5), label.lower())
+        if dedupe_key in seen:
+            continue
+        seen.add(dedupe_key)
+        out.append({
+            "label": label,
+            "sublabel": sublabel,
+            "lat": round(lat, 6),
+            "lng": round(lng, 6),
+            "description": display_name,
+            "source": "photon",
+        })
+        if len(out) >= limit:
+            break
+    return out
+
+
+def autocomplete_address(query: str, limit: int = ADDRESS_AUTOCOMPLETE_LIMIT) -> list[dict]:
+    """그랩 스타일 실시간 주소·아파트 후보 목록.
+
+    1) 내장 랜드마크(HCMC_LANDMARK_COORDS) 부분 일치 우선
+    2) GOONG_API_KEY 가 있으면 Goong Place/AutoComplete (location=10.7293,106.7070, radius=30000)
+    3) 키가 없거나 Goong 실패·결과 없음 → Photon 폴백 (호치민 인근만)
+    """
+    q = re.sub(r"\s+", " ", str(query or "")).strip()
+    try:
+        limit = max(1, min(int(limit), 12))
+    except (TypeError, ValueError):
+        limit = ADDRESS_AUTOCOMPLETE_LIMIT
+    if len(q) < ADDRESS_AUTOCOMPLETE_MIN_CHARS:
+        return []
+    results = _landmark_autocomplete(q, limit)
+    seen_labels: set[str] = {_normalize_landmark_text(item.get("label")) for item in results}
+    seen_place_ids: set[str] = set()
+
+    def _merge(items: list[dict]) -> None:
+        for item in items:
+            if len(results) >= limit:
+                break
+            label_key = _normalize_landmark_text(item.get("label") or item.get("main_text") or item.get("description"))
+            place_id = str(item.get("place_id") or "").strip()
+            if label_key and label_key in seen_labels:
+                continue
+            if place_id and place_id in seen_place_ids:
+                continue
+            if label_key:
+                seen_labels.add(label_key)
+            if place_id:
+                seen_place_ids.add(place_id)
+            results.append(item)
+
+    api_key = goong_api_key()
+    goong_items: list[dict] = []
+    if api_key:
+        goong_items = _goong_autocomplete(q, api_key, limit, GOONG_TIMEOUT)
+        _merge(goong_items)
+    if not goong_items and len(results) < limit:
+        _merge(_photon_autocomplete(q, limit, PHOTON_TIMEOUT))
+    return results[:limit]
+
+
+def get_place_detail(place_id: str) -> dict | None:
+    """Goong Place/Detail 로 place_id 좌표·주소 조회 → {lat, lng, formatted_address, name} 또는 None."""
+    pid = str(place_id or "").strip()
+    if not pid:
+        return None
+    api_key = goong_api_key()
+    if not api_key:
+        return None
+    payload = _goong_get_json(
+        GOONG_PLACE_DETAIL_URL,
+        {"place_id": pid, "api_key": api_key},
+        GOONG_TIMEOUT,
+    )
+    if not isinstance(payload, dict):
+        return None
+    item = payload.get("result")
+    if not isinstance(item, dict):
+        return None
+    geometry = item.get("geometry")
+    location = geometry.get("location") if isinstance(geometry, dict) else None
+    if not isinstance(location, dict):
+        return None
+    coords = parse_coords(location.get("lat"), location.get("lng"))
+    if coords is None:
+        return None
+    return {
+        "lat": round(coords[0], 6),
+        "lng": round(coords[1], 6),
+        "formatted_address": str(item.get("formatted_address") or ""),
+        "name": str(item.get("name") or ""),
+    }
 
 
 def get_road_distance_km(lat: float, lng: float, timeout: float = OSRM_TIMEOUT) -> float:

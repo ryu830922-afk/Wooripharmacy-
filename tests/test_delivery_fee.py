@@ -1837,7 +1837,7 @@ DISTRICT7_SOUTH = (10.6950, 106.7200)  # 7군 남쪽 / 나베 방향
 OUT_OF_ZONE = (10.9000, 106.8000)  # 호치민 동쪽 외곽 (기본 구역 밖)
 
 EXPECTED_DEFAULT_POINTS = [
-    [10.8125, 106.7340], [10.8060, 106.7435], [10.7830, 106.7565], [10.7680, 106.7680], [10.7420, 106.7540],
+    [10.8125, 106.7340], [10.8060, 106.7435], [10.8045, 106.7510], [10.7830, 106.7565], [10.7680, 106.7680], [10.7420, 106.7540],
     [10.7395, 106.7455], [10.7200, 106.7470], [10.6945, 106.7395], [10.6940, 106.7150],
     [10.6960, 106.6880], [10.7250, 106.6675], [10.7530, 106.6620], [10.7740, 106.6660], [10.7850, 106.6820],
     [10.7935, 106.6965], [10.8045, 106.7160],
@@ -1859,7 +1859,7 @@ def test_builtin_default_zone_is_the_red_border_polygon():
     assert zone["id"] == "default-hcmc-500k" and zone["type"] == "polygon"
     assert zone["name"] == "기본 50만동 이상 무료구역 (타오디엔·도심·7군·나베)"
     assert zone["min_order_vnd"] == 500000
-    assert len(zone["points"]) == 16 and zone["points"] == EXPECTED_DEFAULT_POINTS
+    assert len(zone["points"]) == 17 and zone["points"] == EXPECTED_DEFAULT_POINTS
     # 기본 구역은 clean_zones 검증을 그대로 통과한다
     assert delivery_fee.clean_zones(zones) == zones
     # 시계 방향(부호 있는 면적 < 0, lat 을 y 로 본 경우)으로 닫힌 면
@@ -2515,3 +2515,283 @@ def test_pin_and_zone_maps_use_carto_fallback_and_invalidate_size(client):
     assert "invalidateMapSoon(state.zoneMap);" in admin_html
     bad_tile = client.get("/api/map-tile/99/0/0.png")
     assert bad_tile.status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# 12. 그랩 스타일 실시간 주소·아파트 자동완성 (내장 랜드마크 + Goong + Photon 폴백)
+# ---------------------------------------------------------------------------
+
+def test_autocomplete_address_prefers_builtin_landmarks_without_network(monkeypatch):
+    monkeypatch.delenv("GOONG_API_KEY", raising=False)
+    monkeypatch.setattr(delivery_fee, "GOONG_API_KEY", "")
+    def boom(request, timeout=None):
+        raise AssertionError("랜드마크로 limit 을 채우면 외부 요청을 하지 않는다")
+    monkeypatch.setattr(delivery_fee.urllib.request, "urlopen", boom)
+
+    # 'mas' 만 쳐도 Masteri 단지들이 Grab 스타일로 나온다
+    mas = delivery_fee.autocomplete_address("mas")
+    assert 1 <= len(mas) <= 6
+    labels = [item["label"] for item in mas]
+    assert any("Masteri An Phú" in label for label in labels)
+    assert any("Masteri Thảo Điền" in label and "T5" not in label for label in labels)
+    assert any("Masteri Centre Point" in label for label in labels)
+    assert any("Masteri Thảo Điền - T5" in label for label in labels)
+    for item in mas:
+        assert item["source"] == "landmark"
+        assert item["label"] and isinstance(item["sublabel"], str)
+        assert isinstance(item["lat"], float) and isinstance(item["lng"], float)
+
+    # 한글 부분 일치 — '해피' → 해피밸리(해피밸리=Happy Valley)
+    happy = delivery_fee.autocomplete_address("해피")
+    assert happy and happy[0]["source"] == "landmark"
+    assert happy[0]["label"].startswith("Happy Valley")
+    assert happy[0]["lat"] == 10.7294 or any(abs(h["lat"] - 10.7299) < 1e-6 for h in happy)
+
+    # '선라이즈' 부분 일치
+    sunrise = delivery_fee.autocomplete_address("선라이즈")
+    assert len(sunrise) >= 2 and all(item["source"] == "landmark" for item in sunrise)
+
+    # 2글자 미만은 빈 목록, limit 준수
+    assert delivery_fee.autocomplete_address("m") == []
+    assert delivery_fee.autocomplete_address("  ") == []
+    assert len(delivery_fee.autocomplete_address("mas", limit=2)) == 2
+
+
+def test_autocomplete_address_goong_api_params_and_dedupe(monkeypatch):
+    monkeypatch.setenv("GOONG_API_KEY", GOONG_KEY)
+    monkeypatch.setattr(delivery_fee, "GOONG_API_KEY", "")
+    seen = []
+
+    def fake_urlopen(request, timeout=None):
+        url = request.full_url
+        parts = urllib.parse.urlsplit(url)
+        qs = urllib.parse.parse_qs(parts.query)
+        seen.append((parts.path, qs, request.get_header("User-agent")))
+        assert parts.netloc == "rsapi.goong.io" and parts.path == "/Place/AutoComplete"
+        return _fake_urlopen_response({
+            "status": "OK",
+            "predictions": [
+                {
+                    "place_id": "dup_landmark",
+                    "description": "Masteri Centre Point, An Phú, Thủ Đức, Hồ Chí Minh",
+                    "structured_formatting": {
+                        "main_text": "Masteri Centre Point",
+                        "secondary_text": "An Phú, Thủ Đức, Hồ Chí Minh",
+                    },
+                },
+                {
+                    "place_id": "goong_mcp_c",
+                    "description": "Masteri Centre Point - Tòa C, An Phú, Thủ Đức, Hồ Chí Minh",
+                    "structured_formatting": {
+                        "main_text": "Masteri Centre Point - Tòa C",
+                        "secondary_text": "An Phú, Thủ Đức, Hồ Chí Minh",
+                    },
+                },
+                {
+                    "place_id": "goong_mcp_c_dup",
+                    "description": "Masteri Centre Point - Tòa C, An Phú, Thủ Đức, Hồ Chí Minh",
+                    "structured_formatting": {
+                        "main_text": "Masteri Centre Point - Tòa C",
+                        "secondary_text": "An Phú, Thủ Đức, Hồ Chí Minh",
+                    },
+                },
+            ],
+        })
+
+    monkeypatch.setattr(delivery_fee.urllib.request, "urlopen", fake_urlopen)
+    result = delivery_fee.autocomplete_address("masteri centre")
+    # 내장 랜드마크가 먼저, 이어서 Goong 후보(중복 place_id·랜드마크 중복은 제거)
+    assert result[0]["source"] == "landmark" and "Masteri Centre Point" in result[0]["label"]
+    goong_items = [item for item in result if item["source"] == "goong"]
+    assert len(goong_items) == 1
+    g = goong_items[0]
+    assert g["label"] == "Masteri Centre Point - Tòa C"
+    assert g["main_text"] == "Masteri Centre Point - Tòa C"
+    assert g["secondary_text"] == "An Phú, Thủ Đức, Hồ Chí Minh"
+    assert g["description"].startswith("Masteri Centre Point - Tòa C")
+    assert g["place_id"] == "goong_mcp_c"
+
+    path, qs, ua = seen[0]
+    assert qs["input"] == ["masteri centre"]
+    assert qs["location"] == ["10.7293,106.7070"]
+    assert qs["radius"] == ["30000"]
+    assert qs["limit"] == ["6"]
+    assert qs["api_key"] == [GOONG_KEY]
+    assert ua and "woori" in ua.lower()
+
+
+def test_autocomplete_address_goong_failure_and_missing_key_fall_back_to_photon(monkeypatch):
+    photon_payload = {
+        "type": "FeatureCollection",
+        "features": [
+            {
+                "type": "Feature",
+                "geometry": {"type": "Point", "coordinates": [106.7014, 10.7457]},
+                "properties": {
+                    "name": "Sunrise Boulevard",
+                    "street": "Nguyễn Hữu Thọ",
+                    "district": "Tân Hưng",
+                    "city": "Hồ Chí Minh",
+                    "osm_key": "building",
+                    "osm_value": "apartments",
+                },
+            },
+            {
+                "type": "Feature",
+                "geometry": {"type": "Point", "coordinates": [105.8542, 21.0285]},  # 하노이 → 제외
+                "properties": {"name": "Hà Nội Landmark", "city": "Hà Nội"},
+            },
+            {
+                "type": "Feature",
+                "geometry": {"type": "Point", "coordinates": [106.7001, 10.7393]},
+                "properties": {"name": "Sunrise Park", "district": "Tân Hưng", "city": "Hồ Chí Minh"},
+            },
+        ],
+    }
+    calls = []
+
+    def fake_urlopen(request, timeout=None):
+        url = request.full_url
+        parts = urllib.parse.urlsplit(url)
+        qs = urllib.parse.parse_qs(parts.query)
+        calls.append((parts.netloc + parts.path, qs, request.get_header("User-agent")))
+        if parts.netloc == "rsapi.goong.io":
+            raise OSError("goong down")
+        assert parts.netloc == "photon.komoot.io" and parts.path == "/api/"
+        return _fake_urlopen_response(photon_payload)
+
+    # Goong 키가 있어도 실패하면 Photon 폴백
+    monkeypatch.setenv("GOONG_API_KEY", GOONG_KEY)
+    monkeypatch.setattr(delivery_fee, "GOONG_API_KEY", "")
+    monkeypatch.setattr(delivery_fee.urllib.request, "urlopen", fake_urlopen)
+    result = delivery_fee.autocomplete_address("sunrise")
+    photon_items = [item for item in result if item["source"] == "photon"]
+    assert len(photon_items) == 2
+    assert photon_items[0]["label"] == "Sunrise Boulevard"
+    assert photon_items[0]["lat"] == 10.7457 and photon_items[0]["lng"] == 106.7014
+    assert "Tân Hưng" in photon_items[0]["sublabel"]
+    assert calls[0][0] == "rsapi.goong.io/Place/AutoComplete"
+    photon_call = [c for c in calls if c[0] == "photon.komoot.io/api/"][0]
+    assert photon_call[1]["q"] == ["sunrise"]
+    assert "lat" in photon_call[1] and "lon" in photon_call[1] and photon_call[1]["limit"] == ["6"]
+    assert photon_call[2]
+
+    # Goong 키가 없으면 곧바로 Photon 폴백
+    monkeypatch.delenv("GOONG_API_KEY", raising=False)
+    monkeypatch.setattr(delivery_fee, "GOONG_API_KEY", "")
+    calls.clear()
+    result2 = delivery_fee.autocomplete_address("sunrise")
+    assert [item["source"] for item in result2 if item["source"] == "photon"]
+    assert all(call[0] != "rsapi.goong.io/Place/AutoComplete" for call in calls)
+
+
+def test_get_place_detail_calls_goong_with_user_agent(monkeypatch):
+    monkeypatch.setenv("GOONG_API_KEY", GOONG_KEY)
+    monkeypatch.setattr(delivery_fee, "GOONG_API_KEY", "")
+    seen = []
+
+    def fake_urlopen(request, timeout=None):
+        parts = urllib.parse.urlsplit(request.full_url)
+        seen.append((parts.netloc, parts.path, urllib.parse.parse_qs(parts.query), request.get_header("User-agent")))
+        return _fake_urlopen_response({
+            "status": "OK",
+            "result": {
+                "name": "Masteri Thảo Điền - T5",
+                "formatted_address": "Masteri Thảo Điền - T5, Thảo Điền, Thủ Đức, Hồ Chí Minh",
+                "geometry": {"location": {"lat": 10.8028, "lng": 106.7424}},
+            },
+        })
+
+    monkeypatch.setattr(delivery_fee.urllib.request, "urlopen", fake_urlopen)
+    detail = delivery_fee.get_place_detail("place_abc123")
+    assert detail == {
+        "lat": 10.8028,
+        "lng": 106.7424,
+        "formatted_address": "Masteri Thảo Điền - T5, Thảo Điền, Thủ Đức, Hồ Chí Minh",
+        "name": "Masteri Thảo Điền - T5",
+    }
+    assert seen[0][0] == "rsapi.goong.io" and seen[0][1] == "/Place/Detail"
+    assert seen[0][2]["place_id"] == ["place_abc123"] and seen[0][2]["api_key"] == [GOONG_KEY]
+    assert seen[0][3] and "woori" in seen[0][3].lower()
+
+    # 빈 place_id · 키 없음 · 결과 없음은 None
+    assert delivery_fee.get_place_detail("") is None
+    monkeypatch.setattr(delivery_fee.urllib.request, "urlopen", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no call")))
+    monkeypatch.delenv("GOONG_API_KEY", raising=False)
+    monkeypatch.setattr(delivery_fee, "GOONG_API_KEY", "")
+    assert delivery_fee.get_place_detail("place_abc123") is None
+
+    monkeypatch.setenv("GOONG_API_KEY", GOONG_KEY)
+    monkeypatch.setattr(
+        delivery_fee.urllib.request, "urlopen",
+        lambda request, timeout=None: _fake_urlopen_response({"status": "ZERO_RESULTS", "result": {}}),
+    )
+    assert delivery_fee.get_place_detail("missing") is None
+
+
+def test_address_autocomplete_and_detail_api(client, monkeypatch):
+    calls = []
+
+    def fake_autocomplete(q, limit=6):
+        calls.append((q, limit))
+        return [{
+            "label": "Masteri Thảo Điền", "sublabel": "Xa Lộ Hà Nội, Thảo Điền, Thủ Đức",
+            "lat": 10.8023, "lng": 106.7412, "source": "landmark",
+        }]
+
+    monkeypatch.setattr(delivery_fee, "autocomplete_address", fake_autocomplete)
+    resp = client.get("/api/address-autocomplete", params={"q": "mas"})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["ok"] is True and body["suggestions"][0]["label"] == "Masteri Thảo Điền"
+    assert body["suggestions"][0]["source"] == "landmark"
+    assert resp.headers.get("cache-control") == "no-store"
+    assert calls == [("mas", 6)]
+
+    # 2글자 미만이면 서버가 빈 목록 (autocomplete_address 호출 안 함)
+    calls.clear()
+    short = client.get("/api/address-autocomplete", params={"q": "m"}).json()
+    assert short == {"ok": True, "suggestions": []} and calls == []
+    assert client.get("/api/address-autocomplete").json() == {"ok": True, "suggestions": []}
+
+    # 장소 상세
+    monkeypatch.setattr(
+        delivery_fee, "get_place_detail",
+        lambda place_id: {
+            "lat": 10.8028, "lng": 106.7424,
+            "formatted_address": "Masteri Thảo Điền - T5, Thảo Điền, Thủ Đức, Hồ Chí Minh",
+            "name": "Masteri Thảo Điền - T5",
+        } if place_id == "p_t5" else None,
+    )
+    detail = client.get("/api/address-detail", params={"place_id": "p_t5"})
+    assert detail.status_code == 200
+    d = detail.json()
+    assert d["ok"] is True and d["lat"] == 10.8028 and d["lng"] == 106.7424
+    assert d["address"].startswith("Masteri Thảo Điền - T5")
+    assert d["name"] == "Masteri Thảo Điền - T5"
+
+    missing = client.get("/api/address-detail")
+    assert missing.status_code == 400 and missing.json()["ok"] is False
+    unknown = client.get("/api/address-detail", params={"place_id": "nope"})
+    assert unknown.status_code == 404 and unknown.json()["ok"] is False
+
+
+def test_chat_page_has_grab_style_address_autocomplete_dropdown(client):
+    html = client.get("/chat").text
+    # 드롭다운 컨테이너 (지도 모달 검색창 + 주문서 주소 입력창)
+    assert 'id="pinSuggestions"' in html and 'id="addressSuggestions"' in html
+    assert 'id="pinSearchInput"' in html and 'id="fAddress"' in html
+    assert 'class="addr-suggestions hidden"' in html
+    assert ".addr-suggestions" in html and ".addr-suggestion-main" in html and ".addr-suggestion-sub" in html
+    # 250ms 디바운스 · 2글자 이상 · 두 API 호출 · 바깥 클릭 닫기
+    assert "const ADDRESS_SUGGEST_DEBOUNCE_MS = 250;" in html
+    assert "const ADDRESS_SUGGEST_MIN_CHARS = 2;" in html
+    assert 'fetch("/api/address-autocomplete?q=" + encodeURIComponent(q))' in html
+    assert 'fetch("/api/address-detail?place_id=" + encodeURIComponent(placeId))' in html
+    assert 'setupAddressSuggestions("pinSearchInput", "pinSuggestions", pickPinSuggestion);' in html
+    assert 'setupAddressSuggestions("fAddress", "addressSuggestions", pickAddressSuggestion);' in html
+    assert "function pickPinSuggestion(item)" in html and "function pickAddressSuggestion(item)" in html
+    assert "document.addEventListener(\"click\", (ev) => {" in html
+    assert "hideAddressSuggestions(listId);" in html
+    assert "requestFeeByCoords(lat, lng, addr);" in html
+    assert "placePinAt(lat, lng, null, desc);" in html
