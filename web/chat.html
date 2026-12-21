@@ -353,6 +353,11 @@
     color: var(--teal-dark); border-radius: 12px; padding: 10px 12px; font-size: 13.5px; font-weight: 800; text-align: center;
   }
   .fee-chat-btn:active { transform: scale(.98); }
+  .severe-symptom-btn {
+    display: block; width: 100%; margin-top: 8px; border: 1px solid #f0b86e; background: var(--amber-soft);
+    color: #78350f; border-radius: 12px; padding: 10px 12px; font-size: 13.5px; font-weight: 800; text-align: center;
+  }
+  .severe-symptom-btn:active { transform: scale(.98); }
   .pin-foot { padding: 10px 16px calc(14px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--line); display: flex; gap: 8px; }
 
   #toast {
@@ -558,6 +563,10 @@
   const DELIVERY_FEE_ADDRESS_GUIDE = "배달 받으실 주소나 아파트 이름을 입력하시거나 지도에서 위치를 찍어 주세요!";
   // 하단 '찾으시는 약이 없는 경우' 빠른 질문을 누르면 AI 응답을 기다리지 않고 바로 띄우는 직원 연결 안내
   const PHARMACIST_CONNECT_MESSAGE = "잠시만 기다려주세요. 직원분을 연결해 드리겠습니다.";
+  // AI 답변 말풍선 아래 '증상이 심한 경우' 버튼 라벨과, 누르면 보내는 메시지
+  // (앞선 대화에 나온 증상·연령에 맞는 조제약 추천이 이어진다)
+  const SEVERE_SYMPTOM_BUTTON_LABEL = "💊 증상이 심한 경우 (조제약 추천)";
+  const SEVERE_SYMPTOM_BUTTON_MESSAGE = "증상이 심한 경우예요. 말씀드린 증상에 맞는 조제약으로 추천해 주세요.";
 
   const $ = (id) => document.getElementById(id);
   const el = (tag, cls, text) => {
@@ -632,7 +641,7 @@
   }
 
   // ---- chat bubbles ----
-  function addMessage(role, text, products, notice, feeButton) {
+  function addMessage(role, text, products, notice, feeButton, severeButton) {
     const row = el("div", "msg " + role);
     if (role === "assistant") {
       const av = el("span", "avatar", "약");
@@ -657,6 +666,14 @@
       feeBtn.type = "button";
       feeBtn.addEventListener("click", openPinMap);
       body.appendChild(feeBtn);
+    }
+
+    if (role === "assistant" && severeButton) {
+      // 일반의약품 추천 답변 아래에 띄우는 버튼 — 누르면 앞선 증상에 맞는 조제약 추천이 이어진다.
+      const severeBtn = el("button", "severe-symptom-btn", SEVERE_SYMPTOM_BUTTON_LABEL);
+      severeBtn.type = "button";
+      severeBtn.addEventListener("click", () => { sendMessage(SEVERE_SYMPTOM_BUTTON_MESSAGE); });
+      body.appendChild(severeBtn);
     }
 
     if (role === "assistant" && Array.isArray(products) && products.length) {
@@ -1075,7 +1092,7 @@
         throw new Error("서버 응답을 읽지 못했어요");
       }
       const reply = data.reply || "답변을 받지 못했어요. 잠시 후 다시 시도해 주세요.";
-      addMessage("assistant", reply, data.products || [], null, !!data.show_delivery_fee_button);
+      addMessage("assistant", reply, data.products || [], null, !!data.show_delivery_fee_button, !!data.show_severe_symptom_button);
       history.push({ role: "assistant", content: reply });
       if (data.shop) {
         const s = data.shop;

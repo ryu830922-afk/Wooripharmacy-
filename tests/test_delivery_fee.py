@@ -939,6 +939,17 @@ def test_landmark_longest_key_first_and_standalone_rules():
     # 구체 주소가 붙은 '푸미흥' 은 광역 지명으로 먹지 않고 Nominatim/Photon 에 맡긴다
     assert delivery_fee.match_landmark("Phu My Hung, Tân Phong") is None
     assert delivery_fee.match_landmark("푸미흥 996 Nguyễn Văn Linh") is None
+
+
+def test_happy_valley_block_i_is_explicit_landmark_with_pinned_coords():
+    # 구글지도에서 Happy Valley Block I 이 엉뚱한 곳으로 잡히지 않도록 I동 좌표를 명시한다 (사장님 사진 핀)
+    assert delivery_fee.HCMC_LANDMARK_COORDS["happy valley block i"][:2] == (10.7289, 106.7131)
+    assert delivery_fee.HCMC_LANDMARK_COORDS["해피밸리 i동"][:2] == (10.7289, 106.7131)
+    hit = delivery_fee.match_landmark("Happy Valley Block I, B-12-05")
+    assert hit["lat"] == 10.7289 and hit["lng"] == 106.7131
+    assert "Block I" in hit["display_name"]
+    hit_ko = delivery_fee.match_landmark("해피밸리 I동 1205호")
+    assert hit_ko["lat"] == 10.7289 and hit_ko["lng"] == 106.7131
     # '호치민 7군' 같은 광역어만으로는 사전에 걸리지 않는다
     assert delivery_fee.match_landmark("호치민 7군") is None
     assert delivery_fee.match_landmark("Ho Chi Minh, Quận 7") is None

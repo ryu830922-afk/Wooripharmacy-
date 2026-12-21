@@ -151,6 +151,13 @@ def main() -> int:
         check("AI 답변 설정" in admin_html.text and "/api/admin/ai-settings" in admin_html.text and "비우기" in admin_html.text, "/admin HTML 에 ⚙️ AI 답변 설정 폼")
         check('<textarea id="welcomeNotice"' in admin_html.text and 'maxlength="1000"' in admin_html.text, "/admin 첫 인사 공지 여러 줄 입력칸(최대 1,000자)")
         check("google.com/maps/search/?api=1&query=" in admin_html.text and "google.com/maps/dir/?api=1&origin=" in admin_html.text and "약국에서 거리·경로" in admin_html.text, "/admin 주문 주소 → 구글지도 링크·경로 버튼")
+        check(
+            "hasDeliveryCoords" in admin_html.text and 'order.delivery_lat + "," + order.delivery_lng' in admin_html.text
+            and "encodeURIComponent(mapQuery)" in admin_html.text
+            and 'query=" + encodeURIComponent(address)' not in admin_html.text
+            and 'destination=" + encodeURIComponent(address)' not in admin_html.text,
+            "/admin 구글지도 링크·경로 버튼은 배달 좌표(delivery_lat·delivery_lng)로 연다 (좌표 없을 때만 주소 텍스트)",
+        )
         check("selected_options" in admin_html.text and "opt-line" in admin_html.text and "options_text" in admin_html.text, "/admin HTML 에 조제약 옵션 표시 코드")
         check("배달 구역 설정" in admin_html.text and "/api/admin/delivery-zones" in admin_html.text and "unpkg.com/leaflet@1.9.4" in admin_html.text and "zoneMap" in admin_html.text and "구역 완료·저장" in admin_html.text, "/admin HTML 에 🗺️ 배달 구역 설정(Leaflet 지도·그리기·저장)")
         check("996 Đường Nguyễn Văn Linh, Khu đô thị Phú Mỹ Hưng, Tân Hưng, Hồ Chí Minh 729000" in admin_html.text and "10.729335" in admin_html.text, "/admin 약국 출발지 주소·좌표")
@@ -182,6 +189,22 @@ def main() -> int:
             and ai_chat.is_pharmacist_connect_request("찾으시는약이 없는경우") is True
             and ai_chat.is_pharmacist_connect_request("타이레놀 재고가 없나요?") is False,
             "/api/chat 시스템 프롬프트 '찾으시는 약이 없는 경우' 직원 연결 규칙",
+        )
+        check(
+            "show_severe_symptom_button" in chat_html.text and ".severe-symptom-btn" in chat_html.text
+            and 'const SEVERE_SYMPTOM_BUTTON_LABEL = "💊 증상이 심한 경우 (조제약 추천)";' in chat_html.text
+            and 'const SEVERE_SYMPTOM_BUTTON_MESSAGE = "증상이 심한 경우예요. 말씀드린 증상에 맞는 조제약으로 추천해 주세요.";' in chat_html.text
+            and "sendMessage(SEVERE_SYMPTOM_BUTTON_MESSAGE)" in chat_html.text
+            and 'addMessage("assistant", reply, data.products || [], null, !!data.show_delivery_fee_button, !!data.show_severe_symptom_button);' in chat_html.text,
+            "/chat HTML AI 답변 아래 '💊 증상이 심한 경우 (조제약 추천)' 버튼(클릭 시 조제약 추천 메시지 전송)",
+        )
+        check(
+            ai_chat.SEVERE_SYMPTOM_BUTTON_MESSAGE in ai_chat.build_system_prompt()
+            and ai_chat.is_compounded_request(ai_chat.SEVERE_SYMPTOM_BUTTON_MESSAGE) is True
+            and ai_chat.is_compounded_request("조제약 원해요") is True
+            and ai_chat.is_compounded_request("두통이 있어요") is False
+            and ai_chat.should_show_severe_symptom_button("두통이 있어요", [{"id": "1", "name": "타이레놀", "category_name": "진통해열/소염제"}], "타이레놀을 추천해요.") is True,
+            "/api/chat 일반의약품 추천 카드 → '증상이 심한 경우' 버튼 플래그 판정",
         )
         check('id="quickReplies"' in admin_html.text and "빠른 질문 버튼 (한 줄에 하나씩, 최대 8개)" in admin_html.text and "quick_replies" in admin_html.text and "찾으시는 약이 없는 경우" in admin_html.text, "/admin HTML 빠른 질문 버튼 입력칸(기본 6개 버튼 안내)")
         status = client.get("/api/status").json()
@@ -220,6 +243,7 @@ def main() -> int:
         check(chat_data.get("code") == "missing_api_key", "code=missing_api_key")
         check("ANTHROPIC_API_KEY" in chat_data.get("reply", "") and "Render" in chat_data.get("reply", ""), "안내 문구에 ANTHROPIC_API_KEY·Render 포함")
         check(chat_data.get("show_delivery_fee_button") is False, "일반 질문 → 배달료 확인 버튼 플래그 false")
+        check(chat_data.get("show_severe_symptom_button") is False, "일반 질문(카드 없음) → '증상이 심한 경우' 버튼 플래그 false")
         fee_chat = client.post("/api/chat", json={"messages": [{"role": "user", "content": "배달비 얼마예요?"}]}).json()
         check(fee_chat.get("show_delivery_fee_button") is True, "배달비 질문 → 배달료 확인 버튼 플래그 true")
 

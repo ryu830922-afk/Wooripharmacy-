@@ -142,6 +142,8 @@ HCMC_LANDMARK_COORDS: dict[str, tuple[float, float, str]] = {
     "선라이즈 시티뷰": (10.7457, 106.7014, "Sunrise Cityview, Nguyễn Hữu Thọ, Tân Hưng, Quận 7"),
     "sunrise city": (10.7393, 106.7001, "Sunrise City, Nguyễn Hữu Thọ, Tân Hưng, Quận 7"),
     "선라이즈 시티": (10.7393, 106.7001, "Sunrise City, Nguyễn Hữu Thọ, Tân Hưng, Quận 7"),
+    "happy valley block i": (10.7289, 106.7131, "Happy Valley Block I, Phú Mỹ Hưng, Tân Phong, Quận 7"),
+    "해피밸리 i동": (10.7289, 106.7131, "Happy Valley Block I, Phú Mỹ Hưng, Tân Phong, Quận 7"),
     "happy valley": (10.7289, 106.7131, "Happy Valley, Phú Mỹ Hưng, Tân Phong, Quận 7"),
     "해피밸리": (10.7289, 106.7131, "Happy Valley, Phú Mỹ Hưng, Tân Phong, Quận 7"),
     "scenic valley": (10.7271, 106.7165, "Scenic Valley, Phú Mỹ Hưng, Tân Phong, Quận 7"),

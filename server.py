@@ -722,6 +722,16 @@ async def api_chat(request: Request) -> Response:
         ai_chat.is_delivery_fee_question(last_user)
         or "check_delivery_fee" in (result.get("tools_used") or [])
     )
+    # 이번 턴에 일반의약품 추천 카드가 나왔고 조제약 추천 턴이 아니면
+    # 답변 아래 '💊 증상이 심한 경우 (조제약 추천)' 버튼을 띄운다.
+    result["show_severe_symptom_button"] = bool(
+        ai_chat.should_show_severe_symptom_button(
+            last_user,
+            result.get("products") or [],
+            reply_text=result.get("reply") or "",
+            tools_used=result.get("tools_used") or [],
+        )
+    )
     return JSONResponse(result)
 
 

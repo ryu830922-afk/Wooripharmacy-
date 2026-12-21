@@ -266,7 +266,8 @@ def test_cards_only_for_products_mentioned_in_reply(client, install_fake, stub_d
         FakeResponse([ToolUseBlock("tu_1", "search_menu", {"query": "감기"})], stop_reason="tool_use"),
         FakeResponse([TextBlock("감기 조제약 (성인)을 추천해요. 증상에 맞춰 베트남 약사가 조제합니다.")]),
     ])
-    data = client.post("/api/chat", json=_user_msg("감기약 뭐 있어요?")).json()
+    # 조제약을 직접 요청한 턴이어야 조제약 카드가 붙는다 (일반 증상 상담에서는 일반의약품만)
+    data = client.post("/api/chat", json=_user_msg("감기 조제약 원해요")).json()
     assert data["ok"] is True
     assert len(data["products"]) == 1
     card = data["products"][0]
@@ -275,6 +276,7 @@ def test_cards_only_for_products_mentioned_in_reply(client, install_fake, stub_d
     assert "알러지" in card["options_summary"]
     assert card["price_text"] == "90,000동"
     assert card["available"] is True
+    assert data["show_severe_symptom_button"] is False  # 조제약 추천 턴에는 버튼을 띄우지 않는다
 
 
 def test_no_cards_when_reply_says_nothing_found(client, install_fake, stub_dk):
@@ -618,11 +620,16 @@ def test_system_prompt_has_two_step_pharmacy_consultation_rules():
     assert "어떤 증상인지 알려주세요! 증상을 적어주시면 딱 맞는 조제약으로 추천해 드릴게요." in prompt
     assert "(예: 기침·목통증·콧물 / 속쓰림·소화불량 / 피부 두드러기·가려움 / 어린이 감기 등)" in prompt
     assert "이 단계에서는 조제약 상품명을 답변에 적지 마세요" in prompt
-    # 2단계: 증상을 입력하면 실제 목록을 조회해 1~3개만 추천
+    # 1단계: 증상을 말하면 일반의약품만 먼저 추천하고 조제약은 요청 전까지 띄우지 않는다
     assert "기침, 목통증, 콧물" in prompt and "배탈 났어요" in prompt
+    assert "이 단계에서는 조제약을 조회하거나 추천하지 말고 조제약 상품명을 답변에 적지 마세요" in prompt
+    # 2단계: "증상이 심한 경우" 버튼·조제약 요청 → 앞선 증상·연령에 맞는 조제약 1~3개만 추천
+    assert ai_chat.SEVERE_SYMPTOM_BUTTON_MESSAGE in prompt
     assert 'get_category_items(category_name="증상별 조제약")' in prompt
     assert "가장 잘 맞는 조제약 1~3개만 골라 추천하세요" in prompt
     assert "기침·목통증·콧물 → 감기약 조제약 위주" in prompt
+    assert "이 요청에는 일반의약품을 다시 나열하지 말고 조제약만 추천하세요" in prompt
+    assert "앞선 대화에서 증상을 알 수 없으면 조제약을 나열하지 말고 먼저 증상을 물어보세요" in prompt
     assert "추천한 상품명만 도구 결과에 나온 이름 그대로 답변에 적어 해당 상품 카드만 뜨게" in prompt
     assert "추천하지 않는 조제약 이름은 답변에 쓰지 마세요" in prompt
     # 옵션 선택 안내
@@ -652,28 +659,64 @@ def test_chat_symptom_only_request_shows_no_cards(client, install_fake, stub_dk)
     assert data["ok"] is True
     assert data["reply"] == STEP1_SYMPTOM_QUESTION
     assert data["products"] == []  # 수십 개 조제약 카드를 한꺼번에 띄우지 않는다
+    assert data["show_severe_symptom_button"] is False
     # 시스템 프롬프트에 2단계 규칙이 실려 있다
     system = fake.messages.calls[0]["system"]
     assert "수십 개 조제약 카드를 한꺼번에 띄우지 말고" in system
     assert "이 단계에서는 조제약 상품명을 답변에 적지 마세요" in system
 
 
-def test_chat_with_symptom_queries_category_and_recommends_one(client, install_fake, stub_dk):
+def test_chat_with_symptom_recommends_general_otc_only_and_sets_button(client, install_fake, stub_dk):
+    # 증상만 말한 턴: 일반의약품만 추천되고, 조제약은 함께 띄우지 않으며, '증상이 심한 경우' 버튼 플래그가 true
     fake = install_fake([
-        FakeResponse([ToolUseBlock("tu_1", "get_category_items", {"category_name": "증상별 조제약"})], stop_reason="tool_use"),
-        FakeResponse([TextBlock("기침·목통증·콧물에는 감기 조제약 (성인)을 추천해요. 상품 카드의 [담기 · 옵션 선택]을 누르면 세부 증상·추가 약을 체크하실 수 있어요.")]),
+        FakeResponse([ToolUseBlock("tu_1", "get_category_items", {"category_name": "진통해열/소염제"})], stop_reason="tool_use"),
+        FakeResponse([TextBlock("기침·목통증·콧물에는 타이레놀 500mg을 먼저 추천해요. 감기 조제약 (성인)도 있어요.")]),
     ])
     data = client.post("/api/chat", json=_user_msg("기침, 목통증, 콧물")).json()
     assert data["ok"] is True
     assert data["tools_used"] == ["get_category_items"]
     assert stub_dk.calls[0][0] == "get_category_items"
-    assert stub_dk.calls[0][1] == ("증상별 조제약",)
-    assert [c["id"] for c in data["products"]] == ["201"]
-    card = data["products"][0]
+    assert stub_dk.calls[0][1] == ("진통해열/소염제",)
+    # AI가 답변에 조제약 이름까지 썼어도, 조제약 요청 전에는 일반의약품 카드만 붙는다
+    assert [c["id"] for c in data["products"]] == ["101"]
+    assert data["products"][0]["name"] == "타이레놀 500mg"
+    assert all(c["category_name"] != "증상별 조제약" for c in data["products"])
+    assert data["show_severe_symptom_button"] is True
+    assert data["show_delivery_fee_button"] is False
+    assert "2단계 상담" in fake.messages.calls[0]["system"]
+
+
+def test_chat_severe_symptom_button_message_recommends_compounded_for_prior_symptoms(client, install_fake, stub_dk):
+    # '증상이 심한 경우' 버튼이 보내는 메시지를 받으면, 앞선 대화의 증상·연령에 맞는 조제약을 추천하고
+    # [담기 · 옵션 선택] 카드를 띄운다 (이 턴에는 버튼을 다시 띄우지 않는다).
+    fake = install_fake([
+        FakeResponse([ToolUseBlock("tu_1", "get_category_items", {"category_name": "진통해열/소염제"})], stop_reason="tool_use"),
+        FakeResponse([TextBlock("기침·목통증·콧물에는 타이레놀 500mg을 먼저 추천해요.")]),
+        FakeResponse([ToolUseBlock("tu_2", "get_category_items", {"category_name": "증상별 조제약"})], stop_reason="tool_use"),
+        FakeResponse([TextBlock("말씀하신 기침·목통증·콧물에는 감기 조제약 (성인)을 추천해요. 상품 카드의 [담기 · 옵션 선택]을 누르면 세부 증상·추가 약을 체크하실 수 있어요.")]),
+    ])
+    history = [{"role": "user", "content": "기침, 목통증, 콧물"}]
+    first = client.post("/api/chat", json={"messages": history}).json()
+    assert first["show_severe_symptom_button"] is True
+    assert [c["id"] for c in first["products"]] == ["101"]
+
+    history.append({"role": "assistant", "content": first["reply"]})
+    history.append({"role": "user", "content": ai_chat.SEVERE_SYMPTOM_BUTTON_MESSAGE})
+    second = client.post("/api/chat", json={"messages": history}).json()
+    assert second["ok"] is True
+    assert second["tools_used"] == ["get_category_items"]
+    assert stub_dk.calls[1][0] == "get_category_items"
+    assert stub_dk.calls[1][1] == ("증상별 조제약",)
+    assert [c["id"] for c in second["products"]] == ["201"]
+    card = second["products"][0]
     assert card["name"] == "감기 조제약 (성인)"
     assert card["has_options"] is True
-    assert "담기 · 옵션 선택" in data["reply"]
-    assert "2단계 상담" in fake.messages.calls[0]["system"]
+    assert "담기 · 옵션 선택" in second["reply"]
+    assert second["show_severe_symptom_button"] is False  # 조제약 추천 턴에는 버튼을 다시 띄우지 않는다
+    # 두 번째 호출의 대화 기록에 앞선 증상 메시지가 그대로 실려 간다
+    sent_messages = fake.messages.calls[2]["messages"]
+    assert any(m.get("content") == "기침, 목통증, 콧물" for m in sent_messages)
+    assert ai_chat.SEVERE_SYMPTOM_BUTTON_MESSAGE in fake.messages.calls[2]["system"]
 
 
 # ---------------------------------------------------------------------------
@@ -865,28 +908,28 @@ def test_system_prompt_has_child_symptom_and_single_symptom_recommendation_rules
     assert "list_categories" in prompt
     assert "어린이 일반의약품/어린이 제품" in prompt
     assert "어린이·아이·아기·소아" in prompt
-    # 15세 미만 어린이·소아·유아는 무조건 어린이 일반의약품 먼저, 조제약은 2가지 이상·심할 때만
+    # 15세 미만 어린이도 첫 추천은 어린이 일반의약품만, 조제약은 버튼·직접 요청 때만
     assert "어린이·아이·아기·소아·유아(15세 미만)" in prompt
-    assert "어린이 증상 상담은 무조건 list_categories 또는 get_category_items(category_name=\"어린이 일반의약품\")" in prompt
+    assert 'list_categories 또는 get_category_items(category_name="어린이 일반의약품")' in prompt
     assert "어린이 일반의약품 1~3개를 먼저 추천하세요" in prompt
-    assert "단일·경미한 증상" in prompt
-    assert "어린이 일반의약품만 추천하고 어린이조제약은 추천하지 마세요" in prompt
-    assert "증상이 2가지 이상 겹치거나" in prompt and "심하다고 할 때만" in prompt
+    assert "어린이도 단일·복합 증상 모두 이 첫 추천에서는 어린이 일반의약품만 추천하고 어린이조제약은 추천하지 마세요" in prompt
     assert 'get_category_items(category_name="어린이조제약")' in prompt
-    # 단일 증상만으로는 조제약을 추천하지 말고 재고 있는 일반의약품만
+    assert "어린이조제약은 만 3세 이상~만 15세 미만용이므로" in prompt
+    # 단일 증상이든 복합 증상이든 조제약 요청 전에는 재고 있는 일반의약품만
     for example in ('"열나요"', '"두통만 있어요"', '"기침만 해요"', '"소화가 안 돼요"'):
         assert example in prompt
     assert "증상별 조제약·어린이조제약을 추천하지 마세요" in prompt
     assert "지금 재고 있는(in_stock: true) 일반의약품 중에서만 추천하세요" in prompt
-    assert "여러 증상이 겹치거나" in prompt and '손님이 직접 "조제약 원해요"라고 먼저 요구하면' in prompt
+    assert "손님이 직접 조제약을 요청하거나 \"증상이 심한 경우\" 버튼을 누르기 전까지는" in prompt
+    assert "증상이 여러 개라도 손님이 요청하기 전에는 조제약을 함께 띄우지 마세요" in prompt
     assert "어린이 증상에 맞는 일반의약품이 품절·재고 없음이면 추천하지 말고" in prompt
     # 최우선 규칙: 성인이든 15세 미만 어린이든 일반의약품부터 먼저 (프롬프트 맨 앞쪽)
-    assert "## 최우선 규칙 — 약 추천은 항상 일반의약품부터 (조제약은 나중)" in prompt
+    assert "## 최우선 규칙 — 약 추천은 항상 일반의약품부터 (조제약은 \"증상이 심한 경우\" 버튼·직접 요청 때만)" in prompt
     assert prompt.index("최우선 규칙 — 약 추천은 항상 일반의약품부터") < prompt.index("## 절대 규칙 — 실시간 데이터")
-    assert "성인이든 15세 미만 어린이·소아·유아든" in prompt
-    assert "항상 지금 재고 있는 일반의약품부터 먼저 추천하세요" in prompt
-    assert "2가지 이상 복합 증상이거나 심하다고 할 때만" in prompt
-    assert "단일·경미한 증상이면 조제약을 추천하지 마세요" in prompt
+    assert "성인이든 15세 미만 어린이·소아·유아든, 단일 증상이든 여러 증상이 겹치든" in prompt
+    assert "손님이 직접 조제약을 요청하거나 \"증상이 심한 경우\" 버튼을 누르기 전까지는 지금 재고 있는 일반의약품만 먼저 추천하세요" in prompt
+    assert "조제약(증상별 조제약 / 어린이조제약)은 이름을 언급하거나 상품명을 적지도 말고 함께 띄우지도 마세요" in prompt
+    assert ai_chat.SEVERE_SYMPTOM_BUTTON_MESSAGE in prompt
 
 
 def test_chat_child_fever_recommends_in_stock_child_otc_only(client, install_fake, stub_dk):
@@ -930,13 +973,39 @@ def test_chat_child_multiple_or_severe_symptoms_offer_child_compounded_after_otc
     assert data["tools_used"] == ["get_category_items", "get_category_items"]
     assert stub_dk.calls[0][1] == ("어린이 일반의약품",)
     assert stub_dk.calls[1][1] == ("어린이조제약",)
-    # 어린이 일반의약품을 먼저, 조제약은 재고 있는 것만 함께 카드로 붙는다 (품절·판매중지 제외)
+    # 복합 증상이어도 손님이 조제약을 요청하기 전에는 어린이 일반의약품만 먼저 추천한다 (조제약 카드는 함께 띄우지 않음)
     ids = [c["id"] for c in data["products"]]
-    assert ids[0] == "301"  # 어린이 일반의약품 먼저
-    assert "401" in ids  # 재고 있는 어린이조제약
-    assert "302" not in ids and "303" not in ids and "402" not in ids
+    assert ids == ["301"]  # 어린이 일반의약품만 (401 어린이조제약·품절 302/402·판매중지 303 제외)
     assert all(c["available"] is True for c in data["products"])
-    assert data["products"][1]["has_options"] is True and data["products"][1]["category_name"].startswith("어린이조제약")
+    assert data["show_severe_symptom_button"] is True  # '증상이 심한 경우' 버튼 표시
+
+
+def test_chat_child_severe_symptom_button_recommends_child_compounded(client, install_fake, stub_dk):
+    install_fake([
+        FakeResponse([ToolUseBlock("tu_1", "get_category_items", {"category_name": "어린이 일반의약품"})], stop_reason="tool_use"),
+        FakeResponse([TextBlock("아이 열과 기침에는 누로펜 시럽(이부프로펜) 100MG/5ML 1병 60ml을 먼저 추천해요.")]),
+        FakeResponse([ToolUseBlock("tu_2", "get_category_items", {"category_name": "어린이조제약"})], stop_reason="tool_use"),
+        FakeResponse([TextBlock(
+            "아이 열과 기침에는 감기약 1일 2회 아침/저녁 3일분 (L25) 조제약을 추천해요. "
+            "상품 카드의 [담기 · 옵션 선택]을 누르면 세부 증상·추가 약을 체크하실 수 있어요. 장염 조제약 (어린이)는 지금 품절이에요."
+        )]),
+    ])
+    history = [{"role": "user", "content": "아이가 열이 나고 기침도 해요"}]
+    first = client.post("/api/chat", json={"messages": history}).json()
+    assert [c["id"] for c in first["products"]] == ["301"]
+    assert first["show_severe_symptom_button"] is True
+
+    history.append({"role": "assistant", "content": first["reply"]})
+    history.append({"role": "user", "content": ai_chat.SEVERE_SYMPTOM_BUTTON_MESSAGE})
+    second = client.post("/api/chat", json={"messages": history}).json()
+    assert second["ok"] is True
+    assert stub_dk.calls[1][1] == ("어린이조제약",)
+    # 15세 미만 어린이는 어린이조제약만, 재고 있는 것만 ([담기 · 옵션 선택] 카드)
+    assert [c["id"] for c in second["products"]] == ["401"]
+    assert "402" not in [c["id"] for c in second["products"]]
+    assert second["products"][0]["has_options"] is True
+    assert second["products"][0]["category_name"].startswith("어린이조제약")
+    assert second["show_severe_symptom_button"] is False
 
 
 def test_chat_single_symptom_uses_general_otc_not_compounded(client, install_fake, stub_dk):
@@ -952,6 +1021,96 @@ def test_chat_single_symptom_uses_general_otc_not_compounded(client, install_fak
     # 단일 증상 시 조제약 카테고리 상품은 붙지 않고, 프롬프트가 조제약 추천을 금지한다
     assert all(c["category_name"] != "증상별 조제약" for c in data["products"])
     assert "단일 증상만 말한 경우" in fake.messages.calls[0]["system"]
+
+
+# ---------------------------------------------------------------------------
+# '증상이 심한 경우' 버튼 표시 플래그(show_severe_symptom_button) · 조제약 요청 감지
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        (ai_chat.SEVERE_SYMPTOM_BUTTON_MESSAGE, True),
+        ("증상이 심한 경우", True),
+        ("증상이심한경우", True),
+        ("조제약 원해요", True),
+        ("조제약 추가해 주세요", True),
+        ("타이레놀 있어요?", False),
+        ("두통이 있어요", False),
+        ("배달비 얼마예요?", False),
+        ("", False),
+    ],
+)
+def test_is_compounded_request_detects_compounded_or_severe_symptom_request(text, expected):
+    assert ai_chat.is_compounded_request(text) is expected
+
+
+def test_severe_symptom_button_label_and_message_text():
+    assert ai_chat.SEVERE_SYMPTOM_BUTTON_LABEL == "💊 증상이 심한 경우 (조제약 추천)"
+    assert ai_chat.SEVERE_SYMPTOM_BUTTON_MESSAGE == "증상이 심한 경우예요. 말씀드린 증상에 맞는 조제약으로 추천해 주세요."
+    assert ai_chat.is_severe_symptom_request(ai_chat.SEVERE_SYMPTOM_BUTTON_MESSAGE) is True
+
+
+def test_should_show_severe_symptom_button_rules():
+    otc = {"id": "101", "name": "타이레놀 500mg", "category_name": "진통해열/소염제"}
+    child_otc = {"id": "301", "name": "누로펜 시럽", "category_name": "어린이 일반의약품/어린이 제품"}
+    compounded = {"id": "201", "name": "감기 조제약 (성인)", "category_name": "증상별 조제약"}
+    # 일반의약품 추천 카드가 있고 증상 문의면 true
+    assert ai_chat.should_show_severe_symptom_button("두통이 있어요", [otc], "두통에는 타이레놀 500mg을 추천해요.") is True
+    assert ai_chat.should_show_severe_symptom_button("어린이 열이 나요", [child_otc], "누로펜 시럽을 추천해요.") is True
+    # 카드 0개 → false
+    assert ai_chat.should_show_severe_symptom_button("두통이 있어요", [], "타이레놀 500mg을 추천해요.") is False
+    # 조제약 카드만 있는 턴 → false
+    assert ai_chat.should_show_severe_symptom_button("기침, 목통증, 콧물", [compounded], "감기 조제약 (성인)을 추천해요.") is False
+    # 조제약 추천 턴('조제약'/'증상이 심한 경우' 요청) → false
+    assert ai_chat.should_show_severe_symptom_button("조제약 원해요", [otc], "타이레놀 500mg을 추천해요.") is False
+    assert ai_chat.should_show_severe_symptom_button(ai_chat.SEVERE_SYMPTOM_BUTTON_MESSAGE, [otc], "타이레놀 500mg을 추천해요.") is False
+    # 품절 질문·배달비 질문(check_delivery_fee 포함)·직원 연결 요청 → false
+    assert ai_chat.should_show_severe_symptom_button("타이레놀 품절이에요?", [otc], "타이레놀 500mg은 판매중이에요.") is False
+    assert ai_chat.should_show_severe_symptom_button("배달비 얼마예요?", [otc], "타이레놀 500mg을 추천해요.") is False
+    assert ai_chat.should_show_severe_symptom_button("Happy Valley Block I", [otc], "타이레놀 500mg을 추천해요.", tools_used=["check_delivery_fee"]) is False
+    assert ai_chat.should_show_severe_symptom_button("찾으시는 약이 없는 경우", [otc], "타이레놀 500mg을 추천해요.") is False
+    # 1단계 증상 질문 답변 → false
+    assert ai_chat.should_show_severe_symptom_button("약추천 (증상말씀해주세요)", [otc], ai_chat.SYMPTOM_STEP1_MESSAGE) is False
+
+
+def test_chat_symptom_recommendation_sets_show_severe_symptom_button_true(client, install_fake, stub_dk):
+    install_fake([
+        FakeResponse([ToolUseBlock("tu_1", "search_menu", {"query": "타이레놀"})], stop_reason="tool_use"),
+        FakeResponse([TextBlock("두통에는 타이레놀 500mg을 추천해요. 수분을 충분히 드세요.")]),
+    ])
+    data = client.post("/api/chat", json=_user_msg("두통이 있어요")).json()
+    assert data["ok"] is True
+    assert [c["id"] for c in data["products"]] == ["101"]
+    assert data["show_severe_symptom_button"] is True
+    assert data["show_delivery_fee_button"] is False
+
+
+def test_chat_show_severe_symptom_button_false_for_excluded_turns(client, install_fake, stub_dk):
+    # 품절 질문: 품절 카드가 붙는 턴에는 버튼을 띄우지 않는다
+    install_fake([
+        FakeResponse([ToolUseBlock("tu_1", "search_menu", {"query": "타이레놀"})], stop_reason="tool_use"),
+        FakeResponse([TextBlock("타이레놀 160mg 어린이는 지금 품절이에요.")]),
+    ])
+    sold_out = client.post("/api/chat", json=_user_msg("타이레놀 중에 품절된 약 있어요?")).json()
+    assert sold_out["products"] and sold_out["show_severe_symptom_button"] is False
+
+    # 직원 연결 요청: 카드 없이 멘트만 → false
+    install_fake([FakeResponse([TextBlock(ai_chat.PHARMACIST_CONNECT_MESSAGE)])])
+    connect = client.post("/api/chat", json=_user_msg("찾으시는 약이 없는 경우")).json()
+    assert connect["products"] == [] and connect["show_severe_symptom_button"] is False
+
+    # 증상 없이 '약 추천' 1단계 멘트: 카드 0개 → false
+    install_fake([FakeResponse([TextBlock(ai_chat.SYMPTOM_STEP1_MESSAGE)])])
+    step1 = client.post("/api/chat", json=_user_msg("약추천 (증상말씀해주세요)")).json()
+    assert step1["products"] == [] and step1["show_severe_symptom_button"] is False
+
+
+def test_chat_show_severe_symptom_button_false_without_api_key(client, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    data = client.post("/api/chat", json=_user_msg("두통이 있어요")).json()
+    assert data["ok"] is False and data["code"] == "missing_api_key"
+    assert data["show_severe_symptom_button"] is False
 
 
 # ---------------------------------------------------------------------------

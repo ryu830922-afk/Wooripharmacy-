@@ -75,6 +75,15 @@ def test_chat_page_served_as_mobile_html(client):
     # AI 호출(fetch("/api/chat"))보다 먼저 즉시 응답 분기가 있어야 한다
     assert html.index("if (isPharmacistConnectMessage(message))") < html.index('fetch("/api/chat"')
     assert "찾으시는약이없는경우" in html  # 띄어쓰기 변형 대응
+    # AI 답변 말풍선 아래 '증상이 심한 경우 (조제약 추천)' 버튼 — show_severe_symptom_button 이 true 일 때만 렌더링
+    assert "show_severe_symptom_button" in html
+    assert 'const SEVERE_SYMPTOM_BUTTON_LABEL = "💊 증상이 심한 경우 (조제약 추천)";' in html
+    assert 'const SEVERE_SYMPTOM_BUTTON_MESSAGE = "증상이 심한 경우예요. 말씀드린 증상에 맞는 조제약으로 추천해 주세요.";' in html
+    assert "severe-symptom-btn" in html and ".severe-symptom-btn" in html
+    assert "function addMessage(role, text, products, notice, feeButton, severeButton)" in html
+    assert 'if (role === "assistant" && severeButton)' in html
+    assert "sendMessage(SEVERE_SYMPTOM_BUTTON_MESSAGE)" in html
+    assert 'addMessage("assistant", reply, data.products || [], null, !!data.show_delivery_fee_button, !!data.show_severe_symptom_button);' in html
 
 
 def test_admin_page_served_as_html(client):
@@ -113,6 +122,12 @@ def test_admin_page_served_as_html(client):
     assert "noopener noreferrer" in html
     assert "약국에서 거리·경로" in html
     assert "SHOP_MAP_ORIGIN" in html
+    # 주문에 배달 좌표가 있으면 주소 문자열이 아니라 좌표로 구글지도를 연다 (실제 동 위치)
+    assert "hasDeliveryCoords" in html
+    assert 'order.delivery_lat + "," + order.delivery_lng' in html
+    assert "encodeURIComponent(mapQuery)" in html
+    assert 'query=" + encodeURIComponent(address)' not in html
+    assert 'destination=" + encodeURIComponent(address)' not in html
 
 
 def test_api_status_without_api_key(client, monkeypatch):
