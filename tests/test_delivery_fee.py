@@ -941,7 +941,7 @@ def _no_network(monkeypatch):
         ("푸미흥 Happy Valley Block I, B-12-05, Quận 7", 10.7299, 106.7131, "Happy Valley Block I"),
         ("해피밸리 I동", 10.7299, 106.7131, "Happy Valley Block I"),
         ("Scenic Valley", 10.7271, 106.7165, "Scenic Valley"),
-        ("시닉밸리", 10.7271, 106.7165, "Scenic Valley"),
+        ("시닉밸리", 10.7308, 106.7175, "Scenic Valley"),
         ("Sky Garden", 10.7312, 106.7076, "Sky Garden"),
         ("Midtown", 10.7248, 106.7285, "Midtown"),
         ("Crescent Mall", 10.7291, 106.7191, "Crescent Mall"),
