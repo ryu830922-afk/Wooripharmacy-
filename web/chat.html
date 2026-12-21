@@ -6,6 +6,7 @@
 <meta name="theme-color" content="#0f766e">
 <meta name="description" content="우리약국(호치민) AI 주문 상담 — 실시간 가격·재고 확인, 장바구니, 주문 접수">
 <title>우리약국(호치민) AI 주문 상담</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
 <style>
   :root {
     --teal: #0f766e;
@@ -324,6 +325,29 @@
   .opt-error { color: var(--red); font-size: 12.5px; font-weight: 700; margin-top: 6px; }
   .opt-foot { padding: 10px 16px calc(14px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--line); display: flex; gap: 8px; }
 
+  /* ---- 배달비 자동 계산 (주소 · 지도 핀) ---- */
+  .fee-btn { margin-top: 6px; width: 100%; border: 1px solid #99d5cc; background: var(--teal-soft); color: var(--teal-dark); border-radius: 11px; padding: 9px 10px; font-size: 13.5px; font-weight: 800; }
+  .fee-btn:active { transform: scale(.98); }
+  .fee-result { margin-top: 6px; padding: 8px 10px; border-radius: 10px; font-size: 12.5px; font-weight: 700; line-height: 1.45; background: #f1f5f9; color: #334155; word-break: break-word; }
+  .fee-result.ok { background: var(--green-soft); color: #166534; }
+  .fee-result.warn { background: var(--amber-soft); color: #78350f; }
+  .fee-result.err { background: var(--red-soft); color: #991b1b; }
+  .fee-result .fee-again { margin-left: 6px; border: none; background: none; color: inherit; text-decoration: underline; font-size: 12px; font-weight: 800; padding: 0; }
+  .pin-modal { position: fixed; inset: 0; z-index: 75; background: rgba(15,23,42,.55); display: flex; align-items: flex-end; justify-content: center; }
+  .pin-sheet { width: min(600px, 100%); max-height: 92dvh; background: var(--card); border-radius: 20px 20px 0 0; box-shadow: 0 -10px 40px rgba(15,23,42,.3); display: flex; flex-direction: column; overflow: hidden; }
+  .pin-head { padding: 14px 16px 10px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+  .pin-head h2 { margin: 0; font-size: 16px; }
+  .pin-head .pin-sub { font-size: 12px; color: var(--muted); margin-top: 2px; line-height: 1.4; }
+  .pin-body { padding: 10px 16px 8px; overflow-y: auto; }
+  .pin-search { display: flex; gap: 6px; margin-bottom: 8px; }
+  .pin-search input { flex: 1 1 auto; min-width: 0; border: 1px solid #cbd5e1; border-radius: 10px; padding: 8px 10px; font-size: 14px; }
+  .pin-search button { flex: 0 0 auto; border: none; border-radius: 10px; background: var(--teal); color: #fff; padding: 8px 12px; font-size: 13px; font-weight: 800; }
+  .pin-map { height: 320px; width: 100%; border-radius: 13px; border: 1px solid var(--line); background: #e8eef0; overflow: hidden; }
+  .pin-result { margin-top: 8px; padding: 9px 11px; border-radius: 11px; font-size: 13px; font-weight: 700; line-height: 1.45; background: #f1f5f9; color: #334155; min-height: 20px; }
+  .pin-result.ok { background: var(--green-soft); color: #166534; }
+  .pin-result.warn { background: var(--amber-soft); color: #78350f; }
+  .pin-foot { padding: 10px 16px calc(14px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--line); display: flex; gap: 8px; }
+
   #toast {
     position: fixed; left: 50%; bottom: calc(84px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%) translateY(20px);
     background: #0f172a; color: #fff; padding: 9px 14px; border-radius: 999px; font-size: 13px; z-index: 80;
@@ -395,9 +419,11 @@
         </div>
       </div>
       <div class="field">
-        <label for="fAddress">배달 주소 (호치민 / 푸미흥) *</label>
-        <textarea id="fAddress" name="address" maxlength="300" placeholder="예: 푸미흥 Happy Valley Block I, B-12-05 (Tân Phong, Quận 7)"></textarea>
-        <div class="form-note">약국에서 3km 이내는 무료배송, 3km 이상은 그랩(Grab) 요금 기준으로 배달비가 청구돼요. 최소 주문금액은 100,000동 이상입니다.</div>
+        <label for="fAddress">배달 주소 (호치민 전역 · 푸미흥) *</label>
+        <textarea id="fAddress" name="address" maxlength="300" placeholder="예: 996 Đường Nguyễn Văn Linh, Phú Mỹ Hưng (또는 Happy Valley Block I, B-12-05)"></textarea>
+        <button type="button" id="openPinMap" class="fee-btn">📍 지도에서 위치 찍기 / 배달비 계산</button>
+        <div id="feeResult" class="fee-result hidden" role="status" aria-live="polite"></div>
+        <div class="form-note" id="feePolicyNote">호치민 전역 배달 가능 · 약국(996 Nguyễn Văn Linh)에서 3km 이내 무료 · 지정 구역 안이면서 상품 합계 500,000동 이상이면 무료 · 그 외 3km 초과 시 2km당 10,000동 추가 · 최소 주문금액은 100,000동 이상입니다.</div>
       </div>
       <div class="field">
         <label id="fPaymentLabel">결제 방법 *</label>
@@ -471,6 +497,32 @@
 
 <div id="toast" role="status" aria-live="polite"></div>
 
+<!-- 📍 지도에서 배달 위치 찍기 · 배달비 계산 (Leaflet) -->
+<div id="pinModal" class="pin-modal hidden" role="dialog" aria-modal="true" aria-labelledby="pinTitle">
+  <div class="pin-sheet">
+    <div class="pin-head">
+      <div style="min-width:0">
+        <h2 id="pinTitle">📍 지도에서 배달 위치 찍기</h2>
+        <div class="pin-sub">지도를 눌러 배달 받을 위치에 핀을 찍어 주세요. 핀을 끌어서 옮길 수도 있어요. 점선 원은 약국에서 3km 이내 무료배송 구역이에요.</div>
+      </div>
+      <button id="pinClose" class="icon-btn" type="button" aria-label="지도 닫기">✕</button>
+    </div>
+    <div class="pin-body">
+      <div class="pin-search">
+        <input id="pinSearchInput" type="text" maxlength="200" placeholder="주소로 찾기 (예: Happy Valley, Tân Phong)" aria-label="주소로 위치 찾기">
+        <button id="pinSearchBtn" type="button">검색</button>
+      </div>
+      <div id="pinMap" class="pin-map" role="application" aria-label="배달 위치 지도"></div>
+      <div id="pinResult" class="pin-result">지도를 눌러 배달 위치를 찍어 주세요.</div>
+    </div>
+    <div class="pin-foot">
+      <button id="pinCancel" class="ghost-btn" type="button">취소</button>
+      <button id="pinConfirm" class="primary-btn slim" type="button" disabled>이 위치로 확정</button>
+    </div>
+  </div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
 <script>
 (function () {
   "use strict";
@@ -486,8 +538,12 @@
   const CART_KEY = "woori_cart_v1";
   const ORDER_KEY = "woori_order_v1";
   // 우리약국 자체 주문 정책 (서버 shop_policy.py 와 같은 내용 — 매장 정보를 못 불러와도 안내한다)
-  const DELIVERY_FEE_TEXT = "3km 이내 무료 (3km 이상 그랩비 기준)";
+  const DELIVERY_FEE_TEXT = "호치민 전역 배달 가능 · 3km 이내 무료 · 지정 구역 500,000동 이상 무료 · 그 외 3km 초과 시 2km당 10,000동 추가";
   const MIN_ORDER_VND = 100000;
+  // 배달비 기준점: 우리약국 996 Đường Nguyễn Văn Linh (Nominatim 지오코딩 10.729335, 106.707028)
+  const SHOP_LAT = 10.729335;
+  const SHOP_LNG = 106.707028;
+  const FREE_RADIUS_KM = 3;
   // 하단 빠른 질문 버튼 기본값 — /api/shop 의 quick_replies 로 덮어쓴다 (로드 실패 시 이 값 사용)
   const DEFAULT_QUICK_REPLIES = ["지금 영업해요?", "조제약 원해요", "감기약 추천해줘", "타이레놀 있어요?", "배달비 얼마예요?", "품절 약 있어요?"];
   const MAX_QUICK_REPLIES = 8;
@@ -518,6 +574,11 @@
   let sending = false;
   let tracker = { orderId: null, token: null, order: null, timer: null };
   let optionPicker = null;     // 옵션 선택 시트 상태 {product, groups, single[], multi[], note}
+  // 배달비 자동 계산 상태 — deliveryQuote: {lat, lng, delivery_fee_vnd, distance_km, reason, mode: "pin"|"address", address, subtotal_vnd, estimated}
+  let deliveryQuote = null;
+  let feeLookupSeq = 0;
+  let feeTimer = null;
+  let pinState = { map: null, marker: null, quote: null, seq: 0 };
 
   // ---- toast ----
   let toastTimer = null;
@@ -1170,26 +1231,35 @@
     });
 
     const delivery = (shopInfo && shopInfo.delivery) || {};
-    const feeText = delivery.delivery_fee_text || DELIVERY_FEE_TEXT;
     const minOrder = Math.max(MIN_ORDER_VND, Number(delivery.min_order_vnd || 0));
     const subtotal = cartSubtotal();
-    const total = subtotal;  // 3km 이내 무료배송 — 3km 이상은 그랩(Grab) 요금 기준으로 별도 안내
+    const feeKnown = feeIsKnown();
+    const fee = feeKnown ? currentFee() : 0;   // 주소·지도 핀으로 계산된 배달비 (아직 모르면 0으로 두고 안내)
+    const total = subtotal + fee;
     const shortfall = Math.max(0, minOrder - subtotal);
 
     totals.innerHTML = "";
     const row1 = el("div", "row"); row1.appendChild(el("span", null, "상품 합계")); row1.appendChild(el("b", null, fmtVnd(subtotal)));
-    const row2 = el("div", "row"); row2.appendChild(el("span", null, "배달비")); row2.appendChild(el("b", null, feeText));
+    const row2 = el("div", "row"); row2.appendChild(el("span", null, "배달비"));
+    const feeLabel = feeKnown ? (fee > 0 ? fmtVnd(fee) : "0동 (무료)") : "주소 입력·지도 핀으로 계산";
+    const feeVal = el("b", null, feeLabel);
+    if (!feeKnown) feeVal.style.color = "var(--muted)";
+    row2.appendChild(feeVal);
     const rowMin = el("div", "row"); rowMin.appendChild(el("span", null, "최소주문금액"));
     const minVal = el("b", null, fmtVnd(minOrder) + (shortfall > 0 ? " (" + fmtVnd(shortfall) + " 부족)" : " 충족"));
     if (shortfall > 0) minVal.style.color = "var(--red)";
     rowMin.appendChild(minVal);
     const row3 = el("div", "row total"); row3.appendChild(el("span", null, "결제 예정 금액")); row3.appendChild(el("span", null, fmtVnd(total)));
     totals.appendChild(row1); totals.appendChild(row2); totals.appendChild(rowMin); totals.appendChild(row3);
+    if (feeKnown && deliveryQuote && deliveryQuote.reason) {
+      totals.appendChild(el("div", "hint", "🚚 " + deliveryQuote.reason));
+    }
     const hintParts = [];
     if (delivery.estimated_time_text) hintParts.push("배달 예상 " + delivery.estimated_time_text);
-    hintParts.push("3km 이상 주소는 그랩(Grab) 요금 기준으로 배달비가 추가돼요.");
+    hintParts.push(delivery.delivery_fee_text || DELIVERY_FEE_TEXT);
     totals.appendChild(el("div", "hint", hintParts.join(" · ")));
     totals.classList.remove("hidden");
+    scheduleFeeRefresh();
   }
 
   function openDrawer() {
@@ -1197,12 +1267,323 @@
     $("cartDrawer").classList.remove("hidden");
     renderCart();
     document.body.style.overflow = "hidden";
+    // 주소가 이미 적혀 있는데 배달비를 아직 모르면 주소로 한 번 계산해 본다
+    if (!deliveryQuote) {
+      const addr = $("fAddress").value.trim();
+      if (addr.length >= 5) requestFeeByAddress(addr, { silent: true });
+    }
   }
   function closeDrawer() {
     $("drawerBackdrop").classList.add("hidden");
     $("cartDrawer").classList.add("hidden");
     document.body.style.overflow = "";
   }
+
+  // ---- 배달비 자동 계산 (주소 지오코딩 · 지도 핀) ----
+  function feeIsKnown() { return !!(deliveryQuote && deliveryQuote.estimated); }
+  function currentFee() { return feeIsKnown() ? Math.max(0, Number(deliveryQuote.delivery_fee_vnd || 0)) : 0; }
+
+  function activeQuoteFor(address) {
+    if (!deliveryQuote || !deliveryQuote.estimated) return null;
+    if (deliveryQuote.mode === "pin") return deliveryQuote;
+    if (deliveryQuote.mode === "address" && deliveryQuote.address === String(address || "").trim()) return deliveryQuote;
+    return null;
+  }
+
+  function showFeeResult(kind, text, allowRetry, allowUnpin) {
+    const box = $("feeResult");
+    box.className = "fee-result" + (kind ? " " + kind : "");
+    box.innerHTML = "";
+    box.appendChild(document.createTextNode(text));
+    if (allowRetry) {
+      const btn = el("button", "fee-again", allowUnpin ? "📍 다시 찍기" : "📍 지도에서 찍기");
+      btn.type = "button";
+      btn.addEventListener("click", openPinMap);
+      box.appendChild(btn);
+    }
+    if (allowUnpin) {
+      const un = el("button", "fee-again", "핀 해제");
+      un.type = "button";
+      un.addEventListener("click", clearPinQuote);
+      box.appendChild(un);
+    }
+    box.classList.remove("hidden");
+  }
+
+  function applyFeeQuote(data, mode, addressText) {
+    if (!data || !data.ok) return;
+    if (data.estimated) {
+      deliveryQuote = {
+        lat: data.lat, lng: data.lng, delivery_fee_vnd: Number(data.delivery_fee_vnd || 0),
+        distance_km: data.distance_km, reason: data.reason || "", source: data.source || "",
+        estimated: true, subtotal_vnd: Number(data.subtotal_vnd || 0), mode: mode || "address",
+        address: addressText || "", zone_name: data.zone_name || "", rule: data.rule || ""
+      };
+      const free = Number(data.delivery_fee_vnd || 0) === 0;
+      showFeeResult(
+        free ? "ok" : "",
+        "🚚 " + (data.reason || ("배달비 " + fmtVnd(data.delivery_fee_vnd))),
+        true,
+        (mode || "address") === "pin"
+      );
+    } else {
+      if (mode === "pin") return;
+      deliveryQuote = null;
+      showFeeResult("warn", "📍 " + (data.reason || "주소로 위치를 찾지 못했어요. 지도에서 위치를 직접 찍어 주세요."), true);
+    }
+    renderCart();
+  }
+
+  async function requestFeeByAddress(address, opts) {
+    const text = String(address || "").trim();
+    const options = opts || {};
+    if (deliveryQuote && deliveryQuote.mode === "pin") return null; // 지도 핀 위치가 우선
+    if (text.length < 5) {
+      if (deliveryQuote && deliveryQuote.mode === "address") {
+        deliveryQuote = null;
+        $("feeResult").classList.add("hidden");
+        renderCart();
+      }
+      return null;
+    }
+    const seq = ++feeLookupSeq;
+    try {
+      const resp = await fetch("/api/delivery-fee", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ address: text, subtotal_vnd: cartSubtotal() })
+      });
+      const data = await resp.json().catch(() => null);
+      if (seq !== feeLookupSeq) return null;
+      if (!data || !data.ok) return null;
+      if (deliveryQuote && deliveryQuote.mode === "pin") return null;
+      applyFeeQuote(data, "address", text);
+      return data;
+    } catch (e) {
+      if (seq === feeLookupSeq && !options.silent) {
+        showFeeResult("warn", "배달비를 계산하지 못했어요. 📍 지도에서 위치를 직접 찍어 주세요.", true);
+      }
+      return null;
+    }
+  }
+
+  function scheduleFeeRefresh() {
+    if (!deliveryQuote || !deliveryQuote.estimated) return;
+    if (deliveryQuote.lat == null || deliveryQuote.lng == null) return;
+    if (Number(deliveryQuote.subtotal_vnd) === cartSubtotal()) return;
+    clearTimeout(feeTimer);
+    feeTimer = setTimeout(() => { feeTimer = null; refreshFeeForSubtotal(); }, 350);
+  }
+
+  async function refreshFeeForSubtotal() {
+    const q = deliveryQuote;
+    if (!q || !q.estimated || q.lat == null || q.lng == null) return;
+    const seq = ++feeLookupSeq;
+    try {
+      const resp = await fetch("/api/delivery-fee", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lat: q.lat, lng: q.lng, subtotal_vnd: cartSubtotal() })
+      });
+      const data = await resp.json().catch(() => null);
+      if (seq !== feeLookupSeq || deliveryQuote !== q) return;
+      if (data && data.ok && data.estimated) {
+        deliveryQuote = Object.assign({}, q, {
+          delivery_fee_vnd: Number(data.delivery_fee_vnd || 0), reason: data.reason || q.reason,
+          subtotal_vnd: Number(data.subtotal_vnd || 0), rule: data.rule || q.rule, zone_name: data.zone_name || ""
+        });
+        const free = Number(data.delivery_fee_vnd || 0) === 0;
+        showFeeResult(free ? "ok" : "", "🚚 " + (data.reason || ""), true, q.mode === "pin");
+      }
+    } catch (e) { /* 수량 변경 후 재계산 실패는 무시 (제출 시 서버가 다시 계산) */ }
+    renderCart();
+  }
+
+  function clearPinQuote() {
+    deliveryQuote = null;
+    $("feeResult").classList.add("hidden");
+    renderCart();
+    const addr = $("fAddress").value.trim();
+    if (addr.length >= 5) requestFeeByAddress(addr);
+  }
+
+  // ---- 📍 지도에서 배달 위치 찍기 (Leaflet) ----
+  function pinMapReady() {
+    if (pinState.map) return true;
+    const box = $("pinMap");
+    if (!window.L) {
+      box.innerHTML = '<div style="padding:18px;font-size:13px;color:#64748b;line-height:1.5">지도(Leaflet)를 불러오지 못했어요. 인터넷 연결을 확인한 뒤 새로고침해 주세요.</div>';
+      return false;
+    }
+    const map = L.map(box, { center: [SHOP_LAT, SHOP_LNG], zoom: 13, zoomControl: true });
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>'
+    }).addTo(map);
+    L.marker([SHOP_LAT, SHOP_LNG]).addTo(map).bindTooltip("약 우리약국 (출발지)", { direction: "top", offset: [0, -8] });
+    L.circle([SHOP_LAT, SHOP_LNG], {
+      radius: FREE_RADIUS_KM * 1000, color: "#0f766e", weight: 2, dashArray: "8 8",
+      fillColor: "#0f766e", fillOpacity: 0.05, interactive: false
+    }).addTo(map);
+    map.on("click", (ev) => { placePinAt(ev.latlng.lat, ev.latlng.lng); });
+    pinState.map = map;
+    return true;
+  }
+
+  function ensurePinMarker(lat, lng) {
+    if (!pinState.map || !window.L) return;
+    const pos = [Number(lat), Number(lng)];
+    if (!pinState.marker) {
+      pinState.marker = L.marker(pos, { draggable: true }).addTo(pinState.map);
+      pinState.marker.on("dragend", () => {
+        const ll = pinState.marker.getLatLng();
+        calculatePinFee(ll.lat, ll.lng);
+      });
+    } else {
+      pinState.marker.setLatLng(pos);
+    }
+    pinState.marker.bindTooltip("배달 위치 (끌어서 옮기기)", { direction: "top", offset: [0, -10] }).openTooltip();
+  }
+
+  function placePinAt(lat, lng, preData) {
+    ensurePinMarker(lat, lng);
+    if (preData && preData.estimated) {
+      applyPinData(preData);
+    } else {
+      calculatePinFee(lat, lng);
+    }
+  }
+
+  function applyPinData(data) {
+    pinState.quote = {
+      lat: data.lat, lng: data.lng, delivery_fee_vnd: Number(data.delivery_fee_vnd || 0),
+      distance_km: data.distance_km, reason: data.reason || "", rule: data.rule || "",
+      zone_name: data.zone_name || "", subtotal_vnd: Number(data.subtotal_vnd || 0)
+    };
+    const free = Number(data.delivery_fee_vnd || 0) === 0;
+    $("pinResult").className = "pin-result" + (free ? " ok" : "");
+    $("pinResult").textContent = "🚚 " + (data.reason || ("배달비 " + fmtVnd(data.delivery_fee_vnd)));
+    $("pinConfirm").disabled = false;
+  }
+
+  async function calculatePinFee(lat, lng) {
+    const seq = ++pinState.seq;
+    pinState.quote = null;
+    $("pinConfirm").disabled = true;
+    $("pinResult").className = "pin-result";
+    $("pinResult").textContent = "배달비를 계산하고 있어요…";
+    try {
+      const resp = await fetch("/api/delivery-fee", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lat: lat, lng: lng, subtotal_vnd: cartSubtotal() })
+      });
+      const data = await resp.json().catch(() => null);
+      if (seq !== pinState.seq) return;
+      if (!data || !data.ok || !data.estimated) {
+        $("pinResult").className = "pin-result warn";
+        $("pinResult").textContent = "배달비를 계산하지 못했어요. 위치를 다시 찍어 주세요.";
+        return;
+      }
+      applyPinData(data);
+    } catch (e) {
+      if (seq !== pinState.seq) return;
+      $("pinResult").className = "pin-result warn";
+      $("pinResult").textContent = "네트워크 연결이 원활하지 않아 배달비를 계산하지 못했어요.";
+    }
+  }
+
+  async function searchPinAddress(address) {
+    const text = String(address || "").trim();
+    if (text.length < 3) return;
+    const seq = ++pinState.seq;
+    pinState.quote = null;
+    $("pinConfirm").disabled = true;
+    $("pinResult").className = "pin-result";
+    $("pinResult").textContent = "주소로 위치를 찾고 있어요…";
+    try {
+      const resp = await fetch("/api/delivery-fee", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ address: text, subtotal_vnd: cartSubtotal() })
+      });
+      const data = await resp.json().catch(() => null);
+      if (seq !== pinState.seq) return;
+      if (!data || !data.ok || !data.estimated) {
+        $("pinResult").className = "pin-result warn";
+        $("pinResult").textContent = "주소로는 위치를 찾지 못했어요. 지도를 눌러 배달 위치를 직접 찍어 주세요.";
+        return;
+      }
+      pinState.map.setView([data.lat, data.lng], 16);
+      placePinAt(data.lat, data.lng, data);
+    } catch (e) {
+      if (seq !== pinState.seq) return;
+      $("pinResult").className = "pin-result warn";
+      $("pinResult").textContent = "네트워크 연결이 원활하지 않아 주소를 찾지 못했어요.";
+    }
+  }
+
+  function openPinMap() {
+    $("pinModal").classList.remove("hidden");
+    document.body.style.overflow = "hidden";
+    pinState.quote = null;
+    $("pinConfirm").disabled = true;
+    $("pinResult").className = "pin-result";
+    $("pinResult").textContent = "지도를 눌러 배달 위치를 찍어 주세요.";
+    const address = $("fAddress").value.trim();
+    $("pinSearchInput").value = address;
+    if (!pinMapReady()) {
+      $("pinResult").className = "pin-result warn";
+      $("pinResult").textContent = "지도(Leaflet)를 불러오지 못했어요. 인터넷 연결을 확인해 주세요.";
+      return;
+    }
+    setTimeout(() => { try { pinState.map.invalidateSize(); } catch (e) { /* ignore */ } }, 80);
+    const existing = deliveryQuote && deliveryQuote.lat != null && deliveryQuote.lng != null ? deliveryQuote : null;
+    if (existing) {
+      pinState.map.setView([existing.lat, existing.lng], 15);
+      ensurePinMarker(existing.lat, existing.lng);
+      calculatePinFee(existing.lat, existing.lng);
+    } else {
+      pinState.map.setView([SHOP_LAT, SHOP_LNG], 13);
+      if (address.length >= 5) searchPinAddress(address);
+    }
+  }
+
+  function closePinMap() {
+    $("pinModal").classList.add("hidden");
+    document.body.style.overflow = $("cartDrawer").classList.contains("hidden") ? "" : "hidden";
+  }
+
+  function confirmPin() {
+    const q = pinState.quote;
+    if (!q) return;
+    deliveryQuote = Object.assign({}, q, { estimated: true, mode: "pin", source: "coords", address: $("fAddress").value.trim() });
+    const free = Number(q.delivery_fee_vnd || 0) === 0;
+    showFeeResult(free ? "ok" : "", "📍 " + (q.reason || ("배달비 " + fmtVnd(q.delivery_fee_vnd))), true, true);
+    renderCart();
+    closePinMap();
+    toast("📍 배달 위치를 지도에 찍었어요 · " + (q.reason || ""));
+  }
+
+  let addressTimer = null;
+  $("fAddress").addEventListener("input", () => {
+    clearTimeout(addressTimer);
+    addressTimer = setTimeout(() => {
+      const addr = $("fAddress").value.trim();
+      if (deliveryQuote && deliveryQuote.mode === "pin") return; // 핀으로 찍은 위치가 우선
+      if (deliveryQuote && deliveryQuote.mode === "address" && deliveryQuote.address === addr) return;
+      requestFeeByAddress(addr);
+    }, 650);
+  });
+  $("openPinMap").addEventListener("click", openPinMap);
+  $("pinClose").addEventListener("click", closePinMap);
+  $("pinCancel").addEventListener("click", closePinMap);
+  $("pinConfirm").addEventListener("click", confirmPin);
+  $("pinModal").addEventListener("click", (ev) => { if (ev.target === $("pinModal")) closePinMap(); });
+  $("pinSearchBtn").addEventListener("click", () => { searchPinAddress($("pinSearchInput").value); });
+  $("pinSearchInput").addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" && !ev.isComposing) { ev.preventDefault(); searchPinAddress(ev.target.value); }
+  });
 
   function showFormError(message) {
     const node = $("formError");
@@ -1272,6 +1653,21 @@
     if (!phone || phone.replace(/\D/g, "").length < 8) { showFormError("전화번호를 정확히 입력해 주세요. (예: +84 366 551 106)"); $("fPhone").focus(); return; }
     if (address.length < 5) { showFormError("배달 주소를 자세히 입력해 주세요. (동·호수까지)"); $("fAddress").focus(); return; }
 
+    // 배달비: 지도 핀 위치가 있으면 그대로, 없으면 현재 주소로 자동 계산을 한 번 더 시도한다.
+    // 계산에 실패해도 주문은 막지 않는다 (좌표 없이 보내면 서버가 배달비 0동으로 접수).
+    let quote = activeQuoteFor(address);
+    if (!quote) {
+      await requestFeeByAddress(address, { silent: true });
+      quote = activeQuoteFor(address);
+    }
+    if (quote && Number(quote.subtotal_vnd || 0) !== subtotal) {
+      await refreshFeeForSubtotal();
+      quote = activeQuoteFor(address);
+    }
+    const deliveryFields = quote && quote.lat != null && quote.lng != null
+      ? { delivery_lat: quote.lat, delivery_lng: quote.lng, delivery_fee_vnd: Number(quote.delivery_fee_vnd || 0) }
+      : {};
+
     const payload = {
       customer_name: name,
       phone: phone,
@@ -1288,6 +1684,7 @@
         return item;
       })
     };
+    Object.assign(payload, deliveryFields);
 
     const btn = $("orderSubmit");
     btn.disabled = true;
@@ -1434,9 +1831,19 @@
       summary.appendChild(box);
     });
     const trow = el("div", "trow");
-    trow.appendChild(el("span", null, "결제 예정 (" + (order.payment_label || "") + ")"));
-    trow.appendChild(el("span", null, fmtVnd(order.total_vnd)));
+    trow.appendChild(el("span", null, "상품 합계"));
+    trow.appendChild(el("span", null, fmtVnd(order.subtotal_vnd != null ? order.subtotal_vnd : order.total_vnd)));
     summary.appendChild(trow);
+    const tfee = el("div", "trow");
+    tfee.appendChild(el("span", null, "배달비"));
+    const feeNum = Number(order.delivery_fee_vnd || 0);
+    tfee.appendChild(el("span", null, feeNum > 0 ? fmtVnd(feeNum) : "0동 (무료)"));
+    summary.appendChild(tfee);
+    if (order.delivery_fee_reason) summary.appendChild(el("div", "t-opt", "🚚 " + order.delivery_fee_reason));
+    const trowTotal = el("div", "trow");
+    trowTotal.appendChild(el("span", null, "결제 예정 (" + (order.payment_label || "") + ")"));
+    trowTotal.appendChild(el("span", null, fmtVnd(order.total_vnd)));
+    summary.appendChild(trowTotal);
 
     $("trMeta").textContent = "5초마다 자동으로 새로고침돼요" + (trackerCheckedAt ? " · 마지막 확인 " + trackerCheckedAt.slice(11) : "") + " · 주문 시각 " + String(order.created_at || "").replace("T", " ").slice(0, 16);
   }
@@ -1463,7 +1870,8 @@
       "한국어 · Tiếng Việt · English 모두 괜찮아요.";
     const d = (shopInfo && shopInfo.delivery) || {};
     text += "\n\n- 배달비: " + (d.delivery_fee_text || DELIVERY_FEE_TEXT);
-    text += " · 최소주문 " + fmtVnd(Math.max(MIN_ORDER_VND, Number(d.min_order_vnd || 0))) + " 이상";
+    text += " · 주문서에 주소를 적거나 📍 지도에서 위치를 찍으면 배달비가 자동으로 계산돼요.";
+    text += "\n- 최소주문 " + fmtVnd(Math.max(MIN_ORDER_VND, Number(d.min_order_vnd || 0))) + " 이상";
     if (d.estimated_time_text) text += " · 배달 예상 " + d.estimated_time_text;
     addMessage("assistant", text, null, welcomeNotice);
   }
@@ -1495,7 +1903,9 @@
   $("optAdd").addEventListener("click", confirmOptionPicker);
   $("optionModal").addEventListener("click", (ev) => { if (ev.target === $("optionModal")) closeOptionPicker(); });
   document.addEventListener("keydown", (ev) => {
-    if (ev.key === "Escape" && optionPicker) closeOptionPicker();
+    if (ev.key !== "Escape") return;
+    if (optionPicker) closeOptionPicker();
+    else if (!$("pinModal").classList.contains("hidden")) closePinMap();
   });
 
   // ---- init ----

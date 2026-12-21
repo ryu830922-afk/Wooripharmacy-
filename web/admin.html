@@ -6,6 +6,7 @@
 <meta name="theme-color" content="#0f766e">
 <meta name="robots" content="noindex, nofollow">
 <title>우리약국(호치민) 주문판</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
 <style>
   :root {
     --teal: #0f766e;
@@ -107,6 +108,30 @@
   .settings-feedback.ok { background: var(--green-soft); color: #166534; }
   .settings-feedback.err { background: var(--red-soft); color: #991b1b; }
 
+  /* ---- 🗺️ 배달 구역 설정 ---- */
+  .zone-toolbar { display: flex; flex-wrap: wrap; gap: 7px; margin: 0 0 10px; }
+  .zbtn { border: 1px solid var(--line); background: var(--card); color: #334155; border-radius: 11px; padding: 9px 12px; font-size: 13px; font-weight: 800; }
+  .zbtn:active { transform: scale(.97); }
+  .zbtn:disabled { opacity: .45; }
+  .zbtn.primary { background: var(--teal); border-color: var(--teal); color: #fff; }
+  .zbtn.draw-on { background: var(--amber-soft); border-color: #fcd34d; color: #78350f; }
+  .zone-map-wrap { position: relative; margin-top: 4px; }
+  .zone-map { height: 420px; width: 100%; border-radius: 14px; border: 1px solid var(--line); background: #e8eef0; z-index: 0; overflow: hidden; }
+  @media (max-width: 520px) { .zone-map { height: 340px; } }
+  .zone-map-hint { position: absolute; left: 10px; top: 10px; z-index: 500; background: rgba(15, 23, 42, .84); color: #fff; font-size: 12px; font-weight: 700; padding: 6px 10px; border-radius: 999px; pointer-events: none; }
+  .zone-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+  .zone-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; background: #f8fafc; }
+  .zone-row.sel { border-color: var(--teal); background: var(--teal-soft); }
+  .zone-row .zname { font-weight: 800; font-size: 13.5px; }
+  .zone-row .zmeta { font-size: 11.5px; color: var(--muted); }
+  .zone-row .zacts { display: flex; gap: 5px; flex: 0 0 auto; }
+  .mini-btn { border: 1px solid var(--line); background: #fff; color: #334155; border-radius: 9px; padding: 6px 9px; font-size: 12px; font-weight: 800; }
+  .mini-btn.danger { color: var(--red); border-color: #fca5a5; }
+  .zone-empty { font-size: 12.5px; color: var(--muted); padding: 12px 4px; }
+  .zone-policy { font-size: 12px; color: #475569; background: #f1f5f9; border-radius: 10px; padding: 7px 10px; line-height: 1.5; margin-top: 6px; }
+  .dfee-info { font-size: 11.5px; color: #475569; background: #f1f5f9; border-radius: 9px; padding: 5px 8px; line-height: 1.45; word-break: break-word; }
+  .dfee-info a { color: var(--teal-dark); font-weight: 700; text-decoration: none; margin-left: 5px; white-space: nowrap; }
+
   .grid { display: grid; gap: 10px; grid-template-columns: 1fr; }
   @media (min-width: 760px) { .grid { grid-template-columns: 1fr 1fr; } }
   .empty { text-align: center; color: var(--muted); padding: 40px 10px; background: var(--card); border-radius: 16px; border: 1px dashed #cbd5e1; }
@@ -202,6 +227,7 @@
       <button id="soundBtn" class="ctrl-btn on" type="button" aria-pressed="true">🔊 알림음 켜짐</button>
       <button id="testSoundBtn" class="ctrl-btn" type="button">🔔 알림음 테스트</button>
       <button id="settingsBtn" class="ctrl-btn" type="button" aria-pressed="false">⚙️ AI 답변 설정</button>
+      <button id="zonesBtn" class="ctrl-btn" type="button" aria-pressed="false">🗺️ 배달 구역 설정</button>
       <button id="refreshBtn" class="ctrl-btn" type="button">↻ 새로고침</button>
       <button id="logoutBtn" class="ctrl-btn muted" type="button">로그아웃</button>
     </div>
@@ -267,10 +293,47 @@
     </div>
     <div id="settingsFeedback" class="settings-feedback hidden" role="status" aria-live="polite"></div>
   </section>
+
+  <!-- 🗺️ 배달 구역 설정 (주문 목록·AI 설정과 탭 전환) -->
+  <section id="zonesView" class="settings-card hidden" aria-label="배달 구역 설정">
+    <div class="settings-head">
+      <h2>🗺️ 배달 구역 설정</h2>
+      <span id="zonesUpdated" class="settings-updated"></span>
+    </div>
+    <p class="settings-desc">
+      지도에 그려 둔 <b>지정 구역 안</b>이면서 상품 합계가 <b>500,000동 이상</b>이면 배달비가 <b>무료</b>예요.
+      약국에서 <b>3km 이내</b>는 지정 구역과 관계없이 기본 무료배송(지도의 점선 원)이고,
+      그 외는 3km를 넘은 거리 2km당 10,000동이 추가돼요. 저장하면 손님 주문서의 배달비 계산에 바로 반영됩니다.
+    </p>
+    <div class="zone-toolbar">
+      <button id="zoneDrawBtn" class="zbtn primary" type="button">✏️ 구역 그리기</button>
+      <button id="zoneUndoBtn" class="zbtn" type="button" disabled>↶ 마지막 점 지우기</button>
+      <button id="zoneFinishBtn" class="zbtn primary" type="button" disabled>✅ 구역 완료·저장</button>
+      <button id="zoneCancelBtn" class="zbtn" type="button" disabled>취소</button>
+      <button id="zoneRestoreDefaultBtn" class="zbtn" type="button">↺ 기본 구역 복원</button>
+    </div>
+    <div class="settings-field" style="margin-bottom:8px">
+      <label for="zoneName">구역 이름</label>
+      <input id="zoneName" type="text" maxlength="60" placeholder="예: 푸미흥 · 7군 중심가">
+      <div class="settings-help">[✏️ 구역 그리기] → 지도를 눌러 꼭짓점을 차례로 찍고 → [✅ 구역 완료·저장]을 누르세요. 꼭짓점은 3개 이상이어야 해요. 빨간 기본 구역(타오디엔·도심·7군·나베)은 한 번도 저장하지 않았을 때 자동으로 적용되는 무료구역이에요.</div>
+    </div>
+    <div class="zone-map-wrap">
+      <div id="zoneMap" class="zone-map" role="application" aria-label="배달 구역 지도"></div>
+      <div id="zoneMapHint" class="zone-map-hint hidden">지도를 눌러 구역 꼭짓점을 찍으세요</div>
+    </div>
+    <div class="zone-policy">📌 기본 규칙: 호치민 전역 배달 가능 · 약국에서 3km 이내 무료 · 지정 구역 안 + 상품 합계 500,000동 이상 무료 · 그 외 3km 초과 시 2km당 10,000동 추가</div>
+    <div id="zonesFeedback" class="settings-feedback hidden" role="status" aria-live="polite"></div>
+    <div class="settings-head" style="margin-top:14px">
+      <h2 style="font-size:15px">저장된 지정 구역</h2>
+      <span id="zoneCount" class="settings-updated"></span>
+    </div>
+    <div id="zoneList" class="zone-list"></div>
+  </section>
 </div>
 
 <div id="toast" role="status" aria-live="polite"></div>
 
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
 <script>
 (function () {
   "use strict";
@@ -295,8 +358,14 @@
     cancelled: []
   };
   const SOUND_KEY = "woori_admin_sound_v1";
-  // 주소 클릭 시 구글지도 검색/약국 출발 경로 링크에 쓰는 출발지
-  const SHOP_MAP_ORIGIN = "NHÀ THUỐC 우리약국, Khu đô thị Phú Mỹ Hưng, Tân Phong, Quận 7, Hồ Chí Minh";
+  // 주소 클릭 시 구글지도 검색/약국 출발 경로 링크에 쓰는 출발지 (정확한 약국 주소)
+  const SHOP_MAP_ORIGIN = "996 Đường Nguyễn Văn Linh, Khu đô thị Phú Mỹ Hưng, Tân Hưng, Hồ Chí Minh 729000";
+  // 🗺️ 배달 구역 지도 기준점 (우리약국 996 Nguyễn Văn Linh · Nominatim 지오코딩 10.729335, 106.707028) · 기본 무료배송 반경
+  const SHOP_LAT = 10.729335;
+  const SHOP_LNG = 106.707028;
+  const SHOP_ADDRESS = "996 Đường Nguyễn Văn Linh, Khu đô thị Phú Mỹ Hưng, Tân Hưng, Hồ Chí Minh 729000";
+  const FREE_RADIUS_KM = 3;
+  const ZONE_FREE_MIN_VND = 500000;
   const $ = (id) => document.getElementById(id);
 
   function el(tag, cls, text) {
@@ -331,7 +400,11 @@
   const state = {
     orders: [], counts: {}, filter: "all", soundOn: true,
     knownIds: new Set(), firstLoad: true, timer: null, updating: new Set(),
-    view: "orders", settingsDirty: false, settingsSaving: false
+    view: "orders", settingsDirty: false, settingsSaving: false,
+    zones: [], zonesUpdated: "", zonesLoaded: false, zonesSaving: false, isDefaultZones: false,
+    defaultZones: [], zonesFit: false,
+    drawing: false, drawPoints: [], selectedZoneId: null,
+    zoneMap: null, zoneLayers: null, draftLayer: null
   };
 
   async function api(url, options) {
@@ -412,6 +485,8 @@
     $("quickReplies").value = "";
     $("settingsFeedback").classList.add("hidden");
     state.settingsDirty = false;
+    if (state.zoneMap) cancelZoneDrawing(true);
+    showZonesFeedback("", "");
     document.title = "우리약국(호치민) 주문판";
     setTimeout(() => { try { $("loginPassword").focus(); } catch (e) { /* ignore */ } }, 50);
   }
@@ -426,6 +501,7 @@
     state.knownIds = new Set();
     state.orders = [];
     state.settingsDirty = false;
+    state.zonesFit = false;
     showSettingsFeedback("", "");
     setView("orders");
     syncTabs();
@@ -475,17 +551,26 @@
     showLogin("로그아웃했습니다.");
   });
 
-  // ---- ⚙️ AI 답변 설정 (주문 목록과 탭 전환) ----
+  // ---- ⚙️ AI 답변 설정 · 🗺️ 배달 구역 설정 (주문 목록과 탭 전환) ----
   function setView(view) {
-    state.view = view === "settings" ? "settings" : "orders";
-    const isSettings = state.view === "settings";
-    $("ordersView").classList.toggle("hidden", isSettings);
-    $("settingsView").classList.toggle("hidden", !isSettings);
+    state.view = (view === "settings" || view === "zones") ? view : "orders";
+    $("ordersView").classList.toggle("hidden", state.view !== "orders");
+    $("settingsView").classList.toggle("hidden", state.view !== "settings");
+    $("zonesView").classList.toggle("hidden", state.view !== "zones");
     const btn = $("settingsBtn");
-    btn.textContent = isSettings ? "📋 주문 목록 보기" : "⚙️ AI 답변 설정";
-    btn.classList.toggle("on", isSettings);
-    btn.setAttribute("aria-pressed", isSettings ? "true" : "false");
-    if (isSettings && !state.settingsDirty) loadAISettings();
+    btn.textContent = state.view === "settings" ? "📋 주문 목록 보기" : "⚙️ AI 답변 설정";
+    btn.classList.toggle("on", state.view === "settings");
+    btn.setAttribute("aria-pressed", state.view === "settings" ? "true" : "false");
+    const zbtn = $("zonesBtn");
+    zbtn.textContent = state.view === "zones" ? "📋 주문 목록 보기" : "🗺️ 배달 구역 설정";
+    zbtn.classList.toggle("on", state.view === "zones");
+    zbtn.setAttribute("aria-pressed", state.view === "zones" ? "true" : "false");
+    if (state.view === "settings" && !state.settingsDirty) loadAISettings();
+    if (state.view === "zones") {
+      ensureZoneMap();
+      loadZones();
+      setTimeout(() => { if (state.zoneMap) state.zoneMap.invalidateSize(); }, 80);
+    }
   }
 
   function showSettingsFeedback(kind, message) {
@@ -541,6 +626,9 @@
   $("settingsBtn").addEventListener("click", () => {
     setView(state.view === "settings" ? "orders" : "settings");
   });
+  $("zonesBtn").addEventListener("click", () => {
+    setView(state.view === "zones" ? "orders" : "zones");
+  });
   $("customInstructions").addEventListener("input", () => { state.settingsDirty = true; });
   $("welcomeNotice").addEventListener("input", () => { state.settingsDirty = true; });
   $("quickReplies").addEventListener("input", () => { state.settingsDirty = true; });
@@ -561,6 +649,299 @@
       "🧹 사장님 추가 안내 지침과 첫 인사 공지를 비웠고, 빠른 질문 버튼은 기본값으로 되돌렸어요."
     );
   });
+
+  // ---- 🗺️ 배달 구역 설정 (Leaflet 지도 · 폴리곤 그리기 · 저장/삭제) ----
+  const escHtml = (value) => String(value === undefined || value === null ? "" : value)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+
+  function showZonesFeedback(kind, message) {
+    const box = $("zonesFeedback");
+    box.className = "settings-feedback" + (kind ? " " + kind : "");
+    box.textContent = message || "";
+    box.classList.toggle("hidden", !message);
+  }
+
+  function ensureZoneMap() {
+    if (state.zoneMap) return true;
+    const box = $("zoneMap");
+    if (!window.L) {
+      box.innerHTML = '<div style="padding:18px;font-size:13px;color:#64748b;line-height:1.5">지도(Leaflet)를 불러오지 못했어요. 인터넷 연결을 확인한 뒤 새로고침해 주세요.</div>';
+      return false;
+    }
+    const map = L.map(box, { center: [SHOP_LAT, SHOP_LNG], zoom: 13, zoomControl: true });
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>'
+    }).addTo(map);
+    // 우리약국 마커 + 3km 기본 무료배송 점선 원
+    L.marker([SHOP_LAT, SHOP_LNG]).addTo(map)
+      .bindTooltip("약 우리약국 · 여기서 3km 이내 무료배송", { permanent: true, direction: "top", offset: [0, -8] })
+      .bindPopup("<b>우리약국(호치민)</b><br>" + escHtml(SHOP_ADDRESS));
+    L.circle([SHOP_LAT, SHOP_LNG], {
+      radius: FREE_RADIUS_KM * 1000, color: "#0f766e", weight: 2, dashArray: "8 8",
+      fillColor: "#0f766e", fillOpacity: 0.05, interactive: false
+    }).addTo(map);
+    state.zoneMap = map;
+    state.zoneLayers = L.layerGroup().addTo(map);
+    state.draftLayer = L.layerGroup().addTo(map);
+    map.on("click", onZoneMapClick);
+    redrawZoneLayers();
+    return true;
+  }
+
+  async function loadZones() {
+    const res = await api("/api/admin/delivery-zones");
+    if (res.status === 401) { showLogin("세션이 만료되었습니다. 다시 로그인해 주세요."); return; }
+    if (res.status === 0) return;
+    if (res.data && res.data.ok) {
+      state.zones = Array.isArray(res.data.zones) ? res.data.zones : [];
+      state.zonesUpdated = res.data.updated_at || "";
+      state.isDefaultZones = !!res.data.is_default;
+      state.defaultZones = Array.isArray(res.data.default_zones) ? res.data.default_zones : [];
+      state.zonesLoaded = true;
+      renderZones();
+      if (!state.zonesFit && state.zoneMap) { state.zonesFit = true; fitMapToZones(); }
+    }
+  }
+
+  function fitMapToZones() {
+    if (!state.zoneMap || !window.L) return;
+    try {
+      const group = L.featureGroup();
+      group.addLayer(L.circle([SHOP_LAT, SHOP_LNG], { radius: FREE_RADIUS_KM * 1000 }));
+      (state.zones || []).forEach((z) => {
+        if (z.type === "circle" && Array.isArray(z.center)) {
+          group.addLayer(L.circle(z.center, { radius: Math.max(100, Number(z.radius_m) || 500) }));
+        } else if (Array.isArray(z.points) && z.points.length >= 3) {
+          group.addLayer(L.polygon(z.points));
+        }
+      });
+      if (group.getLayers().length) state.zoneMap.fitBounds(group.getBounds(), { padding: [20, 20] });
+    } catch (e) { /* ignore */ }
+  }
+
+  function redrawZoneLayers() {
+    if (!state.zoneLayers || !window.L) return;
+    state.zoneLayers.clearLayers();
+    (state.zones || []).forEach((z) => {
+      try {
+        const selected = z.id === state.selectedZoneId;
+        const isDefault = z.id === "default-hcmc-500k";
+        const style = {
+          color: selected ? "#b45309" : (isDefault ? "#dc2626" : "#2563eb"), weight: selected ? 3 : (isDefault ? 3 : 2),
+          fillColor: selected ? "#f59e0b" : (isDefault ? "#ef4444" : "#3b82f6"), fillOpacity: selected ? 0.24 : (isDefault ? 0.1 : 0.12)
+        };
+        let layer;
+        if (z.type === "circle" && Array.isArray(z.center)) {
+          layer = L.circle(z.center, Object.assign({ radius: Number(z.radius_m) || 0 }, style));
+        } else {
+          layer = L.polygon(z.points || [], style);
+        }
+        layer.bindTooltip(escHtml(z.name || "지정 구역") + " · 500,000동 이상 무료", { sticky: true });
+        layer.on("click", () => {
+          if (state.drawing) return;
+          // 레이어 클릭 처리 중에 레이어를 지우지 않도록 잠시 뒤에 다시 그린다
+          setTimeout(() => { state.selectedZoneId = z.id; renderZones(); }, 0);
+        });
+        state.zoneLayers.addLayer(layer);
+      } catch (e) { /* 잘못된 구역은 건너뜀 */ }
+    });
+  }
+
+  function focusZone(zone) {
+    if (!state.zoneMap || !window.L) return;
+    try {
+      if (zone.type === "circle" && Array.isArray(zone.center)) {
+        const radius = Math.max(100, Number(zone.radius_m) || 500);
+        state.zoneMap.fitBounds(L.latLng(zone.center).toBounds(radius * 2.4));
+      } else if (Array.isArray(zone.points) && zone.points.length >= 3) {
+        state.zoneMap.fitBounds(L.polygon(zone.points).getBounds(), { padding: [24, 24] });
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  function renderZones() {
+    const updated = String(state.zonesUpdated || "");
+    $("zonesUpdated").textContent = updated
+      ? "마지막 저장: " + updated.replace("T", " ").slice(0, 16)
+      : (state.isDefaultZones ? "내장 기본 무료구역이 적용 중이에요" : "아직 저장된 구역이 없어요");
+    $("zoneCount").textContent = state.zones.length ? state.zones.length + "개" : "";
+    const hasDefault = state.zones.some((z) => z.id === "default-hcmc-500k");
+    $("zoneRestoreDefaultBtn").disabled = state.zonesSaving || !state.defaultZones.length || hasDefault;
+    const list = $("zoneList");
+    list.innerHTML = "";
+    if (!state.zones.length) {
+      list.appendChild(el("div", "zone-empty", "저장된 지정 구역이 없어요. [✏️ 구역 그리기]로 첫 구역을 만들거나 [↺ 기본 구역 복원]을 누르세요."));
+    }
+    state.zones.forEach((z) => {
+      const row = el("div", "zone-row" + (z.id === state.selectedZoneId ? " sel" : ""));
+      const left = el("div");
+      left.appendChild(el("div", "zname", z.name || "(이름 없음)"));
+      const meta = z.type === "circle"
+        ? "원 · 반지름 " + (Number(z.radius_m || 0) / 1000).toFixed(1) + "km"
+        : "폴리곤 · 꼭짓점 " + ((z.points || []).length) + "개";
+      const minOrder = Number(z.min_order_vnd || ZONE_FREE_MIN_VND);
+      left.appendChild(el("div", "zmeta", meta + " · " + fmtVnd(minOrder) + " 이상 무료" + (z.id === "default-hcmc-500k" ? " · 기본 구역" : "")));
+      left.style.cursor = "pointer";
+      left.title = "눌러서 지도에서 보기";
+      left.addEventListener("click", () => { state.selectedZoneId = z.id; renderZones(); focusZone(z); });
+      row.appendChild(left);
+      const acts = el("div", "zacts");
+      const del = el("button", "mini-btn danger", "삭제");
+      del.type = "button";
+      del.addEventListener("click", () => deleteZone(z));
+      acts.appendChild(del);
+      row.appendChild(acts);
+      list.appendChild(row);
+    });
+    redrawZoneLayers();
+  }
+
+  function syncDrawButtons() {
+    const busy = state.zonesSaving;
+    $("zoneDrawBtn").disabled = state.drawing || busy;
+    $("zoneFinishBtn").disabled = !state.drawing || busy;
+    $("zoneCancelBtn").disabled = !state.drawing || busy;
+    $("zoneUndoBtn").disabled = !state.drawing || busy || state.drawPoints.length === 0;
+    $("zoneDrawBtn").classList.toggle("draw-on", state.drawing);
+    $("zoneMapHint").classList.toggle("hidden", !state.drawing);
+    $("zoneMap").style.cursor = state.drawing ? "crosshair" : "";
+    if (state.drawing) $("zoneMapHint").textContent = "지도를 눌러 꼭짓점을 찍으세요 (" + state.drawPoints.length + "개)";
+  }
+
+  function redrawDraft() {
+    if (!state.draftLayer || !window.L) return;
+    state.draftLayer.clearLayers();
+    const pts = state.drawPoints;
+    if (!pts.length) return;
+    if (pts.length >= 2) L.polyline(pts, { color: "#b45309", weight: 3, dashArray: "6 6" }).addTo(state.draftLayer);
+    if (pts.length >= 3) L.polygon(pts, { color: "#b45309", weight: 2, fillColor: "#fbbf24", fillOpacity: 0.2 }).addTo(state.draftLayer);
+    pts.forEach((p, i) => {
+      L.circleMarker(p, { radius: 6, color: "#b45309", weight: 2, fillColor: "#fff", fillOpacity: 1 })
+        .bindTooltip(String(i + 1), { permanent: true, direction: "top", offset: [0, -4] })
+        .addTo(state.draftLayer);
+    });
+  }
+
+  function onZoneMapClick(ev) {
+    if (!state.drawing) return;
+    const lat = Number(ev.latlng.lat.toFixed(6));
+    const lng = Number(ev.latlng.lng.toFixed(6));
+    state.drawPoints.push([lat, lng]);
+    redrawDraft();
+    syncDrawButtons();
+    showZonesFeedback("", "");
+  }
+
+  function startZoneDrawing() {
+    if (!ensureZoneMap()) {
+      showZonesFeedback("err", "⚠️ 지도를 불러오지 못해 구역을 그릴 수 없어요. 인터넷 연결을 확인해 주세요.");
+      return;
+    }
+    state.drawing = true;
+    state.drawPoints = [];
+    state.selectedZoneId = null;
+    redrawDraft();
+    redrawZoneLayers();
+    syncDrawButtons();
+    showZonesFeedback("", "");
+  }
+
+  function cancelZoneDrawing(silent) {
+    state.drawing = false;
+    state.drawPoints = [];
+    if (state.draftLayer) state.draftLayer.clearLayers();
+    syncDrawButtons();
+    if (!silent) showZonesFeedback("", "");
+  }
+
+  function undoZonePoint() {
+    if (!state.drawing || !state.drawPoints.length) return;
+    state.drawPoints.pop();
+    redrawDraft();
+    syncDrawButtons();
+  }
+
+  async function finishZoneDrawing() {
+    if (!state.drawing || state.zonesSaving) return;
+    if (state.drawPoints.length < 3) {
+      showZonesFeedback("err", "⚠️ 꼭짓점을 3개 이상 지도에 찍어 주세요. (지금 " + state.drawPoints.length + "개)");
+      return;
+    }
+    const name = $("zoneName").value.trim();
+    if (!name) {
+      showZonesFeedback("err", "⚠️ 구역 이름을 먼저 입력해 주세요. (예: 푸미흥)");
+      try { $("zoneName").focus(); } catch (e) { /* ignore */ }
+      return;
+    }
+    const zone = {
+      id: "z-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      name: name,
+      type: "polygon",
+      points: state.drawPoints.slice()
+    };
+    const next = state.zones.concat([zone]);
+    const ok = await saveZones(next, "✅ '" + name + "' 구역을 저장했어요. 이 구역 안에서 500,000동 이상 주문하면 배달비가 무료예요.");
+    if (ok) {
+      state.selectedZoneId = zone.id;
+      state.drawing = false;
+      state.drawPoints = [];
+      if (state.draftLayer) state.draftLayer.clearLayers();
+      $("zoneName").value = "";
+      syncDrawButtons();
+      renderZones();
+    }
+  }
+
+  async function deleteZone(zone) {
+    if (state.zonesSaving) return;
+    if (!confirm("'" + (zone.name || "구역") + "' 구역을 삭제할까요?\n삭제하면 이 구역은 더 이상 500,000동 이상 무료배송이 적용되지 않아요.")) return;
+    const next = state.zones.filter((z) => z.id !== zone.id);
+    const ok = await saveZones(next, "🗑 '" + (zone.name || "구역") + "' 구역을 삭제했어요.");
+    if (ok) {
+      if (state.selectedZoneId === zone.id) state.selectedZoneId = null;
+      renderZones();
+    }
+  }
+
+  async function saveZones(nextZones, okMessage, opts) {
+    if (state.zonesSaving) return false;
+    state.zonesSaving = true;
+    syncDrawButtons();
+    try {
+      const res = await api("/api/admin/delivery-zones", { method: "PUT", body: JSON.stringify({ zones: nextZones }) });
+      if (res.status === 401) { showLogin("세션이 만료되었습니다. 다시 로그인해 주세요."); return false; }
+      if (res.status === 200 && res.data && res.data.ok) {
+        state.zones = Array.isArray(res.data.zones) ? res.data.zones : [];
+        state.zonesUpdated = res.data.updated_at || "";
+        state.isDefaultZones = !!res.data.is_default;
+        if (Array.isArray(res.data.default_zones)) state.defaultZones = res.data.default_zones;
+        showZonesFeedback("ok", okMessage);
+        toast(okMessage);
+        return true;
+      }
+      const msg = (res.data && res.data.error) || "저장하지 못했어요. 잠시 후 다시 시도해 주세요.";
+      showZonesFeedback("err", "⚠️ " + msg);
+      toast("배달 구역을 저장하지 못했어요.");
+      return false;
+    } finally {
+      state.zonesSaving = false;
+      syncDrawButtons();
+    }
+  }
+
+  async function restoreDefaultZones() {
+    if (state.zonesSaving || !state.defaultZones.length) return;
+    const next = state.zones.concat(state.defaultZones.filter((d) => !state.zones.some((z) => z.id === d.id)));
+    const ok = await saveZones(next, "↺ 기본 무료구역(타오디엔·도심·7군·나베)을 되돌렸어요.");
+    if (ok) { state.zonesFit = false; renderZones(); fitMapToZones(); state.zonesFit = true; }
+  }
+
+  $("zoneDrawBtn").addEventListener("click", startZoneDrawing);
+  $("zoneUndoBtn").addEventListener("click", undoZonePoint);
+  $("zoneFinishBtn").addEventListener("click", finishZoneDrawing);
+  $("zoneCancelBtn").addEventListener("click", () => cancelZoneDrawing(false));
+  $("zoneRestoreDefaultBtn").addEventListener("click", restoreDefaultZones);
 
   // ---- orders loading & notifications ----
   async function loadOrders(manual) {
@@ -732,9 +1113,27 @@
 
     // total
     const totalRow = el("div", "oc-total");
-    totalRow.appendChild(el("span", null, "상품 " + fmtVnd(order.subtotal_vnd) + " · 배달비 " + (Number(order.delivery_fee_vnd || 0) === 0 ? "3km 이내 무료 (3km 이상 그랩비 기준)" : fmtVnd(order.delivery_fee_vnd)) + " · 합계"));
+    const feeVnd = Number(order.delivery_fee_vnd || 0);
+    const feeLabel = feeVnd > 0 ? fmtVnd(feeVnd) : "무료 (0동)";
+    totalRow.appendChild(el("span", null, "상품 " + fmtVnd(order.subtotal_vnd) + " · 배달비 " + feeLabel + " · 합계"));
     totalRow.appendChild(el("b", null, fmtVnd(order.total_vnd)));
     card.appendChild(totalRow);
+    // 배달 위치·거리·배달비 계산 사유 (지도 핀/주소로 계산된 주문)
+    if (order.delivery_fee_reason || order.delivery_distance_km != null) {
+      const info = el("div", "dfee-info");
+      let text = "🚚 ";
+      if (order.delivery_distance_km != null) text += "약국에서 약 " + Number(order.delivery_distance_km).toFixed(1) + "km · ";
+      text += order.delivery_fee_reason || (feeVnd > 0 ? "배달비 " + fmtVnd(feeVnd) : "3km 이내 무료배송");
+      info.appendChild(document.createTextNode(text));
+      if (order.delivery_lat != null && order.delivery_lng != null) {
+        const pinLink = el("a", null, "📍 지도에서 배달 위치 보기");
+        pinLink.href = "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(order.delivery_lat + "," + order.delivery_lng);
+        pinLink.target = "_blank";
+        pinLink.rel = "noopener noreferrer";
+        info.appendChild(pinLink);
+      }
+      card.appendChild(info);
+    }
 
     // history
     if (Array.isArray(order.history) && order.history.length) {

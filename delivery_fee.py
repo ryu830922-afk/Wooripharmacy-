@@ -1,0 +1,762 @@
+# -*- coding: utf-8 -*-
+"""우리약국(호치민) 배달비 자동 계산 — Haversine 거리 · 지정 구역(폴리곤/원) · 배달비 규칙 · Nominatim 지오코딩.
+
+우리약국 배달비 정책
+- 우리약국 위치: 996 Đường Nguyễn Văn Linh, Khu đô thị Phú Mỹ Hưng, Tân Hưng, Hồ Chí Minh 729000
+  (좌표 10.729335, 106.707028 — Nominatim 지오코딩 확인값. 약국 지도·거리 계산의 기준점)
+- 배달 가능 지역: 호치민 전역
+- 배달비 규칙
+    1) 약국에서 3km 이내                          → 무료 (0동)
+    2) 사장님이 지도에 지정한 구역 안 + 상품 합계 500,000동 이상 → 무료 (0동)
+    3) 그 외(또는 지정 구역이라도 500,000동 미만이고 3km 초과) → 3km 초과분 2km당 10,000동씩 올림
+       math.ceil((distance_km - 3.0) / 2.0) * 10_000
+       (3.1~5.0km = 10,000동, 5.1~7.0km = 20,000동, 7.1~9.0km = 30,000동)
+
+저장
+- 주문 저장소(orders.py)·AI 설정(ai_settings.py)과 같은 SQLite 파일(ORDERS_DB_PATH, 기본 orders.db)의
+  settings 테이블에 `delivery_free_zones` (JSON 문자열) 로 저장한다.
+- 사장님이 한 번도 저장한 적이 없으면(설정 키 없음) 코드에 내장된 기본 무료구역
+  DEFAULT_DELIVERY_FREE_ZONES (빨간 테두리: 타오디엔·도심·7군·나베, 이름
+  "기본 50만동 이상 무료구역 (타오디엔·도심·7군·나베)", min_order_vnd 500000)이 자동 적용된다.
+  /admin [🗺️ 배달 구역 설정] 에서 이 구역을 보고 수정·추가·삭제할 수 있고,
+  한 번 저장하거나 삭제(빈 목록 [] 포함)하면 그 내용이 DB 에 남아 계속 유지된다.
+- 지정 구역 모양
+    · 폴리곤: {"id": "...", "name": "푸미흥", "type": "polygon", "points": [[lat, lng], ...], "min_order_vnd": 500000}
+    · 원    : {"id": "...", "name": "7군 반경 4km", "type": "circle", "center": [lat, lng], "radius_m": 4000, "min_order_vnd": 500000}
+    min_order_vnd 를 생략하면 500,000동이다.
+
+지오코딩
+- Nominatim OpenStreetMap 검색 API (https://nominatim.openstreetmap.org/search)
+  · 호치민시 viewbox 바이어스, countrycodes=vn, 타임아웃 4초, 실패(네트워크 오류·결과 없음) 시 예외 대신 None.
+  · 같은 주소는 10분 캐시하고, 외부 요청 간격은 Nominatim 이용 정책에 맞춰 최소 1.1초로 제한한다.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import math
+import os
+import re
+import secrets
+import sqlite3
+import threading
+import time
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+from orders import now_vn
+
+# ---------------------------------------------------------------------------
+# 상수 — 우리약국 위치 · 배달비 정책
+# ---------------------------------------------------------------------------
+
+SHOP_NAME = "우리약국(호치민)"
+# 정확한 출발지: 996 Đường Nguyễn Văn Linh, Khu đô thị Phú Mỹ Hưng, Tân Hưng, Hồ Chí Minh 729000
+# (Nominatim 지오코딩 결과 10.7293345, 106.7070283 → 소수점 6자리)
+SHOP_ADDRESS = "996 Đường Nguyễn Văn Linh, Khu đô thị Phú Mỹ Hưng, Tân Hưng, Hồ Chí Minh 729000"
+SHOP_LAT = 10.729335
+SHOP_LNG = 106.707028
+
+FREE_RADIUS_KM = 3.0
+ZONE_FREE_MIN_SUBTOTAL_VND = 500_000
+OVER_RADIUS_STEP_KM = 2.0
+OVER_RADIUS_STEP_VND = 10_000
+
+EARTH_RADIUS_KM = 6371.0088
+# 경계값(정확히 3.0km·5.0km·7.0km)이 부동소수점 오차로 다음 구간으로 넘어가지 않도록 하는 여유값
+RADIUS_EPS_KM = 1e-9
+
+# 지정 구역 저장 제한
+MAX_ZONES = 100
+MAX_ZONE_NAME_LEN = 60
+MAX_POLYGON_POINTS = 300
+MIN_POLYGON_POINTS = 3
+MIN_CIRCLE_RADIUS_M = 50.0
+MAX_CIRCLE_RADIUS_M = 30_000.0
+
+# 호치민시 대략적 범위 (Nominatim viewbox: left, top, right, bottom)
+HCMC_VIEWBOX = (106.30, 11.20, 107.20, 10.30)
+
+NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
+NOMINATIM_TIMEOUT = 4.0
+NOMINATIM_USER_AGENT = "woori-pharmacy-order/1.0 (our pharmacy Ho Chi Minh delivery fee lookup)"
+NOMINATIM_MIN_INTERVAL = 1.1
+GEOCODE_CACHE_TTL = 600.0
+
+SETTINGS_KEY = "delivery_free_zones"
+SETTINGS_UPDATED_KEY = "delivery_free_zones_updated_at"
+
+# 내장 기본 무료구역 — 사장님이 보내 준 빨간 테두리 지도(타오디엔·도심·7군·나베) 꼭짓점 17개 (시계 방향, [lat, lng])
+DEFAULT_ZONE_ID = "default-hcmc-500k"
+DEFAULT_ZONE_NAME = "기본 50만동 이상 무료구역 (타오디엔·도심·7군·나베)"
+DEFAULT_ZONE_POINTS: list[list[float]] = [
+    [10.8125, 106.7340],  # 타오디엔 최북단 강변
+    [10.8060, 106.7435],  # 타오디엔 동쪽
+    [10.7830, 106.7565],  # 안푸 / 레반틴 병원 서쪽
+    [10.7680, 106.7680],  # 보찌꽁 / 깟라이 대교 인근
+    [10.7420, 106.7540],  # 푸미 다리 동쪽
+    [10.7395, 106.7455],  # 강 굽이 안쪽
+    [10.7200, 106.7470],  # 푸투언 / 다오찌
+    [10.6920, 106.7395],  # 나베 쿠타이딘끄
+    [10.6740, 106.7260],  # 나베 남동쪽
+    [10.6730, 106.7090],  # 응우옌흐우토 남단
+    [10.6960, 106.6880],  # 나베 서쪽 / DT826C 인근
+    [10.7250, 106.6675],  # 빈찬 읍4 / 응우옌반린 서쪽
+    [10.7530, 106.6620],  # 5군·8군 서쪽 경계
+    [10.7740, 106.6660],  # 10군 / 3/2 거리 서쪽
+    [10.7850, 106.6820],  # 3군 / 까익망탕탐
+    [10.7935, 106.6965],  # 옥황사 / 티응에
+    [10.8045, 106.7160],  # 빈탄 / QL13 / 사이공 대교
+]
+DEFAULT_DELIVERY_FREE_ZONES: list[dict] = [
+    {
+        "id": DEFAULT_ZONE_ID,
+        "name": DEFAULT_ZONE_NAME,
+        "type": "polygon",
+        "min_order_vnd": ZONE_FREE_MIN_SUBTOTAL_VND,
+        "points": [list(p) for p in DEFAULT_ZONE_POINTS],
+    }
+]
+
+MAX_ZONE_MIN_ORDER_VND = 50_000_000
+
+# 화면·안내에 그대로 쓰는 짧은 배달비 안내 문구
+ZONE_FREE_TEXT = "지정 구역 500,000동 이상 무료"
+OVER_RADIUS_TEXT = "3km 초과 시 2km당 10,000동"
+
+
+class DeliveryZoneError(ValueError):
+    """지정 구역 입력 오류."""
+
+    def __init__(self, message: str, code: str = "invalid", status_code: int = 400) -> None:
+        super().__init__(message)
+        self.message = message
+        self.code = code
+        self.status_code = status_code
+
+
+# ---------------------------------------------------------------------------
+# 거리 · 포함 판정
+# ---------------------------------------------------------------------------
+
+def haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    """두 위도·경도 사이의 대원 거리(km)."""
+    phi1 = math.radians(float(lat1))
+    phi2 = math.radians(float(lat2))
+    d_phi = phi2 - phi1
+    d_lambda = math.radians(float(lng2) - float(lng1))
+    a = math.sin(d_phi / 2.0) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(d_lambda / 2.0) ** 2
+    a = min(1.0, max(0.0, a))
+    return 2.0 * EARTH_RADIUS_KM * math.asin(math.sqrt(a))
+
+
+def distance_km(
+    lat: float,
+    lng: float,
+    origin_lat: float = SHOP_LAT,
+    origin_lng: float = SHOP_LNG,
+) -> float:
+    """(lat, lng) 이 우리약국(기본값)에서 얼마나 떨어져 있는지 km."""
+    return haversine_km(origin_lat, origin_lng, lat, lng)
+
+
+def parse_coords(lat: Any, lng: Any) -> tuple[float, float] | None:
+    """위도·경도 입력을 검사해 (lat, lng) 실수 쌍으로. 잘못됐으면 None."""
+    if lat is None or lng is None or isinstance(lat, bool) or isinstance(lng, bool):
+        return None
+    try:
+        la = float(lat)
+        ln = float(lng)
+    except (TypeError, ValueError):
+        return None
+    if not (math.isfinite(la) and math.isfinite(ln)):
+        return None
+    if not (-90.0 <= la <= 90.0 and -180.0 <= ln <= 180.0):
+        return None
+    if abs(la) < 1e-9 and abs(ln) < 1e-9:  # (0, 0) 은 위치 없음으로 본다
+        return None
+    return la, ln
+
+
+def _point_pair(raw: Any) -> tuple[float, float] | None:
+    """[lat, lng] 또는 {"lat": .., "lng": ..} 에서 좌표를 읽는다."""
+    if isinstance(raw, dict):
+        return parse_coords(raw.get("lat", raw.get("latitude")), raw.get("lng", raw.get("lon", raw.get("longitude"))))
+    if isinstance(raw, (list, tuple)) and len(raw) >= 2:
+        return parse_coords(raw[0], raw[1])
+    return None
+
+
+def _polygon_points(polygon: Any) -> list[tuple[float, float]]:
+    points: list[tuple[float, float]] = []
+    if not isinstance(polygon, (list, tuple)):
+        return points
+    for raw in polygon:
+        pair = _point_pair(raw)
+        if pair is not None:
+            points.append(pair)
+    return points
+
+
+def point_in_polygon(lat: float, lng: float, polygon: Any) -> bool:
+    """Ray casting — (lat, lng) 이 다각형 안(경계 대략 포함)인지."""
+    pts = _polygon_points(polygon)
+    if len(pts) < MIN_POLYGON_POINTS:
+        return False
+    y = float(lat)
+    x = float(lng)
+    inside = False
+    n = len(pts)
+    j = n - 1
+    for i in range(n):
+        yi, xi = pts[i]
+        yj, xj = pts[j]
+        # 다각형 변 (xj, yj) -> (xi, yi) 가 y 를 지나고, 교점이 x 보다 오른쪽이면 뒤집기
+        if (yi > y) != (yj > y):
+            x_cross = (xj - xi) * (y - yi) / (yj - yi) + xi
+            if x < x_cross:
+                inside = not inside
+        j = i
+    return inside
+
+
+def point_in_circle(lat: float, lng: float, center_lat: float, center_lng: float, radius_m: float) -> bool:
+    """(lat, lng) 이 중심(center_lat, center_lng) 반지름 radius_m(m) 원 안인지."""
+    try:
+        radius = float(radius_m)
+    except (TypeError, ValueError):
+        return False
+    if not math.isfinite(radius) or radius <= 0:
+        return False
+    return haversine_km(center_lat, center_lng, lat, lng) * 1000.0 <= radius
+
+
+def zone_type(zone: Any) -> str:
+    if not isinstance(zone, dict):
+        return ""
+    raw = str(zone.get("type") or "").strip().lower()
+    if raw:
+        if raw in ("polygon", "poly", "다각형", "폴리곤"):
+            return "polygon"
+        if raw in ("circle", "원", "circ"):
+            return "circle"
+        return raw  # 알 수 없는 type 은 그대로 돌려준다 (검증에서 거절)
+    if zone.get("points"):
+        return "polygon"
+    if zone.get("center") is not None or (zone.get("center_lat") is not None and zone.get("center_lng") is not None):
+        return "circle"
+    return ""
+
+
+def zone_contains(lat: float, lng: float, zone: Any) -> bool:
+    """(lat, lng) 이 지정 구역(폴리곤 또는 원) 안인지."""
+    if not isinstance(zone, dict):
+        return False
+    kind = zone_type(zone)
+    if kind == "polygon":
+        return point_in_polygon(lat, lng, zone.get("points"))
+    if kind == "circle":
+        center = _point_pair(zone.get("center"))
+        if center is None:
+            center = parse_coords(
+                zone.get("center_lat", zone.get("lat")),
+                zone.get("center_lng", zone.get("lng")),
+            )
+        if center is None:
+            return False
+        radius = zone.get("radius_m", zone.get("radius"))
+        return point_in_circle(lat, lng, center[0], center[1], radius)  # type: ignore[arg-type]
+    return False
+
+
+def find_zone(lat: float, lng: float, zones: Any) -> dict | None:
+    """(lat, lng) 을 포함하는 첫 번째 지정 구역을 돌려준다."""
+    if not isinstance(zones, (list, tuple)):
+        return None
+    for zone in zones:
+        if zone_contains(lat, lng, zone):
+            return zone if isinstance(zone, dict) else None
+    return None
+
+
+# ---------------------------------------------------------------------------
+# 배달비 계산
+# ---------------------------------------------------------------------------
+
+def _km_text(distance: float) -> str:
+    """안내 문구용 거리 표기 — 소수 둘째 자리까지, 끝 0은 던다. (예: 4.30 → 4.3, 3.05 → 3.05)"""
+    text = f"{float(distance):.2f}".rstrip("0").rstrip(".")
+    return text or "0"
+
+
+def default_zones() -> list[dict]:
+    """내장 기본 무료구역의 새 사본 (설정이 저장된 적 없을 때 적용)."""
+    return copy.deepcopy(DEFAULT_DELIVERY_FREE_ZONES)
+
+
+def _zone_min_order(zone: dict | None) -> int:
+    """구역의 무료배송 최소 주문금액 (없으면 500,000동)."""
+    if not isinstance(zone, dict):
+        return ZONE_FREE_MIN_SUBTOTAL_VND
+    raw = zone.get("min_order_vnd", zone.get("min_subtotal_vnd"))
+    try:
+        value = int(raw) if raw is not None and not isinstance(raw, bool) else ZONE_FREE_MIN_SUBTOTAL_VND
+    except (TypeError, ValueError):
+        value = ZONE_FREE_MIN_SUBTOTAL_VND
+    return value if value > 0 else ZONE_FREE_MIN_SUBTOTAL_VND
+
+
+def _min_order_text(min_vnd: int) -> str:
+    if min_vnd == ZONE_FREE_MIN_SUBTOTAL_VND:
+        return "50만동 이상 무료"
+    return f"{min_vnd:,}동 이상 무료"
+
+
+def calculate_delivery_fee(lat: float, lng: float, subtotal_vnd: int, zones: Any = None) -> dict:
+    """좌표·상품 합계·지정 구역으로 배달비를 계산한다.
+
+    반환(dict):
+        distance_km, in_free_radius, in_zone, zone_id, zone_name, zone_free_applied,
+        subtotal_vnd, zone_min_order_vnd, steps(2km 초과 칸 수), delivery_fee_vnd, rule, reason
+    """
+    coords = parse_coords(lat, lng)
+    if coords is None:
+        raise DeliveryZoneError("배달 위치 좌표가 올바르지 않습니다.", code="invalid_coords")
+    lat_f, lng_f = coords
+    try:
+        subtotal = max(0, int(subtotal_vnd or 0))
+    except (TypeError, ValueError):
+        subtotal = 0
+
+    dist = distance_km(lat_f, lng_f)
+    km_text = _km_text(dist)
+    in_free_radius = dist <= FREE_RADIUS_KM + RADIUS_EPS_KM
+
+    zone = find_zone(lat_f, lng_f, zones or [])
+    in_zone = zone is not None
+    zone_id = str(zone.get("id") or "") if zone else ""
+    zone_name = str(zone.get("name") or "").strip() if zone else ""
+    zone_min = _zone_min_order(zone) if in_zone else ZONE_FREE_MIN_SUBTOTAL_VND
+    zone_free = bool(in_zone and subtotal >= zone_min)
+
+    steps = 0
+    if in_free_radius:
+        fee = 0
+        rule = "free_radius"
+        zone_free_applied = False
+        reason = f"약국에서 약 {km_text}km · 3km 이내 무료배송 → 배달비 0동"
+    elif zone_free:
+        fee = 0
+        rule = "free_zone"
+        zone_free_applied = True
+        label = f"지정 구역 '{zone_name}'" if zone_name else "지정 구역"
+        reason = f"{label} · {_min_order_text(zone_min)} → 배달비 0동"
+    else:
+        over_km = dist - FREE_RADIUS_KM
+        steps = max(1, int(math.ceil(over_km / OVER_RADIUS_STEP_KM - RADIUS_EPS_KM)))
+        fee = steps * OVER_RADIUS_STEP_VND
+        zone_free_applied = False
+        if in_zone:
+            rule = "zone_under_min"
+            label = f"지정 구역 '{zone_name}'" if zone_name else "지정 구역"
+            reason = (
+                f"약국에서 약 {km_text}km · {label}이지만 {zone_min:,}동 미만 · "
+                f"3km 초과({int(OVER_RADIUS_STEP_KM)}km당 {OVER_RADIUS_STEP_VND:,}동) → 배달비 {fee:,}동"
+            )
+        else:
+            rule = "over_radius"
+            reason = (
+                f"약국에서 약 {km_text}km · 3km 초과({int(OVER_RADIUS_STEP_KM)}km당 {OVER_RADIUS_STEP_VND:,}동) "
+                f"→ 배달비 {fee:,}동"
+            )
+
+    return {
+        "distance_km": round(dist, 3),
+        "free_radius_km": FREE_RADIUS_KM,
+        "in_free_radius": in_free_radius,
+        "in_zone": in_zone,
+        "zone_id": zone_id,
+        "zone_name": zone_name,
+        "zone_min_order_vnd": zone_min,
+        "zone_free_applied": zone_free_applied,
+        "subtotal_vnd": subtotal,
+        "zone_free_min_subtotal_vnd": ZONE_FREE_MIN_SUBTOTAL_VND,
+        "over_radius_km": round(max(0.0, dist - FREE_RADIUS_KM), 3),
+        "steps": steps,
+        "step_km": OVER_RADIUS_STEP_KM,
+        "step_vnd": OVER_RADIUS_STEP_VND,
+        "delivery_fee_vnd": int(fee),
+        "rule": rule,
+        "reason": reason,
+    }
+
+
+# ---------------------------------------------------------------------------
+# 지정 구역 검증 · 저장 (SQLite settings 테이블)
+# ---------------------------------------------------------------------------
+
+def _default_db_path() -> str:
+    env = (os.getenv("ORDERS_DB_PATH") or "").strip()
+    if env:
+        return env
+    return str(Path(__file__).resolve().parent / "orders.db")
+
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL DEFAULT ''
+);
+"""
+
+
+def _clean_zone_name(value: Any, index: int) -> str:
+    if not isinstance(value, str):
+        raise DeliveryZoneError(f"{index}번째 구역 이름을 입력해 주세요.", code="invalid_zone_name")
+    name = re.sub(r"\s+", " ", value).strip()
+    if not name:
+        raise DeliveryZoneError(f"{index}번째 구역 이름을 입력해 주세요.", code="invalid_zone_name")
+    if len(name) > MAX_ZONE_NAME_LEN:
+        raise DeliveryZoneError(
+            f"구역 이름은 {MAX_ZONE_NAME_LEN}자까지 입력할 수 있습니다. ({index}번째 구역)",
+            code="invalid_zone_name",
+        )
+    return name
+
+
+def _clean_zone_id(value: Any, used: set[str]) -> str:
+    raw = str(value or "").strip()
+    if raw and re.fullmatch(r"[A-Za-z0-9_-]{1,32}", raw) and raw not in used:
+        return raw
+    for _ in range(20):
+        candidate = "z-" + secrets.token_hex(4)
+        if candidate not in used:
+            return candidate
+    return "z-" + secrets.token_hex(8)
+
+
+def _clean_zone_min_order(value: Any, name: str) -> int:
+    if value is None:
+        return ZONE_FREE_MIN_SUBTOTAL_VND
+    if isinstance(value, bool) or isinstance(value, float) and not value.is_integer():
+        raise DeliveryZoneError(f"'{name}' 구역의 최소 주문금액(min_order_vnd)이 올바르지 않습니다.", code="invalid_min_order")
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        raise DeliveryZoneError(f"'{name}' 구역의 최소 주문금액(min_order_vnd)이 올바르지 않습니다.", code="invalid_min_order") from None
+    if number < 0 or number > MAX_ZONE_MIN_ORDER_VND:
+        raise DeliveryZoneError(
+            f"'{name}' 구역의 최소 주문금액은 0 ~ {MAX_ZONE_MIN_ORDER_VND:,}동 사이여야 합니다.", code="invalid_min_order"
+        )
+    return number
+
+
+def clean_zones(raw: Any) -> list[dict]:
+    """지정 구역 목록을 검증해 정규화한 사본을 돌려준다."""
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise DeliveryZoneError("지정 구역 목록(zones)은 배열이어야 합니다.", code="invalid_zones")
+    if len(raw) > MAX_ZONES:
+        raise DeliveryZoneError(f"지정 구역은 최대 {MAX_ZONES}개까지 저장할 수 있습니다.", code="too_many_zones")
+
+    zones: list[dict] = []
+    used_ids: set[str] = set()
+    for index, item in enumerate(raw, start=1):
+        if not isinstance(item, dict):
+            raise DeliveryZoneError(f"{index}번째 구역 형식이 올바르지 않습니다.", code="invalid_zone")
+        name = _clean_zone_name(item.get("name"), index)
+        kind = zone_type(item)
+        if kind not in ("polygon", "circle"):
+            raise DeliveryZoneError(
+                f"'{name}' 구역은 폴리곤(polygon) 또는 원(circle)이어야 합니다.", code="invalid_zone_type"
+            )
+        zone_id = _clean_zone_id(item.get("id"), used_ids)
+        used_ids.add(zone_id)
+        min_order = _clean_zone_min_order(item.get("min_order_vnd", item.get("min_subtotal_vnd")), name)
+        if kind == "polygon":
+            raw_points = item.get("points")
+            if not isinstance(raw_points, list):
+                raise DeliveryZoneError(f"'{name}' 구역에 꼭짓점(points)이 없습니다.", code="invalid_polygon")
+            points: list[list[float]] = []
+            for p_index, raw_point in enumerate(raw_points, start=1):
+                pair = _point_pair(raw_point)
+                if pair is None:
+                    raise DeliveryZoneError(
+                        f"'{name}' 구역 {p_index}번째 꼭짓점 좌표가 올바르지 않습니다.", code="invalid_polygon"
+                    )
+                points.append([round(pair[0], 6), round(pair[1], 6)])
+            if len(points) < MIN_POLYGON_POINTS:
+                raise DeliveryZoneError(
+                    f"'{name}' 구역은 꼭짓점이 {MIN_POLYGON_POINTS}개 이상이어야 합니다.", code="invalid_polygon"
+                )
+            if len(points) > MAX_POLYGON_POINTS:
+                raise DeliveryZoneError(
+                    f"'{name}' 구역 꼭짓점은 최대 {MAX_POLYGON_POINTS}개까지 저장할 수 있습니다.", code="invalid_polygon"
+                )
+            zones.append(
+                {
+                    "id": zone_id,
+                    "name": name,
+                    "type": "polygon",
+                    "min_order_vnd": min_order,
+                    "points": points,
+                }
+            )
+        else:
+            center = _point_pair(item.get("center"))
+            if center is None:
+                center = parse_coords(
+                    item.get("center_lat", item.get("lat")),
+                    item.get("center_lng", item.get("lng")),
+                )
+            if center is None:
+                raise DeliveryZoneError(f"'{name}' 원 구역의 중심 좌표가 올바르지 않습니다.", code="invalid_circle")
+            raw_radius = item.get("radius_m", item.get("radius"))
+            if isinstance(raw_radius, bool):
+                raw_radius = None
+            try:
+                radius = float(raw_radius)
+            except (TypeError, ValueError):
+                raise DeliveryZoneError(f"'{name}' 원 구역의 반지름(radius_m)이 올바르지 않습니다.", code="invalid_circle") from None
+            if not math.isfinite(radius) or not (MIN_CIRCLE_RADIUS_M <= radius <= MAX_CIRCLE_RADIUS_M):
+                raise DeliveryZoneError(
+                    f"'{name}' 원 구역의 반지름은 {int(MIN_CIRCLE_RADIUS_M)}m ~ {int(MAX_CIRCLE_RADIUS_M)}m 사이여야 합니다.",
+                    code="invalid_circle",
+                )
+            zones.append(
+                {
+                    "id": zone_id,
+                    "name": name,
+                    "type": "circle",
+                    "min_order_vnd": min_order,
+                    "center": [round(center[0], 6), round(center[1], 6)],
+                    "radius_m": int(round(radius)),
+                }
+            )
+    return zones
+
+
+def _parse_zones_json(raw: str | None) -> list[dict]:
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(parsed, list):
+        return []
+    try:
+        return clean_zones(parsed)
+    except DeliveryZoneError:
+        return []
+
+
+class DeliveryZonesStore:
+    """settings 테이블(key/value)에 배달 무료 지정 구역을 JSON 으로 저장한다.
+
+    저장된 적이 없으면(키 없음) 내장 기본 구역(DEFAULT_DELIVERY_FREE_ZONES)을 돌려준다.
+    한 번 저장하면(빈 목록 [] 포함) DB 값이 그대로 적용된다.
+    """
+
+    def __init__(self, db_path: str | None = None) -> None:
+        self.db_path = str(db_path or _default_db_path())
+        self._lock = threading.RLock()
+        self._conn: sqlite3.Connection | None = None
+
+    # -- 연결 ---------------------------------------------------------------
+
+    def _db(self) -> sqlite3.Connection:
+        if self._conn is None:
+            if self.db_path != ":memory:":
+                Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
+            conn = sqlite3.connect(self.db_path, check_same_thread=False, timeout=10)
+            conn.row_factory = sqlite3.Row
+            try:
+                if self.db_path != ":memory:":
+                    conn.execute("PRAGMA journal_mode=WAL")
+            except sqlite3.Error:
+                pass
+            conn.executescript(_SCHEMA)
+            conn.commit()
+            self._conn = conn
+        return self._conn
+
+    def close(self) -> None:
+        with self._lock:
+            if self._conn is not None:
+                try:
+                    self._conn.close()
+                except sqlite3.Error:
+                    pass
+                self._conn = None
+
+    def reset(self) -> None:
+        """저장된 지정 구역을 모두 지워 내장 기본 구역 상태로 되돌린다(테스트용)."""
+        with self._lock:
+            conn = self._db()
+            with conn:
+                conn.execute("DELETE FROM settings WHERE key IN (?, ?)", (SETTINGS_KEY, SETTINGS_UPDATED_KEY))
+
+    # -- 읽기 ---------------------------------------------------------------
+
+    def _read(self, conn: sqlite3.Connection) -> dict:
+        rows = conn.execute(
+            "SELECT key, value FROM settings WHERE key IN (?, ?)", (SETTINGS_KEY, SETTINGS_UPDATED_KEY)
+        ).fetchall()
+        data = {str(row["key"]): str(row["value"] or "") for row in rows}
+        is_default = SETTINGS_KEY not in data
+        if is_default:
+            zones = default_zones()
+        else:
+            zones = _parse_zones_json(data.get(SETTINGS_KEY))
+        return {
+            "zones": zones,
+            "updated_at": data.get(SETTINGS_UPDATED_KEY, ""),
+            "is_default": is_default,
+        }
+
+    def get(self) -> list[dict]:
+        """지정 구역 목록 (저장된 적이 없으면 내장 기본 구역)."""
+        with self._lock:
+            return self._read(self._db())["zones"]
+
+    def meta(self) -> dict:
+        """{"zones": [...], "updated_at": "...", "is_default": bool}"""
+        with self._lock:
+            return self._read(self._db())
+
+    # -- 저장 ---------------------------------------------------------------
+
+    def update(self, payload: Any) -> dict:
+        """관리자 요청 본문({"zones": [...]} 또는 [...] )을 검증해 저장하고 {"zones", "updated_at"} 을 돌려준다."""
+        if isinstance(payload, list):
+            raw_zones: Any = payload
+        elif isinstance(payload, dict) and "zones" in payload:
+            raw_zones = payload.get("zones")
+        else:
+            raise DeliveryZoneError("저장할 구역 목록이 없습니다. (zones)", code="empty_update")
+        zones = clean_zones(raw_zones)
+        updated_at = now_vn()
+        with self._lock:
+            conn = self._db()
+            with conn:
+                conn.execute(
+                    "INSERT INTO settings (key, value) VALUES (?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (SETTINGS_KEY, json.dumps(zones, ensure_ascii=False)),
+                )
+                conn.execute(
+                    "INSERT INTO settings (key, value) VALUES (?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (SETTINGS_UPDATED_KEY, updated_at),
+                )
+            return self._read(conn)
+
+
+# ---------------------------------------------------------------------------
+# Nominatim OpenStreetMap 지오코딩 (호치민시 바이어스 · 타임아웃 4초 · 실패 시 None)
+# ---------------------------------------------------------------------------
+
+_GEO_LOCK = threading.Lock()
+_GEO_CACHE: dict[str, tuple[float, dict]] = {}
+_GEO_LAST_REQUEST = [0.0]
+
+
+def clear_geocode_cache() -> None:
+    with _GEO_LOCK:
+        _GEO_CACHE.clear()
+
+
+def _address_key(address: str) -> str:
+    return re.sub(r"\s+", " ", str(address or "")).strip().lower()
+
+
+def _simplify_address(query: str) -> str:
+    """Nominatim 이 못 찾았을 때 다시 시도할 단순화 주소.
+
+    'Đường ' · 'Khu đô thị ' 접두어와 끝 우편번호를 덠다.
+    예) '996 Đường Nguyễn Văn Linh, Khu đô thị Phú Mỹ Hưng, Tân Hưng, Hồ Chí Minh 729000'
+    → '996 Nguyễn Văn Linh, Phú Mỹ Hưng, Tân Hưng, Hồ Chí Minh'
+    """
+    text = re.sub(r"\bĐường\s+", "", query, flags=re.IGNORECASE)
+    text = re.sub(r"\bKhu\s+đô\s+thị\s+", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"[\s,]*\b\d{5,6}\b\s*$", "", text)
+    text = re.sub(r"\s+", " ", text).strip(" ,")
+    return text
+
+
+def _nominatim_search(query: str, timeout: float) -> dict | None:
+    left, top, right, bottom = HCMC_VIEWBOX
+    params = {
+        "q": query,
+        "format": "jsonv2",
+        "limit": 1,
+        "countrycodes": "vn",
+        "viewbox": f"{left},{top},{right},{bottom}",
+        "accept-language": "vi,ko,en",
+    }
+    url = NOMINATIM_URL + "?" + urllib.parse.urlencode(params)
+    request = urllib.request.Request(
+        url,
+        headers={"User-Agent": NOMINATIM_USER_AGENT, "Accept": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - 고정 https 주소
+            body = response.read().decode("utf-8", "ignore")
+        payload = json.loads(body)
+    except Exception:  # noqa: BLE001 - 지오코딩 실패는 예외 대신 None
+        return None
+    if not isinstance(payload, list) or not payload:
+        return None
+    first = payload[0]
+    if not isinstance(first, dict):
+        return None
+    coords = parse_coords(first.get("lat"), first.get("lon"))
+    if coords is None:
+        return None
+    return {
+        "lat": round(coords[0], 6),
+        "lng": round(coords[1], 6),
+        "display_name": str(first.get("display_name") or "")[:300],
+    }
+
+
+def geocode_address(address: str, timeout: float = NOMINATIM_TIMEOUT) -> dict | None:
+    """주소 문자열 → {"lat", "lng", "display_name"} 또는 None (실패 시 안전 폴백).
+
+    원문 주소로 먼저 찾고, 못 찾으면 단순화 주소(_simplify_address)로 한 번 더 찾는다.
+    """
+    query = re.sub(r"\s+", " ", str(address or "")).strip()
+    if len(query) < 3:
+        return None
+    key = _address_key(query)
+    now = time.time()
+    with _GEO_LOCK:
+        hit = _GEO_CACHE.get(key)
+        if hit and now - hit[0] < GEOCODE_CACHE_TTL:
+            return dict(hit[1])
+    candidates = [query]
+    simplified = _simplify_address(query)
+    if simplified and simplified != query and len(simplified) >= 3:
+        candidates.append(simplified)
+
+    result: dict | None = None
+    for candidate in candidates:
+        with _GEO_LOCK:
+            # Nominatim 이용 정책: 초당 1회 이하
+            wait = NOMINATIM_MIN_INTERVAL - (time.time() - _GEO_LAST_REQUEST[0])
+            if wait > 0:
+                time.sleep(min(wait, NOMINATIM_MIN_INTERVAL))
+            _GEO_LAST_REQUEST[0] = time.time()
+        result = _nominatim_search(candidate, timeout)
+        if result is not None:
+            break
+    if result is None:
+        return None
+    with _GEO_LOCK:
+        _GEO_CACHE[key] = (time.time(), result)
+    return dict(result)

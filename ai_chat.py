@@ -59,7 +59,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "우리약국(호치민) 매장의 실시간 상태·영업 정보를 조회한다. "
             "지금 영업 중인지(is_open_now), 배달 가능 여부(is_delivery_now), 주문 접수 여부(is_accepting_orders), "
             "상태 요약(summary), 공지(notice), 영업시간(open/close/break_time/delivery_start/delivery_end), "
-            "배달비(3km 이내 무료배송, 3km 이상 그랩(Grab) 요금 기준 청구), 최소주문금액(100,000동 이상), "
+            "배달비 정책(호치민 전역 배달 가능, 3km 이내 무료, 지정 구역 500,000동 이상 무료, 그 외 3km 초과 시 2km당 10,000동 추가), 최소주문금액(100,000동 이상), "
             "배달 예상시간, 결제방법, 전화번호, 주소, 주문 전 안내문(notices.order_notice), "
             "우리약국 자체 주문 정책(order_policy — 배달비·최소주문금액·결제 계좌·주문 취소 정책)을 돌려준다. "
             "영업·배달·배달비·최소주문금액·결제·계좌·취소·휴무·공지 질문에는 반드시 이 도구를 먼저 쓴다."
@@ -205,6 +205,7 @@ def build_system_prompt(
 - 계좌이체는 한국계좌→한국계좌, 베트남계좌→베트남계좌만 가능(한국계좌→베트남계좌 불가). 입금 후 캡처본을 채팅으로 보내 달라고 안내하세요.
 - 손님이 계좌번호를 물으면 위의 베트남계좌(SHINHAN BANK 700-027-731495 Ryu yeon wook)와 한국계좌(국민은행 574401-01-310736 류연욱, 네이버 환율)를 정확히 안내하세요. 계좌번호를 지어내지 마세요.
 - 배달비: {shop_policy.DELIVERY_FEE_POLICY_TEXT}
+- 손님에게 배달비를 직접 계산해 말하지 말고, 주문서 배달 주소 입력칸에 주소를 적거나 [📍 지도에서 위치 찍기]로 핀을 찍으면 배달비가 자동으로 계산된다고 안내하세요. 주소 검색이 애매한 아파트·골목은 손님이 지도에서 위치를 직접 찍으면 정확하게 계산됩니다.
 - 최소 주문금액: 100,000동 이상부터 주문할 수 있습니다. 옵션 추가 금액을 포함한 장바구니 합계가 100,000동 미만이면 주문 접수가 되지 않으니, 장바구니 합계와 부족한 금액을 함께 안내하세요.
 - 주문 취소: {shop_policy.CANCELLATION_POLICY_TEXT}
 - 증상별 조제약은 질환별 가격이 정해져 있고 조제 후 교환·취소·환불이 불가합니다. 배달 출발 후 취소 시 약값이 청구될 수 있습니다.
@@ -462,6 +463,9 @@ def _collect_products(tool_name: str, result_text: str, found: dict[str, dict], 
                 "delivery_fee_text": delivery.get("delivery_fee_text") or "",
                 "delivery_free_radius_km": delivery.get("delivery_free_radius_km"),
                 "delivery_fee_over_radius_text": delivery.get("delivery_fee_over_radius_text") or "",
+                "delivery_zone_free_min_vnd": delivery.get("delivery_zone_free_min_vnd"),
+                "delivery_over_step_km": delivery.get("delivery_over_step_km"),
+                "delivery_over_step_vnd": delivery.get("delivery_over_step_vnd"),
                 "min_order_vnd": int(delivery.get("min_order_vnd") or 0),
                 "min_order_text": delivery.get("min_order_text") or "",
                 "policy_note": delivery.get("policy_note") or "",

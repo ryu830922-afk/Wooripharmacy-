@@ -33,6 +33,7 @@ from starlette.testclient import TestClient  # noqa: E402
 import admin_auth  # noqa: E402
 import ai_chat  # noqa: E402
 import ai_settings  # noqa: E402
+import delivery_fee  # noqa: E402
 import orders as orders_mod  # noqa: E402
 import server  # noqa: E402
 from deliveryk import DeliveryKError  # noqa: E402
@@ -257,8 +258,12 @@ def _clean_state(client):
     admin_auth.reset_rate_limits()
     server.chat_service.reset_client()
     server.ai_settings_store.reset()
+    server.delivery_zones_store.reset()
+    delivery_fee.clear_geocode_cache()
     yield
     server.ai_settings_store.reset()
+    server.delivery_zones_store.reset()
+    delivery_fee.clear_geocode_cache()
 
 
 @pytest.fixture()
@@ -278,6 +283,16 @@ def tmp_settings(tmp_path):
     server.ai_settings_store = store
     yield store
     server.ai_settings_store = previous
+    store.close()
+
+
+@pytest.fixture()
+def tmp_zones(tmp_path):
+    store = delivery_fee.DeliveryZonesStore(str(tmp_path / "orders.db"))
+    previous = server.delivery_zones_store
+    server.delivery_zones_store = store
+    yield store
+    server.delivery_zones_store = previous
     store.close()
 
 

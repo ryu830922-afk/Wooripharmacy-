@@ -5,7 +5,15 @@
 우리약국 자체 웹 주문(/chat · AI 주문 상담 · POST /api/orders)과 매장 안내에서는
 아래 정책을 기준으로 안내하고 검증한다.
 
-- 배달비: 약국에서 3km 이내는 무료배송, 3km 이상은 그랩(Grab) 요금 기준으로 청구
+- 배달 가능 지역: 호치민 전역 (출발지: 996 Đường Nguyễn Văn Linh, Khu đô thị Phú Mỹ Hưng, Tân Hưng, Hồ Chí Minh 729000,
+  좌표 10.729335, 106.707028 — delivery_fee.SHOP_ADDRESS 와 같은 주소)
+- 배달비:
+    1) 약국에서 3km 이내 → 무료 (0동)
+    2) 사장님이 지도(/admin 🗺️ 배달 구역 설정)에 지정한 구역 안이고 상품 합계 500,000동 이상 → 무료 (0동)
+    3) 그 외(또는 지정 구역이라도 500,000동 미만이고 3km 초과) → 3km 초과분 2km당 10,000동씩 추가
+       math.ceil((distance_km - 3.0) / 2.0) * 10_000
+       (3.1~5.0km = 10,000동, 5.1~7.0km = 20,000동, 7.1~9.0km = 30,000동)
+  → 실제 계산은 delivery_fee.py 의 calculate_delivery_fee() 가 한다.
 - 최소 주문금액: 100,000동 이상
 - 결제: 계좌이체(입금 확인 후 배달 진행) 권장, 만나서 현금결제는 배달시간이 지연될 수 있음 (결제수단은 계좌이체·만나서 현금결제 2종)
 - 입금 계좌: (베트남계좌) SHINHAN BANK 700-027-731495 Ryu yeon wook /
@@ -17,15 +25,31 @@ from __future__ import annotations
 
 import copy
 
+DELIVERY_SCOPE_TEXT = "호치민 전역 배달 가능"
+# 우리약국 출발지 주소 (delivery_fee.SHOP_ADDRESS 와 동일·유지)
+SHOP_ADDRESS = "996 Đường Nguyễn Văn Linh, Khu đô thị Phú Mỹ Hưng, Tân Hưng, Hồ Chí Minh 729000"
 DELIVERY_FREE_RADIUS_KM = 3
+DELIVERY_ZONE_FREE_MIN_VND = 500_000
+DELIVERY_OVER_STEP_KM = 2
+DELIVERY_OVER_STEP_VND = 10_000
 MIN_ORDER_VND = 100_000
 
 # 화면·안내에 그대로 쓰는 짧은 문구
-DELIVERY_FEE_TEXT = "3km 이내 무료 (3km 이상 그랩비 기준)"
+DELIVERY_FEE_TEXT = (
+    "호치민 전역 배달 가능 · 3km 이내 무료 · 지정 구역 500,000동 이상 무료 · "
+    "그 외 3km 초과 시 2km당 10,000동 추가"
+)
+DELIVERY_FEE_OVER_RADIUS_TEXT = "3km 초과 시 2km당 10,000동 추가"
 MIN_ORDER_TEXT = "100,000동 이상"
 
 # AI·매장 안내용 문장
-DELIVERY_FEE_POLICY_TEXT = "약국에서 3km 이내는 무료배송이고, 3km 이상은 그랩(Grab) 요금 기준으로 배달비가 청구됩니다."
+DELIVERY_FEE_POLICY_TEXT = (
+    "호치민 전역으로 배달하며, 약국에서 3km 이내는 무료배송입니다. "
+    "사장님이 지도에 지정한 배달 구역 안이면서 상품 합계가 500,000동 이상이어도 무료배송입니다. "
+    "그 외 지역(또는 지정 구역이라도 500,000동 미만이고 3km을 넘는 경우)은 3km 초과 거리 2km당 10,000동씩 추가됩니다 "
+    "(예: 3.1~5.0km 10,000동, 5.1~7.0km 20,000동, 7.1~9.0km 30,000동). "
+    "손님 주문서에서 주소를 입력하거나 지도에서 위치를 찍으면 배달비가 자동으로 계산됩니다."
+)
 MIN_ORDER_POLICY_TEXT = "최소 주문금액은 100,000동 이상입니다."
 
 # 결제 · 입금 계좌 안내 (첫 인사 공지와 같은 내용)
@@ -53,7 +77,9 @@ PAYMENT_POLICY_TEXT = (
 CANCELLATION_POLICY_TEXT = "배송중에 개인적인 사정으로 주문을 취소하는 경우 더이상 우리약국에서 주문하실 수 없습니다."
 
 POLICY_NOTE = (
-    "우리약국 자체 주문 정책: 배달비는 약국에서 3km 이내 무료배송, 3km 이상은 그랩(Grab) 요금 기준으로 청구됩니다. "
+    "우리약국 자체 주문 정책: 호치민 전역 배달 가능. 배달비는 약국에서 3km 이내 무료, "
+    "사장님이 지도에 지정한 구역 안이면서 상품 합계 500,000동 이상이면 무료, "
+    "그 외(또는 지정 구역이라도 500,000동 미만이고 3km 초과)는 3km 초과분 2km당 10,000동씩 추가됩니다. "
     "최소 주문금액은 100,000동 이상입니다. "
     "결제는 계좌이체(입금 확인 후 배달 진행) 또는 만나서 현금결제(배달 시간이 지연될 수 있음) 중 선택할 수 있습니다. "
     "배송중에 개인적인 사정으로 주문을 취소하는 경우 더이상 우리약국에서 주문하실 수 없습니다. "
@@ -64,7 +90,7 @@ POLICY_NOTE = (
 def apply_shop_policy(info: dict) -> dict:
     """배달K 매장 정보(dict)에 우리약국 자체 주문 정책을 덮어쓴 사본을 돌려준다.
 
-    - delivery.delivery_fee_vnd = 0  (3km 이내 무료. 3km 이상은 그랩 요금 기준 별도 안내·청구)
+    - delivery.delivery_fee_vnd = 0  (기본 배달비 — 실제 배달비는 주소·좌표로 delivery_fee.calculate_delivery_fee 가 계산)
     - delivery.min_order_vnd = 100,000 (최소 주문금액)
     - order_policy 에 정책 원문을 함께 실어 AI·화면이 그대로 인용할 수 있게 한다.
     """
@@ -76,8 +102,14 @@ def apply_shop_policy(info: dict) -> dict:
         {
             "delivery_fee_vnd": 0,
             "delivery_fee_text": DELIVERY_FEE_TEXT,
+            "delivery_scope": "호치민 전역",
+            "delivery_scope_text": DELIVERY_SCOPE_TEXT,
+            "shop_address": SHOP_ADDRESS,
             "delivery_free_radius_km": DELIVERY_FREE_RADIUS_KM,
-            "delivery_fee_over_radius_text": "3km 이상은 그랩(Grab) 요금 기준 청구",
+            "delivery_fee_over_radius_text": DELIVERY_FEE_OVER_RADIUS_TEXT,
+            "delivery_zone_free_min_vnd": DELIVERY_ZONE_FREE_MIN_VND,
+            "delivery_over_step_km": DELIVERY_OVER_STEP_KM,
+            "delivery_over_step_vnd": DELIVERY_OVER_STEP_VND,
             "min_order_vnd": MIN_ORDER_VND,
             "min_order_text": MIN_ORDER_TEXT,
             "policy_note": POLICY_NOTE,
@@ -85,9 +117,16 @@ def apply_shop_policy(info: dict) -> dict:
     )
     out["delivery"] = delivery
     out["order_policy"] = {
+        "delivery_scope": "호치민 전역",
+        "delivery_scope_text": DELIVERY_SCOPE_TEXT,
+        "shop_address": SHOP_ADDRESS,
         "delivery_free_radius_km": DELIVERY_FREE_RADIUS_KM,
         "delivery_fee_text": DELIVERY_FEE_TEXT,
         "delivery_fee_policy": DELIVERY_FEE_POLICY_TEXT,
+        "delivery_zone_free_min_vnd": DELIVERY_ZONE_FREE_MIN_VND,
+        "delivery_over_step_km": DELIVERY_OVER_STEP_KM,
+        "delivery_over_step_vnd": DELIVERY_OVER_STEP_VND,
+        "delivery_over_radius_text": DELIVERY_FEE_OVER_RADIUS_TEXT,
         "min_order_vnd": MIN_ORDER_VND,
         "min_order_text": MIN_ORDER_TEXT,
         "min_order_policy": MIN_ORDER_POLICY_TEXT,

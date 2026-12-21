@@ -198,13 +198,16 @@ def test_chat_tool_use_loop_calls_deliveryk_and_returns_cards(client, install_fa
     assert data["shop"]["is_open_now"] is True
     assert data["shop"]["open"] == "08:00"
     assert data["shop"]["summary"]
-    # 우리약국 자체 주문 정책(3km 이내 무료·3km 이상 그랩비 기준, 최소주문 100,000동)이 shop 에 담긴다
+    # 우리약국 자체 주문 정책(호치민 전역 · 3km 이내 무료 · 지정 구역 500,000동 이상 무료 · 초과 2km당 10,000동)이 shop 에 담긴다
     assert data["shop"]["min_order_vnd"] == 100000
     assert data["shop"]["delivery_fee_vnd"] == 0
+    assert "호치민 전역" in data["shop"]["delivery_fee_text"]
     assert "3km 이내 무료" in data["shop"]["delivery_fee_text"]
-    assert "그랩" in data["shop"]["delivery_fee_text"]
+    assert "지정 구역 500,000동 이상 무료" in data["shop"]["delivery_fee_text"]
+    assert "2km당 10,000동" in data["shop"]["delivery_fee_text"]
+    assert "그랩" not in data["shop"]["delivery_fee_text"]
     assert "100,000동" in data["shop"]["min_order_text"]
-    assert "3km" in data["shop"]["policy_note"]
+    assert "3km" in data["shop"]["policy_note"] and "500,000동" in data["shop"]["policy_note"]
 
     # Anthropic 호출 검증: 모델·도구·시스템 프롬프트·thinking between_tools
     assert len(fake.messages.calls) == 2
@@ -484,8 +487,12 @@ def test_system_prompt_contains_vietnamese_english_guidance():
 
 def test_system_prompt_has_new_delivery_fee_and_min_order_policy():
     prompt = ai_chat.build_system_prompt()
-    assert "3km 이내" in prompt and "무료배송" in prompt
-    assert "그랩(Grab) 요금 기준" in prompt
+    assert "호치민 전역" in prompt
+    assert "3km 이내는 무료배송" in prompt
+    assert "지정한 배달 구역 안이면서 상품 합계가 500,000동 이상이어도 무료배송" in prompt
+    assert "2km당 10,000동씩 추가" in prompt
+    assert "3.1~5.0km 10,000동" in prompt and "7.1~9.0km 30,000동" in prompt
+    assert "그랩(Grab) 요금 기준" not in prompt  # 예전 정책 문구는 사라졌다
     assert "최소 주문금액: 100,000동 이상" in prompt
     assert "500,000동 이상 구매 시" not in prompt
     assert "최소주문금액 없음" not in prompt
@@ -507,15 +514,24 @@ def test_get_shop_info_tool_result_includes_shop_policy(stub_dk):
     data = json.loads(server.get_shop_info())
     delivery = data["delivery"]
     assert delivery["delivery_fee_vnd"] == 0
-    assert delivery["delivery_fee_text"] == "3km 이내 무료 (3km 이상 그랩비 기준)"
+    assert delivery["delivery_fee_text"] == (
+        "호치민 전역 배달 가능 · 3km 이내 무료 · 지정 구역 500,000동 이상 무료 · 그 외 3km 초과 시 2km당 10,000동 추가"
+    )
     assert delivery["delivery_free_radius_km"] == 3
+    assert delivery["delivery_zone_free_min_vnd"] == 500000
+    assert delivery["delivery_over_step_km"] == 2 and delivery["delivery_over_step_vnd"] == 10000
     assert delivery["min_order_vnd"] == 100000
     assert delivery["min_order_text"] == "100,000동 이상"
     assert "3km" in delivery["policy_note"] and "100,000동" in delivery["policy_note"]
+    assert "500,000동" in delivery["policy_note"] and "2km당 10,000동" in delivery["policy_note"]
     policy = data["order_policy"]
     assert policy["delivery_free_radius_km"] == 3
+    assert policy["delivery_zone_free_min_vnd"] == 500000
+    assert policy["delivery_over_step_km"] == 2 and policy["delivery_over_step_vnd"] == 10000
+    assert policy["delivery_scope"] == "호치민 전역"
     assert policy["min_order_vnd"] == 100000
-    assert "그랩" in policy["delivery_fee_policy"]
+    assert "호치민 전역" in policy["delivery_fee_policy"] and "2km당 10,000동" in policy["delivery_fee_policy"]
+    assert "그랩" not in policy["delivery_fee_policy"]
     assert "100,000동" in policy["min_order_policy"]
     # 결제 계좌 · 취소 정책도 get_shop_info 결과에 포함된다
     assert policy["payment_accounts"]["vietnam"]["bank"] == "SHINHAN BANK"

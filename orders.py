@@ -386,6 +386,10 @@ CREATE TABLE IF NOT EXISTS orders (
     items_json TEXT NOT NULL,
     subtotal_vnd INTEGER NOT NULL,
     delivery_fee_vnd INTEGER NOT NULL DEFAULT 0,
+    delivery_lat REAL,
+    delivery_lng REAL,
+    delivery_distance_km REAL,
+    delivery_fee_reason TEXT NOT NULL DEFAULT '',
     total_vnd INTEGER NOT NULL,
     status TEXT NOT NULL DEFAULT 'pending',
     created_at TEXT NOT NULL,
@@ -400,6 +404,14 @@ CREATE TABLE IF NOT EXISTS order_events (
 CREATE INDEX IF NOT EXISTS idx_orders_created ON orders(created_at);
 CREATE INDEX IF NOT EXISTS idx_events_order ON order_events(order_id);
 """
+
+# 이미 있던 orders.db 에도 배달 위치·거리·사유 열을 더한다 (ALTER TABLE 마이그레이션).
+_ORDER_EXTRA_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("delivery_lat", "REAL"),
+    ("delivery_lng", "REAL"),
+    ("delivery_distance_km", "REAL"),
+    ("delivery_fee_reason", "TEXT NOT NULL DEFAULT ''"),
+)
 
 
 class OrderStore:
@@ -424,9 +436,17 @@ class OrderStore:
             except sqlite3.Error:
                 pass
             conn.executescript(_SCHEMA)
+            self._migrate(conn)
             conn.commit()
             self._conn = conn
         return self._conn
+
+    @staticmethod
+    def _migrate(conn: sqlite3.Connection) -> None:
+        existing = {str(row["name"]) for row in conn.execute("PRAGMA table_info(orders)").fetchall()}
+        for column, ddl in _ORDER_EXTRA_COLUMNS:
+            if column not in existing:
+                conn.execute(f"ALTER TABLE orders ADD COLUMN {column} {ddl}")
 
     def close(self) -> None:
         with self._lock:
@@ -443,13 +463,32 @@ class OrderStore:
         self,
         validated: dict,
         delivery_fee_vnd: int = 0,
+        delivery: dict | None = None,
         *,
         now: datetime | None = None,
     ) -> tuple[dict, str]:
-        """검증된 주문을 저장하고 (주문 dict, order_token)을 돌려준다."""
+        """검증된 주문을 저장하고 (주문 dict, order_token)을 돌려준다.
+
+        delivery: 배달 위치·거리·배달비 사유 (선택) — {"lat", "lng", "distance_km", "reason"}
+        합계(total_vnd)는 항상 상품 합계 + 배달비로 계산한다.
+        """
         fee = max(0, int(delivery_fee_vnd or 0))
         subtotal = int(validated["subtotal_vnd"])
         total = subtotal + fee
+        geo = delivery if isinstance(delivery, dict) else {}
+        try:
+            d_lat = float(geo["lat"]) if geo.get("lat") is not None else None
+        except (TypeError, ValueError):
+            d_lat = None
+        try:
+            d_lng = float(geo["lng"]) if geo.get("lng") is not None else None
+        except (TypeError, ValueError):
+            d_lng = None
+        try:
+            d_distance = float(geo["distance_km"]) if geo.get("distance_km") is not None else None
+        except (TypeError, ValueError):
+            d_distance = None
+        d_reason = str(geo.get("reason") or "")[:300]
         created_at = now_vn(now)
         date_key = datetime.fromisoformat(created_at).astimezone(VN_TZ).strftime("%Y%m%d")
         prefix = f"WR-{date_key}-"
@@ -473,8 +512,9 @@ class OrderStore:
                     """
                     INSERT INTO orders (
                         order_id, token, customer_name, phone, address, payment_method, note,
-                        items_json, subtotal_vnd, delivery_fee_vnd, total_vnd, status, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+                        items_json, subtotal_vnd, delivery_fee_vnd, delivery_lat, delivery_lng,
+                        delivery_distance_km, delivery_fee_reason, total_vnd, status, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
                     """,
                     (
                         order_id,
@@ -487,6 +527,10 @@ class OrderStore:
                         json.dumps(validated["items"], ensure_ascii=False),
                         subtotal,
                         fee,
+                        d_lat,
+                        d_lng,
+                        d_distance,
+                        d_reason,
                         total,
                         created_at,
                         created_at,
@@ -523,6 +567,10 @@ class OrderStore:
             "items": items,
             "subtotal_vnd": int(row["subtotal_vnd"]),
             "delivery_fee_vnd": int(row["delivery_fee_vnd"]),
+            "delivery_lat": row["delivery_lat"],
+            "delivery_lng": row["delivery_lng"],
+            "delivery_distance_km": row["delivery_distance_km"],
+            "delivery_fee_reason": row["delivery_fee_reason"] or "",
             "total_vnd": int(row["total_vnd"]),
             "status": status,
             "status_label": status_label(status),

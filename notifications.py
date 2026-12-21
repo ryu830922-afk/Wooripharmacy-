@@ -12,6 +12,8 @@ import os
 
 import httpx
 
+import shop_policy
+
 log = logging.getLogger("woori.notify")
 
 
@@ -82,9 +84,9 @@ def new_order_message(order: dict) -> str:
             lines.append(f"    (기본 {base:,}동 + 옵션 {extra:,}동)")
         for opt_line in item_option_lines(item):
             lines.append(f"    · {opt_line}")
-    lines.append(
-        f"배달비: {order['delivery_fee_vnd']:,}동 (3km 이내 무료 · 3km 이상은 그랩 요금 기준) / 합계: {order['total_vnd']:,}동"
-    )
+    fee = int(order.get("delivery_fee_vnd") or 0)
+    fee_note = str(order.get("delivery_fee_reason") or "").strip() or shop_policy.DELIVERY_FEE_TEXT
+    lines.append(f"배달비: {fee:,}동 ({fee_note}) / 합계: {order['total_vnd']:,}동")
     if order.get("note"):
         lines.append(f"메모: {order['note']}")
     lines.append(f"접수: {order['created_at']}")
