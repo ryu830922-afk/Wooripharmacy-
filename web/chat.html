@@ -552,10 +552,12 @@
   const SHOP_LNG = 106.707028;
   const FREE_RADIUS_KM = 3;
   // 하단 빠른 질문 버튼 기본값 — /api/shop 의 quick_replies 로 덮어쓴다 (로드 실패 시 이 값 사용)
-  const DEFAULT_QUICK_REPLIES = ["영업 및 배달시간", "약추천 (증상말씀해주세요)", "조제약 원해요", "배달가능지역", "배달료 확인"];
+  const DEFAULT_QUICK_REPLIES = ["영업 및 배달시간", "약추천 (증상말씀해주세요)", "조제약 원해요", "찾으시는 약이 없는 경우", "배달가능지역", "배달료 확인"];
   const MAX_QUICK_REPLIES = 8;
   // 하단 '배달료 확인' 빠른 질문을 누르면 AI 응답을 기다리지 않고 바로 띄우는 주소·지도 입력 안내
   const DELIVERY_FEE_ADDRESS_GUIDE = "배달 받으실 주소나 아파트 이름을 입력하시거나 지도에서 위치를 찍어 주세요!";
+  // 하단 '찾으시는 약이 없는 경우' 빠른 질문을 누르면 AI 응답을 기다리지 않고 바로 띄우는 직원 연결 안내
+  const PHARMACIST_CONNECT_MESSAGE = "잠시만 기다려주세요. 직원분을 연결해 드리겠습니다.";
 
   const $ = (id) => document.getElementById(id);
   const el = (tag, cls, text) => {
@@ -1029,10 +1031,29 @@
     setTimeout(() => { try { $("pinSearchInput").focus(); } catch (e) { /* ignore */ } }, 150);
   }
 
+  // '찾으시는 약이 없는 경우' 버튼/입력인지 — 띄어쓰기 차이를 무시하고 비교한다.
+  function isPharmacistConnectMessage(text) {
+    const compact = String(text || "").replace(/\s+/g, "").toLowerCase();
+    if (!compact) return false;
+    return compact.includes("찾으시는약이없는경우") || compact.includes("찾으시는약이없을경우");
+  }
+
+  // '찾으시는 약이 없는 경우'를 누르면 Claude API 호출을 기다리지 않고 즉시
+  // 직원 연결 안내 말풍선을 띄운다. (상품 검색의 '재고 없음' 안내와는 별개)
+  function openPharmacistConnectPrompt(message) {
+    $("chatInput").value = "";
+    autoGrow();
+    history.push({ role: "user", content: message });
+    addMessage("user", message);
+    addMessage("assistant", PHARMACIST_CONNECT_MESSAGE);
+    history.push({ role: "assistant", content: PHARMACIST_CONNECT_MESSAGE });
+  }
+
   async function sendMessage(text) {
     const message = String(text || "").trim();
     if (!message || sending) return;
     if (isDeliveryFeeCheckMessage(message)) { openDeliveryFeeAddressPrompt(message); return; }
+    if (isPharmacistConnectMessage(message)) { openPharmacistConnectPrompt(message); return; }
     sending = true;
     $("sendBtn").disabled = true;
     $("chatInput").value = "";

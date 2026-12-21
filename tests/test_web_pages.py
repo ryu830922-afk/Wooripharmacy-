@@ -49,13 +49,14 @@ def test_chat_page_served_as_mobile_html(client):
     assert '<div id="quickChips" class="chips" aria-label="추천 질문"></div>' in html
     assert "quick_replies" in html
     assert "DEFAULT_QUICK_REPLIES" in html and "renderQuickReplies" in html
-    # 기본 빠른 질문 버튼 5개 — 사장님이 /admin 에서 설정한 버튼 그대로 (chat.html 기본값 = ai_settings 기본값)
+    # 기본 빠른 질문 버튼 6개 — 사장님이 /admin 에서 설정한 버튼 그대로 (chat.html 기본값 = ai_settings 기본값)
     for label in ai_settings.DEFAULT_QUICK_REPLIES:
         assert label in html, label
     assert ai_settings.DEFAULT_QUICK_REPLIES == [
         "영업 및 배달시간",
         "약추천 (증상말씀해주세요)",
         "조제약 원해요",
+        "찾으시는 약이 없는 경우",
         "배달가능지역",
         "배달료 확인",
     ]
@@ -67,6 +68,13 @@ def test_chat_page_served_as_mobile_html(client):
     assert "openDeliveryFeeAddressPrompt" in html
     assert 'if (isDeliveryFeeCheckMessage(message)) { openDeliveryFeeAddressPrompt(message); return; }' in html
     assert "openPinMap();" in html
+    # '찾으시는 약이 없는 경우' 빠른 질문 버튼/입력 → AI 호출 없이 즉시 직원 연결 멘트 말풍선
+    assert "PHARMACIST_CONNECT_MESSAGE = \"잠시만 기다려주세요. 직원분을 연결해 드리겠습니다.\"" in html
+    assert "isPharmacistConnectMessage" in html and "openPharmacistConnectPrompt" in html
+    assert 'if (isPharmacistConnectMessage(message)) { openPharmacistConnectPrompt(message); return; }' in html
+    # AI 호출(fetch("/api/chat"))보다 먼저 즉시 응답 분기가 있어야 한다
+    assert html.index("if (isPharmacistConnectMessage(message))") < html.index('fetch("/api/chat"')
+    assert "찾으시는약이없는경우" in html  # 띄어쓰기 변형 대응
 
 
 def test_admin_page_served_as_html(client):
@@ -96,6 +104,9 @@ def test_admin_page_served_as_html(client):
     assert "quick_replies" in html
     assert "기본 버튼으로 돌아가요" in html
     assert "빠른 질문 버튼은 기본값으로 되돌렸어요" in html
+    # 기본값 안내(placeholder)에 6개 기본 버튼이 모두 보인다
+    for label in ai_settings.DEFAULT_QUICK_REPLIES:
+        assert label in html, label
     # 주문 카드 주소 클릭 → 구글지도 검색 · 약국 출발 거리·경로 버튼
     assert "https://www.google.com/maps/search/?api=1&query=" in html
     assert "https://www.google.com/maps/dir/?api=1&origin=" in html

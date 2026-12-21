@@ -160,8 +160,30 @@ def main() -> int:
         check("quick_replies" in chat_html.text and "renderQuickReplies" in chat_html.text and "조제약 원해요" in chat_html.text and "조제약 주문하고 싶어요" not in chat_html.text, "/chat HTML 빠른 질문 버튼 동적 렌더링(기본값 조제약 원해요)")
         check("약추천 (증상말씀해주세요)" in chat_html.text and "약추천 (증상말씀해주세요)" in ai_settings.DEFAULT_QUICK_REPLIES and "감기약 추천해줘" not in chat_html.text, "/chat HTML 기본 빠른 질문 '약추천 (증상말씀해주세요)'")
         check('"약추천 (증상말씀해주세요)", "약 추천 (증상 말씀해주세요)"' in ai_chat.build_system_prompt() and ai_chat.is_delivery_fee_question("배달료 확인") is True, "/api/chat 시스템 프롬프트 1단계 '약추천 (증상말씀해주세요)' + '배달료 확인' 버튼 트리거")
-        check(all(label in chat_html.text for label in ("영업 및 배달시간", "배달가능지역", "배달료 확인")) and ai_settings.DEFAULT_QUICK_REPLIES == ["영업 및 배달시간", "약추천 (증상말씀해주세요)", "조제약 원해요", "배달가능지역", "배달료 확인"], "/chat HTML 기본 빠른 질문 5개 버튼 = 사장님 설정값")
-        check('id="quickReplies"' in admin_html.text and "빠른 질문 버튼 (한 줄에 하나씩, 최대 8개)" in admin_html.text and "quick_replies" in admin_html.text, "/admin HTML 빠른 질문 버튼 입력칸")
+        check(
+            all(label in chat_html.text for label in ("영업 및 배달시간", "조제약 원해요", "찾으시는 약이 없는 경우", "배달가능지역", "배달료 확인"))
+            and ai_settings.DEFAULT_QUICK_REPLIES == [
+                "영업 및 배달시간", "약추천 (증상말씀해주세요)", "조제약 원해요",
+                "찾으시는 약이 없는 경우", "배달가능지역", "배달료 확인",
+            ],
+            "/chat HTML 기본 빠른 질문 6개 버튼 = 사장님 설정값",
+        )
+        check(
+            "PHARMACIST_CONNECT_MESSAGE = \"잠시만 기다려주세요. 직원분을 연결해 드리겠습니다.\"" in chat_html.text
+            and "isPharmacistConnectMessage" in chat_html.text and "openPharmacistConnectPrompt" in chat_html.text
+            and 'if (isPharmacistConnectMessage(message)) { openPharmacistConnectPrompt(message); return; }' in chat_html.text
+            and chat_html.text.index("if (isPharmacistConnectMessage(message))") < chat_html.text.index('fetch("/api/chat"'),
+            "/chat HTML '찾으시는 약이 없는 경우' → AI 호출 없이 즉시 직원 연결 멘트 말풍선",
+        )
+        check(
+            '"찾으시는 약이 없는 경우"' in ai_chat.build_system_prompt()
+            and ai_chat.PHARMACIST_CONNECT_MESSAGE in ai_chat.build_system_prompt()
+            and ai_chat.is_pharmacist_connect_request("찾으시는 약이 없는 경우") is True
+            and ai_chat.is_pharmacist_connect_request("찾으시는약이 없는경우") is True
+            and ai_chat.is_pharmacist_connect_request("타이레놀 재고가 없나요?") is False,
+            "/api/chat 시스템 프롬프트 '찾으시는 약이 없는 경우' 직원 연결 규칙",
+        )
+        check('id="quickReplies"' in admin_html.text and "빠른 질문 버튼 (한 줄에 하나씩, 최대 8개)" in admin_html.text and "quick_replies" in admin_html.text and "찾으시는 약이 없는 경우" in admin_html.text, "/admin HTML 빠른 질문 버튼 입력칸(기본 6개 버튼 안내)")
         status = client.get("/api/status").json()
         check(status.get("ai_configured") is False and status.get("chat_model") == "claude-sonnet-5-5", "/api/status: AI 미설정·기본 모델")
 

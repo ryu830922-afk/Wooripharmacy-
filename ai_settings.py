@@ -31,11 +31,12 @@ MAX_WELCOME_NOTICE = 1000
 MAX_QUICK_REPLIES = 8
 MAX_QUICK_REPLY_LEN = 40
 
-# /chat 하단 빠른 질문 버튼 기본값 (사장님이 /admin 에서 설정한 5개 버튼)
+# /chat 하단 빠른 질문 버튼 기본값 (사장님이 /admin 에서 설정한 6개 버튼)
 DEFAULT_QUICK_REPLIES: list[str] = [
     "영업 및 배달시간",
     "약추천 (증상말씀해주세요)",
     "조제약 원해요",
+    "찾으시는 약이 없는 경우",
     "배달가능지역",
     "배달료 확인",
 ]

@@ -723,9 +723,63 @@ def test_chat_symptom_less_recommend_request_shows_guide_message_only(client, in
     system = fake.messages.calls[0]["system"]
     assert '"약추천 (증상말씀해주세요)", "약 추천 (증상 말씀해주세요)", "약 추천(증상 말씀해주세요)", "약 추천해줘", "약 추천"' in system
     assert ai_chat.SYMPTOM_STEP1_MESSAGE in system
-    # 새 기본 빠른 질문 버튼 5개 중 '약추천 (증상말씀해주세요)'가 기본값에 들어 있다
+    # 새 기본 빠른 질문 버튼 6개 중 '약추천 (증상말씀해주세요)'가 기본값에 들어 있다
     import ai_settings
     assert "약추천 (증상말씀해주세요)" in ai_settings.DEFAULT_QUICK_REPLIES
+    assert "찾으시는 약이 없는 경우" in ai_settings.DEFAULT_QUICK_REPLIES
+
+
+# ---------------------------------------------------------------------------
+# '찾으시는 약이 없는 경우' → 직원 연결 멘트 (프롬프트·감지)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("찾으시는 약이 없는 경우", True),
+        ("찾으시는약이 없는경우", True),
+        ("  찾으시는  약이  없는  경우  ", True),
+        ("찾으시는 약이 없을 경우", True),
+        ("찾으시는 약이 없는 경우 어떻게 하나요?", True),
+        ("타이레놀 재고가 없나요?", False),
+        ("타이레놀 있어요?", False),
+        ("지금 영업해요?", False),
+        ("", False),
+    ],
+)
+def test_is_pharmacist_connect_request_detects_spacing_variants(text, expected):
+    assert ai_chat.is_pharmacist_connect_request(text) is expected
+
+
+def test_pharmacist_connect_message_exact_text():
+    assert ai_chat.PHARMACIST_CONNECT_MESSAGE == "잠시만 기다려주세요. 직원분을 연결해 드리겠습니다."
+
+
+def test_system_prompt_has_pharmacist_connect_rule_not_confused_with_no_stock():
+    prompt = ai_chat.build_system_prompt()
+    assert "## 찾으시는 약이 없는 경우 (직원 연결)" in prompt
+    assert '"찾으시는 약이 없는 경우"' in prompt
+    assert '"잠시만 기다려주세요. 직원분을 연결해 드리겠습니다."' in prompt
+    assert "도구를 호출하거나 상품을 안내하지 말고" in prompt
+    assert "직원 연결을 요청한 것입니다" in prompt
+    assert "재고가 없거나 품절인 약" in prompt and "혼동하지 마세요" in prompt
+    # 기존의 재고 없음·품절 안내 규칙은 그대로 유지된다
+    assert "지금 메뉴에 없어요" in prompt
+
+
+def test_chat_pharmacist_connect_request_replies_exact_message_without_cards(client, install_fake, stub_dk):
+    fake = install_fake([
+        FakeResponse([TextBlock(ai_chat.PHARMACIST_CONNECT_MESSAGE)]),
+    ])
+    data = client.post("/api/chat", json=_user_msg("찾으시는 약이 없는 경우")).json()
+    assert data["ok"] is True
+    assert data["reply"] == "잠시만 기다려주세요. 직원분을 연결해 드리겠습니다."
+    assert data["products"] == []  # 상품 카드 없이 안내 멘트만
+    assert data["show_delivery_fee_button"] is False
+    system = fake.messages.calls[0]["system"]
+    assert "## 찾으시는 약이 없는 경우 (직원 연결)" in system
+    assert ai_chat.PHARMACIST_CONNECT_MESSAGE in system
+    assert ai_chat.is_pharmacist_connect_request("찾으시는 약이 없는 경우") is True
 
 
 def test_chat_recommendation_returns_only_in_stock_cards_with_add_button(client, install_fake, stub_dk):
