@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 import sys
 import tempfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -38,6 +39,7 @@ import chat_sessions  # noqa: E402
 import delivery_fee  # noqa: E402
 import orders as orders_mod  # noqa: E402
 import server  # noqa: E402
+import shop_policy  # noqa: E402
 from deliveryk import DeliveryKError  # noqa: E402
 
 TOOL_NAMES = [
@@ -921,6 +923,17 @@ class StubDeliveryK:
 def client():
     with TestClient(server.app, base_url="http://testserver") as test_client:
         yield test_client
+
+
+@pytest.fixture(autouse=True)
+def _default_vn_noon(monkeypatch):
+    """기존 pytest 테스트는 실제 호치민 시각과 무관하게 영업 중(12:00)을 기본값으로 쓴다.
+
+    영업시간 경계·영업시간 외 동작을 시험하는 테스트는 explicit now= 를 넘기거나
+    이 테스트 안에서 monkeypatch.setattr(shop_policy, "vn_now", ...) 로 덮어쓴다.
+    """
+    noon = datetime(2026, 12, 21, 12, 0, 0, tzinfo=timezone(timedelta(hours=7)))
+    monkeypatch.setattr(shop_policy, "vn_now", lambda: noon)
 
 
 @pytest.fixture(autouse=True)

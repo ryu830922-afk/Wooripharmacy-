@@ -2,7 +2,7 @@ services:
   - type: web
     name: woori-pharmacy-claude-mcp
     runtime: python
-    plan: free
+    plan: starter
     region: singapore
     buildCommand: pip install -r requirements.txt
     startCommand: uvicorn server:app --host 0.0.0.0 --port $PORT

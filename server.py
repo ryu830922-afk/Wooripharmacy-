@@ -94,6 +94,20 @@ def _error(message: str, **extra) -> str:
     return _dumps(payload)
 
 
+def is_shop_open(now=None) -> bool:
+    """베트남 시간(Asia/Ho_Chi_Minh) 월~토 08:00~21:40(배달 주문 접수 가능 시간) 기준 현재 주문 가능 여부.
+
+    shop_policy.is_shop_open 에 위임한다. (테스트에서 server.is_shop_open 또는
+    shop_policy.is_shop_open / shop_policy.vn_now 를 바꾸면 주문 라우트에도 반영된다)
+    """
+    return shop_policy.is_shop_open(now)
+
+
+def is_delivery_open(now=None) -> bool:
+    """배달 주문 접수 가능 시간 여부 (shop_policy.is_delivery_open 위임)."""
+    return shop_policy.is_delivery_open(now)
+
+
 # ---------------------------------------------------------------------------
 # 증상 → 카테고리/우선순위 확장 (목감기 코너 · 진통소염제 코너 · 단독 몸살)
 # ---------------------------------------------------------------------------
@@ -426,7 +440,9 @@ def get_shop_info() -> str:
       빈홈 그랜드파크(Vinhomes Grand Park) 정액 80,000동), 최소주문금액(100,000동 이상), 배달 예상시간, 결제방법, 우리약국 자체 주문 정책(policy_note)
     - order_policy: 자체 주문 정책 원문 (호치민 전역 배달 / 도로거리 2.5km 이내 무료 / 지정 구역 500,000동 이상 무료 /
       그 외 도로거리 2.5km 초과 시 기본 30,000동 + 추가 2km당 10,000동 / 지정 무료구역 내 500,000동 미만 최대 100,000동 상한 /
-      빈홈 그랜드파크 80,000동 / 최소주문 100,000동 이상 / 결제·입금 계좌 / 배송중 주문취소 시 재주문 불가)
+      빈홈 그랜드파크 80,000동 / 최소주문 100,000동 이상 / 영업시간 08:00~22:00 / 결제·입금 계좌 / 배송중 주문취소 시 재주문 불가)
+    - is_open / is_delivery_open: 우리약국 자체 기준(베트남 시간 월~토 08:00~21:40, 매주 일요일 정기휴무 · 2027년 1월 3일부터) 기준 지금 주문·배달 가능 여부
+    - business_hours: {is_open, is_delivery_open, business_hours_label("08:00~22:00"), business_hours_full_label("영업시간: 월~토 08:00~22:00 · 배달 가능 시간: 08:00~21:40 · 일요일 정기휴무"), delivery_hours_label("08:00~21:40"), delivery_hours_full_label("월~토 08:00~21:40"), start, end, delivery_start, delivery_end, timezone, local_time, weekly_holiday, weekly_holiday_start_date}
     - shop: 상호·주소·전화번호·카카오톡 ID·평점
     - notices: 상태 공지, 주문 전 안내문(order_notice), 매장 소개
 
@@ -958,6 +974,11 @@ async def api_status(request: Request) -> Response:
         "chat_model": chat_service.model,
         "chat_endpoint": "/chat",
         "admin_endpoint": "/admin",
+        "is_open": is_shop_open(),
+        "is_delivery_open": is_delivery_open(),
+        "business_hours_label": shop_policy.BUSINESS_HOURS_LABEL,
+        "delivery_hours_label": shop_policy.DELIVERY_HOURS_LABEL,
+        "business_hours_full_label": shop_policy.BUSINESS_HOURS_FULL_LABEL,
         "time": now_iso(),
     })
 
@@ -973,6 +994,11 @@ async def api_shop(request: Request) -> Response:
         log.exception("api_shop 실패")
         return JSONResponse({"ok": False, "code": "deliveryk_error", "error": f"매장 정보를 불러오지 못했습니다: {exc}"}, status_code=502)
     info = shop_policy.apply_shop_policy(info)
+    is_open = is_shop_open()
+    delivery_open = is_delivery_open()
+    business_hours = shop_policy.business_hours_info()
+    business_hours["is_open"] = is_open
+    business_hours["is_delivery_open"] = delivery_open
     try:
         settings = ai_settings_store.get()
         welcome_notice = settings.get("welcome_notice", ai_settings.DEFAULT_WELCOME_NOTICE)
@@ -988,6 +1014,14 @@ async def api_shop(request: Request) -> Response:
         "hours": info.get("hours") or {},
         "delivery": info.get("delivery") or {},
         "order_policy": info.get("order_policy") or {},
+        "is_open": is_open,
+        "is_delivery_open": delivery_open,
+        "business_hours_label": shop_policy.BUSINESS_HOURS_LABEL,
+        "delivery_hours_label": shop_policy.DELIVERY_HOURS_LABEL,
+        "business_hours_full_label": shop_policy.BUSINESS_HOURS_FULL_LABEL,
+        "business_hours": business_hours,
+        "weekly_holiday": "일요일",
+        "closed_hours_message": shop_policy.CLOSED_HOURS_MESSAGE,
         "welcome_notice": welcome_notice,
         "quick_replies": quick_replies,
         "fetched_at": info.get("fetched_at"),
@@ -1593,11 +1627,29 @@ def _chat_with_owner_instructions(
 
 @mcp.custom_route("/api/orders", methods=["POST"])
 async def api_create_order(request: Request) -> Response:
-    """고객 주문 접수 → SQLite 저장, 주문번호 + order_token 반환."""
+    """고객 주문 접수 → SQLite 저장, 주문번호 + order_token 반환.
+
+    영업시간(베트남 시간 08:00~22:00) 외에는 주문을 생성하지 않고 400 closed_hours 를 돌려준다.
+    """
     try:
         payload = await request.json()
     except Exception:  # noqa: BLE001
         return JSONResponse({"ok": False, "code": "bad_json", "error": "요청 형식이 올바르지 않습니다."}, status_code=400)
+    if not is_shop_open():
+        return JSONResponse(
+            {
+                "ok": False,
+                "code": shop_policy.CLOSED_HOURS_CODE,
+                "message": shop_policy.CLOSED_HOURS_MESSAGE,
+                "error": shop_policy.CLOSED_HOURS_MESSAGE,
+                "business_hours_label": shop_policy.BUSINESS_HOURS_LABEL,
+                "delivery_hours_label": shop_policy.DELIVERY_HOURS_LABEL,
+                "business_hours_full_label": shop_policy.BUSINESS_HOURS_FULL_LABEL,
+                "is_open": False,
+                "is_delivery_open": False,
+            },
+            status_code=400,
+        )
     try:
         clean = orders.validate_order_payload(payload)
     except orders.OrderError as exc:

@@ -784,6 +784,11 @@
   // 우리약국 자체 주문 정책 (서버 shop_policy.py 와 같은 내용 — 매장 정보를 못 불러와도 안내한다)
   const DELIVERY_FEE_TEXT = "호치민 전역 배달 가능 · 2.5km 이내 무료 · 지정 구역 500,000동 이상 무료 · 그 외 도로거리 2.5km 초과 시 기본 30,000동 + 추가 2km당 10,000동 · 빈홈 그랜드파크 80,000동 · 지정 무료구역 500,000동 미만 시 최대 100,000동";
   const MIN_ORDER_VND = 100000;
+  // 영업시간·배달 가능 시간 — 베트남 시간(Asia/Ho_Chi_Minh) 기준 월~토 영업 08:00~22:00, 배달 08:00~21:40, 일요일 정기휴무 (서버 shop_policy.py 와 같은 기준)
+  const BUSINESS_HOURS_LABEL = "08:00~22:00";
+  const DELIVERY_HOURS_LABEL = "08:00~21:40";
+  const BUSINESS_HOURS_FULL_LABEL = "영업시간: 월~토 08:00~22:00 · 배달 가능 시간: 08:00~21:40 · 일요일 정기휴무";
+  const CLOSED_HOURS_ORDER_MESSAGE = "지금은 영업·배달 가능 시간이 아닙니다. (영업시간: 월~토 08:00~22:00 · 배달 가능 시간: 08:00~21:40 · 일요일 정기휴무)";
   // 배달비 기준점: 우리약국 996 Đường Nguyễn Văn Linh (Nominatim 지오코딩 10.729335, 106.707028)
   const SHOP_LAT = 10.729335;
   const SHOP_LNG = 106.707028;
@@ -852,7 +857,8 @@
   // ---- state ----
   let history = [];            // [{role, content}] for /api/chat
   let cart = [];               // [{id, name, price_vnd, unit_price_vnd, options_extra_vnd, selected_options, options_text, option_note, image_url, qty}]
-  let shopInfo = null;         // {status, hours, delivery, shop}
+  let shopInfo = null;         // {status, hours, delivery, shop, is_open}
+  let shopOpen = null;         // 현재 영업 여부 (true 영업 중 / false 영업 종료 / null 아직 모름)
   let welcomeNotice = "";      // /api/shop 이 준 첫 인사 공지 (사장님 설정)
   let aiConfigured = true;
   let sending = false;
@@ -1864,6 +1870,12 @@
         applyShopInfo({
           shop: s,
           status: s,
+          is_open: s.is_open,
+          is_delivery_open: s.is_delivery_open,
+          is_open_now: s.is_open_now,
+          business_hours_label: s.business_hours_label,
+          business_hours_full_label: s.business_hours_full_label,
+          delivery_hours_label: s.delivery_hours_label,
           hours: { open: s.open, close: s.close },
           delivery: {
             delivery_fee_vnd: s.delivery_fee_vnd,
@@ -1922,28 +1934,51 @@
     });
   }
 
+  function shopHoursLabel(info) {
+    const hours = (info && info.hours) || {};
+    if (info && info.business_hours_full_label) return String(info.business_hours_full_label);
+    if (hours.open && hours.close) return "영업시간: 월~토 " + hours.open + "~" + hours.close + " · 배달 가능 시간: " + DELIVERY_HOURS_LABEL + " · 일요일 정기휴무";
+    return BUSINESS_HOURS_FULL_LABEL;
+  }
+
+  function resolveShopOpen(info) {
+    if (info && typeof info.is_open === "boolean") return info.is_open;
+    if (info && typeof info.is_delivery_open === "boolean") return info.is_delivery_open;
+    const status = (info && info.status) || {};
+    if (typeof status.is_open === "boolean") return status.is_open;
+    if (typeof status.is_delivery_open === "boolean") return status.is_delivery_open;
+    if (info && typeof info.is_open_now === "boolean") return info.is_open_now;
+    if (typeof status.is_open_now === "boolean") return status.is_open_now;
+    return null;
+  }
+
+  function renderShopBadge() {
+    const info = shopInfo || {};
+    const status = info.status || {};
+    const dot = $("shopDot");
+    const label = shopHoursLabel(info);
+    dot.className = "dot";
+    if (shopOpen === true) {
+      dot.classList.add("open");
+      dot.title = "";
+      $("shopStatus").textContent = "지금 영업 중 · 배달 " + DELIVERY_HOURS_LABEL + " (" + label + ")";
+    } else if (shopOpen === false) {
+      dot.title = label + " · 지금은 영업·배달 가능 시간이 아닙니다";
+      $("shopStatus").textContent = "영업 종료 · " + label;
+    } else {
+      dot.title = "";
+      $("shopStatus").textContent = status.summary || "우리약국(호치민)";
+    }
+  }
+
   function applyShopInfo(info) {
     if (!info) return;
     shopInfo = info;
     if (typeof info.welcome_notice === "string") welcomeNotice = info.welcome_notice.trim();
     if (Array.isArray(info.quick_replies)) renderQuickReplies(info.quick_replies);
-    const status = info.status || {};
-    const hours = info.hours || {};
-    const dot = $("shopDot");
-    dot.className = "dot";
-    let text = status.summary || "";
-    if (status.is_open_now === true && status.is_delivery_now === true) {
-      dot.classList.add("open");
-      text = "지금 영업 중 · 배달 가능";
-      if (hours.open && hours.close) text += " (" + hours.open + "~" + hours.close + ")";
-    } else if (status.is_open_now === true) {
-      dot.classList.add("warn");
-      text = "영업 중 · 지금은 배달 시간이 아니에요";
-    } else if (status.is_open_now === false) {
-      text = "지금은 영업시간이 아니에요" + (hours.open && hours.close ? " (" + hours.open + "~" + hours.close + ")" : "");
-    }
-    $("shopStatus").textContent = text || "우리약국(호치민)";
-    if (status.summary && status.is_open_now === false) $("shopDot").title = status.summary;
+    const resolved = resolveShopOpen(info);
+    if (typeof resolved === "boolean") shopOpen = resolved;
+    renderShopBadge();
     renderCart();
   }
 
@@ -2108,6 +2143,9 @@
     $("cartDrawer").classList.remove("hidden");
     renderCart();
     document.body.style.overflow = "hidden";
+    // 영업시간 외에는 주문서를 열거나 [주문 접수하기]를 누르면 안내하고 접수를 막는다.
+    // (AI 약 상담·증상 질문·장바구니 담기는 그대로 가능)
+    showFormError(shopOpen === false ? CLOSED_HOURS_ORDER_MESSAGE : "");
     // 주소가 이미 적혀 있는데 배달비를 아직 모르면 주소로 한 번 계산해 본다
     if (!deliveryQuote) {
       const addr = $("fAddress").value.trim();
@@ -2735,6 +2773,7 @@
 
   async function submitOrder() {
     showFormError("");
+    if (shopOpen === false) { showFormError(CLOSED_HOURS_ORDER_MESSAGE); return; }
     if (!cart.length) { showFormError("장바구니가 비어 있어요. 상품을 먼저 담아주세요."); return; }
     const minOrder = Math.max(MIN_ORDER_VND, Number((shopInfo && shopInfo.delivery && shopInfo.delivery.min_order_vnd) || 0));
     const subtotal = cartSubtotal();
@@ -2799,7 +2838,18 @@
       });
       const data = await resp.json().catch(() => null);
       if (!resp.ok || !data || !data.ok) {
-        const msg = (data && data.error) || "주문 접수에 실패했어요. 잠시 후 다시 시도해 주세요.";
+        if (data && data.code === "closed_hours") {
+          // 서버 판정으로 영업 종료 확인 → 배지 갱신 후 안내하고 접수하지 않는다
+          shopOpen = false;
+          if (shopInfo) {
+            shopInfo.is_open = false;
+            if (shopInfo.status) shopInfo.status.is_open = false;
+          }
+          renderShopBadge();
+          showFormError(CLOSED_HOURS_ORDER_MESSAGE);
+          return;
+        }
+        const msg = (data && (data.message || data.error)) || "주문 접수에 실패했어요. 잠시 후 다시 시도해 주세요.";
         showFormError(msg);
         return;
       }
@@ -3131,6 +3181,7 @@
     text += "\n\n- 배달비: " + (d.delivery_fee_text || DELIVERY_FEE_TEXT);
     text += " · 주문서에 주소를 적거나 📍 지도에서 위치를 찍으면 배달비가 자동으로 계산돼요.";
     text += "\n- 최소주문 " + fmtVnd(Math.max(MIN_ORDER_VND, Number(d.min_order_vnd || 0))) + " 이상";
+    text += "\n- 영업시간: 월~토 08:00~22:00 · 배달 가능 시간: 08:00~21:40 · 일요일 정기휴무";
     if (d.estimated_time_text) text += " · 배달 예상 " + d.estimated_time_text;
     addMessage("assistant", text, null, welcomeNotice);
   }

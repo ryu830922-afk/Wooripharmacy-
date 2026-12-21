@@ -461,6 +461,20 @@ def main() -> int:
         server.client = DeliveryKClient(api_base=api_base, cache_ttl=60)  # 실제 배달K 대신 가짜 서버
         t_info = json.loads(server.get_shop_info())
         check(t_info["shop"]["id"] == SHOP_ID, "get_shop_info 도구 JSON 응답")
+        check(t_info.get("business_hours_label") == "08:00~22:00", "get_shop_info 자체 영업시간 라벨 08:00~22:00")
+        check(t_info.get("delivery_hours_label") == "08:00~21:40", "get_shop_info 배달 가능 시간 라벨 08:00~21:40")
+        check(
+            t_info.get("business_hours_full_label") == "영업시간: 월~토 08:00~22:00 · 배달 가능 시간: 08:00~21:40 · 일요일 정기휴무",
+            "get_shop_info 영업·배달 가능 시간·일요일 정기휴무 라벨",
+        )
+        check(
+            isinstance(t_info.get("is_open"), bool)
+            and isinstance(t_info.get("is_delivery_open"), bool)
+            and isinstance(t_info.get("business_hours", {}).get("is_open"), bool)
+            and isinstance(t_info.get("business_hours", {}).get("is_delivery_open"), bool)
+            and isinstance(t_info.get("status", {}).get("is_open"), bool),
+            "get_shop_info 현재 영업·배달 가능 여부(is_open·is_delivery_open) 포함",
+        )
         t_search = json.loads(server.search_menu("타이레놀"))
         check(t_search["returned"] == 3, "search_menu 도구 JSON 응답")
         t_empty = json.loads(server.search_menu(""))

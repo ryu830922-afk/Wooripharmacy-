@@ -24,11 +24,16 @@
 - 입금 계좌: (베트남계좌) SHINHAN BANK 700-027-731495 Ryu yeon wook /
             (한국계좌) 국민은행 574401-01-310736 류연욱 (네이버 환율로 입금)
 - 주문 취소: 배송중에 개인적인 사정으로 주문취소 시 더이상 우리약국에서 주문 불가
+- 영업시간: 베트남 시간(Asia/Ho_Chi_Minh, UTC+7) 기준 월~토 08:00~22:00.
+- 배달 가능·주문 접수 시간: 월~토 08:00~21:40 (08:00 <= now < 21:40 만 주문 접수 가능).
+  매주 일요일은 정기휴무(주문 불가). 21:40~07:59 및 일요일에는 주문 접수(POST /api/orders)를 받지 않는다.
+  AI 약 상담·증상 질문·장바구니 담기는 계속 가능. 일요일 정기휴무는 2027년 1월 3일부터.
 """
 
 from __future__ import annotations
 
 import copy
+from datetime import datetime, time as dt_time, timedelta, timezone
 
 DELIVERY_SCOPE_TEXT = "호치민 전역 배달 가능"
 # 우리약국 출발지 주소 (delivery_fee.SHOP_ADDRESS 와 동일·유지)
@@ -43,6 +48,111 @@ DELIVERY_MAX_FEE_VND = 100_000
 # 빈홈 그랜드파크(Vinhomes Grand Park) 정액 배달료 (무료구역 밖이라 주문금액과 관계없이 80,000동)
 DELIVERY_VINHOMES_GRAND_PARK_FEE_VND = 80_000
 MIN_ORDER_VND = 100_000
+
+# 영업시간 — 베트남 시간(Asia/Ho_Chi_Minh, UTC+7) 기준 월~토 08:00~22:00
+# 배달 가능·주문 접수 시간 — 월~토 08:00 <= now < 21:40 (21:40부터는 배달 주문 차단)
+# 매주 일요일(weekday() == 6)은 정기휴무
+VN_TZ = timezone(timedelta(hours=7))
+BUSINESS_HOURS_START = dt_time(8, 0)
+BUSINESS_HOURS_END = dt_time(22, 0)
+DELIVERY_HOURS_START = dt_time(8, 0)
+DELIVERY_HOURS_END = dt_time(21, 40)
+BUSINESS_HOURS_START_TEXT = "08:00"
+BUSINESS_HOURS_END_TEXT = "22:00"
+DELIVERY_HOURS_START_TEXT = "08:00"
+DELIVERY_HOURS_END_TEXT = "21:40"
+BUSINESS_HOURS_LABEL = "08:00~22:00"
+DELIVERY_HOURS_LABEL = "08:00~21:40"
+BUSINESS_DAYS_LABEL = "월~토"
+DELIVERY_DAYS_LABEL = "월~토"
+WEEKLY_HOLIDAY_WEEKDAY = 6  # 일요일 (월=0 ... 일=6)
+WEEKLY_HOLIDAY_LABEL = "일요일 정기휴무"
+WEEKLY_HOLIDAY_START_DATE = "2027-01-03"
+WEEKLY_HOLIDAY_START_TEXT = "2027년 1월 3일부터"
+BUSINESS_DELIVERY_HOURS_SHORT_LABEL = "월~토 08:00~21:40"
+BUSINESS_HOURS_FULL_LABEL = (
+    "영업시간: 월~토 08:00~22:00 · 배달 가능 시간: 08:00~21:40 · 일요일 정기휴무"
+)
+BUSINESS_HOURS_TIMEZONE = "Asia/Ho_Chi_Minh"
+CLOSED_HOURS_CODE = "closed_hours"
+CLOSED_HOURS_MESSAGE = (
+    "지금은 영업·배달 가능 시간이 아닙니다. "
+    "(영업시간: 월~토 08:00~22:00 · 배달 가능 시간: 08:00~21:40 · 일요일 정기휴무)"
+)
+CLOSED_HOURS_FRONTEND_MESSAGE = CLOSED_HOURS_MESSAGE
+CLOSED_HOURS_AI_GUIDE = (
+    "지금은 영업·배달 가능 시간이 아닙니다. "
+    "(영업시간: 월~토 08:00~22:00 · 배달 가능 시간: 08:00~21:40 · 일요일 정기휴무) "
+    "지금은 바로 주문 접수는 어렵고, 영업·배달 가능 시간(월~토 08:00~21:40)에 다시 주문해 주세요"
+)
+BUSINESS_HOURS_POLICY_TEXT = (
+    "영업시간은 베트남 시간(Asia/Ho_Chi_Minh) 기준 월~토 08:00~22:00이고, "
+    "배달 가능 시간은 월~토 08:00~21:40입니다 (08:00 <= now < 21:40 까지만 배달 주문 접수 가능). "
+    "매주 일요일은 정기휴무(2027년 1월 3일부터)입니다. "
+    "21:40~07:59 및 일요일에는 주문 접수가 불가합니다. "
+    "(AI 약 상담·증상 질문·장바구니 담기는 가능)"
+)
+
+
+def vn_now() -> datetime:
+    """베트남 시간(Asia/Ho_Chi_Minh, UTC+7)의 현재 시각.
+
+    테스트에서는 이 함수를 고정 시각으로 바꿔 영업시간 내/외를 재현한다.
+    """
+    return datetime.now(VN_TZ)
+
+
+def _to_vn_datetime(now: datetime | None = None) -> datetime:
+    """now(없으면 vn_now())를 베트남 시간대의 aware datetime 으로 바꾼다."""
+    dt = now if now is not None else vn_now()
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=VN_TZ)
+    return dt.astimezone(VN_TZ)
+
+
+def is_shop_open(now: datetime | None = None) -> bool:
+    """베트남 시간(Asia/Ho_Chi_Minh) 기준 지금 주문 접수 가능(영업·배달 가능 시간) 여부.
+
+    - 일요일(weekday() == 6)은 정기휴무 → 항상 False
+    - 월~토요일 08:00 <= now < 21:40 이면 True, 그 외(21:40~07:59)는 False
+    """
+    local = _to_vn_datetime(now)
+    if local.weekday() == WEEKLY_HOLIDAY_WEEKDAY:
+        return False
+    local_time = local.time()
+    return DELIVERY_HOURS_START <= local_time < DELIVERY_HOURS_END
+
+
+def is_delivery_open(now: datetime | None = None) -> bool:
+    """배달 주문 접수 가능 시간 여부 — is_shop_open 과 같은 기준(월~토 08:00~21:40)."""
+    return is_shop_open(now)
+
+
+def business_hours_info(now: datetime | None = None) -> dict:
+    """화면·API 용 현재 영업 상태 요약."""
+    local = _to_vn_datetime(now)
+    open_now = is_shop_open(local)
+    return {
+        "is_open": open_now,
+        "is_delivery_open": open_now,
+        "business_hours_label": BUSINESS_HOURS_LABEL,
+        "business_hours_full_label": BUSINESS_HOURS_FULL_LABEL,
+        "business_days_label": BUSINESS_DAYS_LABEL,
+        "delivery_hours_label": DELIVERY_HOURS_LABEL,
+        "delivery_hours_full_label": DELIVERY_DAYS_LABEL + " " + DELIVERY_HOURS_LABEL,
+        "delivery_days_label": DELIVERY_DAYS_LABEL,
+        "delivery_start": DELIVERY_HOURS_START_TEXT,
+        "delivery_end": DELIVERY_HOURS_END_TEXT,
+        "weekly_holiday": "일요일",
+        "weekly_holiday_text": WEEKLY_HOLIDAY_LABEL,
+        "weekly_holiday_start_date": WEEKLY_HOLIDAY_START_DATE,
+        "is_weekly_holiday": local.weekday() == WEEKLY_HOLIDAY_WEEKDAY,
+        "start": BUSINESS_HOURS_START_TEXT,
+        "end": BUSINESS_HOURS_END_TEXT,
+        "timezone": BUSINESS_HOURS_TIMEZONE,
+        "local_time": local.isoformat(timespec="seconds"),
+    }
+
 
 # 화면·안내에 그대로 쓰는 짧은 문구
 DELIVERY_FEE_TEXT = (
@@ -100,6 +210,7 @@ POLICY_NOTE = (
     "지정 무료구역(500,000동 이상 무료배달 지역) 안에서 500,000동 미만이면 최대 100,000동 상한이 적용되고(무료구역 밖은 상한 없음), "
     "빈홈 그랜드파크(Vinhomes Grand Park) 일대는 정액 80,000동입니다. "
     "최소 주문금액은 100,000동 이상입니다. "
+    "영업시간은 베트남 시간 기준 월~토 08:00~22:00, 배달 가능 시간은 월~토 08:00~21:40(21:40부터 배달 주문 차단)이며 매주 일요일은 정기휴무(2027년 1월 3일부터)로, 21:40~07:59 및 일요일에는 주문을 접수하지 않습니다. "
     "결제는 계좌이체(입금 확인 후 배달 진행) 또는 만나서 현금결제(배달 시간이 지연될 수 있음) 중 선택할 수 있습니다. "
     "배송중에 개인적인 사정으로 주문을 취소하는 경우 더이상 우리약국에서 주문하실 수 없습니다. "
     "(배달K 매장 설정값이 아니라 자체 주문 정책이 적용됩니다.)"
@@ -159,9 +270,36 @@ def apply_shop_policy(info: dict) -> dict:
         "min_order_vnd": MIN_ORDER_VND,
         "min_order_text": MIN_ORDER_TEXT,
         "min_order_policy": MIN_ORDER_POLICY_TEXT,
+        "business_hours_start": BUSINESS_HOURS_START_TEXT,
+        "business_hours_end": BUSINESS_HOURS_END_TEXT,
+        "business_hours_label": BUSINESS_HOURS_LABEL,
+        "business_hours_full_label": BUSINESS_HOURS_FULL_LABEL,
+        "business_days_label": BUSINESS_DAYS_LABEL,
+        "delivery_hours_start": DELIVERY_HOURS_START_TEXT,
+        "delivery_hours_end": DELIVERY_HOURS_END_TEXT,
+        "delivery_hours_label": DELIVERY_HOURS_LABEL,
+        "delivery_hours_full_label": DELIVERY_DAYS_LABEL + " " + DELIVERY_HOURS_LABEL,
+        "delivery_days_label": DELIVERY_DAYS_LABEL,
+        "weekly_holiday": "일요일",
+        "weekly_holiday_text": WEEKLY_HOLIDAY_LABEL,
+        "weekly_holiday_start_date": WEEKLY_HOLIDAY_START_DATE,
+        "business_hours_timezone": BUSINESS_HOURS_TIMEZONE,
+        "business_hours_policy": BUSINESS_HOURS_POLICY_TEXT,
         "payment_policy": PAYMENT_POLICY_TEXT,
         "payment_accounts": copy.deepcopy(PAYMENT_ACCOUNTS),
         "cancellation_policy": CANCELLATION_POLICY_TEXT,
         "note": POLICY_NOTE,
     }
+    # 현재 영업 여부 (베트남 시간 08:00~22:00) — AI·화면이 함께 쓴다.
+    hours = business_hours_info()
+    out["is_open"] = hours["is_open"]
+    out["is_delivery_open"] = hours["is_delivery_open"]
+    out["business_hours_label"] = BUSINESS_HOURS_LABEL
+    out["business_hours_full_label"] = BUSINESS_HOURS_FULL_LABEL
+    out["delivery_hours_label"] = DELIVERY_HOURS_LABEL
+    out["business_hours"] = hours
+    status = dict(out.get("status") or {})
+    status["is_open"] = hours["is_open"]
+    status["is_delivery_open"] = hours["is_delivery_open"]
+    out["status"] = status
     return out

@@ -78,14 +78,41 @@ def port_open(port: int) -> bool:
         return sock.connect_ex(("127.0.0.1", port)) == 0
 
 
-def start_server(port: int, extra_env: dict) -> subprocess.Popen:
+def start_server(
+    port: int,
+    extra_env: dict,
+    fixed_vn_time: tuple[int, int, int, int, int, int] | None = (2026, 12, 21, 12, 0, 0),
+) -> subprocess.Popen:
+    """로컬 서버 기동.
+
+    기본값은 호치민 시간 12:00(영업 중)으로 고정해, 실제 시각과 무관하게 주문 E2E 가 돌게 한다.
+    fixed_vn_time=None 이면 shop_policy 시간 모킹 없이 실제 호치민 시각을 그대로 쓴다.
+    """
     env = os.environ.copy()
     for key in ("ANTHROPIC_API_KEY", "ADMIN_PASSWORD", "MCP_AUTH_TOKEN", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "CLAUDE_MODEL", "GOONG_API_KEY"):
         env.pop(key, None)
     env.update({"PYTHONUNBUFFERED": "1", "LOG_LEVEL": "WARNING", "MCP_LOG_LEVEL": "WARNING"})
     env.update(extra_env)
+    if fixed_vn_time is None:
+        cmd = [
+            sys.executable, "-m", "uvicorn", "server:app",
+            "--host", "127.0.0.1", "--port", str(port), "--log-level", "warning",
+        ]
+    else:
+        year, month, day, hour, minute, second = fixed_vn_time
+        script = (
+            "import sys; "
+            f"sys.path.insert(0, {json.dumps(str(ROOT))}); "
+            "from datetime import datetime, timedelta, timezone; "
+            "import shop_policy; "
+            "shop_policy.vn_now = lambda: datetime("
+            f"{year}, {month}, {day}, {hour}, {minute}, {second}, tzinfo=timezone(timedelta(hours=7))); "
+            "import uvicorn, server; "
+            f"uvicorn.run(server.app, host='127.0.0.1', port={port}, log_level='warning')"
+        )
+        cmd = [sys.executable, "-c", script]
     proc = subprocess.Popen(
-        [sys.executable, "-m", "uvicorn", "server:app", "--host", "127.0.0.1", "--port", str(port), "--log-level", "warning"],
+        cmd,
         cwd=str(ROOT),
         env=env,
         stdout=subprocess.PIPE,
@@ -209,6 +236,13 @@ def main() -> int:
         check("배달 주소 입력 / 지도에서 배달료 확인" in chat_html.text and "show_delivery_fee_button" in chat_html.text and "summary_message" in chat_html.text and "pin-summary" in chat_html.text, "/chat HTML 에 배달료 확인 버튼·50만동 기준 배달료 안내(summary_message) 표시")
         check("배달 받으실 주소나 아파트 이름을 입력하시거나 지도에서 위치를 찍어 주세요!" in chat_html.text and "isDeliveryFeeCheckMessage" in chat_html.text and "openDeliveryFeeAddressPrompt" in chat_html.text, "/chat HTML '배달료 확인' 버튼 → 즉시 주소 안내 말풍선 + 위치 입력 모달")
         check("quick_replies" in chat_html.text and "renderQuickReplies" in chat_html.text and "조제약 원해요" in chat_html.text and "조제약 주문하고 싶어요" not in chat_html.text, "/chat HTML 빠른 질문 버튼 동적 렌더링(기본값 조제약 원해요)")
+        check(
+            "지금 영업 중 · 배달 " in chat_html.text and "영업 종료 · " in chat_html.text
+            and "지금은 영업·배달 가능 시간이 아닙니다. (영업시간: 월~토 08:00~22:00 · 배달 가능 시간: 08:00~21:40 · 일요일 정기휴무)" in chat_html.text
+            and "CLOSED_HOURS_ORDER_MESSAGE" in chat_html.text and 'data.code === "closed_hours"' in chat_html.text
+            and "resolveShopOpen" in chat_html.text and "info.is_open" in chat_html.text and "is_delivery_open" in chat_html.text,
+            "/chat HTML 영업·배달 가능 시간 상태 배지·영업시간 외 주문 접수 차단 안내",
+        )
         check("약추천 (증상말씀해주세요)" in chat_html.text and "약추천 (증상말씀해주세요)" in ai_settings.DEFAULT_QUICK_REPLIES and "감기약 추천해줘" not in chat_html.text, "/chat HTML 기본 빠른 질문 '약추천 (증상말씀해주세요)'")
         check('"약추천 (증상말씀해주세요)", "약 추천 (증상 말씀해주세요)"' in ai_chat.build_system_prompt() and ai_chat.is_delivery_fee_question("배달료 확인") is True and ai_chat.is_delivery_fee_question("배달받을 장소 배달료 확인") is True, "/api/chat 시스템 프롬프트 1단계 '약추천 (증상말씀해주세요)' + '배달받을 장소 배달료 확인' 버튼 트리거")
         check(
@@ -338,6 +372,26 @@ def main() -> int:
         check(shop_resp.status_code == 200 and shop.get("ok") is True, "/api/shop 200")
         check(shop.get("shop", {}).get("name") == "우리약국(호치민)", "상호 우리약국(호치민)")
         check(shop.get("hours", {}).get("open") == "08:00" and shop.get("hours", {}).get("close") == "22:00", "영업시간 08:00~22:00")
+        check(shop.get("is_open") is True and shop.get("is_delivery_open") is True, "/api/shop is_open·is_delivery_open=True (월요일 12:00 고정)")
+        check(
+            shop.get("business_hours_label") == "08:00~22:00" and shop.get("delivery_hours_label") == "08:00~21:40"
+            and shop.get("business_hours_full_label") == "영업시간: 월~토 08:00~22:00 · 배달 가능 시간: 08:00~21:40 · 일요일 정기휴무",
+            "/api/shop business_hours_label 08:00~22:00 · delivery_hours_label 08:00~21:40 · full_label",
+        )
+        check(
+            shop.get("business_hours", {}).get("is_open") is True
+            and shop.get("business_hours", {}).get("is_delivery_open") is True
+            and shop.get("business_hours", {}).get("timezone") == "Asia/Ho_Chi_Minh"
+            and shop.get("business_hours", {}).get("start") == "08:00"
+            and shop.get("business_hours", {}).get("end") == "22:00"
+            and shop.get("business_hours", {}).get("delivery_start") == "08:00"
+            and shop.get("business_hours", {}).get("delivery_end") == "21:40"
+            and shop.get("business_hours", {}).get("weekly_holiday_text") == "일요일 정기휴무"
+            and shop.get("business_hours", {}).get("weekly_holiday_start_date") == "2027-01-03"
+            and shop.get("order_policy", {}).get("business_hours_label") == "08:00~22:00"
+            and shop.get("order_policy", {}).get("delivery_hours_label") == "08:00~21:40",
+            "/api/shop business_hours 상태(영업 08:00~22:00 · 배달 08:00~21:40 · 일요일 정기휴무)",
+        )
         check("delivery_fee_vnd" in shop.get("delivery", {}), "배달비 필드 있음")
         check(
             shop.get("delivery", {}).get("delivery_fee_text")
@@ -363,6 +417,53 @@ def main() -> int:
         check("만나서 현금결제" in pay_policy and "배달 시 결제" not in pay_policy, "order_policy 결제수단 계좌이체·만나서 현금결제 2종")
         check(shop.get("welcome_notice") == ai_settings.DEFAULT_WELCOME_NOTICE, "/api/shop 기본 첫 인사 공지 = 기본 공지")
         check(shop.get("quick_replies") == ai_settings.DEFAULT_QUICK_REPLIES, "/api/shop 기본 빠른 질문 버튼 = 기본값")
+
+        section("3-1. 영업시간 외 주문 차단 (호치민 23:00 고정 서버)")
+        night_port = port + 1 if not port_open(port + 1) else port + 2
+        night_proc = None
+        night_client = httpx.Client(base_url=f"http://127.0.0.1:{night_port}", timeout=30, follow_redirects=False)
+        try:
+            night_proc = start_server(
+                night_port,
+                {**env, "ORDERS_DB_PATH": str(Path(tmp_dir) / "orders-night.db")},
+                fixed_vn_time=(2026, 12, 21, 23, 0, 0),
+            )
+            night_shop = night_client.get("/api/shop").json()
+            check(
+                night_shop.get("ok") is True and night_shop.get("is_open") is False
+                and night_shop.get("is_delivery_open") is False
+                and night_shop.get("business_hours", {}).get("is_open") is False
+                and night_shop.get("business_hours", {}).get("is_delivery_open") is False
+                and night_shop.get("business_hours_label") == "08:00~22:00"
+                and night_shop.get("delivery_hours_label") == "08:00~21:40",
+                "/api/shop 영업·배달 가능 시간 외: is_open·is_delivery_open=False · 영업 08:00~22:00 · 배달 08:00~21:40",
+            )
+            night_payload = {
+                "customer_name": "영업시간 외 검증",
+                "phone": "+84 366 551 106",
+                "address": "푸미흥 Happy Valley Block I, 검증 테스트 주소",
+                "payment_method": "bank_transfer",
+                "note": "영업시간 외 차단 검증",
+                "items": [{"id": "101", "name": "타이레놀 500mg", "price_vnd": 15000, "qty": 8}],
+            }
+            closed_resp = night_client.post("/api/orders", json=night_payload)
+            closed_data = closed_resp.json()
+            check(
+                closed_resp.status_code == 400 and closed_data.get("ok") is False
+                and closed_data.get("code") == "closed_hours"
+                and closed_data.get("message") == "지금은 영업·배달 가능 시간이 아닙니다. (영업시간: 월~토 08:00~22:00 · 배달 가능 시간: 08:00~21:40 · 일요일 정기휴무)"
+                and str(closed_data.get("message", "")).startswith("지금은 영업·배달 가능 시간이 아닙니다.")
+                and closed_data.get("is_open") is False and closed_data.get("is_delivery_open") is False,
+                f"영업시간 외 POST /api/orders → 400 closed_hours: {closed_data.get('message')}",
+            )
+            check(
+                not (Path(tmp_dir) / "orders-night.db").exists()
+                or night_client.get("/api/orders/WR-20261221-001", params={"token": "x"}).status_code == 404,
+                "영업시간 외 주문은 생성되지 않음",
+            )
+        finally:
+            stop_server(night_proc)
+            night_client.close()
 
         section("4. /api/chat (키 없음 → 친절 안내)")
         chat_resp = client.post("/api/chat", json={"messages": [{"role": "user", "content": "지금 영업해요?"}]})
