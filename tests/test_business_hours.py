@@ -149,6 +149,13 @@ def test_business_hours_constants_include_delivery_cutoff_and_sunday_holiday():
     assert "배달 가능 시간" in shop_policy.CLOSED_HOURS_AI_GUIDE
     assert "08:00~21:40" in shop_policy.CLOSED_HOURS_AI_GUIDE
     assert "일요일 정기휴무" in shop_policy.CLOSED_HOURS_AI_GUIDE
+    assert shop_policy.ORDER_HOURS_GUIDE_TEXT == (
+        "배달 가능 시간(월~토 08:00~21:40)에만 주문이 가능하며, 영업시간 외 및 일요일 정기휴무에는 주문이 어렵습니다."
+    )
+    assert shop_policy.ORDER_HOURS_GUIDE_TEXT in shop_policy.BUSINESS_HOURS_POLICY_TEXT
+    assert "상담·증상" not in shop_policy.BUSINESS_HOURS_POLICY_TEXT
+    assert "장바구니 담기는 가능" not in shop_policy.BUSINESS_HOURS_POLICY_TEXT
+    assert "언제든" not in shop_policy.BUSINESS_HOURS_POLICY_TEXT
 
 
 # ---------------------------------------------------------------------------
@@ -333,7 +340,12 @@ def test_system_prompt_reflects_closed_hours_and_sunday(now):
     assert "21:40부터는 배달 주문 차단" in prompt
     assert "일요일 정기휴무" in prompt
     assert "2027년 1월 3일부터" in prompt
-    assert "장바구니 담기는 계속 가능" in prompt
+    assert shop_policy.ORDER_HOURS_GUIDE_TEXT in prompt
+    assert "영업·배달 가능 시간 외와 일요일 정기휴무에는 약 상담이나 장바구니 담기가 가능하다는 표현을 절대 쓰지 말고" in prompt
+    assert "장바구니 담기는 계속 가능" not in prompt
+    assert "AI 약 상담·증상 질문·장바구니 담기는 가능합니다" not in prompt
+    assert "약 상담과 장바구니 담기는 언제든" not in prompt
+    assert "언제든 가능" not in prompt
     assert "지금 주문이나 배달이 바로 된다고 말하지 마세요" in prompt
 
 
@@ -347,6 +359,10 @@ def test_system_prompt_reflects_open_hours_and_always_shows_delivery_hours():
     assert "배달 가능 시간: 월~토 08:00~21:40" in prompt
     assert "매주 일요일 정기휴무" in prompt
     assert "2027년 1월 3일부터" in prompt
+    assert shop_policy.ORDER_HOURS_GUIDE_TEXT in prompt
+    assert "약 상담과 장바구니 담기는 언제든" not in prompt
+    assert "언제든 가능" not in prompt
+    assert "AI 약 상담·증상 질문·장바구니 담기는 가능합니다" not in prompt
 
 
 def test_system_prompt_uses_vn_now_when_now_omitted(monkeypatch):
@@ -412,7 +428,7 @@ def test_chat_html_keeps_ai_and_cart_available_and_updates_badge_from_is_open(cl
     label = html[label_start:label_end]
     assert "영업시간: 월~토 " in label and "배달 가능 시간: " in label and "일요일 정기휴무" in label
     assert "business_hours_full_label" in label
-    # 장바구니 담기·AI 상담 경로에는 영업시간 차단을 걸지 않는다 (담기 자체는 계속 가능)
+    # 장바구니 담기 버튼 동작 자체에는 영업시간 차단(shopOpen)을 걸지 않는다 (주문 접수 때만 막는다)
     add_start = html.index("function addToCart(item)")
     add_end = html.index("function itemOptionLines(it)", add_start)
     add = html[add_start:add_end]

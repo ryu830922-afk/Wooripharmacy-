@@ -2563,7 +2563,7 @@
     renderCart();
     document.body.style.overflow = "hidden";
     // 영업시간 외에는 주문서를 열거나 [주문 접수하기]를 누르면 안내하고 접수를 막는다.
-    // (AI 약 상담·증상 질문·장바구니 담기는 그대로 가능)
+    // (영업시간 외·일요일에는 주문 접수는 어렵다고 안내한다)
     showFormError(shopOpen === false ? CLOSED_HOURS_ORDER_MESSAGE : "");
     // 주소가 이미 적혀 있는데 배달비를 아직 모르면 주소로 한 번 계산해 본다
     if (!deliveryQuote) {

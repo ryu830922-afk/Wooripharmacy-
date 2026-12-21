@@ -32,6 +32,7 @@ sys.path.insert(0, str(ROOT))
 from deliveryk import DeliveryKClient  # noqa: E402
 import ai_chat  # noqa: E402
 import ai_settings  # noqa: E402
+import shop_policy  # noqa: E402
 
 RESULTS = {"pass": 0, "fail": 0, "failures": []}
 
@@ -382,6 +383,29 @@ def main() -> int:
             )
             and ai_chat.hospital_turn_hint("피부과 병원 추천해줘") == ai_chat.HOSPITAL_RECOMMEND_TURN_HINT,
             "심한 불면증·수면제(졸피뎀) 처방 관련 병원 안내 → 내과·일반·피부과 대신 '심한 불면증은 신경과나 정신과 진료 보시고 약 처방 받으세요'",
+        )
+        check(
+            ai_chat.hospital_turn_hint("졸피뎀 있나요?") == ""
+            and ai_chat.hospital_turn_hint("스틸녹스 있어요?") == ""
+            and ai_chat.hospital_turn_hint("수면제 있나요?") == ""
+            and "## 이번 손님 문의 — 심한 불면증·수면제 처방 관련 병원 안내" not in ai_chat.build_system_prompt(user_message="졸피뎀 있나요?")
+            and "## 미보유 약품 (매장에 없는 약 — 최우선 규칙)" in ai_chat.build_system_prompt(user_message="졸피뎀 있나요?")
+            and "\"졸피뎀 있나요?\"·\"스틸녹스 있어요?\"·\"수면제 있나요?\"처럼 약의 유무·재고만 묻는 질문에서는 병원 추천·불면증 진료 안내를 하지 마세요" in ai_chat.build_system_prompt(user_message="졸피뎀 있나요?")
+            and ai_chat.hospital_turn_hint("졸피뎀 처방 받을 수 있나요?") == ai_chat.INSOMNIA_HOSPITAL_TURN_HINT
+            and ai_chat.hospital_turn_hint("수면제는 어느 과에서 처방받나요?") == ai_chat.INSOMNIA_HOSPITAL_TURN_HINT,
+            "졸피뎀 재고 문의 vs 불면증 병원·진료 안내 구분 — 단순 유무 질문에는 병원 안내 없이 '저희 약국에는 해당 약이 없습니다.' 한 문장",
+        )
+        check(
+            shop_policy.ORDER_HOURS_GUIDE_TEXT == "배달 가능 시간(월~토 08:00~21:40)에만 주문이 가능하며, 영업시간 외 및 일요일 정기휴무에는 주문이 어렵습니다."
+            and shop_policy.ORDER_HOURS_GUIDE_TEXT in shop_policy.BUSINESS_HOURS_POLICY_TEXT
+            and shop_policy.ORDER_HOURS_GUIDE_TEXT in ai_chat.build_system_prompt()
+            and "AI 약 상담·증상 질문·장바구니 담기는 가능합니다" not in ai_chat.build_system_prompt()
+            and "장바구니 담기는 계속 가능" not in ai_chat.build_system_prompt()
+            and "약 상담과 장바구니 담기는 언제든" not in ai_chat.build_system_prompt()
+            and "언제든 가능" not in ai_chat.build_system_prompt()
+            and "AI 약 상담·증상 질문·장바구니 담기는 그대로 가능" not in chat_html.text
+            and "상담·증상" not in shop_policy.BUSINESS_HOURS_POLICY_TEXT,
+            "영업·배달시간 안내 — 영업시간 외·일요일 '약 상담·장바구니 언제든 가능' 표현 제거 · '배달 가능 시간(월~토 08:00~21:40)에만 주문이 가능하며, 영업시간 외 및 일요일 정기휴무에는 주문이 어렵습니다.'로 통일",
         )
         check(
             set(ai_chat.recovery_categories_for_turn("속쓰림, 설사, 열"))

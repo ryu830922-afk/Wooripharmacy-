@@ -193,12 +193,16 @@ def test_system_prompt_has_not_available_medicine_message():
     assert ai_chat.NOT_AVAILABLE_MESSAGE == "저희 약국에는 해당 약이 없습니다."
     prompt = ai_chat.build_system_prompt()
     # 미보유 약품은 오직 정확히 이 한 문장만 답하도록 지시한다
+    assert "## 미보유 약품 (매장에 없는 약 — 최우선 규칙)" in prompt
     assert '오직 정확히 "저희 약국에는 해당 약이 없습니다." 이 한 문장만 답하세요' in prompt
     assert "다른 약을 그 약인 것처럼 돌려서 답하지 말고" in prompt
     assert '"매장 메뉴에 있는지 먼저 확인해 볼게요"·"매장 메뉴를 확인해 볼게요"처럼 확인 과정을 미리 말하거나 검색 과정을 설명하지 마세요' in prompt
     assert '검색 결과에 이름만 비슷하게 걸린 다른 제품' in prompt
     assert '"증상을 말씀해 주세요" 같은 추가 질문' in prompt
     assert "직원 상담·직원상담 버튼 안내 등 어떤 문장도 덧붙이지 마세요" in prompt
+    # 단순 약 유무·재고 질문에는 병원 추천·불면증 진료 안내를 덧붙이지 않는다
+    assert '"졸피뎀 있나요?"·"스틸녹스 있어요?"·"수면제 있나요?"처럼 약의 유무·재고만 묻는 질문에서는 병원 추천·불면증 진료 안내를 하지 마세요' in prompt
+    assert "먼저 search_menu로 매장을 조회한 뒤, 없으면 정확히 \"저희 약국에는 해당 약이 없습니다.\" 한 문장만 답하세요" in prompt
     # 삭제된 빠른 질문 버튼 언급은 시스템 프롬프트에 없다
     assert "찾으시는 약이 없는 경우" not in prompt
     assert "[찾으시는 약이 없는 경우]" not in prompt
@@ -295,6 +299,11 @@ def test_system_prompt_has_hospital_recommendation_guide():
     assert ai_chat.INSOMNIA_HOSPITAL_MESSAGE in prompt
     assert "내과·일반·소아·피부과 병원을 권하지 말고" in prompt
     assert "신경과·정신과 병원 이름은 지어내지 마세요" in prompt
+    # 병원·진료·처방 안내는 손님이 병원·의원·진료·처방·어느 과를 직접 물을 때만
+    assert "심한 불면증·수면제(졸피뎀 등) 처방 관련 병원·진료 안내는 손님이 병원·의원·진료·처방·어느 과를 직접 물은 경우에만 적용하세요" in prompt
+    assert '"졸피뎀 있나요?"·"스틸녹스 있어요?"·"수면제 있나요?"처럼 약의 유무·재고만 묻는 질문에서는 병원 추천·불면증 진료 안내를 하지 마세요' in prompt
+    assert "없으면 정확히 \"저희 약국에는 해당 약이 없습니다.\" 한 문장만 답하고 \"" + ai_chat.INSOMNIA_HOSPITAL_MESSAGE + "\" 문구를 덧붙이지 마세요" in prompt
+    assert "병원·의원·진료·처방·어느 과를 물을 때만 하세요" in prompt
     # 만 3세 미만 영유아 조제약 불가 안내는 기존 문구 그대로 유지
     assert ai_chat.UNDER3_COMPOUNDED_MESSAGE in prompt
     assert ai_chat.UNDER3_COMPOUNDED_MESSAGE == (
@@ -355,6 +364,42 @@ def test_hospital_turn_hint_for_insomnia_uses_neurology_psychiatry_only():
 
     # 불면증이 아닌 일반 병원 질문은 기존 힌트 그대로
     assert ai_chat.hospital_turn_hint("피부과 병원 추천해줘") == ai_chat.HOSPITAL_RECOMMEND_TURN_HINT
+
+
+def test_insomnia_stock_question_does_not_get_hospital_guidance_unless_asked():
+    # 단순 약 유무·재고 질문에는 불면증 병원 힌트를 붙이지 않는다
+    for question in ("졸피뎀 있나요?", "스틸녹스 있어요?", "수면제 있나요?", "졸피뎀 재고 있나요?"):
+        assert ai_chat.is_insomnia_related(question) is True
+        assert ai_chat.hospital_turn_hint(question) == "", question
+        prompt = ai_chat.build_system_prompt(user_message=question)
+        assert "## 이번 손님 문의 — 심한 불면증·수면제 처방 관련 병원 안내" not in prompt
+        # 기본 규칙에는 여전히 구분 지침이 들어 있다
+        assert "## 미보유 약품 (매장에 없는 약 — 최우선 규칙)" in prompt
+        assert "병원 추천·불면증 진료 안내를 하지 마세요" in prompt
+
+    # 병원·의원·진료·처방·어느 과를 물을 때만 신경과·정신과 안내 힌트가 붙는다
+    for question in (
+        "졸피뎀 처방 받을 수 있나요?",
+        "수면제는 어느 과에서 처방받나요?",
+        "불면증 병원 추천해줘",
+        "수면제 처방 받으려면 어디 가야 해요?",
+    ):
+        assert ai_chat.hospital_turn_hint(question) == ai_chat.INSOMNIA_HOSPITAL_TURN_HINT, question
+        assert "## 이번 손님 문의 — 심한 불면증·수면제 처방 관련 병원 안내" in ai_chat.build_system_prompt(user_message=question)
+
+
+def test_chat_insomnia_stock_question_prompt_has_no_hospital_turn_hint(client, install_fake, stub_dk):
+    fake = install_fake([
+        FakeResponse([TextBlock(ai_chat.NOT_AVAILABLE_MESSAGE)]),
+    ])
+    data = client.post("/api/chat", json={"messages": [{"role": "user", "content": "졸피뎀 있나요?"}]}).json()
+    assert data["ok"] is True
+    assert data["reply"] == ai_chat.NOT_AVAILABLE_MESSAGE == "저희 약국에는 해당 약이 없습니다."
+    system = fake.messages.calls[0]["system"]
+    assert "## 이번 손님 문의 — 심한 불면증·수면제 처방 관련 병원 안내" not in system
+    assert "## 이번 손님 메시지 — 병원 추천 문의" not in system
+    assert "\"졸피뎀 있나요?\"·\"스틸녹스 있어요?\"·\"수면제 있나요?\"처럼 약의 유무·재고만 묻는 질문에서는 병원 추천·불면증 진료 안내를 하지 마세요" in system
+    assert "먼저 search_menu로 매장을 조회한 뒤, 없으면 정확히 \"저희 약국에는 해당 약이 없습니다.\" 한 문장만 답하세요" in system
 
 
 def test_chat_insomnia_hospital_followup_gets_neurology_psychiatry_hint(client, install_fake, stub_dk):
