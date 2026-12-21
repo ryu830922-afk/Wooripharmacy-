@@ -342,6 +342,24 @@ def main() -> int:
             "~제·~약 성분·효능 명사(철분제·칼슘제·영양제·유산균·소화제·지사제·해열제·진통제·간영양제·숙취해소제)는 미보유 가드 제외 · 목앤스프레이·졸피뎀은 유지",
         )
         check(
+            all(
+                ai_chat.is_symptom_or_condition_query(msg) is True
+                and ai_chat.is_unavailable_specific_product_request(msg, [], ["search_menu"]) is False
+                and ai_chat.is_unavailable_specific_product_request(
+                    msg,
+                    [{"name": "베타딘 목 스프레이", "category_name": "기침,가래 목 감기약"}],
+                    ["get_category_items", "search_menu", "get_shop_info"],
+                ) is False
+                for msg in (
+                    "어깨결림 있어요", "근육통 있어요", "편두통 있어요", "설사 있어요",
+                    "어지럼증 있어요", "두통 있어요", "복통 있어요", "목통증 있어요",
+                )
+            )
+            and ai_chat.is_unavailable_specific_product_request("목앤스프레이 있나요?", [], ["search_menu"]) is True
+            and ai_chat.is_unavailable_specific_product_request("졸피뎀 있나요?", [], ["search_menu"]) is True,
+            "증상·질환 문의('어깨결림 있어요'·'근육통 있어요'·'편두통 있어요'·'설사 있어요'·'어지럼증 있어요' 등)는 미보유 특정 제품 가드 제외 · 목앤스프레이·졸피뎀은 유지",
+        )
+        check(
             "## 빈혈 · 간영양제 · 숙취해소제 추천 규칙" in ai_chat.build_system_prompt()
             and "바코민 헤비트 (엽산, 철분, 멀티비타민 60정)를 최우선으로 추천" in ai_chat.build_system_prompt()
             and "밀크씨슬, 우루사, 아티소를 함께 우선 추천" in ai_chat.build_system_prompt()

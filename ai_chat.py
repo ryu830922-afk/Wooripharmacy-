@@ -464,6 +464,77 @@ def _requested_product_term(text: Any) -> str:
     return "".join(_requested_product_parts(text))
 
 
+# 증상·질환·통증·신체 상태 표현 — '어깨결림 있어요'·'어지럼증 있어요'처럼 증상 자체를 물은
+# 질문을 특정 브랜드 제품 미보유로 오인하지 않기 위한 목록.
+_SYMPTOM_EXTRA_KEYWORDS = (
+    # 감기·호흡기
+    "기침", "콧물", "코막힘", "코막", "재채기", "오한", "감기", "목감기", "코감기",
+    "목통증", "목통", "목이아프", "목아프", "어깨결림", "어깨결려", "어깨뭉", "결림", "결려", "결리",
+    "뭉침", "뭉친", "뭉쳤", "뻐근", "근육통", "관절통", "관절통증", "요통", "허리통증", "신경통",
+    # 통증·신체 상태
+    "생리통", "치통", "통증", "아픔", "어지럼", "현기증", "빈혈", "철결핍", "불면", "수면장애",
+    "잠이안", "잠을못", "잠안와", "잠안오", "피곤", "피로", "멀미", "숙취", "발열", "고열", "미열",
+    # 소화기
+    "설사", "복통", "배탈", "소화불량", "소화가안", "속쓰림", "속쓰", "위경련", "메스꺼", "구토",
+    "체했", "더부룩", "역류", "위산", "변비", "트림", "배아파", "배가아파", "배아프", "배가아프",
+    # 피부·발진
+    "피부", "두드러기", "알레르기", "알러지", "가려움", "가렵", "발진", "여드름", "습진", "무좀",
+    "피부염", "상처", "화상",
+    # 안과
+    "안구건조", "눈건조", "충혈", "다래끼", "결막염", "눈아프", "눈이아프", "눈가려", "눈병",
+    # 여성·비뇨기
+    "질염", "방광염", "요도염", "생리",
+    # 구강·인후
+    "구내염", "잇몸", "입안", "입병", "구강", "인후통", "인후염", "편도", "위염", "장염",
+    # 귀·코·기타 질환
+    "축농증", "부비동", "중이염", "외이도염", "디스크", "통풍", "헤르페스", "대상포진", "결석",
+)
+_SYMPTOM_TERM_SUFFIXES = ("통증", "결림", "아픔", "통", "증", "염", "병")
+_SYMPTOM_TERM_PARTICLE_RE = re.compile(
+    r"(?:입니다|이에요|예요|이요|이나|라도|부터|까지|에서|으로|한테|에게|이랑|하고|때문에|때문|[이가은는을를도의와과로서만요])+$"
+)
+
+
+def is_symptom_or_condition_query(text: Any) -> bool:
+    """손님이 증상·질환·통증·신체 상태 자체를 물은 것인지 (특정 제품명 미보유 가드에서 제외).
+
+    '어깨결림 있어요'·'어지럼증 있어요'처럼 증상·질환 표현만 있는 질문은 특정 브랜드
+    제품의 유무·가격을 물은 것이 아니므로 미보유 안내 대상에서 뺀다.
+    '목앤스프레이 있나요?'·'졸피뎀 있나요?'처럼 실제 제품명·브랜드명이 있으면 False.
+    """
+    raw = str(text or "").strip()
+    if not raw:
+        return False
+    compact = _compact_text(raw)
+    if not compact:
+        return False
+    if (
+        is_dam_shoulder_symptom(raw)
+        or is_migraine_symptom(raw)
+        or is_anemia_related(raw)
+        or is_diarrhea_symptom(raw)
+        or is_stomach_symptom(raw)
+        or is_throat_pain_symptom(raw)
+        or is_throat_raw_symptom(raw)
+        or is_cough_symptom(raw)
+        or is_phlegm_symptom(raw)
+        or is_headache_symptom(raw)
+        or is_momsal_symptom(raw)
+        or has_adult_compounded_indication(raw)
+    ):
+        return True
+    if any(_compact_text(k) in compact for k in _SYMPTOM_EXTRA_KEYWORDS):
+        return True
+    term = _requested_product_term(raw)
+    if term:
+        core = _SYMPTOM_TERM_PARTICLE_RE.sub("", _compact_text(term))
+        if len(core) >= 2 and core.endswith(_SYMPTOM_TERM_SUFFIXES):
+            return True
+        if any(_compact_text(k) in core for k in _SYMPTOM_EXTRA_KEYWORDS):
+            return True
+    return False
+
+
 def is_unavailable_specific_product_request(
     user_message: Any,
     found_products: list[dict] | None,
@@ -481,6 +552,9 @@ def is_unavailable_specific_product_request(
         return False
     compact_msg = _compact_text(text)
     if any(q in compact_msg for q in ("뭐", "무엇", "어떤", "무슨", "어디", "몇", "추천", "증상")):
+        return False
+    # 증상·질환·통증·신체 상태 문의('어깨결림 있어요' 등)는 특정 제품명 유무 질문이 아니다.
+    if is_symptom_or_condition_query(text):
         return False
     parts = _requested_product_parts(text)
     term = "".join(parts)
