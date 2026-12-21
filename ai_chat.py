@@ -211,7 +211,7 @@ SYMPTOM_STEP1_MESSAGE = (
 SEVERE_SYMPTOM_BUTTON_LABEL = "💊 증상이 심한 경우 (조제약 추천)"
 SEVERE_SYMPTOM_BUTTON_MESSAGE = "증상이 심한 경우예요. 말씀드린 증상에 맞는 조제약으로 추천해 주세요."
 
-# 손님이 "찾으시는 약이 없는 경우" 빠른 질문/문구를 보내면 직원 연결을 안내하는 정해진 멘트
+# 손님이 "찾으시는 약이 없는 경우" · "약국 직원상담" 빠른 질문/문구를 보내면 직원 연결을 안내하는 정해진 멘트
 PHARMACIST_CONNECT_MESSAGE = "잠시만 기다려주세요. 직원분을 연결해 드리겠습니다."
 
 # 만 3세 미만 영유아의 조제약 문의 안내 멘트 (어린이 일반의약품·조제약 추천 및 조제약 버튼 없음)
@@ -382,11 +382,16 @@ def hospital_turn_hint(user_message: Any) -> str:
 
 
 def is_pharmacist_connect_request(text: Any) -> bool:
-    """손님 메시지가 '찾으시는 약이 없는 경우' 직원 연결 요청인지 (띄어쓰기 변형 포함)."""
+    """손님 메시지가 직원 연결 요청인지 — '찾으시는 약이 없는 경우' · '약국 직원상담' (띄어쓰기 변형 포함)."""
     compact = re.sub(r"\s+", "", str(text or "")).lower()
     if not compact:
         return False
-    return "찾으시는약이없는경우" in compact or "찾으시는약이없을경우" in compact
+    return (
+        "찾으시는약이없는경우" in compact
+        or "찾으시는약이없을경우" in compact
+        or "약국직원상담" in compact
+        or "직원상담" in compact
+    )
 
 
 # AI 답변이 직원 연결 안내를 했는지 — /admin 채팅의 needs_staff(직원 연결 요청) 표시에 쓴다.
@@ -1132,7 +1137,8 @@ def build_system_prompt(
 - 자세한 주문 전 안내문은 get_shop_info의 notices.order_notice 를 참고해 요약해 주세요.
 
 ## 찾으시는 약이 없는 경우 (직원 연결)
-- 고객이 "찾으시는 약이 없는 경우"라고 보내면(빠른 질문 버튼 포함, 띄어쓰기 변형 포함) 도구를 호출하거나 상품을 안내하지 말고, 정확히 "{PHARMACIST_CONNECT_MESSAGE}" 한 문장으로만 답하세요.
+- 고객이 "찾으시는 약이 없는 경우" 또는 "약국 직원상담"·"직원상담"이라고 보내면(빠른 질문 버튼 포함, 띄어쓰기 변형 포함) 도구를 호출하거나 상품을 안내하지 말고, 정확히 "{PHARMACIST_CONNECT_MESSAGE}" 한 문장으로만 답하세요.
+- "약국 직원상담"은 손님이 약국 직원과 직접 상담하기를 요청한 것입니다. 같은 직원 연결 안내 문장으로 답하세요.
 - 이 문구는 손님이 약국에 없는 약을 찾거나 재고를 묻는 질문이 아니라 직원 연결을 요청한 것입니다. 상품 검색 결과에서 재고가 없거나 품절인 약을 안내할 때의 "지금 메뉴에 없어요"·"품절이에요" 안내와 혼동하지 마세요.
 
 ## 증상별 조제약 · 옵션 안내 (2단계 상담)

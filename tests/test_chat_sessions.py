@@ -334,6 +334,26 @@ def test_staff_request_endpoint_marks_needs_staff_and_admin_reply_clears_it(clie
     assert reply["session"]["unread_by_staff"] == 0
 
 
+def test_staff_request_endpoint_accepts_staff_consult_label(client, stub_dk):
+    """'약국 직원상담' 빠른 질문 → /admin 손님 실시간 채팅에 needs_staff 로 바로 뜨고 안내 멘트가 저장된다."""
+    sid = _sid(24)
+    resp = client.post(f"/api/chat/session/{sid}/staff-request", json={"text": "약국 직원상담"})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["ok"] is True and data["needs_staff"] is True
+    assert [(m["role"], m["text"]) for m in data["messages"]] == [
+        ("user", "약국 직원상담"),
+        ("assistant", ai_chat.PHARMACIST_CONNECT_MESSAGE),
+    ]
+    assert data["messages"][0]["needs_staff"] is True
+
+    login(client)
+    chats = client.get("/api/admin/chats").json()
+    assert chats["sessions"][0]["session_id"] == sid
+    assert chats["sessions"][0]["needs_staff"] is True
+    assert chats["counts"]["needs_staff"] >= 1
+
+
 def test_chat_ai_reply_with_staff_guidance_marks_needs_staff(client, install_fake, stub_dk):
     install_fake([FakeResponse([TextBlock(ai_chat.PHARMACIST_CONNECT_MESSAGE)])])
     sid = _sid(18)

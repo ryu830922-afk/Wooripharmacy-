@@ -774,10 +774,12 @@ def test_chat_symptom_less_recommend_request_shows_guide_message_only(client, in
     system = fake.messages.calls[0]["system"]
     assert '"약추천 (증상말씀해주세요)", "약 추천 (증상 말씀해주세요)", "약 추천(증상 말씀해주세요)", "약 추천해줘", "약 추천"' in system
     assert ai_chat.SYMPTOM_STEP1_MESSAGE in system
-    # 새 기본 빠른 질문 버튼 6개 중 '약추천 (증상말씀해주세요)'가 기본값에 들어 있다
+    # 새 기본 빠른 질문 버튼 6개 중 '약추천 (증상말씀해주세요)'·'약국 직원상담'이 기본값에 들어 있다
     import ai_settings
     assert "약추천 (증상말씀해주세요)" in ai_settings.DEFAULT_QUICK_REPLIES
     assert "찾으시는 약이 없는 경우" in ai_settings.DEFAULT_QUICK_REPLIES
+    assert "약국 직원상담" in ai_settings.DEFAULT_QUICK_REPLIES
+    assert len(ai_settings.DEFAULT_QUICK_REPLIES) == 6
 
 
 # ---------------------------------------------------------------------------
@@ -792,6 +794,11 @@ def test_chat_symptom_less_recommend_request_shows_guide_message_only(client, in
         ("  찾으시는  약이  없는  경우  ", True),
         ("찾으시는 약이 없을 경우", True),
         ("찾으시는 약이 없는 경우 어떻게 하나요?", True),
+        ("약국 직원상담", True),
+        ("약국직원상담", True),
+        ("약국 직원 상담", True),
+        ("직원상담", True),
+        ("직원 상담 요청합니다", True),
         ("타이레놀 재고가 없나요?", False),
         ("타이레놀 있어요?", False),
         ("지금 영업해요?", False),
@@ -810,6 +817,7 @@ def test_system_prompt_has_pharmacist_connect_rule_not_confused_with_no_stock():
     prompt = ai_chat.build_system_prompt()
     assert "## 찾으시는 약이 없는 경우 (직원 연결)" in prompt
     assert '"찾으시는 약이 없는 경우"' in prompt
+    assert '"약국 직원상담"' in prompt and '"직원상담"' in prompt
     assert '"잠시만 기다려주세요. 직원분을 연결해 드리겠습니다."' in prompt
     assert "도구를 호출하거나 상품을 안내하지 말고" in prompt
     assert "직원 연결을 요청한 것입니다" in prompt
@@ -831,6 +839,27 @@ def test_chat_pharmacist_connect_request_replies_exact_message_without_cards(cli
     assert "## 찾으시는 약이 없는 경우 (직원 연결)" in system
     assert ai_chat.PHARMACIST_CONNECT_MESSAGE in system
     assert ai_chat.is_pharmacist_connect_request("찾으시는 약이 없는 경우") is True
+
+
+def test_chat_pharmacist_connect_request_for_staff_consult_replies_exact_message(client, install_fake, stub_dk):
+    """'약국 직원상담'도 '찾으시는 약이 없는 경우'와 동일하게 직원 연결 멘트·needs_staff 로 처리한다."""
+    fake = install_fake([
+        FakeResponse([TextBlock(ai_chat.PHARMACIST_CONNECT_MESSAGE)]),
+    ])
+    sid = "staffconsult-session-0001"
+    payload = _user_msg("약국 직원상담")
+    payload["session_id"] = sid
+    data = client.post("/api/chat", json=payload).json()
+    assert data["ok"] is True
+    assert data["reply"] == "잠시만 기다려주세요. 직원분을 연결해 드리겠습니다."
+    assert data["products"] == []
+    assert data["needs_staff"] is True
+    assert server.chat_session_store.get_session(sid)["needs_staff"] is True
+    system = fake.messages.calls[0]["system"]
+    assert '"약국 직원상담"' in system
+    assert ai_chat.PHARMACIST_CONNECT_MESSAGE in system
+    assert ai_chat.is_pharmacist_connect_request("약국 직원상담") is True
+    assert ai_chat.is_pharmacist_connect_request("직원상담") is True
 
 
 # ---------------------------------------------------------------------------

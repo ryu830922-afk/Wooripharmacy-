@@ -1646,7 +1646,7 @@ async def api_chat_session_messages(request: Request) -> Response:
 
 @mcp.custom_route("/api/chat/session/{session_id}/staff-request", methods=["POST"])
 async def api_chat_session_staff_request(request: Request) -> Response:
-    """[찾으시는 약이 없는 경우] — 손님 메시지·직원 연결 안내를 저장하고 needs_staff=True 로 표시."""
+    """[찾으시는 약이 없는 경우] · [약국 직원상담] — 손님 메시지·직원 연결 안내를 저장하고 needs_staff=True 로 표시."""
     try:
         session_id = chat_sessions.normalize_session_id(request.path_params.get("session_id", ""))
     except chat_sessions.ChatSessionError as exc:

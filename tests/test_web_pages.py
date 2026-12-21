@@ -49,7 +49,7 @@ def test_chat_page_served_as_mobile_html(client):
     assert '<div id="quickChips" class="chips" aria-label="추천 질문"></div>' in html
     assert "quick_replies" in html
     assert "DEFAULT_QUICK_REPLIES" in html and "renderQuickReplies" in html
-    # 기본 빠른 질문 버튼 5개 — 사장님이 /admin 에서 설정한 버튼 그대로 (chat.html 기본값 = ai_settings 기본값)
+    # 기본 빠른 질문 버튼 6개 — 사장님이 /admin 에서 설정한 버튼 그대로 (chat.html 기본값 = ai_settings 기본값)
     for label in ai_settings.DEFAULT_QUICK_REPLIES:
         assert label in html, label
     assert ai_settings.DEFAULT_QUICK_REPLIES == [
@@ -58,6 +58,7 @@ def test_chat_page_served_as_mobile_html(client):
         "조제약 원해요",
         "찾으시는 약이 없는 경우",
         "배달받을 장소 배달료 확인",
+        "약국 직원상담",
     ]
     assert "배달가능지역" not in html
     assert "조제약 원해요" in html
@@ -73,13 +74,16 @@ def test_chat_page_served_as_mobile_html(client):
     assert "const FREE_RADIUS_KM = 2.5;" in html
     # 지도 점선 원 반경 = FREE_RADIUS_KM * 1000 = 2500m (2.5km)
     assert "radius: FREE_RADIUS_KM * 1000" in html
-    # '찾으시는 약이 없는 경우' 빠른 질문 버튼/입력 → AI 호출 없이 즉시 직원 연결 멘트 말풍선
+    # '찾으시는 약이 없는 경우' · '약국 직원상담' 빠른 질문 버튼/입력 → AI 호출 없이 즉시 직원 연결 멘트 말풍선
     assert "PHARMACIST_CONNECT_MESSAGE = \"잠시만 기다려주세요. 직원분을 연결해 드리겠습니다.\"" in html
     assert "isPharmacistConnectMessage" in html and "openPharmacistConnectPrompt" in html
     assert 'if (isPharmacistConnectMessage(message)) { openPharmacistConnectPrompt(message); return; }' in html
     # AI 호출(fetch("/api/chat"))보다 먼저 즉시 응답 분기가 있어야 한다
     assert html.index("if (isPharmacistConnectMessage(message))") < html.index('fetch("/api/chat"')
     assert "찾으시는약이없는경우" in html  # 띄어쓰기 변형 대응
+    assert "약국직원상담" in html and "직원상담" in html  # '약국 직원상담' 버튼/입력 → 직원 연결 요청
+    # '약국 직원상담' 버튼을 누르면 /admin 손님 실시간 채팅에 needs_staff 로 뜨도록 notifyStaffRequest 호출
+    assert "notifyStaffRequest(message);" in html
     # AI 답변 말풍선 아래 '증상이 심한 경우 (조제약 추천)' 버튼 — show_severe_symptom_button 이 true 일 때만 렌더링
     assert "show_severe_symptom_button" in html
     assert 'const SEVERE_SYMPTOM_BUTTON_LABEL = "💊 증상이 심한 경우 (조제약 추천)";' in html
