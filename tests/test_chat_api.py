@@ -197,16 +197,16 @@ def test_chat_tool_use_loop_calls_deliveryk_and_returns_cards(client, install_fa
     assert data["shop"]["is_open_now"] is True
     assert data["shop"]["open"] == "08:00"
     assert data["shop"]["summary"]
-    # 우리약국 자체 주문 정책(호치민 전역 · 3km 이내 무료 · 지정 구역 500,000동 이상 무료 · 도로거리 3km 초과 시 기본 15,000동 + 추가 2km당 10,000동)이 shop 에 담긴다
+    # 우리약국 자체 주문 정책(호치민 전역 · 2.5km 이내 무료 · 지정 구역 500,000동 이상 무료 · 도로거리 2.5km 초과 시 기본 30,000동 + 추가 2km당 10,000동)이 shop 에 담긴다
     assert data["shop"]["min_order_vnd"] == 100000
     assert data["shop"]["delivery_fee_vnd"] == 0
     assert "호치민 전역" in data["shop"]["delivery_fee_text"]
-    assert "3km 이내 무료" in data["shop"]["delivery_fee_text"]
+    assert "2.5km 이내 무료" in data["shop"]["delivery_fee_text"]
     assert "지정 구역 500,000동 이상 무료" in data["shop"]["delivery_fee_text"]
-    assert "그 외 도로거리 3km 초과 시 기본 15,000동 + 추가 2km당 10,000동" in data["shop"]["delivery_fee_text"]
+    assert "그 외 도로거리 2.5km 초과 시 기본 30,000동 + 추가 2km당 10,000동" in data["shop"]["delivery_fee_text"]
     assert "그랩" not in data["shop"]["delivery_fee_text"]
     assert "100,000동" in data["shop"]["min_order_text"]
-    assert "3km" in data["shop"]["policy_note"] and "500,000동" in data["shop"]["policy_note"]
+    assert "2.5km" in data["shop"]["policy_note"] and "500,000동" in data["shop"]["policy_note"]
 
     # Anthropic 호출 검증: 모델·도구·시스템 프롬프트·thinking between_tools
     assert len(fake.messages.calls) == 2
@@ -490,11 +490,11 @@ def test_system_prompt_contains_vietnamese_english_guidance():
 def test_system_prompt_has_new_delivery_fee_and_min_order_policy():
     prompt = ai_chat.build_system_prompt()
     assert "호치민 전역" in prompt
-    assert "3km 이내는 무료배송" in prompt
+    assert "2.5km 이내는 무료배송" in prompt
     assert "지정한 배달 구역 안이면서 상품 합계가 500,000동 이상이어도 무료배송" in prompt
-    assert "도로거리 3km 초과 시 기본 15,000동에 추가 2km당 10,000동씩 더해집니다" in prompt
-    assert "3.1~5.0km 15,000동" in prompt and "7.1~9.0km 35,000동" in prompt
-    assert "13.1~15.0km 65,000동" in prompt
+    assert "도로거리 2.5km 초과 시 기본 30,000동에 추가 2km당 10,000동씩 더해집니다" in prompt
+    assert "2.6~4.5km 30,000동" in prompt and "6.6~8.5km 50,000동" in prompt
+    assert "12.6~14.5km 80,000동" in prompt
     assert "실제 도로 주행거리 기준" in prompt
     assert "그랩(Grab) 요금 기준" not in prompt  # 예전 정책 문구는 사라졌다
     assert "최소 주문금액: 100,000동 이상" in prompt
@@ -519,26 +519,26 @@ def test_get_shop_info_tool_result_includes_shop_policy(stub_dk):
     delivery = data["delivery"]
     assert delivery["delivery_fee_vnd"] == 0
     assert delivery["delivery_fee_text"] == (
-        "호치민 전역 배달 가능 · 3km 이내 무료 · 지정 구역 500,000동 이상 무료 · "
-        "그 외 도로거리 3km 초과 시 기본 15,000동 + 추가 2km당 10,000동"
+        "호치민 전역 배달 가능 · 2.5km 이내 무료 · 지정 구역 500,000동 이상 무료 · "
+        "그 외 도로거리 2.5km 초과 시 기본 30,000동 + 추가 2km당 10,000동"
     )
-    assert delivery["delivery_free_radius_km"] == 3
+    assert delivery["delivery_free_radius_km"] == 2.5
     assert delivery["delivery_zone_free_min_vnd"] == 500000
-    assert delivery["delivery_base_fee_vnd"] == 15000
+    assert delivery["delivery_base_fee_vnd"] == 30000
     assert delivery["delivery_over_step_km"] == 2 and delivery["delivery_over_step_vnd"] == 10000
     assert delivery["min_order_vnd"] == 100000
     assert delivery["min_order_text"] == "100,000동 이상"
-    assert "3km" in delivery["policy_note"] and "100,000동" in delivery["policy_note"]
-    assert "500,000동" in delivery["policy_note"] and "기본 15,000동 + 추가 2km당 10,000동" in delivery["policy_note"]
+    assert "2.5km" in delivery["policy_note"] and "100,000동" in delivery["policy_note"]
+    assert "500,000동" in delivery["policy_note"] and "기본 30,000동 + 추가 2km당 10,000동" in delivery["policy_note"]
     policy = data["order_policy"]
-    assert policy["delivery_free_radius_km"] == 3
+    assert policy["delivery_free_radius_km"] == 2.5
     assert policy["delivery_zone_free_min_vnd"] == 500000
-    assert policy["delivery_base_fee_vnd"] == 15000
+    assert policy["delivery_base_fee_vnd"] == 30000
     assert policy["delivery_over_step_km"] == 2 and policy["delivery_over_step_vnd"] == 10000
     assert policy["delivery_scope"] == "호치민 전역"
     assert policy["min_order_vnd"] == 100000
     assert "호치민 전역" in policy["delivery_fee_policy"] and "2km당 10,000동" in policy["delivery_fee_policy"]
-    assert "기본 15,000동" in policy["delivery_fee_policy"]
+    assert "기본 30,000동" in policy["delivery_fee_policy"]
     assert "그랩" not in policy["delivery_fee_policy"]
     assert "100,000동" in policy["min_order_policy"]
     # 결제 계좌 · 취소 정책도 get_shop_info 결과에 포함된다
@@ -1123,6 +1123,7 @@ def test_chat_show_severe_symptom_button_false_without_api_key(client, monkeypat
         ("배달비 얼마예요?", True),
         ("배달료 얼마인가요?", True),  # 새 기본 빠른 질문 버튼
         ("배달료 확인", True),
+        ("배달받을 장소 배달료 확인", True),  # 새 빠른 질문 버튼 문구
         ("배송비 있나요?", True),
         ("배달 요금 알려줘", True),
         ("Delivery fee please", True),
@@ -1149,6 +1150,9 @@ def test_chat_sets_show_delivery_fee_button_for_delivery_fee_question_without_ap
     fee_q2 = client.post("/api/chat", json=_user_msg("배달료 확인")).json()
     assert fee_q2["show_delivery_fee_button"] is True
 
+    fee_q3 = client.post("/api/chat", json=_user_msg("배달받을 장소 배달료 확인")).json()
+    assert fee_q3["show_delivery_fee_button"] is True
+
     normal = client.post("/api/chat", json=_user_msg("지금 영업해요?")).json()
     assert normal["show_delivery_fee_button"] is False
 
@@ -1162,7 +1166,7 @@ def test_chat_calls_check_delivery_fee_tool_and_returns_summary(client, install_
     )
     fake = install_fake([
         FakeResponse([ToolUseBlock("tu_1", "check_delivery_fee", {"address": "Chợ Bến Thành, Quận 1", "subtotal_vnd": 120000})], stop_reason="tool_use"),
-        FakeResponse([TextBlock("벤탄시장은 주문금액 500,000동 이상 시 배달료 무료 지역이고, 500,000동 미만이면 25,000동이 청구됩니다.")]),
+        FakeResponse([TextBlock("벤탄시장은 주문금액 500,000동 이상 시 배달료 무료 지역이고, 500,000동 미만이면 50,000동이 청구됩니다.")]),
     ])
     resp = client.post("/api/chat", json=_user_msg("Chợ Bến Thành, Quận 1 배달료 확인해줘"))
     assert resp.status_code == 200, resp.text
@@ -1170,7 +1174,7 @@ def test_chat_calls_check_delivery_fee_tool_and_returns_summary(client, install_
     assert data["ok"] is True
     assert data["tools_used"] == ["check_delivery_fee"]
     assert data["show_delivery_fee_button"] is True
-    assert "25,000동" in data["reply"]
+    assert "50,000동" in data["reply"]
 
     # 모델에 돌려준 tool_result 에 summary_message·50만동 기준 요금이 담긴다
     tool_result = fake.messages.calls[1]["messages"][-1]["content"][0]
@@ -1178,10 +1182,10 @@ def test_chat_calls_check_delivery_fee_tool_and_returns_summary(client, install_
     result = json.loads(tool_result["content"])
     assert result["ok"] is True and result["estimated"] is True
     assert result["in_zone"] is True and result["distance_source"] == "estimated_road"
-    assert result["fee_under_500k_vnd"] == 25000 and result["fee_over_500k_vnd"] == 0
+    assert result["fee_under_500k_vnd"] == 50000 and result["fee_over_500k_vnd"] == 0
     assert result["summary_message"] == (
         "현재 주소는 주문금액 500,000동 이상 시 배달료 무료 지역이며, "
-        "500,000동 미만 시에는 도로거리 약 6.9km 기준 배달료 25,000동이 청구됩니다."
+        "500,000동 미만 시에는 도로거리 약 6.9km 기준 배달료 50,000동이 청구됩니다."
     )
     # 첫 호출 도구 목록에 check_delivery_fee 스펙이 포함된다
     assert "check_delivery_fee" in [t["name"] for t in fake.messages.calls[0]["tools"]]
@@ -1196,7 +1200,7 @@ def test_chat_sets_delivery_fee_button_when_tool_used_for_non_keyword_message(cl
     )
     install_fake([
         FakeResponse([ToolUseBlock("tu_1", "check_delivery_fee", {"address": "Happy Valley Block I, B-12-05"})], stop_reason="tool_use"),
-        FakeResponse([TextBlock("현재 주소는 도로거리 약 0.1km(3km 이내)로 주문금액과 무관하게 배달비 무료입니다.")]),
+        FakeResponse([TextBlock("현재 주소는 도로거리 약 0.1km(2.5km 이내)로 주문금액과 무관하게 배달비 무료입니다.")]),
     ])
     data = client.post("/api/chat", json=_user_msg("Happy Valley Block I, B-12-05")).json()
     assert data["ok"] is True and data["tools_used"] == ["check_delivery_fee"]

@@ -52,7 +52,7 @@ def test_default_quick_replies_values():
         "조제약 원해요",
         "찾으시는 약이 없는 경우",
         "배달가능지역",
-        "배달료 확인",
+        "배달받을 장소 배달료 확인",
     ]
     assert len(ai_settings.DEFAULT_QUICK_REPLIES) == 6
     assert "감기약 추천해줘" not in ai_settings.DEFAULT_QUICK_REPLIES
@@ -372,7 +372,7 @@ def test_build_system_prompt_adds_owner_section_with_precedence():
     assert "이 지침을 우선 적용해 답하세요" in prompt
     assert "오늘 오후 2~4시 임시 휴무입니다\n계좌이체 시 5% 할인" in prompt
     # 기본 안내·출력 형식 규칙은 그대로 남아 있다
-    assert "3km 이내" in prompt and "최소 주문금액: 100,000동 이상" in prompt
+    assert "2.5km 이내" in prompt and "최소 주문금액: 100,000동 이상" in prompt
     assert "## 출력 형식" in prompt
     # 사장님 섹션이 출력 형식 안내보다 앞에 온다
     assert prompt.index(ai_chat.OWNER_INSTRUCTIONS_HEADER) < prompt.index("## 출력 형식")

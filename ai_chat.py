@@ -59,8 +59,8 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "우리약국(호치민) 매장의 실시간 상태·영업 정보를 조회한다. "
             "지금 영업 중인지(is_open_now), 배달 가능 여부(is_delivery_now), 주문 접수 여부(is_accepting_orders), "
             "상태 요약(summary), 공지(notice), 영업시간(open/close/break_time/delivery_start/delivery_end), "
-            "배달비 정책(호치민 전역 배달 가능, 실제 도로거리 기준 3km 이내 무료, 지정 구역 500,000동 이상 무료, "
-            "그 외 도로거리 3km 초과 시 기본 15,000동 + 추가 2km당 10,000동), 최소주문금액(100,000동 이상), "
+            "배달비 정책(호치민 전역 배달 가능, 실제 도로거리 기준 2.5km 이내 무료, 지정 구역 500,000동 이상 무료, "
+            "그 외 도로거리 2.5km 초과 시 기본 30,000동 + 추가 2km당 10,000동), 최소주문금액(100,000동 이상), "
             "배달 예상시간, 결제방법, 전화번호, 주소, 주문 전 안내문(notices.order_notice), "
             "우리약국 자체 주문 정책(order_policy — 배달비·최소주문금액·결제 계좌·주문 취소 정책)을 돌려준다. "
             "영업·배달·배달비·최소주문금액·결제·계좌·취소·휴무·공지 질문에는 반드시 이 도구를 먼저 쓴다."
@@ -140,7 +140,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "name": "check_delivery_fee",
         "description": (
             "고객이 채팅에 배달 주소(또는 좌표)를 직접 적었을 때, 그 위치의 우리약국 배달료를 바로 계산한다. "
-            "도로 주행거리 기준 3km 이내 무료 / 지정 무료구역(500,000동 이상) / 그 외 기본 15,000동 + 추가 2km당 10,000동. "
+            "도로 주행거리 기준 2.5km 이내 무료 / 지정 무료구역(500,000동 이상) / 그 외 기본 30,000동 + 추가 2km당 10,000동. "
             "결과에는 summary_message(주소 기준 배달료 안내 문구), delivery_fee_vnd(현재 장바구니 합계 기준), "
             "fee_under_500k_vnd(50만동 미만일 때 거리 기준 배달료), fee_over_500k_vnd(50만동 이상일 때 배달료), "
             "distance_km(도로거리), straight_distance_km, distance_source(osrm|estimated_road), in_zone, "

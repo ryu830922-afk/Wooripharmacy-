@@ -213,9 +213,9 @@ def test_cash_and_bank_transfer_payment_methods_flow_to_admin_and_telegram(clien
     assert "결제: 만나서 현금결제" in sent[1]
 
 
-def test_delivery_fee_follows_shop_policy_3km_free_grab_over_3km(client, tmp_store, monkeypatch):
+def test_delivery_fee_follows_shop_policy_without_coords_is_zero(client, tmp_store, monkeypatch):
     # 배달K 매장 설정값(예: 10,000동)과 무관하게 자체 주문 정책이 적용된다.
-    # 좌표가 없는 주문은 배달비를 계산할 수 없으므로 0동으로 저장된다(3km 이내·그랩비 기준 시절 그대로).
+    # 좌표가 없는 주문은 배달비를 계산할 수 없으므로 0동으로 저장된다.
     monkeypatch.setattr(server, "client", StubDeliveryK(fee=10000, min_order=500000))
     resp = _create(client)
     assert resp.status_code == 201, resp.text

@@ -102,10 +102,10 @@ def get_shop_info() -> str:
     - status: 지금 영업 중인지(is_open_now), 배달 가능 여부(is_delivery_now), 브레이크타임·휴무 여부,
       지금 주문을 받는지(is_accepting_orders), 상태 요약(summary), 공지(notice), 상태 갱신 시각
     - hours: 영업 시작/종료 시간(open/close), 브레이크타임, 배달 가능 시간, 정기휴무
-    - delivery: 배달 여부, 배달 유형, 배달비 정책(호치민 전역 배달 가능 · 실제 도로거리 기준 3km 이내 무료 · 지정 구역 500,000동 이상 무료 ·
-      그 외 도로거리 3km 초과 시 기본 15,000동 + 추가 2km당 10,000동), 최소주문금액(100,000동 이상), 배달 예상시간, 결제방법, 우리약국 자체 주문 정책(policy_note)
-    - order_policy: 자체 주문 정책 원문 (호치민 전역 배달 / 도로거리 3km 이내 무료 / 지정 구역 500,000동 이상 무료 /
-      그 외 도로거리 3km 초과 시 기본 15,000동 + 추가 2km당 10,000동 / 최소주문 100,000동 이상 / 결제·입금 계좌 / 배송중 주문취소 시 재주문 불가)
+    - delivery: 배달 여부, 배달 유형, 배달비 정책(호치민 전역 배달 가능 · 실제 도로거리 기준 2.5km 이내 무료 · 지정 구역 500,000동 이상 무료 ·
+      그 외 도로거리 2.5km 초과 시 기본 30,000동 + 추가 2km당 10,000동), 최소주문금액(100,000동 이상), 배달 예상시간, 결제방법, 우리약국 자체 주문 정책(policy_note)
+    - order_policy: 자체 주문 정책 원문 (호치민 전역 배달 / 도로거리 2.5km 이내 무료 / 지정 구역 500,000동 이상 무료 /
+      그 외 도로거리 2.5km 초과 시 기본 30,000동 + 추가 2km당 10,000동 / 최소주문 100,000동 이상 / 결제·입금 계좌 / 배송중 주문취소 시 재주문 불가)
     - shop: 상호·주소·전화번호·카카오톡 ID·평점
     - notices: 상태 공지, 주문 전 안내문(order_notice), 매장 소개
 
@@ -390,7 +390,7 @@ def check_delivery_fee(
         })
     try:
         zones = delivery_zones_store.get()
-    except Exception:  # noqa: BLE001 - 구역을 못 읽어도 3km 규칙으로는 계산한다
+    except Exception:  # noqa: BLE001 - 구역을 못 읽어도 2.5km 규칙으로는 계산한다
         log.exception("배달 지정 구역을 읽지 못했습니다(기본 규칙으로 계산)")
         zones = []
     try:
@@ -458,9 +458,9 @@ def _delivery_zones_payload() -> dict:
         "policy": {
             "free_radius_km": delivery_fee.FREE_RADIUS_KM,
             "zone_free_min_subtotal_vnd": delivery_fee.ZONE_FREE_MIN_SUBTOTAL_VND,
-            "base_fee_vnd": delivery_fee.BASE_DELIVERY_FEE_VND,
-            "over_radius_step_km": delivery_fee.OVER_RADIUS_STEP_KM,
-            "over_radius_step_vnd": delivery_fee.OVER_RADIUS_STEP_VND,
+            "base_fee_vnd": delivery_fee.BASE_FEE_VND,
+            "over_radius_step_km": delivery_fee.STEP_KM,
+            "over_radius_step_vnd": delivery_fee.STEP_FEE_VND,
             "road_distance_factor": delivery_fee.ROAD_DISTANCE_FACTOR,
             "text": shop_policy.DELIVERY_FEE_TEXT,
         },
@@ -639,9 +639,9 @@ async def api_delivery_fee(request: Request) -> Response:
             "reason": reason,
             "free_radius_km": delivery_fee.FREE_RADIUS_KM,
             "zone_free_min_subtotal_vnd": delivery_fee.ZONE_FREE_MIN_SUBTOTAL_VND,
-            "base_fee_vnd": delivery_fee.BASE_DELIVERY_FEE_VND,
-            "over_radius_step_km": delivery_fee.OVER_RADIUS_STEP_KM,
-            "over_radius_step_vnd": delivery_fee.OVER_RADIUS_STEP_VND,
+            "base_fee_vnd": delivery_fee.BASE_FEE_VND,
+            "over_radius_step_km": delivery_fee.STEP_KM,
+            "over_radius_step_vnd": delivery_fee.STEP_FEE_VND,
             "policy_text": shop_policy.DELIVERY_FEE_TEXT,
             "address": address,
             "lat": None,
@@ -652,7 +652,7 @@ async def api_delivery_fee(request: Request) -> Response:
 
     try:
         zones = await run_in_threadpool(delivery_zones_store.get)
-    except Exception:  # noqa: BLE001 - 구역을 못 읽어도 3km 규칙으로는 계산한다
+    except Exception:  # noqa: BLE001 - 구역을 못 읽어도 2.5km 규칙으로는 계산한다
         log.exception("배달 지정 구역을 읽지 못했습니다(기본 규칙으로 계산)")
         zones = []
     result = await run_in_threadpool(
@@ -766,8 +766,8 @@ async def api_create_order(request: Request) -> Response:
             headers={"Retry-After": str(retry_after)},
         )
 
-    # 우리약국 자체 주문 정책: 배달비는 도로거리 3km 이내 무료, 지정 구역 안이면서 500,000동 이상 무료,
-    # 그 외는 도로거리 3km 초과 시 기본 15,000동 + 추가 2km당 10,000동. 손님이 지도 핀/지오코딩 좌표(delivery_lat·delivery_lng)를 보내면
+    # 우리약국 자체 주문 정책: 배달비는 도로거리 2.5km 이내 무료, 지정 구역 안이면서 500,000동 이상 무료,
+    # 그 외는 도로거리 2.5km 초과 시 기본 30,000동 + 추가 2km당 10,000동. 손님이 지도 핀/지오코딩 좌표(delivery_lat·delivery_lng)를 보내면
     # 서버가 다시 계산해 검증한 값으로 저장한다. (좌표가 없으면 계산할 수 없으므로 0동, 클라이언트가 보낸 값은 믿지 않는다)
     delivery_fee_vnd = 0
     delivery_info: dict | None = None
@@ -775,7 +775,7 @@ async def api_create_order(request: Request) -> Response:
     if coords is not None:
         try:
             zones = await run_in_threadpool(delivery_zones_store.get)
-        except Exception:  # noqa: BLE001 - 구역을 못 읽어도 3km 규칙으로는 계산한다
+        except Exception:  # noqa: BLE001 - 구역을 못 읽어도 2.5km 규칙으로는 계산한다
             log.exception("배달 지정 구역을 읽지 못했습니다(기본 규칙으로 계산)")
             zones = []
         road = await run_in_threadpool(delivery_fee.get_road_distance_info, coords[0], coords[1])

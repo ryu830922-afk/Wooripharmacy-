@@ -26,7 +26,7 @@ def test_chat_page_served_as_mobile_html(client):
     assert "계좌이체" in html
     assert "5초" in html or "5000" in html
     # 배달비·최소주문금액 정책 안내 (첫 인사·장바구니·주문서)
-    assert "호치민 전역 배달 가능 · 3km 이내 무료 · 지정 구역 500,000동 이상 무료 · 그 외 도로거리 3km 초과 시 기본 15,000동 + 추가 2km당 10,000동" in html
+    assert "호치민 전역 배달 가능 · 2.5km 이내 무료 · 지정 구역 500,000동 이상 무료 · 그 외 도로거리 2.5km 초과 시 기본 30,000동 + 추가 2km당 10,000동" in html
     assert "배달 주소 입력 / 지도에서 배달료 확인" in html and "summary_message" in html and "show_delivery_fee_button" in html
     assert "100,000동 이상" in html
     assert "MIN_ORDER_VND = 100000" in html
@@ -58,16 +58,21 @@ def test_chat_page_served_as_mobile_html(client):
         "조제약 원해요",
         "찾으시는 약이 없는 경우",
         "배달가능지역",
-        "배달료 확인",
+        "배달받을 장소 배달료 확인",
     ]
     assert "조제약 원해요" in html
     assert "조제약 주문하고 싶어요" not in html
-    # '배달료 확인' 빠른 질문 버튼 → AI 응답 없이 바로 주소·지도 입력 안내 말풍선 + 위치 입력 모달
+    # '배달받을 장소 배달료 확인' 빠른 질문 버튼 → AI 응답 없이 바로 주소·지도 입력 안내 말풍선 + 위치 입력 모달
     assert "배달 받으실 주소나 아파트 이름을 입력하시거나 지도에서 위치를 찍어 주세요!" in html
     assert "DELIVERY_FEE_ADDRESS_GUIDE" in html and "isDeliveryFeeCheckMessage" in html
     assert "openDeliveryFeeAddressPrompt" in html
     assert 'if (isDeliveryFeeCheckMessage(message)) { openDeliveryFeeAddressPrompt(message); return; }' in html
     assert "openPinMap();" in html
+    # '배달받을 장소 배달료 확인' 버튼 문구가 '배달료확인' 포함 여부로 즉시 모달 분기에 걸린다
+    assert 'compact.includes("배달료확인")' in html
+    assert "const FREE_RADIUS_KM = 2.5;" in html
+    # 지도 점선 원 반경 = FREE_RADIUS_KM * 1000 = 2500m (2.5km)
+    assert "radius: FREE_RADIUS_KM * 1000" in html
     # '찾으시는 약이 없는 경우' 빠른 질문 버튼/입력 → AI 호출 없이 즉시 직원 연결 멘트 말풍선
     assert "PHARMACIST_CONNECT_MESSAGE = \"잠시만 기다려주세요. 직원분을 연결해 드리겠습니다.\"" in html
     assert "isPharmacistConnectMessage" in html and "openPharmacistConnectPrompt" in html
@@ -86,20 +91,20 @@ def test_chat_page_served_as_mobile_html(client):
     assert 'addMessage("assistant", reply, data.products || [], null, !!data.show_delivery_fee_button, !!data.show_severe_symptom_button);' in html
 
 
-def test_chat_pin_confirm_shows_delivery_notice_only_over_3km(client):
-    """/chat 지도 핀 확정: 3km 이내 무료지역은 채팅 안내 말풍선 없이 조용히 반영, 3km 초과일 때만 summary_message 전송."""
+def test_chat_pin_confirm_shows_delivery_notice_only_over_2_5km(client):
+    """/chat 지도 핀 확정: 2.5km 이내 무료지역은 채팅 안내 말풍선 없이 조용히 반영, 2.5km 초과일 때만 summary_message 전송."""
     html = client.get("/chat").text
-    # 지도 핀 응답의 in_free_radius(3km 이내 기본 무료지역)를 pinState.quote 에 보관한다
+    # 지도 핀 응답의 in_free_radius(2.5km 이내 기본 무료지역)를 pinState.quote 에 보관한다
     assert "in_free_radius: !!data.in_free_radius" in html
     start = html.index("function confirmPin()")
     end = html.index("\n  let addressTimer = null;", start)
     confirm = html[start:end]
-    # 3km 이내(무료 반경) 여부 판정 — 서버 in_free_radius 우선, 없으면 distance_km <= 3.0
+    # 2.5km 이내(무료 반경) 여부 판정 — 서버 in_free_radius 우선, 없으면 FREE_RADIUS_KM(2.5) 로 판정
     assert (
         'const inFreeRadius = typeof q.in_free_radius === "boolean" ? q.in_free_radius '
         ': (q.distance_km != null && Number(q.distance_km) <= freeKm);' in confirm
     )
-    # 3km 초과(!inFreeRadius)일 때만 채팅창에 summary_message 말풍선을 보낸다
+    # 2.5km 초과(!inFreeRadius)일 때만 채팅창에 summary_message 말풍선을 보낸다
     assert "if (!inFreeRadius && q.summary_message) {" in confirm
     assert 'const confirmText = "📍 " + q.summary_message;' in confirm
     assert 'addMessage("assistant", confirmText);' in confirm
@@ -109,7 +114,7 @@ def test_chat_pin_confirm_shows_delivery_notice_only_over_3km(client):
     assert confirm.index("if (!inFreeRadius && q.summary_message) {") < confirm.index('addMessage("assistant", confirmText);')
     # 예전처럼 무조건 summary_message·reason 말풍선을 보내지 않는다
     assert "lines.push" not in confirm
-    # 3km 이내 무료지역 토스트에는 배달료 안내 문구를 붙이지 않는다
+    # 2.5km 이내 무료지역 토스트에는 배달료 안내 문구를 붙이지 않는다
     assert (
         'toast(inFreeRadius ? "📍 배달 위치를 저장했어요" : "📍 배달 위치를 저장했어요 · " + (q.summary_message || q.reason || ""));'
         in confirm
@@ -194,15 +199,16 @@ def test_api_shop_returns_live_fields_from_deliveryk_client(client, stub_dk):
     assert data["hours"]["open"] == "08:00"
     assert data["delivery"]["delivery_fee_vnd"] == 0
     assert data["delivery"]["delivery_fee_text"] == (
-        "호치민 전역 배달 가능 · 3km 이내 무료 · 지정 구역 500,000동 이상 무료 · 그 외 도로거리 3km 초과 시 기본 15,000동 + 추가 2km당 10,000동"
+        "호치민 전역 배달 가능 · 2.5km 이내 무료 · 지정 구역 500,000동 이상 무료 · 그 외 도로거리 2.5km 초과 시 기본 30,000동 + 추가 2km당 10,000동"
     )
-    assert data["delivery"]["delivery_free_radius_km"] == 3
+    assert data["delivery"]["delivery_free_radius_km"] == 2.5
     assert data["delivery"]["delivery_zone_free_min_vnd"] == 500000
+    assert data["delivery"]["delivery_base_fee_vnd"] == 30000
     assert data["delivery"]["delivery_over_step_km"] == 2 and data["delivery"]["delivery_over_step_vnd"] == 10000
     assert data["delivery"]["min_order_vnd"] == 100000
     assert data["delivery"]["min_order_text"] == "100,000동 이상"
     assert data["order_policy"]["min_order_vnd"] == 100000
-    assert "3km" in data["order_policy"]["delivery_fee_policy"]
+    assert "2.5km" in data["order_policy"]["delivery_fee_policy"]
     assert "700-027-731495" in data["order_policy"]["payment_policy"]
     assert data["order_policy"]["payment_accounts"]["vietnam"]["account_number"] == "700-027-731495"
     assert data["order_policy"]["payment_accounts"]["korea"]["account_number"] == "574401-01-310736"
