@@ -1606,7 +1606,8 @@ def test_search_menu_expands_pain_fever_queries_to_pain_category(stub_dk, query)
     assert {it["status"] for it in result["items"][-2:]} == {"품절", "판매중지"}
 
 
-@pytest.mark.parametrize("query", ["몸살만 있어요", "몸살기운만 있어요", "근육통만 있어요"])
+# '근육통만 있어요'는 근육이완제/파스류(리렉스담정·파스류) 규칙으로 확장된다 — test_chat_restore_and_recommend_rules.py 참고
+@pytest.mark.parametrize("query", ["몸살만 있어요", "몸살기운만 있어요"])
 def test_search_menu_expands_momsal_only_queries_to_naproxen_and_combo(stub_dk, query):
     result = json.loads(server.search_menu(query))
     assert [c["name"] for c in result["matched_categories"]] == [

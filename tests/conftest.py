@@ -688,6 +688,65 @@ class StubDeliveryK:
                 "category_name": "설사 지사제/위경련 및 복통약",
             },
         ]
+        # 근육이완제/파스류 카테고리 (어깨결림·담 → 리렉스담정 우선)
+        self.muscle_products = [
+            {
+                "id": "2224028",
+                "name": "리렉스담정(진통+근육이완제)",
+                "price_vnd": 110000,
+                "price_text": "110,000동",
+                "status": "판매중",
+                "in_stock": True,
+                "is_sold_out": False,
+                "orderable_now": True,
+                "stock": 12,
+                "stock_tracked": True,
+                "category_id": "52599",
+                "category_name": "근육이완제/파스류",
+            },
+            {
+                "id": "4294251",
+                "name": "케토톱 (케토프로펜 30mg) 7매",
+                "price_vnd": 95000,
+                "price_text": "95,000동",
+                "status": "판매중",
+                "in_stock": True,
+                "is_sold_out": False,
+                "orderable_now": True,
+                "stock": 66,
+                "stock_tracked": True,
+                "category_id": "52599",
+                "category_name": "근육이완제/파스류",
+            },
+            {
+                "id": "816315",
+                "name": "살롱파스 통증 완화 패치 Salonpas 1박스- 3매 (유통기한 2029-03-10)",
+                "price_vnd": 36000,
+                "price_text": "36,000동",
+                "status": "판매중",
+                "in_stock": True,
+                "is_sold_out": False,
+                "orderable_now": True,
+                "stock": 13,
+                "stock_tracked": True,
+                "category_id": "52599",
+                "category_name": "근육이완제/파스류",
+            },
+            {
+                "id": "2224099",
+                "name": "타이거 밤 파스 Tiger Balm 7cm*10cm (유통기한 2026-01-01)",
+                "price_vnd": 48000,
+                "price_text": "48,000동",
+                "status": "품절",
+                "in_stock": False,
+                "is_sold_out": True,
+                "orderable_now": False,
+                "stock": 0,
+                "stock_tracked": True,
+                "category_id": "52599",
+                "category_name": "근육이완제/파스류",
+            },
+        ]
         # 성인 조제약 추가 상품 (설사 → 장염약 우선)
         self.extra_compounded_products = [
             {
@@ -1425,6 +1484,17 @@ class StubDeliveryK:
                 "shop_id": "7537",
                 "category": {"id": "75769", "name": "설사 지사제/위경련 및 복통약", "grid_name": "", "products_count": len(self.diarrhea_products)},
                 "total_in_category": len(self.diarrhea_products),
+                "returned": len(items),
+                "items": items,
+            }
+        if category_name in ("근육이완제/파스류", "파스", "근육이완제"):
+            items = list(self.muscle_products)
+            if on_sale_only:
+                items = [it for it in items if it.get("in_stock")]
+            return {
+                "shop_id": "7537",
+                "category": {"id": "52599", "name": "근육이완제/파스류", "grid_name": "", "products_count": len(self.muscle_products)},
+                "total_in_category": len(self.muscle_products),
                 "returned": len(items),
                 "items": items,
             }

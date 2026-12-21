@@ -1345,7 +1345,8 @@
     // AI 답변은 /api/chat 응답에서 그리므로, 전송 중이 아닌데 폴링으로 먼저 보이면(응답 유실) 그려 준다.
     if (msg.role === "assistant" && !sending) {
       rememberServerMessage(msg);
-      addMessage("assistant", msg.text);
+      addMessage("assistant", msg.text, msg.products || [], null, !!msg.show_delivery_fee_button, !!msg.show_severe_symptom_button);
+      if (msg.show_child_info_button) attachChildInfoButton();
       history.push({ role: "assistant", content: msg.text });
     }
     // role === "user" 는 손님이 보낸 메시지라 화면에 이미 표시되어 있다.
@@ -1384,7 +1385,9 @@
           addMessage("staff", m.text);
           history.push({ role: "assistant", content: STAFF_HISTORY_PREFIX + m.text });
         } else if (m.role === "assistant") {
-          addMessage("assistant", m.text);
+          // 서버에 함께 저장된 상품 카드([담기] / [담기 · 옵션 선택])와 버튼 플래그를 그대로 복원한다.
+          addMessage("assistant", m.text, m.products || [], null, !!m.show_delivery_fee_button, !!m.show_severe_symptom_button);
+          if (m.show_child_info_button) attachChildInfoButton();
           history.push({ role: "assistant", content: m.text });
         }
       });
@@ -2176,7 +2179,7 @@
     history.push({ role: "assistant", content: DELIVERY_FEE_ADDRESS_GUIDE });
     recordLocalSessionMessages([
       { role: "user", text: message },
-      { role: "assistant", text: DELIVERY_FEE_ADDRESS_GUIDE }
+      { role: "assistant", text: DELIVERY_FEE_ADDRESS_GUIDE, show_delivery_fee_button: true }
     ]);
     openPinMap();
     setTimeout(() => { try { $("pinSearchInput").focus(); } catch (e) { /* ignore */ } }, 150);
@@ -2204,8 +2207,8 @@
   }
 
   // ---- 👶 어린이 조제약 나이·몸무게 입력 모달 ----
-  function showChildInfoPrompt() {
-    // 답변 말풍선 아래에 [👶 아이 나이·몸무게 입력] 버튼을 붙이고 입력창을 바로 연다.
+  // 마지막 AI 답변 말풍선 아래에 [👶 아이 나이·몸무게 입력] 버튼을 붙인다. (재접속 복원 시에도 사용)
+  function attachChildInfoButton() {
     const bodies = document.querySelectorAll("#chatList .msg.assistant .msg-body");
     const last = bodies && bodies.length ? bodies[bodies.length - 1] : null;
     if (last && !last.querySelector(".child-info-btn")) {
@@ -2214,6 +2217,11 @@
       btn.addEventListener("click", openChildInfoModal);
       last.appendChild(btn);
     }
+  }
+
+  function showChildInfoPrompt() {
+    // 답변 말풍선 아래에 [👶 아이 나이·몸무게 입력] 버튼을 붙이고 입력창을 바로 연다.
+    attachChildInfoButton();
     openChildInfoModal();
   }
 

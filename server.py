@@ -226,6 +226,123 @@ def _pain_item_tier(item: dict) -> int:
     return 5
 
 
+def _migraine_pain_item_tier(item: dict) -> int:
+    """편두통 정렬: 탁센 나프록센 → 타이레놀 500mg → 타이레놀 이알 → 탁센 이부프로펜 → 탁센 덱시 → 기타."""
+    name = _compact_name(item.get("name"))
+    if "탁센나프록센" in name:
+        return 0
+    if "타이레놀500mg" in name:
+        return 1
+    if "타이레놀이알" in name:
+        return 2
+    if "탁센" in name and "이부프로펜" in name:
+        return 3
+    if "탁센덱시" in name:
+        return 4
+    return 5
+
+
+def _is_muscle_relaxant_category_name(name: Any) -> bool:
+    """카테고리 이름이 근육이완제/파스류(어깨결림·담 코너)인지."""
+    compact = _compact_name(name)
+    return "근육이완" in compact or ("파스" in compact and ("근육" in compact or "이완" in compact))
+
+
+def _dam_item_tier(item: dict) -> int:
+    """어깨결림·담 정렬: 리렉스담정(진통+근육이완제) → 파스류 → 기타 근육이완제."""
+    name = _compact_name(item.get("name"))
+    if ai_chat.DAM_RELIEF_PRODUCT_KEYWORD in name:
+        return 0
+    if any(
+        k in name
+        for k in (
+            "케토톱", "살롱파스", "살론파스", "타이거", "타이거밤", "신신", "아렉스", "안티푸라민",
+            "조아팝", "류파프", "볼타렌", "스타밤", "콜드겔", "이글", "코인", "동전", "파스", "스프레이",
+        )
+    ):
+        return 1
+    return 2
+
+
+def _dam_shoulder_search(query: str, limit: int = 10, *, include_momsal_combo: bool = False) -> dict | None:
+    """근육통·담·결림 검색어를 '근육이완제/파스류' 카테고리 조회(+탁센 나프록센)로 확장한다.
+
+    재고 있는 리렉스담정(진통+근육이완제)을 맨 앞에, 그 다음 탁센 나프록센(기존 진통제)과
+    파스류·근육이완제를 정렬한다. include_momsal_combo=True(몸살·근육통만)면 몸살감기약 combo도 뒤에 더한다.
+    """
+    limit = max(1, min(int(limit or 10), 30))
+    muscle_res = client.get_category_items(ai_chat.MUSCLE_RELAXANT_CATEGORY_NAME)
+    if muscle_res.get("error"):
+        return None
+    muscle_items = list(muscle_res.get("items") or [])
+    ranked_muscle = _rank_items(muscle_items, _dam_item_tier)
+    cat = muscle_res.get("category") or {}
+    matched_categories = [{
+        "id": cat.get("id") or "",
+        "name": cat.get("name") or ai_chat.MUSCLE_RELAXANT_CATEGORY_NAME,
+    }]
+    head = [it for it in ranked_muscle if ai_chat.DAM_RELIEF_PRODUCT_KEYWORD in _compact_name(it.get("name"))]
+    rest = [it for it in ranked_muscle if ai_chat.DAM_RELIEF_PRODUCT_KEYWORD not in _compact_name(it.get("name"))]
+    napro: list[dict] = []
+    pain_res = client.get_category_items(ai_chat.PAIN_CATEGORY_NAME)
+    if not pain_res.get("error"):
+        napro = [
+            it for it in (pain_res.get("items") or [])
+            if "탁센나프록센" in _compact_name(it.get("name"))
+        ]
+        napro = _rank_items(napro, lambda it: 0)
+        if napro:
+            pain_cat = pain_res.get("category") or {}
+            matched_categories.append({
+                "id": pain_cat.get("id") or "",
+                "name": pain_cat.get("name") or ai_chat.PAIN_CATEGORY_NAME,
+            })
+    combo: list[dict] = []
+    if include_momsal_combo:
+        combo_res = client.get_category_items(ai_chat.MOMSAL_COMBO_CATEGORY_NAME)
+        if not combo_res.get("error"):
+            combo_items = list(combo_res.get("items") or [])
+            combo = _rank_items(combo_items, lambda it: 0 if "몸살감기약" in _compact_name(it.get("name")) else 5)
+            if combo:
+                combo_cat = combo_res.get("category") or {}
+                matched_categories.append({
+                    "id": combo_cat.get("id") or "",
+                    "name": combo_cat.get("name") or ai_chat.MOMSAL_COMBO_CATEGORY_NAME,
+                })
+    ranked: list[dict] = []
+    seen: set[str] = set()
+    for it in list(head) + list(napro) + list(rest) + list(combo):
+        key = str(it.get("id") or "") or _compact_name(it.get("name"))
+        if key and key not in seen:
+            seen.add(key)
+            ranked.append(it)
+    if not ranked:
+        return None
+    return {
+        "shop_id": muscle_res.get("shop_id"),
+        "query": query,
+        "expanded_from": query,
+        "matched_category": matched_categories[0],
+        "matched_categories": matched_categories,
+        "priority_keywords": ["리렉스담정", "파스", "탁센 나프록센"],
+        "total_matches": len(ranked),
+        "returned": len(ranked[:limit]),
+        "currency": "VND",
+        "shop_open_now": muscle_res.get("shop_open_now"),
+        "shop_status_summary": muscle_res.get("shop_status_summary"),
+        "note": (
+            "근육통·담·결림 검색어를 배달K '근육이완제/파스류' 카테고리(전체메뉴의 파스·스프레이 파스·근육이완제 모음) 조회로 확장했습니다. "
+            "재고 있는(in_stock: true) 리렉스담정(진통+근육이완제)을 맨 앞에, 탁센 나프록센과 "
+            "파스류(케토톱·살롱파스·신신아렉스파스·안티푸라민 파스·타이거 밤 파스 등)를 그 뒤에 정렬했으니, "
+            "재고 있는 리렉스담정과 파스류 종류를 함께 추천하세요. "
+            "담·근육통 조제약(L4 관절 염좌 및 근육통/담 걸렸을때)은 '증상이 심한 경우' 버튼·조제약 요청 때만 안내하세요."
+        ),
+        "items": ranked[:limit],
+        "fetched_at": muscle_res.get("fetched_at"),
+        "from_cache": muscle_res.get("from_cache"),
+    }
+
+
 def _throat_category_search(query: str, limit: int = 10) -> dict | None:
     """목 통증·목감기·인후통(또는 코프·화이투벤) 검색어를 '기침,가래 목 감기약' 카테고리 조회로 확장."""
     limit = max(1, min(int(limit or 10), 30))
@@ -266,10 +383,11 @@ def _throat_category_search(query: str, limit: int = 10) -> dict | None:
     }
 
 
-def _pain_category_search(query: str, limit: int = 10, *, moms_only: bool = False) -> dict | None:
+def _pain_category_search(query: str, limit: int = 10, *, moms_only: bool = False, migraine: bool = False) -> dict | None:
     """두통·몸살·열 검색어를 '진통해열/소염제' 카테고리 조회로 확장.
 
     moms_only=True(단독 몸살·근육통)면 탁센 나프록센과 몸살감기약 combo를 맨 앞에 둔다.
+    migraine=True(편두통·편두통약)면 탁센 나프록센을 맨 앞에, 타이레놀 500mg·타이레놀 이알을 그 뒤에 둔다.
     """
     limit = max(1, min(int(limit or 10), 30))
     pain_res = client.get_category_items(ai_chat.PAIN_CATEGORY_NAME)
@@ -306,14 +424,23 @@ def _pain_category_search(query: str, limit: int = 10, *, moms_only: bool = Fals
             "맨 앞에 정렬했으니, 재고 있는 약만 추천하세요."
         )
     else:
-        ranked = _rank_items(pain_items, _pain_item_tier)
-        matched_categories = [{"id": cat.get("id") or "", "name": cat.get("name") or ai_chat.PAIN_CATEGORY_NAME}]
-        note = (
-            "두통·몸살·열 검색어를 배달K '진통해열/소염제'(진통소염제 코너) 카테고리 조회로 확장했습니다. "
-            "재고 있는(in_stock: true) 타이레놀 500mg·타이레놀 이알·탁센 이부프로펜·탁센 덱시가 앞에 "
-            "오도록 정렬했으니, 재고 있는 약만 추천하세요."
-        )
-    return {
+        if migraine:
+            ranked = _rank_items(pain_items, _migraine_pain_item_tier)
+            matched_categories = [{"id": cat.get("id") or "", "name": cat.get("name") or ai_chat.PAIN_CATEGORY_NAME}]
+            note = (
+                "편두통·편두통약 검색어를 배달K '진통해열/소염제'(진통소염제 코너) 카테고리 조회로 확장했습니다. "
+                "재고 있는(in_stock: true) 탁센 나프록센(탁센 나프록센 1박스 10캡슐 · 1통 30캡슐)을 맨 앞에, "
+                "타이레놀 500mg·타이레놀 이알을 그 뒤에 정렬했으니, 재고 있는 약만 정확한 상품명 그대로 추천하세요."
+            )
+        else:
+            ranked = _rank_items(pain_items, _pain_item_tier)
+            matched_categories = [{"id": cat.get("id") or "", "name": cat.get("name") or ai_chat.PAIN_CATEGORY_NAME}]
+            note = (
+                "두통·몸살·열 검색어를 배달K '진통해열/소염제'(진통소염제 코너) 카테고리 조회로 확장했습니다. "
+                "재고 있는(in_stock: true) 타이레놀 500mg·타이레놀 이알·탁센 이부프로펜·탁센 덱시가 앞에 "
+                "오도록 정렬했으니, 재고 있는 약만 추천하세요."
+            )
+    payload = {
         "shop_id": pain_res.get("shop_id"),
         "query": query,
         "expanded_from": query,
@@ -329,6 +456,10 @@ def _pain_category_search(query: str, limit: int = 10, *, moms_only: bool = Fals
         "fetched_at": pain_res.get("fetched_at"),
         "from_cache": pain_res.get("from_cache"),
     }
+    if migraine:
+        payload["priority_keywords"] = ["탁센 나프록센", "타이레놀 500mg", "타이레놀 이알"]
+        payload["migraine"] = True
+    return payload
 
 
 def _diarrhea_item_tier(item: dict) -> int:
@@ -1033,6 +1164,12 @@ def _expand_symptom_search(query: str, limit: int = 10) -> dict | None:
         result = _mosquito_search(query, limit=limit)
         if result is not None:
             return result
+    if ai_chat.is_dam_shoulder_symptom(query):
+        result = _dam_shoulder_search(
+            query, limit=limit, include_momsal_combo=ai_chat.is_momsal_only_symptom(query)
+        )
+        if result is not None:
+            return result
     if ai_chat.is_child_supplement_request(query) or ai_chat.is_child_supplement_product_query(query):
         result = _child_supplement_search(query, limit=limit)
         if result is not None:
@@ -1046,7 +1183,9 @@ def _expand_symptom_search(query: str, limit: int = 10) -> dict | None:
     if ai_chat.is_momsal_only_symptom(query):
         return _pain_category_search(query, limit=limit, moms_only=True)
     if ai_chat.is_pain_fever_symptom(query):
-        return _pain_category_search(query, limit=limit, moms_only=False)
+        return _pain_category_search(
+            query, limit=limit, moms_only=False, migraine=ai_chat.is_migraine_symptom(query)
+        )
     if ai_chat.is_diarrhea_symptom(query):
         return _simple_category_search(
             query,
@@ -1130,7 +1269,12 @@ def search_menu(query: str, limit: int = 10) -> str:
     일반의약품(화이투벤 코프연질캡슐 등)이 우선 정렬됩니다.
     두통·몸살·열 검색어는 '진통해열/소염제'(진통소염제 코너) 조회로 확장되어 타이레놀 500mg·
     타이레놀 이알·탁센 이부프로펜·탁센 덱시가 우선 정렬되고, 단독 몸살('몸살만 있어요', '근육통만 있어요')은
-    탁센 나프록센·몸살감기약 combo가 우선 정렬됩니다.
+    탁센 나프록센·몸살감기약 combo가 우선 정렬됩니다. 편두통('편두통', '편두통약')은 탁센 나프록센이
+    타이레놀 500mg·타이레놀 이알과 함께 우선 정렬됩니다.
+    어깨결림·담·근육통·결림('어깨결림', '어깨 뭉침', '근육통', '담', '담 걸렸어요', '목 담', '결림') 검색어는 '근육이완제/파스류' 카테고리
+    조회로 확장되어 재고 있는 리렉스담정(진통+근육이완제)이 맨 앞에, 탁센 나프록센·파스류 종류가 그 뒤에 정렬됩니다.
+    '설사해요'·'설사 증상만 있어요'·'설사약 추천해줘'·'지사제 종류 추천해줘' 같은 설사 단독 검색어는
+    '설사 지사제/위경련 및 복통약' 조회로 확장되어 재고 있는 지사제 종류가 우선 정렬됩니다.
     '철분제'·'칼슘제'·'비타민제'·'유산균제'·'해열제'·'변비약'처럼 ~제·~약이 붙은 성분·효능 명사는
     접미사를 뗀 성분명('철분'·'칼슘'·'비타민'·'유산균'·'해열'·'변비')으로도 함께 검색합니다.
     빈혈 검색어는 철분제(바코민 헤비트 우선), 간영양제 검색어는 밀크씨슬·우루사·아티소,
@@ -1221,8 +1365,17 @@ def get_category_items(category_name: str, on_sale_only: bool = False) -> str:
                 result["priority_keywords"] = ["타이레놀 500mg", "타이레놀 이알", "탁센 이부프로펜", "탁센 덱시", "탁센 나프록센"]
                 result["priority_note"] = (
                     "진통소염제 코너(진통해열/소염제)입니다. 성인 두통·몸살·열에는 재고 있는(in_stock: true) 타이레놀 500mg, "
-                    "타이레놀 이알(8시간 이알), 탁센 이부프로펜, 탁센 덱시를 우선으로 추천하고, 단독 몸살에는 탁센 나프록센 "
-                    "또는 몸살감기약 combo를 우선 추천하세요. 품절·판매중지 상품은 추천하지 않습니다."
+                    "타이레놀 이알(8시간 이알), 탁센 이부프로펜, 탁센 덱시를 우선으로 추천하고, 단독 몸살과 편두통·편두통약에는 "
+                    "탁센 나프록센을(단독 몸살은 몸살감기약 combo도) 함께 우선 추천하세요. 품절·판매중지 상품은 추천하지 않습니다."
+                )
+            elif _is_muscle_relaxant_category_name(cat_name):
+                result["items"] = _rank_items(items, _dam_item_tier)
+                result["priority_keywords"] = ["리렉스담정", "탁센 나프록센"]
+                result["priority_note"] = (
+                    "근육이완제/파스류 카테고리입니다. 어깨결림·어깨 뭉침·담 증상에는 재고 있는(in_stock: true) "
+                    "리렉스담정(진통+근육이완제)을 최우선으로 추천하고, 재고 있는 파스류(케토톱·살롱파스·타이거 밤 파스 등)와 "
+                    "탁센 나프록센을 1~2개 함께 추천하세요. 담·근육통 조제약(L4)은 '증상이 심한 경우' 버튼·조제약 요청 때만 안내하고, "
+                    "품절·판매중지 상품은 추천하지 않습니다."
                 )
             elif ai_chat.is_momsal_combo_category_name(cat_name):
                 result["items"] = _rank_items(
@@ -1238,7 +1391,7 @@ def get_category_items(category_name: str, on_sale_only: bool = False) -> str:
                 result["priority_keywords"] = ["스멕타", "로페스탑", "듀오레플러스", "스타빅", "정로환"]
                 result["priority_note"] = (
                     "설사 지사제 카테고리입니다. 설사 한 가지만 있을 때는 재고 있는(in_stock: true) 지사제 일반의약품"
-                    "(스멕타·로페스탑·듀오레플러스·스타빅·정로환)을 우선 추천하세요. 설사가 포함된 증상에서 조제약을 "
+                    "(스멕타·로페스탑·듀오레플러스·스타빅·정로환 F애프정) 종류를 2~3개 우선 추천하세요. 설사가 포함된 증상에서 조제약을 "
                     "요청하면 '증상별 조제약'에서 상품명에 '장염약'이 들어간 재고 있는 조제약을 우선 추천합니다."
                 )
             elif _is_stomach_category_name(cat_name):
@@ -2297,6 +2450,10 @@ async def api_chat(request: Request) -> Response:
                     "assistant",
                     reply_text,
                     mark_needs_staff=needs_staff_now,
+                    products=result.get("products") or [],
+                    show_delivery_fee_button=bool(result.get("show_delivery_fee_button")),
+                    show_severe_symptom_button=bool(result.get("show_severe_symptom_button")),
+                    show_child_info_button=bool(result.get("show_child_info_button")),
                 )
                 result["assistant_message_id"] = assistant_saved["id"]
             elif needs_staff_now:
@@ -2433,7 +2590,20 @@ async def api_chat_session_record_messages(request: Request) -> Response:
         role = raw.get("role")
         if role not in ("user", "assistant"):
             return JSONResponse({"ok": False, "code": "invalid_role", "error": "손님 메시지 role 은 user 또는 assistant 여야 합니다."}, status_code=400)
-        entries.append({"role": role, "text": raw.get("text")})
+        entry: dict[str, Any] = {"role": role, "text": raw.get("text")}
+        if role == "assistant":
+            # 말풍선 아래 상품 카드·버튼 메타데이터(선택) — /chat 재접속 시 복원용
+            products = raw.get("products")
+            if products is not None:
+                if not isinstance(products, list) or any(not isinstance(p, dict) for p in products):
+                    return JSONResponse(
+                        {"ok": False, "code": "invalid_products", "error": "products 형식이 올바르지 않습니다."},
+                        status_code=400,
+                    )
+                entry["products"] = products[:chat_sessions.MAX_STORED_PRODUCT_CARDS]
+            for flag in ("show_delivery_fee_button", "show_severe_symptom_button", "show_child_info_button"):
+                entry[flag] = bool(raw.get(flag))
+        entries.append(entry)
     try:
         saved = await run_in_threadpool(chat_session_store.record_messages, session_id, entries)
     except chat_sessions.ChatSessionError as exc:

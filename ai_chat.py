@@ -89,7 +89,8 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "'코프'·'화이투벤' 검색어는 배달K '기침,가래 목 감기약'(목감기 코너) 카테고리 조회로 확장되어 "
             "재고 있는 코프 계열 일반의약품(화이투벤 코프연질캡슐 등)이 앞에 정렬돼 돌아온다. "
             "'두통'·'열'·'몸살' 같은 표현은 '진통해열/소염제'(진통소염제 코너) 조회로 확장되고, "
-            "단독 몸살 표현은 탁센 나프록센·몸살감기약 combo가 앞에 정렬돼 돌아온다."
+            "단독 몸살 표현은 탁센 나프록센·몸살감기약 combo가 앞에 정렬돼 돌아온다. "
+            "'편두통'·'편두통약' 표현은 '진통해열/소염제' 조회로 확장되어 탁센 나프록센이 앞에 정렬돼 돌아온다."
         ),
         "input_schema": {
             "type": "object",
@@ -126,6 +127,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "증상별 조제약·어린이조제약 조회는 손님이 \"증상이 심한 경우\" 버튼을 누르거나 조제약을 직접 요청한 턴에서만 한다. "
             "목 통증·목감기·인후통 손님에게는 category_name=\"기침,가래 목 감기약\"(목감기 코너)을 조회해 재고 있는 코프 계열 일반의약품(화이투벤 코프연질캡슐 등)을 우선 추천한다. "
             "두통·몸살·열 손님에게는 category_name=\"진통해열/소염제\"(진통소염제 코너)을 조회해 타이레놀 500mg·타이레놀 이알·탁센 이부프로펜·탁센 덱시를 우선 추천하고, 단독 몸살에는 탁센 나프록센 또는 몸살감기약 combo를 우선 추천한다. "
+            "편두통·편두통약 손님에게는 같은 코너에서 재고 있는 탁센 나프록센을 타이레놀 500mg·타이레놀 이알과 함께 우선 추천한다. "
             "여러 카테고리가 일치하면 candidates 를, 없으면 available_categories(전체 이름)를 돌려준다."
         ),
         "input_schema": {
@@ -933,7 +935,8 @@ PAIN_CATEGORY_NAME = "진통해열/소염제"
 MOMSAL_COMBO_CATEGORY_NAME = "감기/장염약 combo(일반의약품)"
 HEADACHE_KEYWORDS = (
     "두통", "편두통", "머리아프", "머리아파", "머리가아프", "머리가아파",
-    "머리아픈", "머리아플", "머리지끈", "머리쑤시", "머리가뻑뻑", "headache",
+    "머리아픈", "머리아플", "머리지끈", "머리쑤시", "머리가뻑뻑", "headache", "migraine",
+    "nửađầu", "nuadau",
 )
 FEVER_KEYWORDS = (
     "발열", "고열", "미열", "열이나", "열이있", "열나요", "열나서", "열났",
@@ -969,6 +972,81 @@ MOMSAL_ONLY_TURN_HINT = (
     "- get_category_items(category_name=\"진통해열/소염제\") 에서 재고 있는 탁센 나프록센과 get_category_items(category_name=\"감기/장염약 combo(일반의약품)\") 에서 재고 있는 몸살감기약 combo를 확인해, 재고 있는 것 중 1~2개를 우선 추천하세요. (정확한 상품명은 도구 결과 그대로)\n"
     "- 재고 있는 약(in_stock: true, stock > 0)만 추천하고 품절·판매중지 상품은 추천하지 마세요."
 )
+
+MIGRAINE_KEYWORDS = ("편두통", "migraine", "nửađầu", "nuadau")
+MIGRAINE_TURN_HINT = (
+    "\n\n## 이번 손님 메시지 — 편두통 감지 (탁센 나프록센 · 진통소염제 코너 우선)\n"
+    "- 이번 손님 메시지는 성인 편두통(편두통약) 문의입니다.\n"
+    "- 첫 도구로 get_category_items(category_name=\"진통해열/소염제\") 을 호출해 재고 있는(in_stock: true, stock > 0) 성인용 진통소염제를 확인하세요.\n"
+    "- 타이레놀 500mg·타이레놀 이알과 함께, 재고 있는 탁센 나프록센(탁센 나프록센 1박스 10캡슐 또는 탁센 나프록센 1통 30캡슐)을 반드시 포함해 2~4개를 정확한 상품명 그대로 추천하세요. 품절·판매중지 상품은 추천하지 마세요.\n"
+    "- 편두통 조제약(편두통 1일 2회 1일분 (L21))은 일반의약품 추천 뒤 '증상이 심한 경우' 버튼이나 조제약 요청 때만 안내하고, 이번 턴에는 조제약을 조회하거나 추천하지 마세요.\n"
+    "- 15세 미만 어린이·소아 증상이면 어린이 일반의약품 규칙을 따르세요."
+)
+
+
+def is_migraine_symptom(text: Any) -> bool:
+    """편두통·편두통약 문의인지 (탁센 나프록센을 함께 우선 추천하는 턴)."""
+    compact = _compact_text(text)
+    return bool(compact) and any(keyword in compact for keyword in MIGRAINE_KEYWORDS)
+
+
+# ---------------------------------------------------------------------------
+# 어깨결림 · 담 증상 → '근육이완제/파스류' 코너 · 리렉스담정(진통+근육이완제) 우선
+# 배달K 실제 등록명: "리렉스담정(진통+근육이완제)" (카테고리 "근육이완제/파스류")
+# ---------------------------------------------------------------------------
+MUSCLE_RELAXANT_CATEGORY_NAME = "근육이완제/파스류"
+DAM_RELIEF_PRODUCT_KEYWORD = "리렉스담"
+DAM_SHOULDER_KEYWORDS = (
+    "어깨결림", "어깨가결림", "어깨결려", "어깨결리", "어깨뭉", "어깨가뭉", "어깨가뻐근", "어깨뻐근",
+    "어깨가아파", "어깨가아프", "어깨아파", "어깨아프", "어깨통증",
+    "근육통", "근육뭉", "근육이뭉", "결림", "결려", "결리",
+    "목이뭉", "목뭉", "목이뻐근", "목뻐근", "등이뭉", "등뭉", "뭉침", "뭉친",
+    "담걸", "담이걸", "담이온", "담이올", "담이심", "담으로", "담때문", "담와서",
+    "담생긴", "담생겨", "담난", "담나서", "담증상", "담인데", "담같",
+    "목담", "등담", "허리담", "어깨담",
+)
+DAM_TURN_HINT = (
+    "\n\n## 이번 손님 메시지 — 근육통·담·결림 단독 증상 감지 (근육이완제/파스류 · 리렉스담정·탁센 나프록센·파스류 우선)\n"
+    "- 이번 손님 메시지는 감기 증상 없이 근육통·담(담 걸림)·결림(어깨결림·근육 뭉침)만 있는 성인 증상입니다.\n"
+    "- 첫 도구로 get_category_items(category_name=\"근육이완제/파스류\") 를 호출해 재고 있는(in_stock: true, stock > 0) 상품을 확인하세요. "
+    "(이 카테고리가 전체메뉴의 파스·스프레이 파스·근육이완제 모음입니다.)\n"
+    "- 그중 재고 있는 리렉스담정(진통+근육이완제)과 탁센 나프록센(진통소염제)을 우선 추천하고, 재고 있는 파스류 종류(케토톱·살롱파스·신신아렉스파스·안티푸라민 파스·타이거 밤 파스·스타밤 스프레이 파스 등)를 "
+    "1~2개 이상 함께 추천하세요. (탁센 나프록센은 get_category_items(category_name=\"진통해열/소염제\") 또는 search_menu(query=\"탁센 나프록센\")으로 확인, 정확한 상품명은 도구 결과 그대로)\n"
+    "- 품절·판매중지 상품은 추천하지 마세요. 담·근육통 조제약(관절 염좌 및 근육통/담 걸렸을때 1일 2회/2일분 ( L4))은 일반의약품 추천 뒤 '증상이 심한 경우' 버튼이나 조제약 요청 때만 안내하고, "
+    "이번 턴에는 조제약을 조회하거나 추천하지 마세요.\n"
+    "- 15세 미만 어린이·소아는 어린이 일반의약품 규칙을 먼저 따르세요."
+)
+
+
+def is_dam_shoulder_symptom(text: Any) -> bool:
+    """감기 증상 없이 단독으로 말한 근육통·담·결림(어깨결림·근육 뭉침) 증상 문의인지.
+
+    - 열·목통증·기침·콧물·코막힘·가래·감기·몸살 같은 감기·몸살 증상이 함께 있으면 False
+      (그런 경우에는 기존 감기·몸살/두통·진통소염제 규칙을 따른다).
+    - '담배'·'부담'·'상담'·'담당'처럼 '담'이 다른 낱말의 일부인 경우도 제외한다.
+    """
+    raw = str(text or "")
+    compact = _compact_text(raw)
+    if not compact:
+        return False
+    matched = any(keyword in compact for keyword in DAM_SHOULDER_KEYWORDS)
+    if not matched:
+        tokens = [t for t in re.split(r"[\s,./·()\[\]~!?\"'…-]+", raw.lower()) if t]
+        matched = any(
+            t == "담" or t.startswith("담이") or t.startswith("담걸") or t.startswith("담때") or t.startswith("담으로")
+            for t in tokens
+        )
+    if not matched:
+        return False
+    cleaned = _strip_negated_symptoms(raw)
+    if is_fever_symptom(cleaned) or is_throat_pain_symptom(cleaned):
+        return False
+    compact_cleaned = _compact_text(cleaned)
+    if "몸살" in compact_cleaned:
+        return False
+    if any(keyword in compact_cleaned for keyword in COMPOSITE_EXTRA_KEYWORDS):
+        return False
+    return True
 
 
 def _strip_negated_symptoms(text: Any) -> str:
@@ -1044,6 +1122,8 @@ def pain_fever_turn_hint(user_message: Any) -> str:
     text = str(user_message or "")
     if not _adult_turn_hint_allowed(text) or not is_pain_fever_symptom(text):
         return ""
+    if is_migraine_symptom(text):
+        return MIGRAINE_TURN_HINT
     return PAIN_FEVER_TURN_HINT
 
 
@@ -1051,7 +1131,17 @@ def momsal_only_turn_hint(user_message: Any) -> str:
     text = str(user_message or "")
     if not _adult_turn_hint_allowed(text) or not is_momsal_only_symptom(text):
         return ""
+    # 근육통·담·결림은 근육이완제/파스류(리렉스담정·파스류) 규칙(DAM_TURN_HINT)을 우선 적용한다.
+    if is_dam_shoulder_symptom(text):
+        return ""
     return MOMSAL_ONLY_TURN_HINT
+
+
+def dam_turn_hint(user_message: Any) -> str:
+    text = str(user_message or "")
+    if not _adult_turn_hint_allowed(text) or not is_dam_shoulder_symptom(text):
+        return ""
+    return DAM_TURN_HINT
 
 
 def symptom_turn_hint(user_message: Any, symptom_context: str = "") -> str:
@@ -1061,6 +1151,7 @@ def symptom_turn_hint(user_message: Any, symptom_context: str = "") -> str:
         + throat_pain_turn_hint(user_message)
         + pain_fever_turn_hint(user_message)
         + momsal_only_turn_hint(user_message)
+        + dam_turn_hint(user_message)
         + diarrhea_only_turn_hint(user_message)
         + anemia_turn_hint(user_message)
         + liver_supplement_turn_hint(user_message)
@@ -1075,13 +1166,16 @@ def symptom_turn_hint(user_message: Any, symptom_context: str = "") -> str:
 # ---------------------------------------------------------------------------
 DIARRHEA_CATEGORY_NAME = "설사 지사제/위경련 및 복통약"
 STOMACH_CATEGORY_NAME = "제산제/역류성식도염/소화제"
-DIARRHEA_KEYWORDS = ("설사", "묽은변", "물변", "묽은대변", "diarrhea", "tiêu chảy")
+DIARRHEA_KEYWORDS = (
+    "설사", "지사제", "장염", "배탈", "물설사", "묽은변", "물변", "묽은대변", "diarrhea", "tiêu chảy",
+)
+DIARRHEA_COMPOUNDED_PRODUCT_KEYWORD = "장염약"
 STOMACH_KEYWORDS = (
     "속쓰림", "속쓰", "역류", "위산", "신물", "소화불량", "소화가안", "체했", "더부룩",
     "위경련", "복통", "배아파", "배가아파", "배가아프", "배아픈", "위통",
     "stomach ache", "đau dạ dày",
 )
-DIARRHEA_OTHER_SYMPTOM_KEYWORDS = tuple(k for k in COMPOSITE_EXTRA_KEYWORDS if k != "설사") + (
+DIARRHEA_OTHER_SYMPTOM_KEYWORDS = tuple(k for k in COMPOSITE_EXTRA_KEYWORDS if k not in ("설사", "배탈")) + (
     "복통", "배아파", "배가아파", "배가아프", "배아픈", "속쓰림", "속쓰", "역류", "위산",
     "위경련", "몸살", "근육통",
 )
@@ -1091,6 +1185,8 @@ DIARRHEA_ONLY_TURN_HINT = (
     "- 이번 손님 메시지는 설사 한 가지 증상만 있는 성인 증상입니다.\n"
     "- 첫 도구로 get_category_items(category_name=\"설사 지사제/위경련 및 복통약\") 을 호출해 재고 있는(in_stock: true, stock > 0) "
     "지사제 일반의약품(스멕타, 로페스탑, 듀오레플러스, 스타빅, 정로환 등)을 확인해 1~3개 우선 추천하세요.\n"
+    "- 재고 있는 지사제 종류를 2~3가지 골라(예: 스멕타, 로페스탑, 듀오레플러스, 스타빅, 정로환 F애프정) 상품명을 정확히 그대로 답변에 적어 [담기] 상품 카드가 붙게 하세요. "
+    "부스코판플러스·제일파네린정 같은 복통·진경제는 지사제 다음 순서로만 안내하세요.\n"
     "- 이번 턴에서는 조제약을 조회하거나 추천하지 마세요. 재고 있는 약만 정확한 상품명 그대로 적으세요."
 )
 
@@ -1100,6 +1196,14 @@ DIARRHEA_COMPOUNDED_TURN_HINT = (
     "- get_category_items(category_name=\"증상별 조제약\") 결과에서 상품명에 \"장염약\"이 들어간 재고 있는 조제약"
     "(예: 장염약 1일 3회/2일분 (증상체크필수)(L9))을 최우선으로 1~3개 추천하세요. "
     "(15세 미만 어린이면 get_category_items(category_name=\"어린이조제약\")에서 \"장염\" 조제약을 우선 확인)\n"
+    "- 이번 요청에는 일반의약품을 다시 나열하지 말고, 재고 있는 조제약만 정확한 상품명 그대로 적으세요."
+)
+
+DAM_COMPOUNDED_TURN_HINT = (
+    "\n\n## 이번 손님 메시지 — 담·근육통 조제약 추천 (L4 관절 염좌 및 근육통/담 걸렸을때 우선)\n"
+    "- 앞선 대화에 어깨결림·담(근육 뭉침) 증상이 있으므로 조제약은 '관절 염좌 및 근육통/담 걸렸을때 1일 2회/2일분 ( L4)'을 우선 추천하세요.\n"
+    "- get_category_items(category_name=\"증상별 조제약\") 결과에서 상품명에 \"관절 염좌\" 또는 \"담 걸렸을때\"가 들어간 재고 있는 조제약을 확인해 1~2개 추천하세요. "
+    "(15세 미만 어린이면 get_category_items(category_name=\"어린이조제약\")에서 담·근육통에 맞는 조제약을 확인)\n"
     "- 이번 요청에는 일반의약품을 다시 나열하지 말고, 재고 있는 조제약만 정확한 상품명 그대로 적으세요."
 )
 
@@ -1150,6 +1254,8 @@ def compounded_symptom_turn_hint(user_message: Any, symptom_context: str = "") -
         return ""
     if is_diarrhea_symptom(context):
         return DIARRHEA_COMPOUNDED_TURN_HINT
+    if is_dam_shoulder_symptom(context):
+        return DAM_COMPOUNDED_TURN_HINT
     return ""
 
 # ---------------------------------------------------------------------------
@@ -1768,6 +1874,8 @@ ADULT_COMPOUNDED_INDICATIONS = (
     ("L4", "관절 염좌 및 근육통/담 걸렸을때 1일 2회/2일분 ( L4)", (
         "관절염좌", "염좌", "근육통", "담걸렸", "담걸린", "담이걸", "삐었", "삔것", "접질렸",
         "관절통", "근육이아프", "근육아파", "허리삐", "허리를삐",
+        "어깨결림", "어깨가결림", "어깨뭉", "목뭉", "목담", "등담", "허리담", "어깨담",
+        "결림", "근육뭉", "근육이뭉",
     )),
     ("L5", "아킬레스건염, 1일 3회 3일분(L5)", ("아킬레스",)),
     # L6 외상(상처)치료약 — '상처연고'처럼 단순 제품 구매 문의는 제외하고 외상·찰과상만 인정
@@ -1859,6 +1967,9 @@ def recovery_categories_for_turn(user_message: Any, symptom_context: str = "", r
         context_c = f"{symptom_context} {text} {reply}"
         return ["어린이조제약" if _mentions_child(context_c) else "증상별 조제약"]
     cats: list[str] = []
+    if is_dam_shoulder_symptom(text):
+        cats.append(MUSCLE_RELAXANT_CATEGORY_NAME)
+        cats.append(PAIN_CATEGORY_NAME)  # 탁센 나프록센 카드 보강
     if is_throat_pain_symptom(text):
         cats.append(THROAT_CATEGORY_NAME)
     if is_momsal_only_symptom(text):
@@ -2189,12 +2300,21 @@ def build_system_prompt(
 
 ## 두통 · 몸살 · 열 증상 추천 규칙 (최우선 — '진통소염제 코너' = "진통해열/소염제")
 - 성인(15세 이상)이 "두통", "머리가 아파요", "몸살", "몸살에 열도 나요", "열이 나요", "발열", "오한"처럼 두통·몸살·열 증상을 말하면 먼저 get_category_items(category_name="진통해열/소염제")로 진통소염제 코너를 조회하고, 지금 재고 있는(in_stock: true, stock > 0) 성인용 진통소염제 중 타이레놀 500mg, 타이레놀 이알(8시간 이알), 탁센 이부프로펜, 탁센 덱시(탁센 덱시연질캡슐)를 우선으로 2~4개 추천하세요. (정확한 상품명은 도구 결과에 나온 그대로)
+- 편두통: 손님이 "편두통", "편두통약"을 물으면 같은 진통소염제 코너에서 지금 재고 있는(in_stock: true, stock > 0) 탁센 나프록센(탁센 나프록센 1박스 10캡슐 또는 탁센 나프록센 1통 30캡슐)을 타이레놀 500mg·타이레놀 이알과 함께 반드시 포함해 우선 추천하세요. 편두통 조제약(편두통 1일 2회 1일분 (L21))은 일반의약품 추천 뒤 "증상이 심한 경우" 버튼(조제약 추천)에서 안내하고, 이 턴에서 조제약을 먼저 나열하지 마세요.
 - 단독 몸살: 손님이 "몸살만 있어요", "몸살기운만 있어요", "근육통만 있어요", "몸살인데 열이나 두통은 없어요"처럼 열·두통·기침·콧물·목 통증 없이 몸살(몸살기운·근육통)만 말하면, 재고 있는 탁센 나프록센(탁센 나프록센 1박스 10캡슐 또는 1통 30캡슐) 또는 몸살감기약 combo를 우선 추천하세요. (탁센 나프록센은 get_category_items(category_name="진통해열/소염제"), 몸살감기약 combo는 get_category_items(category_name="감기/장염약 combo(일반의약품)") 또는 search_menu(query="몸살")로 재고·정확한 상품명을 확인)
 - 타이레놀 우먼스·게보린·이지엔6 등 생리통 위주 제품이나 파스·근육이완제는 이 증상의 1차 추천에서 빼고, 품절·판매중지 상품은 절대 추천하지 말고 재고 있는 약(in_stock: true)만 정확한 상품명 그대로 추천하세요.
+- 담·근육통 조제약(관절 염좌 및 근육통/담 걸렸을때 1일 2회/2일분 ( L4))은 "증상이 심한 경우" 버튼이나 조제약 요청 때만 추천하고, 일반의약품 추천 전에 조제약을 먼저 조회·나열하지 마세요.
 - 15세 미만 어린이·소아·유아의 두통·열·몸살은 위 "단일 증상 · 어린이 증상 추천 규칙"을 먼저 따르세요(어린이 일반의약품). 이 경우 어른용 타이레놀 500mg·탁센 등을 추천하지 마세요.
 
+## 어깨결림 · 담 · 근육통 추천 규칙 (근육이완제/파스류 · 리렉스담정 · 탁센 나프록센 · 파스류 우선)
+- 감기 증상 없이 단독으로 "근육통", "담", "결림", "어깨결림", "어깨 뭉침", "근육 뭉침", "담 걸렸어요", "목 담"처럼 근육통·담·결림 증상을 말하면 먼저 get_category_items(category_name="근육이완제/파스류")로 조회하고(전체메뉴의 파스·스프레이 파스·근육이완제 모음), 지금 재고 있는(in_stock: true, stock > 0) 리렉스담정(진통+근육이완제)을 맨 먼저 추천하세요. 탁센 나프록센은 get_category_items(category_name="진통해열/소염제") 또는 search_menu(query="탁센 나프록센")으로 재고를 확인해 함께 추천하세요. (정확한 상품명은 도구 결과에 나온 그대로)
+- 리렉스담정·탁센 나프록센과 함께 재고 있는 파스류 종류(케토톱·살롱파스·신신아렉스파스·안티푸라민 파스·타이거 밤 파스·스타밤 스프레이 파스 등)를 1~2개 이상 꼭 함께 추천하세요. 품절·판매중지 상품은 추천하지 말고 재고 있는 약(in_stock: true)만 정확한 상품명 그대로 추천하세요.
+- 감기 증상(열·목통증·기침·콧물·코막힘·가래·감기)을 동반한 몸살·근육통은 이 규칙을 적용하지 말고 위 "두통 · 몸살 · 열 증상 추천 규칙"과 감기·목감기 규칙을 따르세요.
+- 담·근육통 조제약(관절 염좌 및 근육통/담 걸렸을때 1일 2회/2일분 ( L4))은 "증상이 심한 경우" 버튼이나 조제약 요청 때만 추천하고, 일반의약품 추천 전에 조제약을 먼저 조회·나열하지 마세요.
+- 15세 미만 어린이·소아는 위 "단일 증상 · 어린이 증상 추천 규칙"을 먼저 따르세요(어린이 일반의약품).
+
 ## 설사 · 소화기 증상 추천 규칙 (지사제 우선 · 조제약은 장염약)
-- 손님이 "설사" 한 가지만 말하면(예: "설사만 있어요", "설사가 나요" — 열·두통·속쓰림·복통 등 다른 증상 없이) 먼저 get_category_items(category_name="설사 지사제/위경련 및 복통약")으로 재고 있는(in_stock: true, stock > 0) 일반의약품 지사제(예: 스멕타, 로페스탑, 듀오레플러스, 스타빅, 정로환)를 조회해 1~3개 우선 추천하세요. 이 단계에서는 조제약을 조회하거나 추천하지 않습니다.
+- 손님이 "설사" 한 가지만 말하면(예: "설사만 있어요", "설사해요", "설사 증상만 있어요", "설사약 추천해줘", "지사제 종류 추천해줘", "물변이에요" — 열·두통·속쓰림·복통 등 다른 증상 없이) 먼저 get_category_items(category_name="설사 지사제/위경련 및 복통약")으로 재고 있는(in_stock: true, stock > 0) 일반의약품 지사제(예: 스멕타, 로페스탑, 듀오레플러스, 스타빅, 정로환)를 조회해 지사제 종류를 2~3개 우선 추천하세요. 이 단계에서는 조제약을 조회하거나 추천하지 않습니다.
 - "속쓰림, 설사, 열"처럼 설사가 다른 증상과 함께 있으면 증상별로 각각의 일반의약품을 조회해 추천하세요. (속쓰림·소화불량 → get_category_items(category_name="제산제/역류성식도염/소화제"), 설사 → get_category_items(category_name="설사 지사제/위경련 및 복통약"), 열·두통 → get_category_items(category_name="진통해열/소염제")) 각 카테고리에서 재고 있는 약(in_stock: true)만, 정확한 상품명 그대로 추천합니다. search_menu(query="속쓰림")·search_menu(query="설사") 원래 검색 결과는 부정확할 수 있으므로 위 카테고리 조회 결과를 기준으로 하세요.
 - 설사 증상이 있는 대화에서 손님이 "증상이 심한 경우" 버튼을 누르거나 조제약을 직접 요청하면(설사 단독이든 다른 증상과 복합이든), get_category_items(category_name="증상별 조제약") 결과에서 상품명에 "장염약"이 들어간 재고 있는 조제약(예: 장염약 1일 3회/2일분 (증상체크필수)(L9))을 최우선으로 1~3개 추천하세요. 15세 미만 어린이면 get_category_items(category_name="어린이조제약")에서 "장염" 조제약을 우선 찾고, 없으면 재고 있는 어린이조제약을 안내하며 약사 확인을 권하세요. 이 요청에는 일반의약품을 다시 나열하지 마세요.
 
