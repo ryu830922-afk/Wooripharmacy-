@@ -1418,6 +1418,22 @@ def _name_tokens(name: Any) -> list[str]:
     return tokens
 
 
+# 복용법·단위 토막 (예: 1일, 2회, 3일분, 1일분, 아침, 저녁) — 조제약 상품명들이 모두 공유한다.
+# 이런 토막만 겹치는 것은 약 이름 매칭이 아니므로 카드 매칭 근거로 쓰지 않는다.
+_DOSAGE_TOKEN_RE = re.compile(
+    r"^(?:"
+    r"하루|매일|매회|매번|아침|점심|저녁|아침저녁|아침점심저녁|식전|식후|취침전|취침시|필요시|수시로|"
+    r"(?:\d+|[일이삼사오육칠팔구십]+)(?:일분?|일마다|일씩|회분?씩?|번씩?|시간(?:마다|간격|에)?)|"
+    r"(?:\d+일)?\d+(?:회|번)씩?"
+    r")$"
+)
+
+
+def _is_dosage_token(token: str) -> bool:
+    """'1일', '2회', '3일분', '아침', '저녁' 처럼 복용법·단위만 나타내는 토막인지."""
+    return bool(token) and bool(_DOSAGE_TOKEN_RE.match(token))
+
+
 def _packaging_tokens(name: Any) -> set[str]:
     core = _strip_parenthetical(name)
     out: set[str] = set()
@@ -1592,7 +1608,10 @@ def select_product_cards(
         hits = sum(1 for t in tokens if t in norm_reply)
         ratio = (hits / len(tokens)) if tokens else 0.0
         lead = tokens[0] if tokens else ""
-        lead_hit = bool(lead and len(lead) >= 2 and lead in norm_reply)
+        lead_ok = bool(lead and len(lead) >= 2 and not _is_dosage_token(lead))
+        lead_hit = bool(lead_ok and lead in norm_reply)
+        # 복용·단위 토막(1일·2회·3일분·아침·저녁 등)을 뺀 실제 약품명 토막 중 본문에 온 것이 있는지
+        name_hits = [t for t in tokens if not _is_dosage_token(t) and t in norm_reply]
         # 답변에 다른 제품의 포장단위(예: '1박스 10캡슐')가 있는데 이 제품의 포장단위와 다르면 제외
         pack_conflict = bool(pack_tokens) and bool(reply_pack) and not (pack_tokens & reply_pack)
         infos.append({
@@ -1603,6 +1622,7 @@ def select_product_cards(
             "ratio": ratio,
             "lead": lead,
             "lead_hit": lead_hit,
+            "name_hit": bool(name_hits),
             "core_digits": set(re.findall(r"\d+", core)),
             "pack_conflict": pack_conflict,
         })
@@ -1625,6 +1645,11 @@ def select_product_cards(
         if any(token_set <= ex for ex in exact_token_sets):
             continue
         hits, ratio = info["hits"], info["ratio"]
+        # 복용법·단위 토막(1일·2회·3일분·아침·저녁 등)만 겹친 상품은 매칭하지 않는다.
+        # 핵심 약품명(lead)을 포함한 실제 약품명 토막이 본문에 하나도 없으면 카드로 붙이지 않는다.
+        # (예: 조제약들이 모두 '1일 N회 N일분'을 공유해도 다른 질환 조제약이 섞이지 않게 한다)
+        if not info["name_hit"]:
+            continue
         # 3토막 이상이면 1개만 빠져도 허용하지만, 2토막짜리 이름은 둘 다 나와야 한다.
         if ratio >= 0.6 and hits >= max(1, len(tokens) - 1):
             _add(info["item"])
