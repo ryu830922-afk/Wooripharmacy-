@@ -223,6 +223,7 @@
     max-height: 120px; line-height: 1.4; outline: none; background: #fff;
   }
   .composer textarea:focus { border-color: var(--teal); box-shadow: 0 0 0 3px rgba(15,118,110,.12); }
+  .composer textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .composer-row button {
     flex: 0 0 auto; border: none; background: var(--teal); color: #fff; border-radius: 14px;
     padding: 10px 15px; font-size: 14px; font-weight: 800; height: 42px;
@@ -633,7 +634,7 @@
     <div class="composer-row">
       <input id="chatPhotoInput" class="photo-input" type="file" accept="image/*" aria-label="사진 또는 카메라로 첨부">
       <button id="chatPhotoBtn" class="photo-btn" type="button" aria-label="사진·카메라 첨부" title="사진·카메라 첨부">📷</button>
-      <textarea id="chatInput" rows="1" maxlength="2000" placeholder="약 이름이나 증상을 적어주세요 (한국어 · Tiếng Việt · English)" enterkeyhint="send" aria-label="메시지 입력"></textarea>
+      <textarea id="chatInput" rows="1" maxlength="2000" placeholder="약 이름 및 증상 입력해주세요" enterkeyhint="send" aria-label="메시지 입력"></textarea>
       <button id="sendBtn" type="submit">전송</button>
     </div>
   </form>

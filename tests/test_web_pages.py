@@ -24,6 +24,10 @@ def test_chat_page_served_as_mobile_html(client):
     assert "/api/shop" in html
     assert "담기" in html
     assert "계좌이체" in html
+    # 하단 채팅 입력창 안내 문구는 한 줄로 짧게 — 새 문구만 남고 예전 긴 문구는 없음
+    assert 'id="chatInput" rows="1" maxlength="2000" placeholder="약 이름 및 증상 입력해주세요"' in html
+    assert "약 이름이나 증상을 적어주세요 (한국어 · Tiếng Việt · English)" not in html
+    assert ".composer textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }" in html
     assert "5초" in html or "5000" in html
     # 배달비·최소주문금액 정책 안내 (첫 인사·장바구니·주문서)
     assert "호치민 전역 배달 가능 · 2.5km 이내 무료 · 지정 구역 500,000동 이상 무료 · 그 외 도로거리 2.5km 초과 시 기본 30,000동 + 추가 2km당 10,000동" in html

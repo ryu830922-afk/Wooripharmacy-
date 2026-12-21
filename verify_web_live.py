@@ -180,6 +180,12 @@ def main() -> int:
         chat_html = client.get("/chat")
         check(chat_html.status_code == 200 and "우리약국" in chat_html.text and "/api/chat" in chat_html.text, "/chat HTML 200")
         check("welcome_notice" in chat_html.text and "welcome-notice" in chat_html.text, "/chat HTML 에 첫 인사 공지 박스 코드")
+        check(
+            'placeholder="약 이름 및 증상 입력해주세요"' in chat_html.text
+            and "약 이름이나 증상을 적어주세요" not in chat_html.text
+            and ".composer textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }" in chat_html.text,
+            "/chat 입력창 안내 문구 한 줄 '약 이름 및 증상 입력해주세요'",
+        )
         check("white-space: pre-line" in chat_html.text and "/shinhan-qr.jpg" in chat_html.text, "/chat HTML 에 줄바꿈 공지·VietQR 코드")
         check('data-payment="bank_transfer"' in chat_html.text and 'data-payment="cash"' in chat_html.text, "/chat HTML 에 결제수단 버튼(계좌이체/현금결제)")
         check("700-027-731495" in chat_html.text and "574401-01-310736" in chat_html.text, "/chat HTML 에 입금 계좌 안내")
