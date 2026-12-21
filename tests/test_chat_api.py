@@ -42,6 +42,17 @@ class ToolUseBlock:
         return {"type": "tool_use", "id": self.id, "name": self.name, "input": self.input}
 
 
+class ThinkingBlock:
+    type = "thinking"
+
+    def __init__(self, thinking: str, signature: str = "sig_test") -> None:
+        self.thinking = thinking
+        self.signature = signature
+
+    def model_dump(self, exclude_none: bool = True) -> dict:
+        return {"type": "thinking", "thinking": self.thinking, "signature": self.signature}
+
+
 class FakeResponse:
     def __init__(self, content, stop_reason: str = "end_turn", input_tokens: int = 100, output_tokens: int = 20) -> None:
         self.content = content
@@ -188,12 +199,12 @@ def test_chat_tool_use_loop_calls_deliveryk_and_returns_cards(client, install_fa
     assert data["shop"]["open"] == "08:00"
     assert data["shop"]["summary"]
 
-    # Anthropic 호출 검증: 모델·도구·시스템 프롬프트·thinking 없음
+    # Anthropic 호출 검증: 모델·도구·시스템 프롬프트·thinking between_tools
     assert len(fake.messages.calls) == 2
     first = fake.messages.calls[0]
     assert first["model"] == "claude-sonnet-5-5"
     assert [t["name"] for t in first["tools"]] == TOOL_NAMES
-    assert first["thinking"] == {"type": "disabled"}
+    assert first["thinking"] == {"type": "between_tools"}
     assert "실시간" in first["system"] and "우리약국" in first["system"]
     assert first["messages"] == [{"role": "user", "content": "타이레놀 얼마예요?"}]
 
@@ -207,6 +218,38 @@ def test_chat_tool_use_loop_calls_deliveryk_and_returns_cards(client, install_fa
     assert all(b["type"] == "tool_result" for b in tool_results)
     assert "타이레놀 500mg" in tool_results[1]["content"]
     assert "is_error" not in tool_results[0]
+
+
+def test_thinking_blocks_between_tools_are_passed_back_but_not_shown(client, install_fake, stub_dk):
+    fake = install_fake([
+        FakeResponse(
+            [
+                ThinkingBlock("먼저 가격을 확인해 볼게요."),
+                ToolUseBlock("tu_1", "search_menu", {"query": "타이레놀"}),
+            ],
+            stop_reason="tool_use",
+        ),
+        FakeResponse([
+            ThinkingBlock("재고도 확인했어요."),
+            TextBlock("타이레놀 500mg은 15,000동이고 재고가 있어요."),
+        ]),
+    ])
+    data = client.post("/api/chat", json=_user_msg("타이레놀 얼마예요?")).json()
+    assert data["ok"] is True
+    assert data["reply"] == "타이레놀 500mg은 15,000동이고 재고가 있어요."
+    assert "확인해 볼게요" not in data["reply"]
+    assert "재고도 확인했어요" not in data["reply"]
+
+    # thinking 블록은 도구 호출 이어가기용으로 그대로 되돌려 보낸다.
+    second = fake.messages.calls[1]
+    assistant_content = second["messages"][1]["content"]
+    assert assistant_content[0] == {
+        "type": "thinking",
+        "thinking": "먼저 가격을 확인해 볼게요.",
+        "signature": "sig_test",
+    }
+    assert assistant_content[1]["type"] == "tool_use"
+    assert second["thinking"] == {"type": "between_tools"}
 
 
 def test_cards_only_for_products_mentioned_in_reply(client, install_fake, stub_dk):
@@ -319,6 +362,7 @@ def test_max_tool_rounds_falls_back_to_final_answer_without_tools(client, instal
     assert len(fake.messages.calls) == ai_chat.MAX_TOOL_ROUNDS + 1
     assert "tools" in fake.messages.calls[0]
     assert "tools" not in fake.messages.calls[-1]
+    assert all(c["thinking"] == {"type": "between_tools"} for c in fake.messages.calls)
     # 마지막 호출 전에는 모든 tool_use 에 tool_result 가 채워져 있어야 한다
     last_messages = fake.messages.calls[-1]["messages"]
     assert last_messages[-1]["role"] == "user"

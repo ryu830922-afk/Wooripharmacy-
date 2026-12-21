@@ -512,7 +512,9 @@ class PharmacyChat:
                     max_tokens=MAX_TOKENS,
                     system=system,
                     tools=TOOL_SPECS,
-                    thinking={"type": "disabled"},
+                    # 이 모델은 thinking 을 {"type": "disabled"} 로 끄면 400 을 돌려준다.
+                    # Anthropic 안내대로 {"type": "between_tools"} 로 thinking 을 끈다.
+                    thinking={"type": "between_tools"},
                     messages=api_messages,
                 )
                 _track_usage(response)
@@ -545,7 +547,7 @@ class PharmacyChat:
                     model=model,
                     max_tokens=MAX_TOKENS,
                     system=system,
-                    thinking={"type": "disabled"},
+                    thinking={"type": "between_tools"},
                     messages=api_messages,
                 )
                 _track_usage(response)
