@@ -54,7 +54,7 @@ STATUS_ALIASES = {
 
 PAYMENT_METHODS: dict[str, str] = {
     "bank_transfer": "계좌이체",
-    "cash": "현금",
+    "cash": "만나서 현금결제",
     "pay_on_delivery": "배달 시 결제",
 }
 PAYMENT_ALIASES = {
@@ -67,6 +67,9 @@ PAYMENT_ALIASES = {
     "cash": "cash",
     "현금": "cash",
     "현금결제": "cash",
+    "현금 결제": "cash",
+    "만나서 현금결제": "cash",
+    "만나서현금결제": "cash",
     "pay_on_delivery": "pay_on_delivery",
     "pay-on-delivery": "pay_on_delivery",
     "cod": "pay_on_delivery",
@@ -124,7 +127,7 @@ def normalize_payment(value: Any) -> str:
     code = PAYMENT_ALIASES.get(key) or PAYMENT_ALIASES.get(key.lower())
     if not code or code not in PAYMENT_METHODS:
         raise OrderError(
-            "결제 방법을 선택해 주세요. (계좌이체 / 현금 / 배달 시 결제)",
+            "결제 방법을 선택해 주세요. (계좌이체 / 현금결제)",
             code="invalid_payment",
         )
     return code

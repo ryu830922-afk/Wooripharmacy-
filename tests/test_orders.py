@@ -166,12 +166,51 @@ def test_order_rejects_too_many_items(client, tmp_store, stub_dk):
 
 
 def test_payment_method_korean_labels_are_accepted(client, tmp_store, stub_dk):
-    for label, code in [("계좌이체", "bank_transfer"), ("현금", "cash"), ("배달 시 결제", "pay_on_delivery")]:
+    cases = [
+        ("계좌이체", "bank_transfer", "계좌이체"),
+        ("현금", "cash", "만나서 현금결제"),
+        ("현금결제", "cash", "만나서 현금결제"),
+        ("만나서 현금결제", "cash", "만나서 현금결제"),
+        ("배달 시 결제", "pay_on_delivery", "배달 시 결제"),
+    ]
+    for label, code, expected_label in cases:
         resp = _create(client, payment_method=label)
         assert resp.status_code == 201, resp.text
         order = resp.json()["order"]
         assert order["payment_method"] == code
-        assert order["payment_label"] == label
+        assert order["payment_label"] == expected_label
+
+
+def test_cash_and_bank_transfer_payment_methods_flow_to_admin_and_telegram(client, tmp_store, stub_dk, monkeypatch):
+    login = client.post("/api/admin/login", json={"password": "woori7537"})
+    assert login.status_code == 200
+    sent: list[str] = []
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "bot-token")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "12345")
+    monkeypatch.setattr(server, "send_telegram", lambda text: sent.append(text) or True)
+
+    bank = _create(client, payment_method="bank_transfer")
+    assert bank.status_code == 201, bank.text
+    bank_order = bank.json()["order"]
+    assert bank_order["payment_method"] == "bank_transfer" and bank_order["payment_label"] == "계좌이체"
+
+    cash = _create(client, payment_method="cash")
+    assert cash.status_code == 201, cash.text
+    cash_order = cash.json()["order"]
+    assert cash_order["payment_method"] == "cash"
+    assert cash_order["payment_label"] == "만나서 현금결제"
+
+    # /admin 주문 목록에 선택한 결제수단이 그대로 표시된다
+    listed = client.get("/api/admin/orders").json()["orders"]
+    by_id = {o["order_id"]: o for o in listed}
+    assert by_id[bank_order["order_id"]]["payment_label"] == "계좌이체"
+    assert by_id[cash_order["order_id"]]["payment_method"] == "cash"
+    assert by_id[cash_order["order_id"]]["payment_label"] == "만나서 현금결제"
+
+    # 텔레그램 새 주문 알림에도 결제수단이 그대로 표시된다
+    assert len(sent) == 2
+    assert "결제: 계좌이체" in sent[0]
+    assert "결제: 만나서 현금결제" in sent[1]
 
 
 def test_delivery_fee_follows_shop_policy_3km_free_grab_over_3km(client, tmp_store, monkeypatch):

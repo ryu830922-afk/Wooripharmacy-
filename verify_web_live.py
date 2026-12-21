@@ -28,6 +28,7 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
 from deliveryk import DeliveryKClient  # noqa: E402
+import ai_settings  # noqa: E402
 
 RESULTS = {"pass": 0, "fail": 0, "failures": []}
 
@@ -126,9 +127,16 @@ def main() -> int:
         chat_html = client.get("/chat")
         check(chat_html.status_code == 200 and "우리약국" in chat_html.text and "/api/chat" in chat_html.text, "/chat HTML 200")
         check("welcome_notice" in chat_html.text and "welcome-notice" in chat_html.text, "/chat HTML 에 첫 인사 공지 박스 코드")
+        check("white-space: pre-line" in chat_html.text and "/shinhan-qr.jpg" in chat_html.text, "/chat HTML 에 줄바꿈 공지·VietQR 코드")
+        check('data-payment="bank_transfer"' in chat_html.text and 'data-payment="cash"' in chat_html.text, "/chat HTML 에 결제수단 버튼(계좌이체/현금결제)")
+        check("700-027-731495" in chat_html.text and "574401-01-310736" in chat_html.text, "/chat HTML 에 입금 계좌 안내")
+        qr_resp = client.get("/shinhan-qr.jpg")
+        check(qr_resp.status_code == 200 and qr_resp.headers.get("content-type", "").startswith("image/jpeg") and len(qr_resp.content) > 1000, "GET /shinhan-qr.jpg 200 JPEG 이미지")
         admin_html = client.get("/admin")
         check(admin_html.status_code == 200 and "주문판" in admin_html.text and "/api/admin/login" in admin_html.text, "/admin HTML 200")
         check("AI 답변 설정" in admin_html.text and "/api/admin/ai-settings" in admin_html.text and "비우기" in admin_html.text, "/admin HTML 에 ⚙️ AI 답변 설정 폼")
+        check('<textarea id="welcomeNotice"' in admin_html.text and 'maxlength="1000"' in admin_html.text, "/admin 첫 인사 공지 여러 줄 입력칸(최대 1,000자)")
+        check("google.com/maps/search/?api=1&query=" in admin_html.text and "google.com/maps/dir/?api=1&origin=" in admin_html.text and "약국에서 거리·경로" in admin_html.text, "/admin 주문 주소 → 구글지도 링크·경로 버튼")
         status = client.get("/api/status").json()
         check(status.get("ai_configured") is False and status.get("chat_model") == "claude-sonnet-5-5", "/api/status: AI 미설정·기본 모델")
 
@@ -143,6 +151,10 @@ def main() -> int:
         check(shop.get("delivery", {}).get("delivery_fee_text") == "3km 이내 무료 (3km 이상 그랩비 기준)", "배달비 정책: 3km 이내 무료 (3km 이상 그랩비 기준)")
         check(shop.get("delivery", {}).get("min_order_vnd") == 100000, "최소주문금액 100,000동")
         check(shop.get("order_policy", {}).get("delivery_free_radius_km") == 3, "order_policy 3km")
+        check(shop.get("order_policy", {}).get("payment_accounts", {}).get("vietnam", {}).get("account_number") == "700-027-731495", "order_policy 베트남 계좌")
+        check(shop.get("order_policy", {}).get("payment_accounts", {}).get("korea", {}).get("account_number") == "574401-01-310736", "order_policy 한국 계좌")
+        check("주문을 취소" in shop.get("order_policy", {}).get("cancellation_policy", ""), "order_policy 배송중 취소 재주문 불가")
+        check(shop.get("welcome_notice") == ai_settings.DEFAULT_WELCOME_NOTICE, "/api/shop 기본 첫 인사 공지 = 기본 공지")
 
         section("4. /api/chat (키 없음 → 친절 안내)")
         chat_resp = client.post("/api/chat", json={"messages": [{"role": "user", "content": "지금 영업해요?"}]})
@@ -184,6 +196,7 @@ def main() -> int:
         check(order.get("subtotal_vnd") == expected_subtotal, "상품 합계 = 실제 판매가 × 수량")
         check(order.get("total_vnd") == expected_subtotal + expected_fee, "합계 = 상품가 + 배달비")
         check(order.get("status") == "pending" and order.get("status_label") == "접수 대기", "초기 상태 접수 대기")
+        check(order.get("payment_method") == "bank_transfer" and order.get("payment_label") == "계좌이체", "주문 결제수단 계좌이체")
 
         poll = client.get(f"/api/orders/{order_id}", params={"token": token})
         check(poll.status_code == 200 and poll.json()["order"]["status"] == "pending", "고객 폴링 200 · 접수 대기")
@@ -207,9 +220,9 @@ def main() -> int:
         check(client.get("/api/admin/ai-settings").status_code == 401, "로그인 없이 AI 설정 조회 → 401")
         check(client.put("/api/admin/ai-settings", json={"custom_instructions": "x"}).status_code == 401, "로그인 없이 AI 설정 저장 → 401")
         settings0 = admin.get("/api/admin/ai-settings").json()
-        check(settings0.get("ok") is True and settings0["settings"] == {"custom_instructions": "", "welcome_notice": "", "updated_at": ""}, "기본 AI 설정은 빈 값")
-        check(client.get("/api/shop").json().get("welcome_notice") == "", "/api/shop 기본 welcome_notice 빈 값")
-        notice_text = "오늘은 저녁 8시에 조기 마감합니다"
+        check(settings0.get("ok") is True and settings0["settings"] == {"custom_instructions": "", "welcome_notice": ai_settings.DEFAULT_WELCOME_NOTICE, "updated_at": ""}, "기본 AI 설정: 지침은 빈 값, 첫 인사 공지는 기본 공지")
+        check(client.get("/api/shop").json().get("welcome_notice") == ai_settings.DEFAULT_WELCOME_NOTICE, "/api/shop 기본 welcome_notice = 기본 공지")
+        notice_text = "오늘은 저녁 8시에 조기 마감합니다\n- (베트남계좌) SHINHAN BANK 700-027-731495 Ryu yeon wook"
         instruction_text = "오늘 오후 2~4시 임시 휴무입니다\n계좌이체 시 5% 할인"
         put = admin.put("/api/admin/ai-settings", json={"custom_instructions": instruction_text, "welcome_notice": notice_text})
         put_data = put.json()
@@ -243,6 +256,14 @@ def main() -> int:
         cancel = admin.post(f"/api/admin/orders/{second['order_id']}/status", json={"status": "cancelled"})
         check(cancel.status_code == 200 and cancel.json()["order"]["status"] == "cancelled", "취소 처리")
         check(client.get(f"/api/orders/{second['order_id']}", params={"token": second["order_token"]}).json()["order"]["status"] == "cancelled", "고객 폴링에 취소 표시")
+
+        # 현금결제 선택 → 만나서 현금결제로 저장·/admin 표시
+        cash_resp = client.post("/api/orders", json={**payload, "payment_method": "cash"})
+        cash_data = cash_resp.json()
+        check(cash_resp.status_code == 201 and cash_data.get("order", {}).get("payment_method") == "cash" and cash_data.get("order", {}).get("payment_label") == "만나서 현금결제", "현금결제 주문(만나서 현금결제) 생성")
+        cash_id = cash_data.get("order_id")
+        admin_orders2 = admin.get("/api/admin/orders").json().get("orders", [])
+        check(any(o.get("order_id") == cash_id and o.get("payment_label") == "만나서 현금결제" for o in admin_orders2), "/admin 주문 목록에 만나서 현금결제 표시")
 
         section("8. 서버 재시작 후 SQLite 영속성")
         stop_server(proc)

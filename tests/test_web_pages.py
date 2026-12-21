@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import pytest
 
+import ai_settings
 import server
 from conftest import StubDeliveryK
 from deliveryk import DeliveryKError
@@ -33,6 +34,15 @@ def test_chat_page_served_as_mobile_html(client):
     assert "welcome_notice" in html
     assert "welcome-notice" in html
     assert "wn-head" in html and "wn-text" in html
+    assert "white-space: pre-line" in html  # 여러 줄 공지 줄바꿈 표시
+    # 결제수단 버튼(계좌이체/현금결제) + 계좌이체 안내(QR·계좌번호)
+    assert 'data-payment="bank_transfer"' in html and 'data-payment="cash"' in html
+    assert "계좌이체" in html and "현금결제" in html
+    assert "/shinhan-qr.jpg" in html and 'src="/shinhan-qr.jpg"' in html
+    assert "700-027-731495" in html and "Ryu yeon wook" in html
+    assert "574401-01-310736" in html and "류연욱" in html
+    assert "payInfoBank" in html and "payInfoCash" in html
+    assert "복사" in html
 
 
 def test_admin_page_served_as_html(client):
@@ -51,10 +61,17 @@ def test_admin_page_served_as_html(client):
     assert "/api/admin/ai-settings" in html
     assert "customInstructions" in html and "custom_instructions" in html
     assert "welcomeNotice" in html and "welcome_notice" in html
+    assert '<textarea id="welcomeNotice"' in html and 'maxlength="1000"' in html
     assert "사장님 추가 안내 지침" in html
     assert "첫 인사 공지" in html
     assert "비우기" in html
     assert "오늘 오후 2~4시 임시 휴무입니다" in html  # placeholder 예시
+    # 주문 카드 주소 클릭 → 구글지도 검색 · 약국 출발 거리·경로 버튼
+    assert "https://www.google.com/maps/search/?api=1&query=" in html
+    assert "https://www.google.com/maps/dir/?api=1&origin=" in html
+    assert "noopener noreferrer" in html
+    assert "약국에서 거리·경로" in html
+    assert "SHOP_MAP_ORIGIN" in html
 
 
 def test_api_status_without_api_key(client, monkeypatch):
@@ -91,8 +108,12 @@ def test_api_shop_returns_live_fields_from_deliveryk_client(client, stub_dk):
     assert data["delivery"]["min_order_text"] == "100,000동 이상"
     assert data["order_policy"]["min_order_vnd"] == 100000
     assert "3km" in data["order_policy"]["delivery_fee_policy"]
+    assert "700-027-731495" in data["order_policy"]["payment_policy"]
+    assert data["order_policy"]["payment_accounts"]["vietnam"]["account_number"] == "700-027-731495"
+    assert data["order_policy"]["payment_accounts"]["korea"]["account_number"] == "574401-01-310736"
+    assert "주문을 취소" in data["order_policy"]["cancellation_policy"]
     assert "phone" in data["shop"]
-    assert data["welcome_notice"] == ""  # 사장님 첫 인사 공지 (기본은 비어 있음)
+    assert data["welcome_notice"] == ai_settings.DEFAULT_WELCOME_NOTICE  # 첫 인사 공지 기본값
 
 
 def test_api_shop_reports_delivery_error_friendly(client, monkeypatch):
@@ -114,3 +135,12 @@ def test_api_shop_unexpected_exception_is_handled(client, monkeypatch):
     resp = client.get("/api/shop")
     assert resp.status_code == 502
     assert resp.json()["ok"] is False
+
+
+def test_shinhan_qr_image_served(client):
+    resp = client.get("/shinhan-qr.jpg")
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("image/jpeg")
+    assert resp.content[:3] == b"\xff\xd8\xff"  # JPEG 매직 바이트
+    assert len(resp.content) > 1000
+    assert "max-age" in resp.headers.get("cache-control", "")

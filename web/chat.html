@@ -110,10 +110,10 @@
   .bubble .welcome-notice {
     margin-top: 9px; padding: 9px 11px; border-radius: 11px;
     background: #fff7e6; border: 1px solid #fcd34d; border-left: 4px solid #f59e0b;
-    color: #78350f;
+    color: #78350f; white-space: pre-line;
   }
   .bubble .welcome-notice .wn-head { font-size: 11.5px; font-weight: 800; color: var(--amber); letter-spacing: .2px; margin-bottom: 2px; }
-  .bubble .welcome-notice .wn-text { font-size: 13.5px; font-weight: 700; line-height: 1.45; white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; }
+  .bubble .welcome-notice .wn-text { font-size: 13.5px; font-weight: 700; line-height: 1.45; white-space: pre-line; word-break: break-word; overflow-wrap: anywhere; }
 
   /* product cards */
   .cards {
@@ -223,6 +223,28 @@
   .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
   .form-note { font-size: 11.5px; color: var(--muted); line-height: 1.45; margin-top: 4px; }
   .form-error { color: var(--red); font-size: 12.5px; margin-top: 6px; font-weight: 600; }
+  /* 결제수단 버튼 (계좌이체 / 현금결제) + 계좌이체 시 입금 계좌·QR 안내 */
+  .pay-options { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .pay-btn {
+    border: 1.5px solid #cbd5e1; background: #fff; color: #334155; border-radius: 12px;
+    padding: 11px 8px; font-size: 14px; font-weight: 800; line-height: 1.3;
+  }
+  .pay-btn .pay-reco { font-size: 11px; font-weight: 700; color: var(--muted); }
+  .pay-btn.active { border-color: var(--teal); background: var(--teal-soft); color: var(--teal-dark); box-shadow: 0 0 0 2px rgba(15,118,110,.14); }
+  .pay-btn.active .pay-reco { color: var(--teal-dark); }
+  .pay-info { margin-top: 8px; padding: 10px 11px; border-radius: 12px; background: #f0fdfa; border: 1px solid #99d5cc; font-size: 12.5px; line-height: 1.5; color: #134e4a; }
+  .pay-info .pay-info-title { font-weight: 800; font-size: 13px; margin-bottom: 6px; }
+  .pay-info .pay-qr { display: block; width: min(210px, 76%); height: auto; margin: 2px auto 8px; border-radius: 10px; border: 1px solid #cbd5e1; background: #fff; }
+  .pay-info .account-row { padding: 6px 0; border-top: 1px dashed #99d5cc; }
+  .pay-info .account-row:first-of-type { border-top: none; }
+  .pay-info .account-label { font-size: 11.5px; font-weight: 800; color: #0f766e; }
+  .pay-info .account-line { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 1px; }
+  .pay-info .account-line b { font-size: 14px; letter-spacing: .2px; color: #0f172a; }
+  .pay-info .account-line span { font-size: 12px; color: #334155; }
+  .pay-info .copy-btn { border: 1px solid #99d5cc; background: #fff; color: var(--teal-dark); border-radius: 8px; padding: 2px 8px; font-size: 11.5px; font-weight: 700; }
+  .pay-info .account-sub { font-size: 11.5px; color: #334155; }
+  .pay-info .pay-info-foot { margin-top: 6px; font-size: 11.5px; color: #0f766e; font-weight: 700; }
+  .pay-info-cash { background: #fff7e6; border-color: #fcd34d; color: #78350f; font-weight: 700; }
   .drawer-foot { padding: 10px 16px calc(14px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--line); background: var(--card); }
   .primary-btn {
     width: 100%; border: none; border-radius: 13px; padding: 13px; font-size: 15px; font-weight: 800;
@@ -348,13 +370,27 @@
         <div class="form-note">약국에서 3km 이내는 무료배송, 3km 이상은 그랩(Grab) 요금 기준으로 배달비가 청구돼요. 최소 주문금액은 100,000동 이상입니다.</div>
       </div>
       <div class="field">
-        <label for="fPayment">결제 방법 *</label>
-        <select id="fPayment" name="payment_method">
-          <option value="bank_transfer">계좌이체 (입금 확인 후 배달 출발)</option>
-          <option value="cash">현금 (약국 기사 배달 시)</option>
-          <option value="pay_on_delivery">배달 시 결제</option>
-        </select>
-        <div class="form-note">계좌이체를 권장해요. 현금 결제는 약국 기사 배달 시에만 가능하며 배달까지 1~2시간 걸릴 수 있어요.</div>
+        <label id="fPaymentLabel">결제 방법 *</label>
+        <input id="fPayment" name="payment_method" type="hidden" value="bank_transfer">
+        <div class="pay-options" role="group" aria-labelledby="fPaymentLabel">
+          <button type="button" id="payBank" class="pay-btn active" data-payment="bank_transfer" aria-pressed="true">💳 계좌이체 <span class="pay-reco">(권장)</span></button>
+          <button type="button" id="payCash" class="pay-btn" data-payment="cash" aria-pressed="false">💵 현금결제</button>
+        </div>
+        <div id="payInfoBank" class="pay-info">
+          <div class="pay-info-title">💸 계좌이체 — 입금 확인 후 배달을 진행해요</div>
+          <img src="/shinhan-qr.jpg" alt="신한베트남은행 VietQR (RYU YEONWOOK 700-027-731495)" class="pay-qr" loading="lazy">
+          <div class="account-row">
+            <div class="account-label">베트남계좌 · SHINHAN BANK</div>
+            <div class="account-line"><b>700-027-731495</b><span>Ryu yeon wook</span><button type="button" class="copy-btn" data-copy="700-027-731495">복사</button></div>
+          </div>
+          <div class="account-row">
+            <div class="account-label">한국계좌 · 국민은행</div>
+            <div class="account-line"><b>574401-01-310736</b><span>류연욱</span><button type="button" class="copy-btn" data-copy="574401-01-310736">복사</button></div>
+            <div class="account-sub">네이버 환율로 입금해 주세요</div>
+          </div>
+          <div class="pay-info-foot">입금 후 캡처본을 채팅으로 보내 주세요</div>
+        </div>
+        <div id="payInfoCash" class="pay-info pay-info-cash hidden">💵 현금 결제는 배달시간이 지연될 수 있어요. (약국 기사 배달 시 결제)</div>
       </div>
       <div class="field">
         <label for="fNote">요청 메모 (선택)</label>
@@ -806,6 +842,49 @@
     node.classList.toggle("hidden", !message);
   }
 
+  // ---- 결제수단 버튼 (계좌이체 ↔ 현금결제) ----
+  function setPaymentMethod(value) {
+    const isCash = value === "cash";
+    const selected = isCash ? "cash" : "bank_transfer";
+    $("fPayment").value = selected;
+    document.querySelectorAll(".pay-btn").forEach((btn) => {
+      const on = btn.dataset.payment === selected;
+      btn.classList.toggle("active", on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+    $("payInfoBank").classList.toggle("hidden", isCash);
+    $("payInfoCash").classList.toggle("hidden", !isCash);
+  }
+
+  document.querySelectorAll(".pay-btn").forEach((btn) => {
+    btn.addEventListener("click", () => setPaymentMethod(btn.dataset.payment));
+  });
+
+  document.querySelectorAll(".copy-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const text = btn.dataset.copy || "";
+      let ok = false;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(text);
+          ok = true;
+        }
+      } catch (e) { ok = false; }
+      if (!ok) {
+        try {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          ta.style.position = "fixed"; ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          ok = document.execCommand("copy");
+          document.body.removeChild(ta);
+        } catch (e) { ok = false; }
+      }
+      toast(ok ? "계좌번호를 복사했어요 · " + text : "복사에 실패했어요. 계좌번호를 길게 눌러 선택해 주세요.");
+    });
+  });
+
   async function submitOrder() {
     showFormError("");
     if (!cart.length) { showFormError("장바구니가 비어 있어요. 상품을 먼저 담아주세요."); return; }
@@ -1036,6 +1115,7 @@
   $("trClose").addEventListener("click", () => stopTracker(true));
 
   // ---- init ----
+  setPaymentMethod("bank_transfer");
   loadCart();
   renderCart();
   loadShop().then(() => { addWelcome(); });

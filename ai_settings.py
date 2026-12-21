@@ -4,7 +4,9 @@
 - 주문 저장소(orders.py)와 같은 SQLite 파일을 쓴다. (ORDERS_DB_PATH, 기본값은 이 파일과 같은 폴더의 orders.db)
 - 항목:
     custom_instructions : 사장님이 자유롭게 적는 AI 답변 추가 지침/규칙 (기본 "")
-    welcome_notice      : /chat 첫 인사 말풍선에 표시할 추가 공지 한 줄 (기본 "")
+    welcome_notice      : /chat 첫 인사 말풍선에 표시할 추가 공지 (여러 줄 가능, 최대 1,000자).
+                          DB에 저장된 적이 없으면 DEFAULT_WELCOME_NOTICE(사장님이 주신 첫 인사 공지)를 쓰고,
+                          사장님이 /admin [비우기]로 빈 값을 저장한 경우에만 빈 값으로 표시된다.
     updated_at          : 마지막 저장 시각 (호치민 시간 ISO, 한 번도 저장하지 않았으면 "")
 - 저장하면 다음 /api/chat 호출부터 곧바로 반영된다. (서버 재시작·재배포 불필요)
 """
@@ -21,7 +23,16 @@ from typing import Any
 from orders import now_vn
 
 MAX_CUSTOM_INSTRUCTIONS = 2000
-MAX_WELCOME_NOTICE = 300
+MAX_WELCOME_NOTICE = 1000
+
+# 사장님이 주신 첫 인사 공지 기본값 (원문 그대로, 줄바꿈 유지)
+DEFAULT_WELCOME_NOTICE = (
+    "안녕하세요? 한국인이 운영하는 우리약국입니다\n"
+    "1. 결제시 가능하면 이체로 부탁드립니다. 현금결제시 배달시간이 지연 될 수 있습니다 (이체시 입금 확인후 배달 진행합니다)\n"
+    "- (베트남계좌)SHINHAN BANK 700-027-731495 Ryu yeon wook\n"
+    "- (한국계좌) 국민은행 574401-01-310736 류연욱입니다 (네이버환율로 입금부탁드립니다)\n"
+    "2. 배송중에 개인적인 사정으로 주문취소 시 더이상 우리약국에서 주문이 불가합니다"
+)
 
 # update() 에 넘기는 항목 중 '값을 바꿀지'를 구분하는 표시
 _UNSET = object()
@@ -64,6 +75,22 @@ def _clean_text(value: Any, *, field: str, max_len: int, multiline: bool) -> str
     if len(text) > max_len:
         raise AISettingsError(
             f"{field}은(는) {max_len:,}자까지 입력할 수 있습니다. (현재 {len(text):,}자)",
+            code="too_long",
+        )
+    return text
+
+
+def _clean_welcome_notice(value: Any) -> str:
+    """첫 인사 공지 정리 — 줄바꿈은 그대로 두고, 한 줄 안의 연속 공백(스페이스·탭)만 하나로 정리한다."""
+    if value is None:
+        value = ""
+    if not isinstance(value, str):
+        raise AISettingsError("첫 인사 공지 형식이 올바르지 않습니다.")
+    text = value.replace("\r\n", "\n").replace("\r", "\n")
+    text = "\n".join(re.sub(r"[ \t]+", " ", line).strip() for line in text.split("\n")).strip()
+    if len(text) > MAX_WELCOME_NOTICE:
+        raise AISettingsError(
+            f"첫 인사 공지는 {MAX_WELCOME_NOTICE:,}자까지 입력할 수 있습니다. (현재 {len(text):,}자)",
             code="too_long",
         )
     return text
@@ -116,9 +143,15 @@ class AISettingsStore:
     def _read(self, conn: sqlite3.Connection) -> dict[str, str]:
         rows = conn.execute("SELECT key, value FROM settings").fetchall()
         data = {str(row["key"]): str(row["value"] or "") for row in rows}
+        # welcome_notice: DB에 저장된 적이 없으면(키 없음) 기본 공지를 쓰고,
+        # /admin [비우기]로 빈 문자열이 저장된 경우(키 있음)에는 빈 값을 그대로 돌려준다.
+        if "welcome_notice" in data:
+            welcome_notice = data["welcome_notice"]
+        else:
+            welcome_notice = DEFAULT_WELCOME_NOTICE
         return {
             "custom_instructions": data.get("custom_instructions", ""),
-            "welcome_notice": data.get("welcome_notice", ""),
+            "welcome_notice": welcome_notice,
             "updated_at": data.get("updated_at", ""),
         }
 
@@ -153,12 +186,7 @@ class AISettingsStore:
                 multiline=True,
             )
         if "welcome_notice" in payload:
-            notice = _clean_text(
-                payload.get("welcome_notice"),
-                field="첫 인사 공지",
-                max_len=MAX_WELCOME_NOTICE,
-                multiline=False,
-            )
+            notice = _clean_welcome_notice(payload.get("welcome_notice"))
 
         updates: dict[str, str] = {}
         if custom is not _UNSET:

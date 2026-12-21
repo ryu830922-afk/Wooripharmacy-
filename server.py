@@ -102,7 +102,8 @@ def get_shop_info() -> str:
     - hours: 영업 시작/종료 시간(open/close), 브레이크타임, 배달 가능 시간, 정기휴무
     - delivery: 배달 여부, 배달 유형, 배달비(3km 이내 무료, 3km 이상 그랩 요금 기준), 최소주문금액(100,000동 이상),
       배달 예상시간, 결제방법, 우리약국 자체 주문 정책(policy_note)
-    - order_policy: 자체 주문 정책 원문 (3km 이내 무료배송 / 3km 이상 그랩비 기준 / 최소주문 100,000동 이상)
+    - order_policy: 자체 주문 정책 원문 (3km 이내 무료배송 / 3km 이상 그랩비 기준 / 최소주문 100,000동 이상 /
+      결제·입금 계좌 / 배송중 주문취소 시 재주문 불가)
     - shop: 상호·주소·전화번호·카카오톡 ID·평점
     - notices: 상태 공지, 주문 전 안내문(order_notice), 매장 소개
 
@@ -323,6 +324,15 @@ async def admin_page(request: Request) -> Response:
     return HTMLResponse(_read_web("admin.html"), headers={"Cache-Control": "no-cache"})
 
 
+@mcp.custom_route("/shinhan-qr.jpg", methods=["GET"])
+async def shinhan_qr_image(request: Request) -> Response:
+    """계좌이체 안내에 쓰는 신한베트남은행 VietQR 이미지 (web/shinhan-qr.jpg)."""
+    path = WEB_DIR / "shinhan-qr.jpg"
+    if not path.is_file():
+        return JSONResponse({"ok": False, "code": "not_found", "error": "QR 이미지를 찾을 수 없습니다."}, status_code=404)
+    return Response(path.read_bytes(), media_type="image/jpeg", headers={"Cache-Control": "public, max-age=86400"})
+
+
 @mcp.custom_route("/api/status", methods=["GET"])
 async def api_status(request: Request) -> Response:
     """웹 화면이 AI 상담 설정 여부 등을 확인한다."""
@@ -351,10 +361,10 @@ async def api_shop(request: Request) -> Response:
         return JSONResponse({"ok": False, "code": "deliveryk_error", "error": f"매장 정보를 불러오지 못했습니다: {exc}"}, status_code=502)
     info = shop_policy.apply_shop_policy(info)
     try:
-        welcome_notice = ai_settings_store.get().get("welcome_notice", "")
+        welcome_notice = ai_settings_store.get().get("welcome_notice", ai_settings.DEFAULT_WELCOME_NOTICE)
     except Exception:  # noqa: BLE001 - 설정을 못 읽어도 매장 정보는 돌려준다
         log.exception("AI 설정(welcome_notice)을 읽지 못했습니다")
-        welcome_notice = ""
+        welcome_notice = ai_settings.DEFAULT_WELCOME_NOTICE
     return JSONResponse({
         "ok": True,
         "shop": info.get("shop") or {},

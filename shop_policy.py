@@ -7,6 +7,10 @@
 
 - 배달비: 약국에서 3km 이내는 무료배송, 3km 이상은 그랩(Grab) 요금 기준으로 청구
 - 최소 주문금액: 100,000동 이상
+- 결제: 가능하면 계좌이체(입금 확인 후 배달 진행), 현금 결제는 배달시간이 지연될 수 있음
+- 입금 계좌: (베트남계좌) SHINHAN BANK 700-027-731495 Ryu yeon wook /
+            (한국계좌) 국민은행 574401-01-310736 류연욱 (네이버 환율로 입금)
+- 주문 취소: 배송중에 개인적인 사정으로 주문취소 시 더이상 우리약국에서 주문 불가
 """
 
 from __future__ import annotations
@@ -24,9 +28,35 @@ MIN_ORDER_TEXT = "100,000동 이상"
 DELIVERY_FEE_POLICY_TEXT = "약국에서 3km 이내는 무료배송이고, 3km 이상은 그랩(Grab) 요금 기준으로 배달비가 청구됩니다."
 MIN_ORDER_POLICY_TEXT = "최소 주문금액은 100,000동 이상입니다."
 
+# 결제 · 입금 계좌 안내 (첫 인사 공지와 같은 내용)
+PAYMENT_ACCOUNTS: dict[str, dict[str, str]] = {
+    "vietnam": {
+        "label": "베트남계좌",
+        "bank": "SHINHAN BANK",
+        "account_number": "700-027-731495",
+        "account_holder": "Ryu yeon wook",
+    },
+    "korea": {
+        "label": "한국계좌",
+        "bank": "국민은행",
+        "account_number": "574401-01-310736",
+        "account_holder": "류연욱",
+        "note": "네이버 환율로 입금",
+    },
+}
+PAYMENT_POLICY_TEXT = (
+    "결제는 가능하면 계좌이체로 부탁드립니다. 현금 결제 시 배달 시간이 지연될 수 있으며, 계좌이체는 입금 확인 후 배달을 진행합니다.\n"
+    "  · (베트남계좌) SHINHAN BANK 700-027-731495 Ryu yeon wook\n"
+    "  · (한국계좌) 국민은행 574401-01-310736 류연욱 (네이버 환율로 입금)"
+)
+CANCELLATION_POLICY_TEXT = "배송중에 개인적인 사정으로 주문을 취소하는 경우 더이상 우리약국에서 주문하실 수 없습니다."
+
 POLICY_NOTE = (
     "우리약국 자체 주문 정책: 배달비는 약국에서 3km 이내 무료배송, 3km 이상은 그랩(Grab) 요금 기준으로 청구됩니다. "
-    "최소 주문금액은 100,000동 이상입니다. (배달K 매장 설정값이 아니라 자체 주문 정책이 적용됩니다.)"
+    "최소 주문금액은 100,000동 이상입니다. "
+    "결제는 계좌이체(입금 확인 후 배달 진행)를 권장하며 현금 결제 시 배달 시간이 지연될 수 있습니다. "
+    "배송중에 개인적인 사정으로 주문을 취소하는 경우 더이상 우리약국에서 주문하실 수 없습니다. "
+    "(배달K 매장 설정값이 아니라 자체 주문 정책이 적용됩니다.)"
 )
 
 
@@ -60,6 +90,9 @@ def apply_shop_policy(info: dict) -> dict:
         "min_order_vnd": MIN_ORDER_VND,
         "min_order_text": MIN_ORDER_TEXT,
         "min_order_policy": MIN_ORDER_POLICY_TEXT,
+        "payment_policy": PAYMENT_POLICY_TEXT,
+        "payment_accounts": copy.deepcopy(PAYMENT_ACCOUNTS),
+        "cancellation_policy": CANCELLATION_POLICY_TEXT,
         "note": POLICY_NOTE,
     }
     return out

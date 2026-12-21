@@ -131,6 +131,8 @@
   .kv .k { color: var(--muted); font-weight: 600; font-size: 12.5px; padding-top: 1px; }
   .kv .v { word-break: break-word; overflow-wrap: anywhere; }
   .kv a { color: var(--teal-dark); font-weight: 700; text-decoration: none; }
+  .kv .addr-link { text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 2px; }
+  .kv .dir-link { display: inline-block; margin-left: 6px; padding: 1px 8px; border: 1px solid #99d5cc; border-radius: 999px; background: var(--teal-soft); font-size: 11.5px; font-weight: 700; white-space: nowrap; text-decoration: none; }
   .note-box { background: var(--amber-soft); color: #78350f; border-radius: 10px; padding: 8px 10px; font-size: 13px; white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; }
   .note-box b { display: block; font-size: 11.5px; margin-bottom: 2px; color: #92400e; }
 
@@ -243,8 +245,8 @@
 
     <div class="settings-field">
       <label for="welcomeNotice">첫 인사 공지</label>
-      <input id="welcomeNotice" type="text" maxlength="300" placeholder="예: 오늘은 저녁 8시에 조기 마감합니다">
-      <div class="settings-help">손님 채팅창 첫 인사 말풍선 안에 공지 박스로 표시돼요. 비워 두면 표시되지 않아요. (한 줄, 최대 300자)</div>
+      <textarea id="welcomeNotice" rows="7" maxlength="1000" placeholder="예: 오늘은 저녁 8시에 조기 마감합니다"></textarea>
+      <div class="settings-help">손님 채팅창 첫 인사 말풍선 안에 공지 박스로 표시돼요. 여러 줄로 적으면 줄바꿈이 그대로 보여요. 비워 두면 표시되지 않아요. (최대 1,000자)</div>
     </div>
 
     <div class="settings-actions">
@@ -281,6 +283,8 @@
     cancelled: []
   };
   const SOUND_KEY = "woori_admin_sound_v1";
+  // 주소 클릭 시 구글지도 검색/약국 출발 경로 링크에 쓰는 출발지
+  const SHOP_MAP_ORIGIN = "NHÀ THUỐC 우리약국, Khu đô thị Phú Mỹ Hưng, Tân Phong, Quận 7, Hồ Chí Minh";
   const $ = (id) => document.getElementById(id);
 
   function el(tag, cls, text) {
@@ -643,7 +647,25 @@
     const phoneLink = el("a", null, order.phone || "-");
     phoneLink.href = "tel:" + String(order.phone || "").replace(/\s+/g, "");
     addKv("전화", phoneLink);
-    addKv("주소", document.createTextNode(order.address || "-"));
+    const address = String(order.address || "").trim();
+    if (address) {
+      const addrWrap = el("span");
+      // 주소를 누르면 구글지도에서 바로 위치를 보여준다
+      const mapsLink = el("a", "addr-link", address);
+      mapsLink.href = "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(address);
+      mapsLink.target = "_blank";
+      mapsLink.rel = "noopener noreferrer";
+      addrWrap.appendChild(mapsLink);
+      // 약국(푸미흥)에서 손님 주소까지 거리·경로를 바로 확인하는 버튼
+      const dirLink = el("a", "dir-link", "📍 약국에서 거리·경로");
+      dirLink.href = "https://www.google.com/maps/dir/?api=1&origin=" + encodeURIComponent(SHOP_MAP_ORIGIN) + "&destination=" + encodeURIComponent(address);
+      dirLink.target = "_blank";
+      dirLink.rel = "noopener noreferrer";
+      addrWrap.appendChild(dirLink);
+      addKv("주소", addrWrap);
+    } else {
+      addKv("주소", document.createTextNode("-"));
+    }
     addKv("결제", document.createTextNode(order.payment_label || order.payment_method || "-"));
     card.appendChild(kv);
 

@@ -491,6 +491,17 @@ def test_system_prompt_has_new_delivery_fee_and_min_order_policy():
     assert "최소주문금액 없음" not in prompt
 
 
+def test_system_prompt_has_payment_accounts_and_cancellation_policy():
+    prompt = ai_chat.build_system_prompt()
+    # 결제 계좌(베트남계좌·한국계좌)와 결제·취소 정책이 기본 안내에 들어 있다
+    assert "SHINHAN BANK 700-027-731495 Ryu yeon wook" in prompt
+    assert "국민은행 574401-01-310736 류연욱" in prompt
+    assert "네이버 환율" in prompt
+    assert "입금 확인 후 배달" in prompt
+    assert "현금 결제 시 배달 시간이 지연될 수" in prompt
+    assert "주문을 취소하는 경우 더이상 우리약국에서 주문하실 수 없습니다" in prompt
+
+
 def test_get_shop_info_tool_result_includes_shop_policy(stub_dk):
     data = json.loads(server.get_shop_info())
     delivery = data["delivery"]
@@ -505,6 +516,15 @@ def test_get_shop_info_tool_result_includes_shop_policy(stub_dk):
     assert policy["min_order_vnd"] == 100000
     assert "그랩" in policy["delivery_fee_policy"]
     assert "100,000동" in policy["min_order_policy"]
+    # 결제 계좌 · 취소 정책도 get_shop_info 결과에 포함된다
+    assert policy["payment_accounts"]["vietnam"]["bank"] == "SHINHAN BANK"
+    assert policy["payment_accounts"]["vietnam"]["account_number"] == "700-027-731495"
+    assert policy["payment_accounts"]["vietnam"]["account_holder"] == "Ryu yeon wook"
+    assert policy["payment_accounts"]["korea"]["bank"] == "국민은행"
+    assert policy["payment_accounts"]["korea"]["account_number"] == "574401-01-310736"
+    assert policy["payment_accounts"]["korea"]["account_holder"] == "류연욱"
+    assert "700-027-731495" in policy["payment_policy"] and "574401-01-310736" in policy["payment_policy"]
+    assert "취소" in policy["cancellation_policy"]
 
 
 def test_select_product_cards_token_match_and_fallback():

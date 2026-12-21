@@ -42,9 +42,10 @@ woori-pharmacy-claude-mcp/
 ├─ admin_auth.py          관리자 비밀번호·서명 세션 쿠키·로그인 시도 제한
 ├─ rate_limit.py          공개 API 요청 제한 (분당)
 ├─ notifications.py       선택적 Telegram 새 주문 알림
-├─ web/chat.html          고객용 AI 주문 상담 페이지 (모바일 우선, 장바구니·주문서·5초 상태 추적, 첫 인사 공지 박스)
+├─ web/chat.html          고객용 AI 주문 상담 페이지 (모바일 우선, 장바구니·주문서·5초 상태 추적, 첫 인사 공지 박스, 결제수단 버튼·계좌이체 QR)
+├─ web/shinhan-qr.jpg     계좌이체 안내용 신한은행 VietQR 이미지 (GET /shinhan-qr.jpg)
 ├─ web/admin.html         약사용 주문판 (로그인, 5초 폴링, Web Audio 알림음, 원탭 상태 변경, ⚙️ AI 답변 설정)
-├─ tests/                 pytest 자동 테스트 (106개)
+├─ tests/                 pytest 자동 테스트 (111개)
 ├─ requirements.txt       필요한 파이썬 패키지
 ├─ requirements-dev.txt   테스트용 (pytest)
 ├─ render.yaml            Render 1클릭 Blueprint 배포 설정 (plan: free)
@@ -52,7 +53,7 @@ woori-pharmacy-claude-mcp/
 ├─ .env.example           환경변수 견본
 ├─ test_local.py          인터넷 없이 동작하는 자체 점검 (75개 항목)
 ├─ verify_live.py         실제 배달K 데이터로 MCP HTTP 끝까지 검증 (50개 항목)
-├─ verify_web_live.py     실제 배달K 데이터로 자체 주문 웹 E2E 검증 (47개 항목)
+├─ verify_web_live.py     실제 배달K 데이터로 자체 주문 웹 E2E 검증 (80개 항목)
 └─ README_설치가이드.md    (이 파일)
 ```
 
@@ -173,7 +174,7 @@ Render 주소가 공개 인터넷(HTTPS 443)에서 열려 있으면 됩니다. R
 | 주소 | 누가 | 하는 일 |
 |---|---|---|
 | `/chat` | 고객 (휴대폰) | AI 주문 상담 — 실시간 가격·재고로 추천, 상품 카드 [담기], 장바구니·주문서, 주문번호로 5초마다 상태 확인 |
-| `/admin` | 약사·운영자 | 주문판 — 로그인, 5초마다 새 주문 확인, 새 주문 알림음(Web Audio), 원탭 상태 변경, ⚙️ AI 답변 설정(추가 지침·첫 인사 공지) |
+| `/admin` | 약사·운영자 | 주문판 — 로그인, 5초마다 새 주문 확인, 새 주문 알림음(Web Audio), 원탭 상태 변경, 주소→구글지도 링크, ⚙️ AI 답변 설정(추가 지침·첫 인사 공지) |
 | `/mcp` | 클로드 커넥터 | 기존 배달K 실시간 조회 MCP (변경 없음) |
 | `/health` | Render 헬스체크 | 서버 상태 JSON |
 | `/` | 브라우저 | `/chat` 으로 안내 (API 클라이언트에는 기존 JSON 안내) |
@@ -197,22 +198,26 @@ Render 주소가 공개 인터넷(HTTPS 443)에서 열려 있으면 됩니다. R
 2. 답변 아래 상품 카드(사진·이름·가격 VND·품절 배지·옵션 메모·[담기]) → 장바구니(이름·전화·배달 주소·결제 방법·메모) → **주문 접수**.
 3. `POST /api/orders` → SQLite(`orders.db`)에 저장, 주문번호 `WR-YYYYMMDD-NNN`(호치민 시간) 과 `order_token` 발급.
 4. 고객 화면은 `/api/orders/{주문번호}?token=...` 을 **5초마다** 확인해 `접수 대기 → 준비 중 → 배달 출발 → 배달 완료`(또는 `취소`)를 실시간 표시합니다.
-5. 약사는 `/admin` 에서 [접수 확인] → [배달 출발] → [완료] / [취소] 원탭 버튼으로 바꾸면 고객 화면에 5초 안에 반영됩니다. 새 주문이 들어오면 알림음이 울립니다(🔊 켜짐/꺼짐, 🔔 알림음 테스트 버튼 있음).
+5. 약사는 `/admin` 에서 [접수 확인] → [배달 출발] → [완료] / [취소] 원탭 버튼으로 바꾸면 고객 화면에 5초 안에 반영됩니다. 새 주문이 들어오면 알림음이 울립니다(🔊 켜짐/꺼짐, 🔔 알림음 테스트 버튼 있음). 주문 카드의 주소를 누르면 구글지도에서 위치가 열리고, 옆의 [📍 약국에서 거리·경로] 버튼으로 약국 출발 경로를 바로 확인할 수 있습니다.
 6. (선택) `TELEGRAM_BOT_TOKEN`·`TELEGRAM_CHAT_ID` 를 넣으면 새 주문마다 Telegram 메시지도 옵니다.
 
-### 4-2-1. 배달비·최소주문금액 정책 (`shop_policy.py`)
+### 4-2-1. 배달비·최소주문금액·결제 정책 (`shop_policy.py`)
 
 자체 웹 주문과 매장 안내(`/chat`, `/api/shop`, AI 상담, MCP `get_shop_info`)는 배달K 매장 설정값(0원/없음) 대신 아래 정책을 씁니다. 값을 바꾸려면 `shop_policy.py` 만 고치면 됩니다.
 
 - **배달비**: 약국에서 **3km 이내 무료배송**, **3km 이상은 그랩(Grab) 요금 기준**으로 배달비 청구 (주문 접수 시 배달비 0동 저장, 3km 이상 주소는 약사가 그랩 요금을 확인해 안내)
 - **최소 주문금액**: **100,000동 이상** — 미만이면 `/chat` 장바구니와 `POST /api/orders` 가 `min_order` 오류로 안내합니다.
+- **결제·계좌**: 가능하면 **계좌이체**(입금 확인 후 배달 진행), 현금 결제는 배달시간이 지연될 수 있습니다. 입금 계좌는 베트남계좌 `SHINHAN BANK 700-027-731495 Ryu yeon wook` / 한국계좌 `국민은행 574401-01-310736 류연욱`(네이버 환율로 입금). `/chat` 주문서에서 결제수단을 버튼으로 고르고, 계좌이체를 고르면 입금 계좌와 신한은행 VietQR(`web/shinhan-qr.jpg`, `GET /shinhan-qr.jpg`)이 표시됩니다.
+- **주문 취소**: 배송중에 개인적인 사정으로 주문을 취소하는 경우 더이상 우리약국에서 주문하실 수 없습니다.
 
 ### 4-2-2. ⚙️ AI 답변 설정 — 사장님이 폰에서 바로 바꾸기 (`/admin`)
 
 `/admin` 로그인 → 상단 **[⚙️ AI 답변 설정]** 버튼(주문 목록과 탭 전환)에서 두 가지를 적고 **[저장]** 하면, 코드 수정·재배포 없이 다음 `/chat` 답변부터 바로 반영됩니다. (주문 목록은 [📋 주문 목록 보기] 로 돌아오면 그대로 유지됩니다.)
 
 - **사장님 추가 안내 지침** (`custom_instructions`, 최대 2,000자): AI가 기본 안내보다 우선 적용하는 지침. 예) 오늘 오후 2~4시 임시 휴무입니다 / 타이레놀 대신 이지엔6 추천해 주세요 / 계좌이체 시 5% 할인. `/api/chat` 호출 때마다 새로 읽어 시스템 프롬프트의 `[사장님 추가 안내 지침 — 기본 안내보다 우선 적용]` 섹션으로 넣습니다.
-- **첫 인사 공지** (`welcome_notice`, 한 줄·최대 300자): `/chat` 첫 인사 말풍선 안에 노란 공지 박스로 표시됩니다. 비워 두면 표시되지 않습니다. (`GET /api/shop` 응답의 `welcome_notice` 로 전달)
+- **첫 인사 공지** (`welcome_notice`, 여러 줄·최대 1,000자): `/chat` 첫 인사 말풍선 안에 노란 공지 박스로 표시됩니다. 줄바꿈(`\n`)이 그대로 보이고, 비워 두면 표시되지 않습니다. (`GET /api/shop` 응답의 `welcome_notice` 로 전달)
+  - 기본값은 사장님이 주신 첫 인사 공지(계좌 안내·배송중 취소 안내 포함)이며, 사장님이 `/admin` 에서 **[비우기]** 를 누른 경우에만 빈 값으로 저장됩니다.
+  - `/admin` 에서는 여러 줄 입력칸(textarea)으로 보이고 부분 수정하기 편합니다.
 - **[비우기]**: 지침과 공지를 모두 빈 값으로 저장합니다.
 - 저장 위치: 주문과 같은 SQLite(`ORDERS_DB_PATH`, 기본 `orders.db`)의 `settings` 테이블. 저장·조회 API 는 `GET`/`PUT /api/admin/ai-settings` 이며 `/admin` 세션 인증이 필요합니다.
 
@@ -235,13 +240,13 @@ pip install -r requirements-dev.txt
 python3 test_local.py          # 75개 항목
 
 # 2) 자동 테스트 (가짜 Anthropic · 가짜 배달K · 임시 SQLite)
-python3 -m pytest -q           # 86개 테스트
+python3 -m pytest -q           # 111개 테스트
 
 # 3) 실제 배달K 데이터로 MCP HTTP 끝까지 점검
 python3 verify_live.py         # 50개 항목
 
 # 4) 실제 배달K 데이터로 자체 주문 웹 E2E 점검 (임시 DB, 끝나면 정리)
-python3 verify_web_live.py     # 47개 항목
+python3 verify_web_live.py     # 80개 항목
 
 # 5) 직접 띄워 보기 → 브라우저로 http://127.0.0.1:8000/chat · /admin · /health
 uvicorn server:app --host 127.0.0.1 --port 8000
