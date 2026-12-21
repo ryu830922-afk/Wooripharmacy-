@@ -1646,7 +1646,9 @@ async def api_chat_session_messages(request: Request) -> Response:
 
 @mcp.custom_route("/api/chat/session/{session_id}/staff-request", methods=["POST"])
 async def api_chat_session_staff_request(request: Request) -> Response:
-    """[찾으시는 약이 없는 경우] · [약국 직원상담] — 손님 메시지·직원 연결 안내를 저장하고 needs_staff=True 로 표시."""
+    """[약국 직원상담] — 손님 메시지·직원 연결 안내를 저장하고 needs_staff=True 로 표시.
+
+    (예전 빠른 질문 '찾으시는 약이 없는 경우'를 직접 입력해도 같은 직원 연결로 처리한다.)"""
     try:
         session_id = chat_sessions.normalize_session_id(request.path_params.get("session_id", ""))
     except chat_sessions.ChatSessionError as exc:
@@ -1655,7 +1657,7 @@ async def api_chat_session_staff_request(request: Request) -> Response:
         return JSONResponse({"ok": False, "code": "invalid_session_id", "error": "session_id가 필요합니다."}, status_code=400)
     payload = await _read_json_object(request) or {}
     raw_text = payload.get("text")
-    user_text = raw_text.strip() if isinstance(raw_text, str) and raw_text.strip() else "찾으시는 약이 없는 경우"
+    user_text = raw_text.strip() if isinstance(raw_text, str) and raw_text.strip() else "약국 직원상담"
     try:
         saved = await run_in_threadpool(
             chat_session_store.record_messages,

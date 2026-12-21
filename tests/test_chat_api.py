@@ -783,7 +783,8 @@ def test_chat_symptom_less_recommend_request_shows_guide_message_only(client, in
 
 
 # ---------------------------------------------------------------------------
-# '찾으시는 약이 없는 경우' → 직원 연결 멘트 (프롬프트·감지)
+# '약국 직원상담' → 직원 연결 멘트 (프롬프트·감지)
+# (예전 빠른 질문 '찾으시는 약이 없는 경우'를 직접 입력한 경우의 감지도 유지)
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize(
@@ -815,13 +816,17 @@ def test_pharmacist_connect_message_exact_text():
 
 def test_system_prompt_has_pharmacist_connect_rule_not_confused_with_no_stock():
     prompt = ai_chat.build_system_prompt()
-    assert "## 찾으시는 약이 없는 경우 (직원 연결)" in prompt
-    assert '"찾으시는 약이 없는 경우"' in prompt
+    assert "## 약국 직원상담 (직원 연결)" in prompt
     assert '"약국 직원상담"' in prompt and '"직원상담"' in prompt
     assert '"잠시만 기다려주세요. 직원분을 연결해 드리겠습니다."' in prompt
     assert "도구를 호출하거나 상품을 안내하지 말고" in prompt
     assert "직원 연결을 요청한 것입니다" in prompt
     assert "재고가 없거나 품절인 약" in prompt and "혼동하지 마세요" in prompt
+    # 삭제된 빠른 질문 버튼 '찾으시는 약이 없는 경우'는 시스템 프롬프트에서 언급하지 않는다
+    assert "찾으시는 약이 없는 경우" not in prompt
+    assert "[찾으시는 약이 없는 경우]" not in prompt
+    # 직접 입력한 경우의 직원 연결 감지는 그대로 유지한다
+    assert ai_chat.is_pharmacist_connect_request("찾으시는 약이 없는 경우") is True
     # 기존의 재고 없음·품절 안내 규칙은 그대로 유지된다
     assert "지금 메뉴에 없어요" in prompt
 
@@ -836,13 +841,14 @@ def test_chat_pharmacist_connect_request_replies_exact_message_without_cards(cli
     assert data["products"] == []  # 상품 카드 없이 안내 멘트만
     assert data["show_delivery_fee_button"] is False
     system = fake.messages.calls[0]["system"]
-    assert "## 찾으시는 약이 없는 경우 (직원 연결)" in system
+    assert "## 약국 직원상담 (직원 연결)" in system
+    assert "찾으시는 약이 없는 경우" not in system
     assert ai_chat.PHARMACIST_CONNECT_MESSAGE in system
     assert ai_chat.is_pharmacist_connect_request("찾으시는 약이 없는 경우") is True
 
 
 def test_chat_pharmacist_connect_request_for_staff_consult_replies_exact_message(client, install_fake, stub_dk):
-    """'약국 직원상담'도 '찾으시는 약이 없는 경우'와 동일하게 직원 연결 멘트·needs_staff 로 처리한다."""
+    """'약국 직원상담'을 보내면 직원 연결 멘트·needs_staff 로 처리한다."""
     fake = install_fake([
         FakeResponse([TextBlock(ai_chat.PHARMACIST_CONNECT_MESSAGE)]),
     ])

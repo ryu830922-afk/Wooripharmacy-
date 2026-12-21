@@ -192,9 +192,74 @@ def test_chat_expands_respiratory_symptom_to_throat_category(
 def test_system_prompt_has_not_available_medicine_message():
     assert ai_chat.NOT_AVAILABLE_MESSAGE == "저희 약국에는 해당 약이 없습니다."
     prompt = ai_chat.build_system_prompt()
-    assert "저희 약국에는 해당 약이 없습니다." in prompt
+    # 미보유 약품은 오직 정확히 이 한 문장만 답하도록 지시한다
+    assert '오직 정확히 "저희 약국에는 해당 약이 없습니다." 이 한 문장만 답하세요' in prompt
     assert "다른 약을 그 약인 것처럼 돌려서 답하지 말고" in prompt
+    assert '"매장 메뉴에 있는지 먼저 확인해 볼게요"·"매장 메뉴를 확인해 볼게요"처럼 확인 과정을 미리 말하거나 검색 과정을 설명하지 마세요' in prompt
+    assert '검색 결과에 이름만 비슷하게 걸린 다른 제품' in prompt
+    assert '"증상을 말씀해 주세요" 같은 추가 질문' in prompt
+    assert "직원 상담·직원상담 버튼 안내 등 어떤 문장도 덧붙이지 마세요" in prompt
+    # 삭제된 빠른 질문 버튼 언급은 시스템 프롬프트에 없다
+    assert "찾으시는 약이 없는 경우" not in prompt
+    assert "[찾으시는 약이 없는 경우]" not in prompt
     assert "지금 메뉴에 없어요" in prompt  # 기존 문구도 유지
+
+
+def test_normalize_chat_reply_missing_medicine_keeps_only_one_sentence():
+    verbose = (
+        "졸피뎀은 매장 메뉴에 있는지 먼저 확인해 볼게요.\n"
+        "저희 약국에는 해당 약이 없습니다.\n"
+        "졸피뎀 검색 결과로 나온 세타필·타다라필 제품은 이름만 비슷하게 걸린 것이라 관계없습니다.\n"
+        "잡이 안 와서 찾으신다면 증상을 말씀해 주세요. 아래 [찾으시는 약이 없는 경우] 버튼으로 직원 상담을 요청하실 수 있어요."
+    )
+    assert ai_chat.normalize_chat_reply(verbose) == "저희 약국에는 해당 약이 없습니다."
+
+
+def test_normalize_chat_reply_replaces_removed_button_with_current_staff_button():
+    for removed in (
+        "아래 [찾으시는 약이 없는 경우] 버튼으로 직원 상담을 요청하실 수 있어요.",
+        '아래 "찾으시는 약이 없는 경우" 버튼으로 직원 상담을 요청하실 수 있어요.',
+        "아래 '찾으시는 약이 없는 경우' 버튼으로 직원 상담을 요청하실 수 있어요.",
+    ):
+        normalized = ai_chat.normalize_chat_reply(removed)
+        assert "찾으시는 약이 없는 경우" not in normalized
+        assert "[약국 직원상담] 버튼으로 직원 상담을 요청하실 수 있어요." in normalized
+
+
+def test_chat_missing_medicine_replies_only_not_available_message(
+    client, install_fake, stub_dk, monkeypatch
+):
+    # 배달K 검색이 이름만 비슷한 다른 제품(타이레놀)을 돌려줬고 AI가 검색 과정을 장황하게 설명해도
+    # 답변은 정확히 '저희 약국에는 해당 약이 없습니다.' 한 문장만 나가고 상품 카드도 붙지 않는다.
+    original_search = stub_dk.search_products
+
+    def fuzzy_search(query, limit=10, *, with_description=True):
+        result = original_search(query, limit=limit, with_description=with_description)
+        if not result.get("items"):
+            result["items"] = [p for p in stub_dk.products if p["name"] == "타이레놀 500mg"]
+            result["total_matches"] = len(result["items"])
+            result["returned"] = len(result["items"])
+        return result
+
+    monkeypatch.setattr(stub_dk, "search_products", fuzzy_search)
+    fake = install_fake([
+        FakeResponse([ToolUseBlock("tu_1", "search_menu", {"query": "졸피뎀"})], stop_reason="tool_use"),
+        FakeResponse([TextBlock(
+            "졸피뎀은 매장 메뉴에 있는지 먼저 확인해 볼게요.\n"
+            "저희 약국에는 해당 약이 없습니다.\n"
+            "졸피뎀 검색 결과로 나온 타이레놀 500mg은 이름만 비슷하게 걸린 것이라 관계없습니다.\n"
+            "증상을 말씀해 주세요. 아래 [찾으시는 약이 없는 경우] 버튼으로 직원 상담을 요청하실 수 있어요."
+        )]),
+    ])
+    data = client.post("/api/chat", json={"messages": [{"role": "user", "content": "졸피뎀 있나요?"}]}).json()
+    assert data["ok"] is True
+    assert data["reply"] == ai_chat.NOT_AVAILABLE_MESSAGE == "저희 약국에는 해당 약이 없습니다."
+    assert "찾으시는 약이 없는 경우" not in data["reply"]
+    assert data["products"] == []  # 이름만 비슷하게 걸린 다른 약의 [담기] 카드도 붙지 않는다
+    assert data["show_severe_symptom_button"] is False
+    system = fake.messages.calls[0]["system"]
+    assert '오직 정확히 "저희 약국에는 해당 약이 없습니다." 이 한 문장만 답하세요' in system
+    assert "찾으시는 약이 없는 경우" not in system
 
 
 # ---------------------------------------------------------------------------

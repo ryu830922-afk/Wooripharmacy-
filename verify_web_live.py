@@ -273,10 +273,11 @@ def main() -> int:
             and 'if (isPharmacistConnectMessage(message)) { openPharmacistConnectPrompt(message); return; }' in chat_html.text
             and chat_html.text.index("if (isPharmacistConnectMessage(message))") < chat_html.text.index('fetch("/api/chat"')
             and "약국직원상담" in chat_html.text and "직원상담" in chat_html.text and "notifyStaffRequest(message);" in chat_html.text,
-            "/chat HTML '찾으시는 약이 없는 경우'·'약국 직원상담' → AI 호출 없이 즉시 직원 연결 멘트 말풍선 · needs_staff 요청",
+            "/chat HTML '약국 직원상담' → AI 호출 없이 즉시 직원 연결 멘트 말풍선 · needs_staff 요청 (예전 문구 직접 입력 감지도 유지)",
         )
         check(
-            '"찾으시는 약이 없는 경우"' in ai_chat.build_system_prompt()
+            "찾으시는 약이 없는 경우" not in ai_chat.build_system_prompt()
+            and "[찾으시는 약이 없는 경우]" not in ai_chat.build_system_prompt()
             and '"약국 직원상담"' in ai_chat.build_system_prompt()
             and ai_chat.PHARMACIST_CONNECT_MESSAGE in ai_chat.build_system_prompt()
             and ai_chat.is_pharmacist_connect_request("찾으시는 약이 없는 경우") is True
@@ -284,7 +285,20 @@ def main() -> int:
             and ai_chat.is_pharmacist_connect_request("약국 직원상담") is True
             and ai_chat.is_pharmacist_connect_request("직원상담") is True
             and ai_chat.is_pharmacist_connect_request("타이레놀 재고가 없나요?") is False,
-            "/api/chat 시스템 프롬프트 '찾으시는 약이 없는 경우'·'약국 직원상담' 직원 연결 규칙",
+            "/api/chat 시스템 프롬프트 '약국 직원상담' 직원 연결 규칙(삭제된 '찾으시는 약이 없는 경우' 버튼 언급 없음 · 직접 입력 감지는 유지)",
+        )
+        check(
+            ai_chat.NOT_AVAILABLE_MESSAGE == "저희 약국에는 해당 약이 없습니다."
+            and '오직 정확히 "저희 약국에는 해당 약이 없습니다." 이 한 문장만 답하세요' in ai_chat.build_system_prompt()
+            and '검색 결과에 이름만 비슷하게 걸린 다른 제품' in ai_chat.build_system_prompt()
+            and ai_chat.normalize_chat_reply(
+                "매장 메뉴에 있는지 먼저 확인해 볼게요. 저희 약국에는 해당 약이 없습니다. "
+                "아래 [찾으시는 약이 없는 경우] 버튼으로 직원 상담을 요청하세요."
+            ) == ai_chat.NOT_AVAILABLE_MESSAGE
+            and "찾으시는 약이 없는 경우" not in ai_chat.normalize_chat_reply(
+                "아래 [찾으시는 약이 없는 경우] 버튼으로 직원 상담을 요청하세요."
+            ),
+            "/api/chat 미보유 약품은 '저희 약국에는 해당 약이 없습니다.' 한 문장만 안내 · 삭제된 버튼 언급 제거",
         )
         check(
             "show_severe_symptom_button" in chat_html.text and ".severe-symptom-btn" in chat_html.text
