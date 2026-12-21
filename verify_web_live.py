@@ -252,6 +252,51 @@ def main() -> int:
             and "## 이번 손님 메시지 — 단독 몸살·몸살기운 감지" in ai_chat.build_system_prompt(user_message="몸살만 있어요"),
             "두통·몸살·열 → 진통소염제 코너 / 단독 몸살 → 탁센 나프록센·몸살감기약 combo 규칙",
         )
+        check(
+            ai_chat.is_diarrhea_only_symptom("설사만 있어요") is True
+            and ai_chat.is_diarrhea_only_symptom("설사") is True
+            and ai_chat.is_diarrhea_only_symptom("속쓰림, 설사, 열") is False
+            and 'get_category_items(category_name="설사 지사제/위경련 및 복통약")' in ai_chat.build_system_prompt()
+            and "장염약 1일 3회/2일분 (증상체크필수)(L9)" in ai_chat.build_system_prompt()
+            and "## 이번 손님 메시지 — 설사 단독 증상 감지 (지사제 일반의약품 우선)" in ai_chat.build_system_prompt(user_message="설사만 있어요")
+            and "## 이번 손님 메시지 — 설사가 있는 조제약 추천 (장염약 우선)" in ai_chat.build_system_prompt(
+                user_message="조제약 추천이 없는데", symptom_context="속쓰림, 설사, 열 조제약 추천이 없는데"
+            ),
+            "설사 단독 → 지사제 우선 / 설사 조제약 → 장염약 우선 규칙",
+        )
+        check(
+            ai_chat.is_under3_child_inquiry("24개월 아이 조제약 가능해요?") is True
+            and ai_chat.is_under3_child_inquiry("만 2세 조제약") is True
+            and ai_chat.is_under3_child_inquiry("만 3세 미만") is True
+            and ai_chat.is_under3_child_inquiry("36개월 미만") is True
+            and ai_chat.is_under3_child_inquiry("돌 아기 감기") is True
+            and ai_chat.is_under3_child_inquiry("만 3세 이상") is False
+            and ai_chat.is_under3_child_inquiry("12세 아이 열") is False
+            and ai_chat.UNDER3_COMPOUNDED_MESSAGE == "저희 약국은 만 3세 이상부터 조제약이 가능하여, 만 3세 미만 아이는 약국에서 조제약이 불가능합니다. 병원에서 의사 진료를 받아보시길 바랍니다."
+            and ai_chat.UNDER3_COMPOUNDED_MESSAGE in ai_chat.build_system_prompt()
+            and ai_chat.should_show_severe_symptom_button("24개월 아이 조제약", [], "증상이 심한 경우 버튼") is False,
+            "만 3세 미만 영유아 문의 → 조제약 불가 안내 문구·버튼 없음",
+        )
+        check(
+            set(ai_chat.recovery_categories_for_turn("속쓰림, 설사, 열"))
+            == {"진통해열/소염제", "설사 지사제/위경련 및 복통약", "제산제/역류성식도염/소화제"}
+            and ai_chat.recovery_categories_for_turn("조제약 추천이 없는데", "속쓰림, 설사, 열") == ["증상별 조제약"]
+            and {c["id"] for c in ai_chat.select_product_cards(
+                [
+                    {"id": "801", "name": "개비스콘 듀얼 액션 Gaviscon 1포 10ml (유통기한 2028-02-19)", "price_vnd": 10000, "status": "판매중", "in_stock": True, "stock": 364},
+                    {"id": "802", "name": "알마겔현탁액 1포(제산제)", "price_vnd": 5000, "status": "판매중", "in_stock": True, "stock": 73},
+                    {"id": "811", "name": "스멕타(지사제) Smecta Go 1포 (만 15세이상 복용가능) (유통기한 2029-02-16)", "price_vnd": 12000, "status": "판매중", "in_stock": True, "stock": 160},
+                    {"id": "101", "name": "타이레놀 500mg(진통해열제)", "price_vnd": 90000, "status": "판매중", "in_stock": True, "stock": 20},
+                ],
+                "**속쓰림**에는 **개비스콘 듀얼 액션 Gaviscon 1포 10ml**와 **알마겔현탁액 1포(제산제)**, "
+                "**설사**에는 **스멕타(지사제) Smecta Go 1포**, **열**에는 **타이레놀 500mg**을 추천해요. "
+                "아래 '증상이 심한 경우' 버튼을 눌러 주세요.",
+            )} == {"801", "802", "811", "101"}
+            and ai_chat.should_show_severe_symptom_button(
+                "속쓰림, 설사, 열", [], "아래 '증상이 심한 경우' 버튼을 눌러 주세요."
+            ) is True,
+            "복합 증상 상품 카드 매칭·보강 조회 카테고리·조제약 버튼 누락 방지",
+        )
         status = client.get("/api/status").json()
         check(status.get("ai_configured") is False and status.get("chat_model") == "claude-sonnet-5-5", "/api/status: AI 미설정·기본 모델")
 
@@ -343,6 +388,23 @@ def main() -> int:
         check(
             momsal_names and "탁센 나프록센" in momsal_names[0] and "몸살감기약 combo" in momsal_names[:3],
             f"MCP search_menu('몸살만 있어요') → 탁센 나프록센·몸살감기약 combo 우선: {momsal_names[:3]}",
+        )
+        mcp_diarrhea = mcp_call(client, "search_menu", {"query": "설사", "limit": 10})
+        diarrhea_items = mcp_diarrhea.get("items") or []
+        diarrhea_names = [it.get("name") for it in diarrhea_items]
+        check(
+            mcp_diarrhea.get("matched_category", {}).get("name") == "설사 지사제/위경련 및 복통약"
+            and bool(diarrhea_items) and "지사제" in diarrhea_items[0].get("name", "")
+            and all(it.get("in_stock") is True for it in diarrhea_items[:4]),
+            f"MCP search_menu('설사') → 설사 지사제 카테고리 확장·지사제 우선: {diarrhea_names[0] if diarrhea_names else None}",
+        )
+        mcp_stomach = mcp_call(client, "search_menu", {"query": "속쓰림", "limit": 10})
+        stomach_items = mcp_stomach.get("items") or []
+        stomach_names = [it.get("name") for it in stomach_items]
+        check(
+            mcp_stomach.get("matched_category", {}).get("name") == "제산제/역류성식도염/소화제"
+            and bool(stomach_items) and stomach_items[0].get("in_stock") is True,
+            f"MCP search_menu('속쓰림') → 제산제/소화제 카테고리 확장: {stomach_names[0] if stomach_names else None}",
         )
         found = dk.search_products("타이레놀", limit=5)
         sale = next((it for it in found.get("items", []) if it.get("status") == "판매중"), None) or (found.get("items") or [None])[0]

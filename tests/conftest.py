@@ -468,6 +468,173 @@ class StubDeliveryK:
                 "category_name": "기침,가래 목 감기약",
             },
         ]
+        # 제산제/역류성식도염/소화제 카테고리 (속쓰림)
+        self.stomach_products = [
+            {
+                "id": "801",
+                "name": "개비스콘 듀얼 액션 Gaviscon 1포 10ml (유통기한 2028-02-19)",
+                "price_vnd": 10000,
+                "price_text": "10,000동",
+                "status": "판매중",
+                "in_stock": True,
+                "is_sold_out": False,
+                "orderable_now": True,
+                "stock": 364,
+                "stock_tracked": True,
+                "category_id": "52589",
+                "category_name": "제산제/역류성식도염/소화제",
+            },
+            {
+                "id": "802",
+                "name": "알마겔현탁액 1포(제산제)",
+                "price_vnd": 5000,
+                "price_text": "5,000동",
+                "status": "판매중",
+                "in_stock": True,
+                "is_sold_out": False,
+                "orderable_now": True,
+                "stock": 73,
+                "stock_tracked": True,
+                "category_id": "52589",
+                "category_name": "제산제/역류성식도염/소화제",
+            },
+            {
+                "id": "803",
+                "name": "개비스콘 Gaviscon 1포 10ml (유통기한 2027-09-13)",
+                "price_vnd": 9000,
+                "price_text": "9,000동",
+                "status": "판매중",
+                "in_stock": True,
+                "is_sold_out": False,
+                "orderable_now": True,
+                "stock": 249,
+                "stock_tracked": True,
+                "category_id": "52589",
+                "category_name": "제산제/역류성식도염/소화제",
+            },
+            {
+                "id": "804",
+                "name": "훼스탈플러스 1박스 20정",
+                "price_vnd": 150000,
+                "price_text": "150,000동",
+                "status": "품절",
+                "in_stock": False,
+                "is_sold_out": True,
+                "orderable_now": False,
+                "stock": 0,
+                "stock_tracked": True,
+                "category_id": "52589",
+                "category_name": "제산제/역류성식도염/소화제",
+            },
+        ]
+        # 설사 지사제/위경련 및 복통약 카테고리
+        self.diarrhea_products = [
+            {
+                "id": "811",
+                "name": "스멕타(지사제) Smecta Go 1포 (만 15세이상 복용가능) (유통기한 2029-02-16)",
+                "price_vnd": 12000,
+                "price_text": "12,000동",
+                "status": "판매중",
+                "in_stock": True,
+                "is_sold_out": False,
+                "orderable_now": True,
+                "stock": 160,
+                "stock_tracked": True,
+                "category_id": "75769",
+                "category_name": "설사 지사제/위경련 및 복통약",
+            },
+            {
+                "id": "812",
+                "name": "로페스탑(지사제) 10캡슐 ( 9살부터 복용 가능)",
+                "price_vnd": 80000,
+                "price_text": "80,000동",
+                "status": "판매중",
+                "in_stock": True,
+                "is_sold_out": False,
+                "orderable_now": True,
+                "stock": 4,
+                "stock_tracked": True,
+                "category_id": "75769",
+                "category_name": "설사 지사제/위경련 및 복통약",
+            },
+            {
+                "id": "813",
+                "name": "듀오레플러스(지사제) 1박스 10정",
+                "price_vnd": 120000,
+                "price_text": "120,000동",
+                "status": "판매중",
+                "in_stock": True,
+                "is_sold_out": False,
+                "orderable_now": True,
+                "stock": 12,
+                "stock_tracked": True,
+                "category_id": "75769",
+                "category_name": "설사 지사제/위경련 및 복통약",
+            },
+            {
+                "id": "814",
+                "name": "부스코판플러스 1박스 10정",
+                "price_vnd": 100000,
+                "price_text": "100,000동",
+                "status": "판매중",
+                "in_stock": True,
+                "is_sold_out": False,
+                "orderable_now": True,
+                "stock": 8,
+                "stock_tracked": True,
+                "category_id": "75769",
+                "category_name": "설사 지사제/위경련 및 복통약",
+            },
+            {
+                "id": "815",
+                "name": "스타빅(지사제) 1포 20ml(만 19세이상 복용가능)",
+                "price_vnd": 25000,
+                "price_text": "25,000동",
+                "status": "판매중",
+                "in_stock": True,
+                "is_sold_out": False,
+                "orderable_now": True,
+                "stock": 130,
+                "stock_tracked": True,
+                "category_id": "75769",
+                "category_name": "설사 지사제/위경련 및 복통약",
+            },
+        ]
+        # 성인 조제약 추가 상품 (설사 → 장염약 우선)
+        self.extra_compounded_products = [
+            {
+                "id": "202",
+                "name": "장염약 1일 3회/2일분 (증상체크필수)(L9)",
+                "price_vnd": 270000,
+                "price_text": "270,000동",
+                "status": "판매중",
+                "in_stock": True,
+                "is_sold_out": False,
+                "orderable_now": True,
+                "stock": None,
+                "stock_tracked": False,
+                "category_id": "52616",
+                "category_name": "증상별15세이상성인조제약(전문의약품)",
+                "has_options": True,
+                "options_summary": "약물 알러지 유무 체크(택1): 약물 알러지 없음, 약물 알러지 있음 / 증상 체크(복수선택): 설사, 복통, 구토, 열",
+            },
+            {
+                "id": "203",
+                "name": "위경련/복통/소화불량 1일 3회 2일 (L8)",
+                "price_vnd": 270000,
+                "price_text": "270,000동",
+                "status": "판매중",
+                "in_stock": True,
+                "is_sold_out": False,
+                "orderable_now": True,
+                "stock": None,
+                "stock_tracked": False,
+                "category_id": "52616",
+                "category_name": "증상별15세이상성인조제약(전문의약품)",
+                "has_options": True,
+                "options_summary": "약물 알러지 유무 체크(택1): 약물 알러지 없음, 약물 알러지 있음",
+            },
+        ]
 
     def _record(self, name, *args, **kwargs):
         self.calls.append((name, args, kwargs))
@@ -594,13 +761,37 @@ class StubDeliveryK:
                 "returned": len(items),
                 "items": items,
             }
-        if category_name == "증상별 조제약":
-            items = [self.products[2]]
+        if category_name in ("제산제/역류성식도염/소화제", "제산제", "속쓰림"):
+            items = list(self.stomach_products)
+            if on_sale_only:
+                items = [it for it in items if it.get("in_stock")]
             return {
                 "shop_id": "7537",
-                "category": {"id": "52616", "name": "증상별15세이상성인조제약(전문의약품)", "grid_name": "증상별 조제약", "products_count": 1},
-                "total_in_category": 1,
-                "returned": 1,
+                "category": {"id": "52589", "name": "제산제/역류성식도염/소화제", "grid_name": "", "products_count": len(self.stomach_products)},
+                "total_in_category": len(self.stomach_products),
+                "returned": len(items),
+                "items": items,
+            }
+        if category_name in ("설사 지사제/위경련 및 복통약", "설사", "지사제"):
+            items = list(self.diarrhea_products)
+            if on_sale_only:
+                items = [it for it in items if it.get("in_stock")]
+            return {
+                "shop_id": "7537",
+                "category": {"id": "75769", "name": "설사 지사제/위경련 및 복통약", "grid_name": "", "products_count": len(self.diarrhea_products)},
+                "total_in_category": len(self.diarrhea_products),
+                "returned": len(items),
+                "items": items,
+            }
+        if category_name == "증상별 조제약":
+            items = [self.products[2]] + list(self.extra_compounded_products)
+            if on_sale_only:
+                items = [it for it in items if it.get("in_stock")]
+            return {
+                "shop_id": "7537",
+                "category": {"id": "52616", "name": "증상별15세이상성인조제약(전문의약품)", "grid_name": "증상별 조제약", "products_count": len(items)},
+                "total_in_category": len(items),
+                "returned": len(items),
                 "items": items,
             }
         if category_name in ("어린이 일반의약품", "어린이 일반의약품/어린이 제품"):

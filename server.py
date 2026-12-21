@@ -237,6 +237,67 @@ def _pain_category_search(query: str, limit: int = 10, *, moms_only: bool = Fals
     }
 
 
+def _diarrhea_item_tier(item: dict) -> int:
+    """설사 지사제 카테고리 정렬: 지사제(스멕타·로페스탑·듀오레플러스·스타빅·정로환) 먼저."""
+    name = _compact_name(item.get("name"))
+    if any(k in name for k in ("지사제", "스멕타", "로페스탑", "듀오레플러스", "스타빅", "정로환")):
+        return 0
+    if any(k in name for k in ("부스코판", "파네린", "위경련", "복통")):
+        return 1
+    return 2
+
+
+def _stomach_item_tier(item: dict) -> int:
+    """제산제/소화제 카테고리 정렬: 제산제·역류성식도염약을 먼저."""
+    name = _compact_name(item.get("name"))
+    if any(k in name for k in ("개비스콘", "알마겔", "겔포스", "역류", "파메딘", "카베진", "제산제")):
+        return 0
+    if any(k in name for k in ("소화제", "활명수", "베아제", "훼스탈", "까스")):
+        return 1
+    return 2
+
+
+def _is_diarrhea_category_name(name: Any) -> bool:
+    compact = _compact_name(name)
+    return "설사" in compact and ("지사제" in compact or "복통" in compact or "위경련" in compact)
+
+
+def _is_stomach_category_name(name: Any) -> bool:
+    compact = _compact_name(name)
+    return "제산제" in compact or ("역류" in compact and "소화제" in compact)
+
+
+def _simple_category_search(
+    query: str,
+    category_name: str,
+    tier_fn,
+    note: str,
+    limit: int = 10,
+) -> dict | None:
+    """증상 검색어를 해당 카테고리 조회로 확장한다(재고 있는 상품을 앞에 정렬)."""
+    limit = max(1, min(int(limit or 10), 30))
+    result = client.get_category_items(category_name)
+    if result.get("error"):
+        return None
+    ranked = _rank_items(list(result.get("items") or []), tier_fn)
+    cat = result.get("category") or {}
+    return {
+        "shop_id": result.get("shop_id"),
+        "query": query,
+        "expanded_from": query,
+        "matched_category": {"id": cat.get("id") or "", "name": cat.get("name") or category_name},
+        "total_matches": len(ranked),
+        "returned": len(ranked[:limit]),
+        "currency": "VND",
+        "shop_open_now": result.get("shop_open_now"),
+        "shop_status_summary": result.get("shop_status_summary"),
+        "note": note,
+        "items": ranked[:limit],
+        "fetched_at": result.get("fetched_at"),
+        "from_cache": result.get("from_cache"),
+    }
+
+
 def _expand_symptom_search(query: str, limit: int = 10) -> dict | None:
     """증상 검색어면 해당 카테고리로 확장한 결과를, 아니면 None을 돌려준다."""
     if ai_chat.is_throat_search_term(query):
@@ -245,6 +306,26 @@ def _expand_symptom_search(query: str, limit: int = 10) -> dict | None:
         return _pain_category_search(query, limit=limit, moms_only=True)
     if ai_chat.is_pain_fever_symptom(query):
         return _pain_category_search(query, limit=limit, moms_only=False)
+    if ai_chat.is_diarrhea_symptom(query):
+        return _simple_category_search(
+            query,
+            ai_chat.DIARRHEA_CATEGORY_NAME,
+            _diarrhea_item_tier,
+            "설사 검색어를 배달K '설사 지사제/위경련 및 복통약' 카테고리 조회로 확장했습니다. "
+            "재고 있는(in_stock: true) 지사제 일반의약품(스멕타·로페스탑·듀오레플러스·스타빅·정로환 등)이 앞에 "
+            "오도록 정렬했으니, 재고 있는 약만 추천하세요. 설사가 포함된 증상의 조제약은 '증상별 조제약'에서 "
+            "상품명에 '장염약'이 들어간 재고 있는 조제약을 우선 추천하세요.",
+            limit=limit,
+        )
+    if ai_chat.is_stomach_symptom(query):
+        return _simple_category_search(
+            query,
+            ai_chat.STOMACH_CATEGORY_NAME,
+            _stomach_item_tier,
+            "속쓰림·소화불량 검색어를 배달K '제산제/역류성식도염/소화제' 카테고리 조회로 확장했습니다. "
+            "재고 있는(in_stock: true) 제산제·소화제가 앞에 오도록 정렬했으니, 재고 있는 약만 추천하세요.",
+            limit=limit,
+        )
     return None
 
 
@@ -385,6 +466,26 @@ def get_category_items(category_name: str, on_sale_only: bool = False) -> str:
                 result["priority_note"] = (
                     "단독 몸살(열·두통 없이 몸살·몸살기운·근육통만) 손님에게는 이 카테고리의 재고 있는 '몸살감기약 combo'를 "
                     "탁센 나프록센과 함께 우선 추천하세요. 품절·판매중지 상품은 추천하지 않습니다."
+                )
+            elif _is_diarrhea_category_name(cat_name):
+                result["items"] = _rank_items(items, _diarrhea_item_tier)
+                result["priority_keywords"] = ["스멕타", "로페스탑", "듀오레플러스", "스타빅", "정로환"]
+                result["priority_note"] = (
+                    "설사 지사제 카테고리입니다. 설사 한 가지만 있을 때는 재고 있는(in_stock: true) 지사제 일반의약품"
+                    "(스멕타·로페스탑·듀오레플러스·스타빅·정로환)을 우선 추천하세요. 설사가 포함된 증상에서 조제약을 "
+                    "요청하면 '증상별 조제약'에서 상품명에 '장염약'이 들어간 재고 있는 조제약을 우선 추천합니다."
+                )
+            elif _is_stomach_category_name(cat_name):
+                result["items"] = _rank_items(items, _stomach_item_tier)
+                result["priority_keywords"] = ["개비스콘", "알마겔", "겔포스", "역류", "제산제"]
+                result["priority_note"] = (
+                    "제산제/역류성식도염/소화제 카테고리입니다. 속쓰림·소화불량에는 재고 있는(in_stock: true) 제산제·"
+                    "소화제를 우선 추천하고, 품절·판매중지 상품은 추천하지 않습니다."
+                )
+            elif "조제약" in cat_name and ("증상별" in cat_name or "어린이" in cat_name):
+                result["priority_note"] = (
+                    "조제약 카테고리입니다. 앞선 대화의 증상·연령에 맞는 재고 있는 조제약 1~3개만 추천하세요. "
+                    "특히 설사가 포함된 증상이면 상품명에 '장염약'이 들어간 재고 있는 조제약을 최우선으로 추천합니다."
                 )
         return _dumps(result)
     except DeliveryKError as exc:

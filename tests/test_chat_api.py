@@ -1646,3 +1646,354 @@ def test_chat_child_fever_keeps_child_rule_without_adult_pain_turn_hint(client, 
     system = fake.messages.calls[0]["system"]
     assert "## 두통 · 몸살 · 열 증상 추천 규칙" in system  # 정적 규칙은 있음
     assert "## 이번 손님 메시지 — 두통·몸살·열 증상 감지" not in system  # 어른용 동적 안내는 없음
+
+
+# ---------------------------------------------------------------------------
+# 회귀: 복합 증상(속쓰림, 설사, 열) 상품 카드 누락·'증상이 심한 경우' 버튼 누락 방지
+# ---------------------------------------------------------------------------
+
+def test_select_product_cards_matches_bold_and_abbreviated_names_without_siblings():
+    products = [
+        {"id": "801", "name": "개비스콘 듀얼 액션 Gaviscon 1포 10ml (유통기한 2028-02-19)", "price_vnd": 10000, "status": "판매중", "in_stock": True, "stock": 364},
+        {"id": "803", "name": "개비스콘 Gaviscon 1포 10ml (유통기한 2027-09-13)", "price_vnd": 9000, "status": "판매중", "in_stock": True, "stock": 249},
+        {"id": "811", "name": "스멕타(지사제) Smecta Go 1포 (만 15세이상 복용가능) (유통기한 2029-02-16)", "price_vnd": 12000, "status": "판매중", "in_stock": True, "stock": 160},
+        {"id": "101", "name": "타이레놀 500mg(진통해열제)", "price_vnd": 90000, "status": "판매중", "in_stock": True, "stock": 20},
+        {"id": "602", "name": "타이레놀 이알 650mg(진통해열제) 박스 손상있음 구매시 참고해주세요!", "price_vnd": 80000, "status": "판매중", "in_stock": True, "stock": 9},
+    ]
+    reply = (
+        "**속쓰림**에는 **개비스콘 듀얼 액션 Gaviscon 1포 10ml**, "
+        "**설사**에는 **스멕타(지사제) Smecta Go 1포**, "
+        "**열**에는 **타이레놀 500mg**을 추천해요. 아래 '증상이 심한 경우' 버튼을 눌러 주세요."
+    )
+    cards = ai_chat.select_product_cards(products, reply)
+    assert {c["id"] for c in cards} == {"801", "811", "101"}
+    assert "803" not in [c["id"] for c in cards]  # '개비스콘' 기본형은 언급되지 않아 카드에서 빠진다
+
+    # 브랜드만 짧게 쓴 답변도 해당 브랜드 제품 카드로 이어진다.
+    cards = ai_chat.select_product_cards(products, "속쓰림에는 개비스콘, 설사에는 스멕타를 추천해요.")
+    assert {c["id"] for c in cards} == {"801", "803", "811"} or {c["id"] for c in cards} >= {"811"}
+    assert any(c["id"] == "811" for c in cards)
+    # 추천 긍정 문구가 있으면 '없는' 표현이 섞여도 폴백 카드를 막지 않는다.
+    cards = ai_chat.select_product_cards(products[:1], "재고가 없는 약은 빼고 준비했어요.")
+    assert [c["id"] for c in cards] == ["801"]
+
+
+def test_system_prompt_has_diarrhea_and_gastro_rules():
+    prompt = ai_chat.build_system_prompt()
+    assert "## 설사 · 소화기 증상 추천 규칙" in prompt
+    assert 'get_category_items(category_name="설사 지사제/위경련 및 복통약")' in prompt
+    assert 'get_category_items(category_name="제산제/역류성식도염/소화제")' in prompt
+    assert "스멕타" in prompt and "로페스탑" in prompt
+    assert "장염약 1일 3회/2일분 (증상체크필수)(L9)" in prompt
+    assert "설사가 포함된" in prompt or "설사 증상이 있는 대화에서" in prompt
+    assert "설사 단독이든 다른 증상과 복합이든" in prompt
+    assert 'get_category_items(category_name="어린이조제약")' in prompt and "장염" in prompt
+
+
+@pytest.mark.parametrize(
+    "text, diarrhea_only",
+    [
+        ("설사만 있어요", True),
+        ("설사", True),
+        ("설사가 나요", True),
+        ("물변이에요", True),
+        ("설사하고 열도 나요", False),
+        ("속쓰림, 설사, 열", False),
+        ("설사랑 복통이 있어요", False),
+        ("설사 없고 속쓰림만 있어요", False),
+        ("두통이 있어요", False),
+    ],
+)
+def test_is_diarrhea_only_symptom(text, diarrhea_only):
+    assert ai_chat.is_diarrhea_only_symptom(text) is diarrhea_only
+
+
+def test_build_system_prompt_adds_diarrhea_only_and_compounded_hints():
+    only = ai_chat.build_system_prompt(user_message="설사만 있어요")
+    assert "## 이번 손님 메시지 — 설사 단독 증상 감지 (지사제 일반의약품 우선)" in only
+    assert 'get_category_items(category_name="설사 지사제/위경련 및 복통약")' in only
+    assert "## 이번 손님 메시지 — 설사가 있는 조제약 추천" not in only
+    # 어린이 설사에는 성인용 동적 안내를 붙이지 않는다
+    assert "## 이번 손님 메시지 — 설사 단독 증상 감지" not in ai_chat.build_system_prompt(user_message="아이 설사")
+    # 조제약 요청 + 앞선 설사 증상 → 장염약 동적 안내
+    compounded = ai_chat.build_system_prompt(
+        user_message="조제약 추천이 없는데", symptom_context="속쓰림, 설사, 열 조제약 추천이 없는데"
+    )
+    assert "## 이번 손님 메시지 — 설사가 있는 조제약 추천 (장염약 우선)" in compounded
+    assert "상품명에 \"장염약\"이 들어간 재고 있는 조제약" in compounded
+
+
+def test_search_menu_expands_diarrhea_and_stomach_queries(stub_dk):
+    stool = json.loads(server.search_menu("설사"))
+    assert stool["matched_category"]["name"] == "설사 지사제/위경련 및 복통약"
+    assert stub_dk.calls[0][0] == "get_category_items"
+    assert stub_dk.calls[0][1] == ("설사 지사제/위경련 및 복통약",)
+    names = [it["name"] for it in stool["items"]]
+    assert all(it["in_stock"] is True for it in stool["items"])
+    assert any("스멕타" in n for n in names[:3])
+    assert names.index("로페스탑(지사제) 10캡슐 ( 9살부터 복용 가능)") < names.index("부스코판플러스 1박스 10정")
+
+    stomach = json.loads(server.search_menu("속쓰림"))
+    assert stomach["matched_category"]["name"] == "제산제/역류성식도염/소화제"
+    assert stub_dk.calls[1][1] == ("제산제/역류성식도염/소화제",)
+    assert stomach["items"][0]["in_stock"] is True
+    assert stomach["items"][-1]["name"] == "훼스탈플러스 1박스 20정"  # 품절은 뒤로
+
+
+def test_get_category_items_ranks_diarrhea_and_stomach_categories(stub_dk):
+    diarrhea = json.loads(server.get_category_items("설사 지사제/위경련 및 복통약"))
+    assert "지사제" in diarrhea["priority_note"] and "장염약" in diarrhea["priority_note"]
+    names = [it["name"] for it in diarrhea["items"]]
+    assert names.index("부스코판플러스 1박스 10정") == len(names) - 1  # 지사제 다음(부스코판)은 뒤
+    for expected in ("스멕타(지사제) Smecta Go 1포 (만 15세이상 복용가능) (유통기한 2029-02-16)", "로페스탑(지사제) 10캡슐 ( 9살부터 복용 가능)", "듀오레플러스(지사제) 1박스 10정"):
+        assert expected in names[:4]
+
+    stomach = json.loads(server.get_category_items("제산제/역류성식도염/소화제"))
+    assert "제산제" in stomach["priority_note"]
+    assert stomach["items"][-1]["name"] == "훼스탈플러스 1박스 20정"
+    assert stomach["items"][-1]["in_stock"] is False
+    assert all(it["in_stock"] is True for it in stomach["items"][:-1])
+
+    compounded = json.loads(server.get_category_items("증상별 조제약"))
+    assert "장염약" in compounded["priority_note"]
+
+
+def test_chat_composite_stomach_diarrhea_fever_returns_cards_and_severe_button(client, install_fake, stub_dk):
+    reply = (
+        "속쓰림, 설사, 열이 함께 있으시군요. 지금 재고 있는 일반의약품으로 증상별로 골라 봤어요.\n\n"
+        "**속쓰림**\n"
+        "- **개비스콘 듀얼 액션 Gaviscon 1포 10ml**: 10,000동\n"
+        "- **알마겔현탁액 1포(제산제)**: 5,000동\n\n"
+        "**설사**\n"
+        "- **스멕타(지사제) Smecta Go 1포**: 12,000동\n\n"
+        "**열**\n"
+        "- **타이레놀 500mg(진통해열제)**: 90,000동\n\n"
+        "상품 카드의 [담기]를 눌러 주문하실 수 있어요. 아래 '증상이 심한 경우' 버튼을 눌러 주세요."
+    )
+    fake = install_fake([
+        FakeResponse([
+            ToolUseBlock("tu_1", "get_category_items", {"category_name": "제산제/역류성식도염/소화제"}),
+            ToolUseBlock("tu_2", "get_category_items", {"category_name": "설사 지사제/위경련 및 복통약"}),
+            ToolUseBlock("tu_3", "get_category_items", {"category_name": "진통해열/소염제"}),
+        ], stop_reason="tool_use"),
+        FakeResponse([TextBlock(reply)]),
+    ])
+    data = client.post("/api/chat", json=_user_msg("속쓰림, 설사, 열")).json()
+    assert data["ok"] is True
+    assert data["tools_used"] == ["get_category_items", "get_category_items", "get_category_items"]
+    ids = [c["id"] for c in data["products"]]
+    # 속쓰림(제산제), 설사(지사제), 열(진통제) 카드가 모두 내려온다
+    assert {"801", "802", "811", "101"} <= set(ids)
+    assert all(c["available"] is True for c in data["products"])
+    # 품절·판매중지 상품은 카드에 없다
+    assert "804" not in ids and "102" not in ids and "608" not in ids
+    assert data["show_severe_symptom_button"] is True
+    assert data["show_delivery_fee_button"] is False
+    system = fake.messages.calls[0]["system"]
+    assert "## 설사 · 소화기 증상 추천 규칙" in system
+
+
+def test_chat_composite_without_tool_calls_recovers_product_cards_and_button(client, install_fake, stub_dk):
+    # AI가 도구 호출 없이 답변만 적은(또는 결과를 못 받은) 경우에도,
+    # 답변에 언급된 재고 상품을 카테고리 재조회로 보강해 카드와 버튼이 누락되지 않는다.
+    reply = (
+        "속쓰림에는 개비스콘 듀얼 액션 Gaviscon 1포 10ml, 설사에는 스멕타(지사제) Smecta Go 1포, "
+        "열에는 타이레놀 500mg을 추천해요. 상품 카드의 [담기]를 눌러 주문하실 수 있어요. "
+        "아래 '💊 증상이 심한 경우 (조제약 추천)' 버튼을 눌러 주세요."
+    )
+    install_fake([FakeResponse([TextBlock(reply)])])
+    data = client.post("/api/chat", json=_user_msg("속쓰림, 설사, 열")).json()
+    assert data["ok"] is True
+    assert data["tools_used"] == []
+    # 보강 조회: 진통해열/소염제, 설사 지사제, 제산제/소화제 카테고리
+    called_categories = [c[1][0] for c in stub_dk.calls if c[0] == "get_category_items"]
+    assert set(called_categories) == {"진통해열/소염제", "설사 지사제/위경련 및 복통약", "제산제/역류성식도염/소화제"}
+    ids = [c["id"] for c in data["products"]]
+    assert {"801", "811", "101"} <= set(ids)
+    assert data["show_severe_symptom_button"] is True
+
+
+def test_chat_severe_button_message_recovers_enteritis_compounded_card(client, install_fake, stub_dk):
+    history = [
+        {"role": "user", "content": "속쓰림, 설사, 열"},
+        {"role": "assistant", "content": "속쓰림에는 개비스콘, 설사에는 스멕타, 열에는 타이레놀 500mg을 추천해요."},
+    ]
+    fake = install_fake([
+        FakeResponse([TextBlock(
+            "말씀하신 설사 증상에는 장염약 1일 3회/2일분 (증상체크필수)(L9)을 추천해요. "
+            "상품 카드의 [담기 · 옵션 선택]을 누르면 세부 증상을 체크하실 수 있어요."
+        )]),
+    ])
+    history.append({"role": "user", "content": "조제약 추천이 없는데"})
+    data = client.post("/api/chat", json={"messages": history}).json()
+    assert data["ok"] is True
+    assert data["tools_used"] == []
+    # 조제약 요청 + 앞선 설사 증상 → 증상별 조제약 보강 조회 → 장염약 카드
+    assert [c[0] for c in stub_dk.calls] == ["get_category_items"]
+    assert stub_dk.calls[0][1] == ("증상별 조제약",)
+    assert [c["id"] for c in data["products"]] == ["202"]
+    card = data["products"][0]
+    assert card["name"] == "장염약 1일 3회/2일분 (증상체크필수)(L9)"
+    assert card["category_name"].startswith("증상별")
+    assert card["has_options"] is True
+    assert data["show_severe_symptom_button"] is False
+    system = fake.messages.calls[0]["system"]
+    assert "## 이번 손님 메시지 — 설사가 있는 조제약 추천 (장염약 우선)" in system
+
+
+def test_chat_diarrhea_only_recommends_antidiarrheal_otc_and_button(client, install_fake, stub_dk):
+    fake = install_fake([
+        FakeResponse([ToolUseBlock("tu_1", "get_category_items", {"category_name": "설사 지사제/위경련 및 복통약"})], stop_reason="tool_use"),
+        FakeResponse([TextBlock(
+            "설사만 있으실 때는 스멕타(지사제) Smecta Go 1포 (만 15세이상 복용가능) (유통기한 2029-02-16)과 "
+            "로페스탑(지사제) 10캡슐 ( 9살부터 복용 가능)을 우선 추천해요. "
+            "상품 카드의 [담기]를 눌러 주문하실 수 있어요. 아래 '증상이 심한 경우' 버튼을 눌러 주세요."
+        )]),
+    ])
+    data = client.post("/api/chat", json=_user_msg("설사만 있어요")).json()
+    assert data["ok"] is True
+    assert data["tools_used"] == ["get_category_items"]
+    assert stub_dk.calls[0][1] == ("설사 지사제/위경련 및 복통약",)
+    assert set(c["id"] for c in data["products"]) == {"811", "812"}
+    assert all(c["category_name"] == "설사 지사제/위경련 및 복통약" for c in data["products"])
+    assert data["show_severe_symptom_button"] is True
+    system = fake.messages.calls[0]["system"]
+    assert "## 이번 손님 메시지 — 설사 단독 증상 감지 (지사제 일반의약품 우선)" in system
+
+
+def test_chat_diarrhea_severe_button_message_recommends_enteritis_compounded(client, install_fake, stub_dk):
+    install_fake([
+        FakeResponse([ToolUseBlock("tu_1", "get_category_items", {"category_name": "증상별 조제약"})], stop_reason="tool_use"),
+        FakeResponse([TextBlock(
+            "말씀하신 설사에는 장염약 1일 3회/2일분 (증상체크필수)(L9)을 추천해요. "
+            "상품 카드의 [담기 · 옵션 선택]을 누르면 세부 증상을 체크하실 수 있어요."
+        )]),
+    ])
+    history = [
+        {"role": "user", "content": "설사만 있어요"},
+        {"role": "assistant", "content": "설사에는 스멕타(지사제) Smecta Go 1포를 추천해요."},
+        {"role": "user", "content": ai_chat.SEVERE_SYMPTOM_BUTTON_MESSAGE},
+    ]
+    data = client.post("/api/chat", json={"messages": history}).json()
+    assert data["ok"] is True
+    assert stub_dk.calls[0][1] == ("증상별 조제약",)
+    # 설사가 포함된 증상의 조제약은 장염약을 우선 추천 (감기 조제약 201·위경련 약 203 카드 없음)
+    assert [c["id"] for c in data["products"]] == ["202"]
+    assert data["products"][0]["has_options"] is True
+    assert data["show_severe_symptom_button"] is False
+
+
+def test_should_show_severe_symptom_button_when_reply_mentions_button_even_without_cards():
+    reply = "아래 '💊 증상이 심한 경우 (조제약 추천)' 버튼을 눌러 주세요."
+    assert ai_chat.should_show_severe_symptom_button("속쓰림, 설사, 열", [], reply) is True
+    assert ai_chat.should_show_severe_symptom_button("설사만 있어요", [], "증상이 심한 경우 버튼을 눌러 조제약을 추천받으세요.") is True
+    # 카드가 없고 버튼 안내도 없으면 기존처럼 버튼을 띄우지 않는다
+    assert ai_chat.should_show_severe_symptom_button("두통이 있어요", [], "두통에는 타이레놀 500mg을 추천해요.") is False
+    # 조제약 추천 턴·증상 질문·배달비 질문 등에는 띄우지 않는다
+    assert ai_chat.should_show_severe_symptom_button("조제약 추천이 없는데", [], reply) is False
+    assert ai_chat.should_show_severe_symptom_button("속쓰림, 설사, 열", [], "어떤 증상이신지 알려주세요. " + reply) is False
+    assert ai_chat.should_show_severe_symptom_button("배달비 얼마예요?", [], reply) is False
+
+
+def test_recovery_categories_for_turn_maps_symptoms():
+    assert ai_chat.recovery_categories_for_turn("목통증") == ["기침,가래 목 감기약"]
+    assert ai_chat.recovery_categories_for_turn("두통이 있어요") == ["진통해열/소염제"]
+    assert ai_chat.recovery_categories_for_turn("몸살만 있어요") == ["진통해열/소염제", "감기/장염약 combo(일반의약품)"]
+    assert ai_chat.recovery_categories_for_turn("설사만 있어요") == ["설사 지사제/위경련 및 복통약"]
+    assert set(ai_chat.recovery_categories_for_turn("속쓰림, 설사, 열")) == {
+        "진통해열/소염제", "설사 지사제/위경련 및 복통약", "제산제/역류성식도염/소화제",
+    }
+    assert ai_chat.recovery_categories_for_turn("조제약 추천이 없는데", "속쓰림, 설사, 열") == ["증상별 조제약"]
+    assert ai_chat.recovery_categories_for_turn("조제약 추천이 없는데", "아이 설사") == ["어린이조제약"]
+
+
+# ---------------------------------------------------------------------------
+# 만 3세 미만 영유아 문의 → 조제약 불가 안내 멘트 (상품·버튼 없음)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("24개월", True),
+        ("24개월 아이 조제약 가능해요?", True),
+        ("만 2세", True),
+        ("만 2세 아이가 열이 나요", True),
+        ("만 3세 미만", True),
+        ("36개월 미만 아이", True),
+        ("돌 아기 감기", True),
+        ("18개월 아기 조제약 문의", True),
+        ("생후 6개월", True),
+        ("두 돌 아이", True),
+        ("만 3세 이상", False),
+        ("만 3세 아이 열이 나요", False),
+        ("36개월", False),
+        ("12세 아이 열", False),
+        ("두통이 있어요", False),
+        ("타이레놀 있어요?", False),
+        ("", False),
+    ],
+)
+def test_is_under3_child_inquiry(text, expected):
+    assert ai_chat.is_under3_child_inquiry(text) is expected
+
+
+def test_under3_compounded_message_exact_text_and_prompt_rule():
+    assert ai_chat.UNDER3_COMPOUNDED_MESSAGE == (
+        "저희 약국은 만 3세 이상부터 조제약이 가능하여, 만 3세 미만 아이는 약국에서 조제약이 불가능합니다. "
+        "병원에서 의사 진료를 받아보시길 바랍니다."
+    )
+    prompt = ai_chat.build_system_prompt()
+    assert "## 만 3세 미만 영유아 문의 안내 (조제약 불가)" in prompt
+    assert ai_chat.UNDER3_COMPOUNDED_MESSAGE in prompt
+    assert "만 3세 미만 아이 이야기를 하면" in prompt
+    assert ai_chat.should_show_severe_symptom_button("24개월 아이 조제약", [], "증상이 심한 경우 버튼") is False
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "24개월 아이 조제약 가능해요?",
+        "만 2세 아이가 열이 나요",
+        "만 3세 미만 조제약 되나요?",
+        "36개월 미만 아이 감기약",
+        "돌 아기 조제약 문의",
+    ],
+)
+def test_chat_under3_child_inquiry_returns_fixed_message_without_products_or_button(client, install_fake, stub_dk, message):
+    fake = install_fake([])  # Anthropic 호출이 일어나면 AssertionError
+    data = client.post("/api/chat", json=_user_msg(message)).json()
+    assert data["ok"] is True
+    assert data["reply"] == ai_chat.UNDER3_COMPOUNDED_MESSAGE
+    assert data["products"] == []
+    assert data["tools_used"] == []
+    assert data["show_severe_symptom_button"] is False
+    assert data["show_delivery_fee_button"] is False
+    assert fake.messages.calls == []
+    assert stub_dk.calls == []
+
+
+def test_chat_under3_followup_compounded_request_keeps_fixed_message(client, install_fake, stub_dk):
+    install_fake([])
+    history = [
+        {"role": "user", "content": "만 2세 아이가 열이 나요"},
+        {"role": "assistant", "content": ai_chat.UNDER3_COMPOUNDED_MESSAGE},
+        {"role": "user", "content": "조제약 추천해줘"},
+    ]
+    data = client.post("/api/chat", json={"messages": history}).json()
+    assert data["ok"] is True
+    assert data["reply"] == ai_chat.UNDER3_COMPOUNDED_MESSAGE
+    assert data["products"] == []
+    assert data["show_severe_symptom_button"] is False
+    assert stub_dk.calls == []
+
+
+def test_under3_detection_does_not_block_three_year_old_child_flow(client, install_fake, stub_dk):
+    install_fake([
+        FakeResponse([ToolUseBlock("tu_1", "get_category_items", {"category_name": "어린이 일반의약품"})], stop_reason="tool_use"),
+        FakeResponse([TextBlock("만 3세 아이 열에는 누로펜 시럽(이부프로펜) 100MG/5ML 1병 60ml을 먼저 추천해요.")]),
+    ])
+    data = client.post("/api/chat", json=_user_msg("만 3세 아이가 열이 나요")).json()
+    assert data["ok"] is True
+    assert stub_dk.calls[0][0] == "get_category_items"
+    assert [c["id"] for c in data["products"]] == ["301"]
+    assert data["show_severe_symptom_button"] is True

@@ -213,6 +213,49 @@ SEVERE_SYMPTOM_BUTTON_MESSAGE = "증상이 심한 경우예요. 말씀드린 증
 # 손님이 "찾으시는 약이 없는 경우" 빠른 질문/문구를 보내면 직원 연결을 안내하는 정해진 멘트
 PHARMACIST_CONNECT_MESSAGE = "잠시만 기다려주세요. 직원분을 연결해 드리겠습니다."
 
+# 만 3세 미만 영유아의 조제약 문의 안내 멘트 (어린이 일반의약품·조제약 추천 및 조제약 버튼 없음)
+UNDER3_COMPOUNDED_MESSAGE = (
+    "저희 약국은 만 3세 이상부터 조제약이 가능하여, 만 3세 미만 아이는 약국에서 조제약이 불가능합니다. "
+    "병원에서 의사 진료를 받아보시길 바랍니다."
+)
+_UNDER3_AGE_PATTERNS = (
+    re.compile(r"(?:만\s*)?3\s*세\s*미만"),
+    re.compile(r"(?<!\d)36\s*개월\s*미만"),
+    re.compile(r"(?<!\d)(?:만\s*)?[0-2]\s*세"),
+    re.compile(r"(?<!\d)(?:생후\s*)?(?:[1-9]|[12]\d|3[0-5])\s*개월"),
+    re.compile(r"(?:^|[\s,./])(?:돌|돌쟁이|백일|두\s*돌)(?:\s*(?:아기|아이|전|미만|무렵|된))?(?=[\s,./~!?]|$)"),
+)
+
+
+def is_under3_child_inquiry(text: Any) -> bool:
+    """메시지가 만 3세 미만 영유아(24개월·만 2세·36개월 미만·돌 아기 등)에 관한 문의인지."""
+    raw = str(text or "").strip()
+    if not raw:
+        return False
+    return any(pattern.search(raw) for pattern in _UNDER3_AGE_PATTERNS)
+
+
+def under3_conversation_inquiry(messages: list[dict[str, str]] | None) -> bool:
+    """이번 손님 메시지 또는 직전 손님 메시지에 만 3세 미만 문의가 있는지 (후속 질문 포함)."""
+    if not messages:
+        return False
+    user_texts = [
+        str(m.get("content") or "")
+        for m in messages
+        if isinstance(m, dict) and m.get("role") == "user" and isinstance(m.get("content"), str)
+    ]
+    if not user_texts:
+        return False
+    current = user_texts[-1]
+    if is_under3_child_inquiry(current):
+        return True
+    compact = re.sub(r"\s+", "", current).lower()
+    followup = (
+        is_compounded_request(current)
+        or any(k in compact for k in ("아이", "아기", "어린이", "조제약", "약", "증상", "열", "감기", "가능", "문의", "추천", "어떻게", "병원"))
+    )
+    return bool(followup and any(is_under3_child_inquiry(t) for t in user_texts[-3:-1]))
+
 # 손님이 "한국인인가요?" 등 한국인 운영·관리 여부를 물으면 안내하는 정해진 멘트
 KOREAN_OWNER_MESSAGE = "우리약국은 한국인이 운영하며 모든 주문과 상담을 관리합니다."
 
@@ -380,7 +423,7 @@ COMPOSITE_EXTRA_KEYWORDS = (
     "구토", "메스꺼", "배탈", "속쓰", "복통", "어지러",
 )
 _NEGATED_SYMPTOM_RE = re.compile(
-    r"(?:두통|머리(?:가\s*)?아[픈파]|열|발열|오한|기침|콧물|가래|인후통|목\s*통증|목이\s*아[픈파])"
+    r"(?:두통|머리(?:가\s*)?아[픈파]|열|발열|오한|기침|콧물|가래|인후통|목\s*통증|목이\s*아[픈파]|설사|속쓰림|복통)"
     r"(?:은|는|이|가|도)?\s*(?:전혀\s*)?없(?:고|어|어요|습니다|는데|음|이)?"
 )
 
@@ -485,7 +528,146 @@ def momsal_only_turn_hint(user_message: Any) -> str:
 
 def symptom_turn_hint(user_message: Any) -> str:
     """이번 손님 메시지에 맞는 성인 증상별 동적 시스템 안내를 모아 돌려준다."""
-    return throat_pain_turn_hint(user_message) + pain_fever_turn_hint(user_message) + momsal_only_turn_hint(user_message)
+    return (
+        throat_pain_turn_hint(user_message)
+        + pain_fever_turn_hint(user_message)
+        + momsal_only_turn_hint(user_message)
+        + diarrhea_only_turn_hint(user_message)
+    )
+
+
+# ---------------------------------------------------------------------------
+# 설사 · 소화기 증상 → 지사제 우선 / 소화기 카테고리
+# 설사가 포함된 증상의 조제약 추천 → '장염약'
+# ---------------------------------------------------------------------------
+DIARRHEA_CATEGORY_NAME = "설사 지사제/위경련 및 복통약"
+STOMACH_CATEGORY_NAME = "제산제/역류성식도염/소화제"
+DIARRHEA_KEYWORDS = ("설사", "묽은변", "물변", "묽은대변", "diarrhea", "tiêu chảy")
+STOMACH_KEYWORDS = (
+    "속쓰림", "속쓰", "역류", "위산", "신물", "소화불량", "소화가안", "체했", "더부룩",
+    "위경련", "복통", "배아파", "배가아파", "배가아프", "배아픈", "위통",
+    "stomach ache", "đau dạ dày",
+)
+DIARRHEA_OTHER_SYMPTOM_KEYWORDS = tuple(k for k in COMPOSITE_EXTRA_KEYWORDS if k != "설사") + (
+    "복통", "배아파", "배가아파", "배가아프", "배아픈", "속쓰림", "속쓰", "역류", "위산",
+    "위경련", "몸살", "근육통",
+)
+
+DIARRHEA_ONLY_TURN_HINT = (
+    "\n\n## 이번 손님 메시지 — 설사 단독 증상 감지 (지사제 일반의약품 우선)\n"
+    "- 이번 손님 메시지는 설사 한 가지 증상만 있는 성인 증상입니다.\n"
+    "- 첫 도구로 get_category_items(category_name=\"설사 지사제/위경련 및 복통약\") 을 호출해 재고 있는(in_stock: true, stock > 0) "
+    "지사제 일반의약품(스멕타, 로페스탑, 듀오레플러스, 스타빅, 정로환 등)을 확인해 1~3개 우선 추천하세요.\n"
+    "- 이번 턴에서는 조제약을 조회하거나 추천하지 마세요. 재고 있는 약만 정확한 상품명 그대로 적으세요."
+)
+
+DIARRHEA_COMPOUNDED_TURN_HINT = (
+    "\n\n## 이번 손님 메시지 — 설사가 있는 조제약 추천 (장염약 우선)\n"
+    "- 앞선 대화에 설사 증상이 있으므로 조제약은 '장염약'을 우선 추천하세요.\n"
+    "- get_category_items(category_name=\"증상별 조제약\") 결과에서 상품명에 \"장염약\"이 들어간 재고 있는 조제약"
+    "(예: 장염약 1일 3회/2일분 (증상체크필수)(L9))을 최우선으로 1~3개 추천하세요. "
+    "(15세 미만 어린이면 get_category_items(category_name=\"어린이조제약\")에서 \"장염\" 조제약을 우선 확인)\n"
+    "- 이번 요청에는 일반의약품을 다시 나열하지 말고, 재고 있는 조제약만 정확한 상품명 그대로 적으세요."
+)
+
+
+def is_diarrhea_symptom(text: Any) -> bool:
+    compact = _compact_text(text)
+    return bool(compact) and any(keyword in compact for keyword in DIARRHEA_KEYWORDS)
+
+
+def is_stomach_symptom(text: Any) -> bool:
+    compact = _compact_text(text)
+    return bool(compact) and any(keyword in compact for keyword in STOMACH_KEYWORDS)
+
+
+def is_diarrhea_only_symptom(text: Any) -> bool:
+    """열·두통·속쓰림·복통 등 다른 증상 없이 설사 한 가지만 있는 경우."""
+    if not is_diarrhea_symptom(text):
+        return False
+    cleaned = _strip_negated_symptoms(text)
+    if not is_diarrhea_symptom(cleaned):
+        return False
+    if is_headache_symptom(cleaned) or is_fever_symptom(cleaned) or is_throat_pain_symptom(cleaned) or is_momsal_symptom(cleaned):
+        return False
+    compact = _compact_text(cleaned)
+    if any(keyword in compact for keyword in DIARRHEA_OTHER_SYMPTOM_KEYWORDS):
+        return False
+    return True
+
+
+def diarrhea_only_turn_hint(user_message: Any) -> str:
+    text = str(user_message or "")
+    if not _adult_turn_hint_allowed(text) or not is_diarrhea_only_symptom(text):
+        return ""
+    return DIARRHEA_ONLY_TURN_HINT
+
+
+def compounded_symptom_turn_hint(user_message: Any, symptom_context: str = "") -> str:
+    """조제약 요청 턴('조제약'/'증상이 심한 경우')에 앞선 증상을 확인해 맞는 조제약 규칙을 동적으로 안내."""
+    text = str(user_message or "")
+    if not is_compounded_request(text):
+        return ""
+    if is_sold_out_question(text) or is_pharmacist_connect_request(text):
+        return ""
+    context = f"{symptom_context} {text}"
+    if is_diarrhea_symptom(context):
+        return DIARRHEA_COMPOUNDED_TURN_HINT
+    return ""
+
+
+def recovery_categories_for_turn(user_message: Any, symptom_context: str = "") -> list[str]:
+    """도구 결과가 비어 카드가 누락될 때 보강 조회할 카테고리 목록을 돌려준다."""
+    text = str(user_message or "")
+    if is_pharmacist_connect_request(text) or is_sold_out_question(text):
+        return []
+    if is_compounded_request(text):
+        context = f"{symptom_context} {text}"
+        return ["어린이조제약" if _mentions_child(context) else "증상별 조제약"]
+    cats: list[str] = []
+    if is_throat_pain_symptom(text):
+        cats.append(THROAT_CATEGORY_NAME)
+    if is_momsal_only_symptom(text):
+        cats.extend([PAIN_CATEGORY_NAME, MOMSAL_COMBO_CATEGORY_NAME])
+    elif is_pain_fever_symptom(text):
+        cats.append(PAIN_CATEGORY_NAME)
+    if is_diarrhea_only_symptom(text):
+        cats.append(DIARRHEA_CATEGORY_NAME)
+    else:
+        if is_diarrhea_symptom(text):
+            cats.append(DIARRHEA_CATEGORY_NAME)
+        if is_stomach_symptom(text):
+            cats.append(STOMACH_CATEGORY_NAME)
+    return list(dict.fromkeys(cats))
+
+
+def conversation_symptom_context(messages: list[dict[str, str]] | None, last_user_text: str = "") -> str:
+    """최근 손님 메시지(버튼 메시지 제외)를 합쳐 앞선 대화의 증상을 확인한다."""
+    parts: list[str] = []
+    for m in reversed(messages or []):
+        if not isinstance(m, dict) or m.get("role") != "user":
+            continue
+        content = m.get("content")
+        if not isinstance(content, str) or not content.strip():
+            continue
+        if is_severe_symptom_request(content):
+            continue
+        parts.append(content.strip())
+        if len(parts) >= 3:
+            break
+    if not parts and last_user_text:
+        parts = [str(last_user_text)]
+    return " ".join(reversed(parts))
+
+
+def has_symptom_context(text: Any) -> bool:
+    """메시지가 증상 상담(목·두통·열·몸살·설사·소화기 등)인지."""
+    if is_throat_pain_symptom(text) or is_pain_fever_symptom(text) or is_momsal_only_symptom(text):
+        return True
+    if is_diarrhea_symptom(text) or is_stomach_symptom(text) or is_momsal_symptom(text):
+        return True
+    compact = _compact_text(text)
+    return any(k in compact for k in ("증상", "아파", "아프", "통증", "알레르기", "두드러기", "감기"))
 
 
 def should_show_severe_symptom_button(
@@ -496,16 +678,16 @@ def should_show_severe_symptom_button(
 ) -> bool:
     """이번 턴에 일반의약품 추천 카드가 나왔고, 답변 아래 '증상이 심한 경우' 버튼을 붙여야 하는지.
 
-    - 상품 카드가 1개 이상 있어야 하며, 그중 일반의약품(조제약이 아닌) 카드가 있어야 한다.
+    - 상품 카드가 1개 이상 있고 그중 일반의약품(조제약이 아닌) 카드가 있으면 버튼을 붙인다.
+    - 카드가 0개여도 증상 상담 답변이 "증상이 심한 경우"/조제약 추천 버튼을 직접 안내했으면 버튼을 붙인다.
     - 조제약 추천 턴('조제약'/'증상이 심한 경우' 요청), 1단계 증상 질문, 품절 질문,
       배달비 질문(check_delivery_fee 포함), 직원 연결 요청에는 버튼을 붙이지 않는다.
+    - 만 3세 미만 영유아 문의 안내에는 버튼을 붙이지 않는다.
     """
     cards = [p for p in (products or []) if isinstance(p, dict)]
-    if not cards:
-        return False
-    if not any(not is_compounded_product(p) for p in cards):
-        return False
     if is_compounded_request(user_message):
+        return False
+    if is_under3_child_inquiry(user_message):
         return False
     if is_sold_out_question(user_message):
         return False
@@ -515,7 +697,16 @@ def should_show_severe_symptom_button(
         return False
     if _is_symptom_question(reply_text):
         return False
-    return True
+    if cards:
+        return any(not is_compounded_product(p) for p in cards)
+    # 카드가 누락되더라도 답변 문구가 조제약 추천 버튼을 직접 안내했고 증상 상담이면 버튼을 보여준다.
+    reply = str(reply_text or "")
+    mentions_button = (
+        SEVERE_SYMPTOM_BUTTON_LABEL in reply
+        or "증상이 심한 경우" in reply
+        or ("조제약" in reply and ("버튼" in reply or "추천" in reply))
+    )
+    return bool(mentions_button and has_symptom_context(user_message))
 
 
 # ---------------------------------------------------------------------------
@@ -556,6 +747,7 @@ def build_system_prompt(
     now: datetime | None = None,
     custom_instructions: str = "",
     user_message: str = "",
+    symptom_context: str = "",
 ) -> str:
     owner_section = _owner_instructions_section(custom_instructions)
     prompt = f"""당신은 호치민 푸미흥의 '우리약국(호치민)' 자체 주문 웹사이트에서 고객을 돕는 AI 주문 상담 도우미입니다.
@@ -623,6 +815,10 @@ def build_system_prompt(
 - 옵션 그룹·옵션명·추가 금액은 도구 결과의 options / options_summary 에 있는 값만 말하고 추측하지 마세요. (예: 항생제 추가 +200,000동)
 - 고객이 이미 고른 증상·옵션을 말하면 그 내용을 확인해 주고, 카드의 [담기 · 옵션 선택] → 옵션 선택 창에서 체크하도록 안내하세요.
 
+## 만 3세 미만 영유아 문의 안내 (조제약 불가)
+- 손님이 "24개월", "만 2세", "만 3세 미만", "36개월 미만", "돌 아기"처럼 만 3세 미만 아이의 조제약 가능 여부·추천·복용을 묻거나(증상 상담 포함) 만 3세 미만 아이 이야기를 하면, 어린이 일반의약품이나 조제약을 추천하지 말고 도구도 호출하지 마세요. 조제약 버튼("{SEVERE_SYMPTOM_BUTTON_LABEL}")도 붙이지 마세요.
+- 이 경우 정확히 이 문장만 답하세요: "{UNDER3_COMPOUNDED_MESSAGE}"
+
 ## 단일 증상 · 어린이 증상 추천 규칙 (반드시 지킬 것)
 - 단일 증상만 말한 경우든 여러 증상이 겹친 경우든(예: "열나요", "두통만 있어요", "기침만 해요", "소화가 안 돼요", "기침, 목통증, 콧물"): 손님이 직접 조제약을 요청하거나 "증상이 심한 경우" 버튼을 누르기 전까지는 증상별 조제약·어린이조제약을 추천하지 마세요. 지금 재고 있는(in_stock: true) 일반의약품 중에서만 추천하세요. (성인이면 해당 증상의 일반의약품 카테고리·search_menu, 어린이면 아래 어린이 규칙대로 "어린이 일반의약품".)
 - 조제약은 손님이 "{SEVERE_SYMPTOM_BUTTON_MESSAGE}" 메시지를 보내거나 "증상이 심한 경우" 버튼을 누르거나 "조제약 원해요"처럼 직접 요청했을 때만, 앞선 대화의 증상·연령에 맞는 재고 있는 조제약 1~3개를 추천하세요. 증상이 여러 개라도 손님이 요청하기 전에는 조제약을 함께 띄우지 마세요.
@@ -646,6 +842,11 @@ def build_system_prompt(
 - 단독 몸살: 손님이 "몸살만 있어요", "몸살기운만 있어요", "근육통만 있어요", "몸살인데 열이나 두통은 없어요"처럼 열·두통·기침·콧물·목 통증 없이 몸살(몸살기운·근육통)만 말하면, 재고 있는 탁센 나프록센(탁센 나프록센 1박스 10캡슐 또는 1통 30캡슐) 또는 몸살감기약 combo를 우선 추천하세요. (탁센 나프록센은 get_category_items(category_name="진통해열/소염제"), 몸살감기약 combo는 get_category_items(category_name="감기/장염약 combo(일반의약품)") 또는 search_menu(query="몸살")로 재고·정확한 상품명을 확인)
 - 타이레놀 우먼스·게보린·이지엔6 등 생리통 위주 제품이나 파스·근육이완제는 이 증상의 1차 추천에서 빼고, 품절·판매중지 상품은 절대 추천하지 말고 재고 있는 약(in_stock: true)만 정확한 상품명 그대로 추천하세요.
 - 15세 미만 어린이·소아·유아의 두통·열·몸살은 위 "단일 증상 · 어린이 증상 추천 규칙"을 먼저 따르세요(어린이 일반의약품). 이 경우 어른용 타이레놀 500mg·탁센 등을 추천하지 마세요.
+
+## 설사 · 소화기 증상 추천 규칙 (지사제 우선 · 조제약은 장염약)
+- 손님이 "설사" 한 가지만 말하면(예: "설사만 있어요", "설사가 나요" — 열·두통·속쓰림·복통 등 다른 증상 없이) 먼저 get_category_items(category_name="설사 지사제/위경련 및 복통약")으로 재고 있는(in_stock: true, stock > 0) 일반의약품 지사제(예: 스멕타, 로페스탑, 듀오레플러스, 스타빅, 정로환)를 조회해 1~3개 우선 추천하세요. 이 단계에서는 조제약을 조회하거나 추천하지 않습니다.
+- "속쓰림, 설사, 열"처럼 설사가 다른 증상과 함께 있으면 증상별로 각각의 일반의약품을 조회해 추천하세요. (속쓰림·소화불량 → get_category_items(category_name="제산제/역류성식도염/소화제"), 설사 → get_category_items(category_name="설사 지사제/위경련 및 복통약"), 열·두통 → get_category_items(category_name="진통해열/소염제")) 각 카테고리에서 재고 있는 약(in_stock: true)만, 정확한 상품명 그대로 추천합니다. search_menu(query="속쓰림")·search_menu(query="설사") 원래 검색 결과는 부정확할 수 있으므로 위 카테고리 조회 결과를 기준으로 하세요.
+- 설사 증상이 있는 대화에서 손님이 "증상이 심한 경우" 버튼을 누르거나 조제약을 직접 요청하면(설사 단독이든 다른 증상과 복합이든), get_category_items(category_name="증상별 조제약") 결과에서 상품명에 "장염약"이 들어간 재고 있는 조제약(예: 장염약 1일 3회/2일분 (증상체크필수)(L9))을 최우선으로 1~3개 추천하세요. 15세 미만 어린이면 get_category_items(category_name="어린이조제약")에서 "장염" 조제약을 우선 찾고, 없으면 재고 있는 어린이조제약을 안내하며 약사 확인을 권하세요. 이 요청에는 일반의약품을 다시 나열하지 마세요.
 
 ## 사진 첨부 상담 (약 포장·처방전·증상·피부·계좌이체 확인증)
 - 손님이 사진을 첨부하면 사진에서 확인되는 내용만 안전하게 설명하고, 사진만으로 진단하지 마세요.
@@ -673,6 +874,9 @@ def build_system_prompt(
     turn_hint = symptom_turn_hint(user_message)
     if turn_hint:
         prompt += turn_hint
+    compounded_hint = compounded_symptom_turn_hint(user_message, symptom_context)
+    if compounded_hint:
+        prompt += compounded_hint
     return prompt
 
 
@@ -836,7 +1040,64 @@ def _block_type(block: Any) -> str:
 
 
 def _norm(text: Any) -> str:
-    return re.sub(r"\s+", "", str(text or "")).lower()
+    """매칭용 정규화: 소문자, 공백·문장부호·마크다운 기호 제거 (한글·영문·숫자만 남김)."""
+    return re.sub(r"[^0-9a-z가-힣]+", "", str(text or "").lower())
+
+
+def _strip_parenthetical(text: Any) -> str:
+    """상품명에서 괄호 부가설명(유통기한·박스손상·효과 등)을 반복해 제거한다."""
+    out = str(text or "")
+    while True:
+        nxt = re.sub(r"[\(\[（【][^\(\)\[\]（）【】]*[\)\]）】]", " ", out)
+        if nxt == out:
+            return out
+        out = nxt
+
+
+_BOILERPLATE_NAME_TOKENS = (
+    "유통기한", "박스손상있음", "박스손상", "있음", "구매시", "구매시참고해주세요", "구매시참고",
+    "참고해주세요", "참고", "박스",
+)
+_PACKAGING_TOKEN_RE = re.compile(r"^(?:한|두|세|네|\d+)?(?:박스|통|포|정|캡슐|개|알|병|스틱|매입|개입)$")
+
+
+def _is_packaging_token(token: str) -> bool:
+    """'1박스', '10캡슐', '한박스' 같은 포장·수량 토막인지 (제품 구분용 핵심 토막과 분리)."""
+    return bool(token) and bool(_PACKAGING_TOKEN_RE.match(token))
+
+
+def _name_tokens(name: Any) -> list[str]:
+    """상품명의 괄호 부가설명을 뺀 핵심 토막 목록 (2자 이상, 날짜·보일러플레이트·포장단위 제외)."""
+    core = _strip_parenthetical(name)
+    tokens: list[str] = []
+    for raw in re.split(r"[\s/()\[\],+·|~\-]+", core):
+        norm = _norm(raw)
+        if len(norm) < 2 or norm in _BOILERPLATE_NAME_TOKENS:
+            continue
+        if re.fullmatch(r"\d{4,8}", norm) or _is_packaging_token(norm):
+            continue
+        tokens.append(norm)
+    return tokens
+
+
+def _packaging_tokens(name: Any) -> set[str]:
+    core = _strip_parenthetical(name)
+    out: set[str] = set()
+    for raw in re.split(r"[\s/()\[\],+·|~\-]+", core):
+        norm = _norm(raw)
+        if norm and _is_packaging_token(norm):
+            out.add(norm)
+    return out
+
+
+def _reply_packaging_tokens(reply_text: Any) -> set[str]:
+    """답변에 등장한 포장·수량 토막(예: 1박스, 10캡슐) 집합."""
+    out: set[str] = set()
+    for raw in re.split(r"[\s/()\[\],+·|~\-*_`\"'…]+", str(reply_text or "")):
+        norm = _norm(raw)
+        if norm and _is_packaging_token(norm):
+            out.add(norm)
+    return out
 
 
 def to_card(item: dict) -> dict:
@@ -881,8 +1142,11 @@ def _is_symptom_question(reply_text: str) -> bool:
 
 
 # 답변이 "그런 약이 없다·품절"이라고 안내하는 경우에만 폴백 카드를 붙이지 않는다.
+# (단순히 "없어요"가 문장 어디에든 들어 있다는 이유로 카드를 통째로 빼지 않도록,
+#  "약이 없다·메뉴에 없다"처럼 추천 결과가 없다는 명확한 표현만 본다.)
 NO_RESULT_HINTS = (
-    "찾지 못", "찾을 수 없", "없어요", "없습니다", "없네요", "없어", "없음",
+    "찾지 못", "찾을 수 없", "찾으시는 약", "메뉴에 없", "해당 약이 없", "해당 약은 없",
+    "그런 약이 없", "이런 약이 없", "약이 없어요", "약은 없어요", "약이 없습니다",
     "재고가 없", "재고 없", "재고없", "품절이에요", "품절입니다", "품절이네요", "품절이야", "품절된",
     "판매중지", "판매 중지", "취급하지 않", "준비되어 있지 않", "구비되어 있지 않", "주문할 수 없",
     "not found", "no result", "no results", "out of stock", "sold out", "unavailable", "không có", "khong co",
@@ -950,39 +1214,116 @@ def select_product_cards(
         return []
 
     norm_reply = _norm(reply_text)
+    reply_digits = set(re.findall(r"\d+", norm_reply))
+    reply_pack = _reply_packaging_tokens(reply_text)
     matched: list[dict] = []
     seen_ids: set[str] = set()
 
+    def _item_key(item: dict) -> str:
+        return str(item.get("id") or "") or _norm(item.get("name"))
+
     def _add(item: dict) -> None:
-        key = str(item.get("id") or "") or _norm(item.get("name"))
+        key = _item_key(item)
         if key in seen_ids:
             return
         seen_ids.add(key)
         matched.append(item)
 
+    # 후보별 매칭 정보를 먼저 계산한다.
+    # (마크다운 **굵게**·괄호 부가설명(유통기한/박스손상)·포장단위·상품명 축약 등을 흡수)
+    infos: list[dict[str, Any]] = []
     for item in candidates:
-        name = _norm(item.get("name"))
-        if name and len(name) >= 2 and name in norm_reply:
-            _add(item)
+        raw_name = str(item.get("name") or "")
+        full = _norm(raw_name)
+        core = _norm(_strip_parenthetical(raw_name))
+        tokens = _name_tokens(raw_name)
+        pack_tokens = _packaging_tokens(raw_name)
+        exact = (len(full) >= 2 and full in norm_reply) or (len(core) >= 3 and core in norm_reply)
+        hits = sum(1 for t in tokens if t in norm_reply)
+        ratio = (hits / len(tokens)) if tokens else 0.0
+        lead = tokens[0] if tokens else ""
+        lead_hit = bool(lead and len(lead) >= 2 and lead in norm_reply)
+        # 답변에 다른 제품의 포장단위(예: '1박스 10캡슐')가 있는데 이 제품의 포장단위와 다르면 제외
+        pack_conflict = bool(pack_tokens) and bool(reply_pack) and not (pack_tokens & reply_pack)
+        infos.append({
+            "item": item,
+            "exact": exact,
+            "tokens": tokens,
+            "hits": hits,
+            "ratio": ratio,
+            "lead": lead,
+            "lead_hit": lead_hit,
+            "core_digits": set(re.findall(r"\d+", core)),
+            "pack_conflict": pack_conflict,
+        })
 
-    if not matched:
-        # 상품명을 토막 내어 절반 이상이 답변에 등장하는지 본다. (예: "타이레놀 500mg" 중 "타이레놀")
-        for item in candidates:
-            tokens = [
-                t for t in re.split(r"[\s/()\[\],+\-·|]+", str(item.get("name") or "")) if len(_norm(t)) >= 2
-            ]
-            if not tokens:
+    # 1) 전체/핵심 이름 일치를 먼저 찾는다.
+    for info in infos:
+        if info["exact"]:
+            _add(info["item"])
+    exact_token_sets = [set(info["tokens"]) for info in infos if info["exact"] and info["tokens"]]
+
+    # 2) 토막 매칭 (괄호 부가설명 제외 토막 기준).
+    #    이미 정확히 언급된 상품의 토막을 모두 포함하는 하위 상품(예: '개비스콘' vs '개비스콘 듀얼 액션')은 제외한다.
+    for info in infos:
+        if info["exact"] or info["pack_conflict"]:
+            continue
+        tokens = info["tokens"]
+        if not tokens:
+            continue
+        token_set = set(tokens)
+        if any(token_set <= ex for ex in exact_token_sets):
+            continue
+        hits, ratio = info["hits"], info["ratio"]
+        # 3토막 이상이면 1개만 빠져도 허용하지만, 2토막짜리 이름은 둘 다 나와야 한다.
+        if ratio >= 0.6 and hits >= max(1, len(tokens) - 1):
+            _add(info["item"])
+            continue
+        # 토막이 3개 이상인 긴 상품명은 앞쪽 2토막 이상이 이어서 언급되면 인정
+        if len(tokens) >= 3:
+            prefix_hits = 0
+            for token in tokens:
+                if token in norm_reply:
+                    prefix_hits += 1
+                else:
+                    break
+            prod_digits = info["core_digits"]
+            digit_ok = not reply_digits or not prod_digits or bool(prod_digits & reply_digits)
+            if prefix_hits >= 2 and prefix_hits / len(tokens) >= 0.4 and digit_ok:
+                _add(info["item"])
+
+    # 2) 상품명 첫 토막(브랜드)만 언급된 경우(예: "개비스콘", "스멕타") 해당 브랜드 후보를 보완.
+    #    같은 브랜드의 다른 제품(예: '타이레놀 160mg')이 이미 잡혔거나 숫자가 어긋나면 건너뛴다.
+    by_lead: dict[str, list[dict[str, Any]]] = {}
+    for info in infos:
+        if info["lead_hit"] and not info["pack_conflict"]:
+            by_lead.setdefault(info["lead"], []).append(info)
+    for _lead, group in by_lead.items():
+        if any(_item_key(info["item"]) in seen_ids for info in group):
+            continue
+        allowed = []
+        for info in group:
+            prod_digits = info["core_digits"]
+            if reply_digits and not (prod_digits & reply_digits):
                 continue
-            hits = sum(1 for t in tokens if _norm(t) in norm_reply)
-            # 3토막 이상이면 1개만 빠져도 허용하지만, 2토막짜리 이름은 둘 다 나와야 한다.
-            if hits >= max(1, len(tokens) - 1) and hits / len(tokens) >= 0.6:
-                _add(item)
+            allowed.append(info)
+        if not allowed:
+            continue
+        best_ratio = max(info["ratio"] for info in allowed)
+        best = [info for info in allowed if info["ratio"] == best_ratio]
+        for info in best[:2]:
+            _add(info["item"])
 
     if not matched:
         # 이름 매칭이 하나도 안 잡혔을 때, 답변이 "없다·품절"이라고 안내하는 경우가 아니면
         # 재고 있는 상위 추천 상품 카드를 폴백으로 붙여 [담기] 버튼이 누락되지 않게 한다.
+        # ("재고가 없는 약은 빼고 추천해요"처럼 추천 긍정 문구가 있는 답변은 폴백을 막지 않는다)
         lowered = reply_text.lower()
-        if not any(hint in lowered for hint in NO_RESULT_HINTS):
+        has_no_result = any(hint in lowered for hint in NO_RESULT_HINTS)
+        has_positive = any(
+            k in lowered for k in ("추천해", "추천드", "재고 있는", "재고가 있는", "골라", "골랐", "준비했", "확인했", "드려요")
+        )
+        if (not has_no_result) or has_positive:
             for item in candidates[:4]:
                 _add(item)
 
@@ -1137,14 +1478,32 @@ class PharmacyChat:
                 "model": self.model,
             }
 
+        # 만 3세 미만 영유아 문의는 도구·카드·조제약 버튼 없이 정해진 안내 문구를 그대로 돌려준다.
+        if under3_conversation_inquiry(messages):
+            return {
+                "ok": True,
+                "code": "ok",
+                "reply": UNDER3_COMPOUNDED_MESSAGE,
+                "products": [],
+                "shop": None,
+                "tools_used": [],
+                "configured": True,
+                "model": self.model,
+                "usage": {"input_tokens": 0, "output_tokens": 0},
+            }
+
         last_user_text = ""
         for m in reversed(messages):
             if isinstance(m, dict) and m.get("role") == "user":
                 content = m.get("content")
                 last_user_text = content if isinstance(content, str) else ""
                 break
+        symptom_context = conversation_symptom_context(messages, last_user_text)
         system = build_system_prompt(
-            cart=cart, custom_instructions=custom_instructions, user_message=last_user_text
+            cart=cart,
+            custom_instructions=custom_instructions,
+            user_message=last_user_text,
+            symptom_context=symptom_context,
         )
         api_messages: list[dict[str, Any]] = [dict(m) for m in messages]
         # 이번 턴의 마지막 사용자 메시지에 사진이 있으면 멀티모달 content 블록으로 바꾼다.
@@ -1292,6 +1651,17 @@ class PharmacyChat:
         if has_image and not user_message.strip():
             user_message = IMAGE_PLACEHOLDER_TEXT
         cards = select_product_cards(list(found.values()), reply_text, user_message=user_message)
+        # 도구 호출이 없었거나 도구 결과가 비어 카드가 0개면, 증상·조제약 카테고리를 한 번 더 조회해
+        # 답변에 이름이 언급된 재고 있는 상품 카드가 빠지지 않게 보강한다.
+        if (
+            not cards
+            and not _is_symptom_question(reply_text)
+            and "get_category_items" in self.tools
+        ):
+            for cat in recovery_categories_for_turn(user_message, symptom_context)[:4]:
+                _rt, _err, raw = self._run_tool("get_category_items", {"category_name": cat})
+                _collect_products("get_category_items", raw, found, shop_box)
+            cards = select_product_cards(list(found.values()), reply_text, user_message=user_message)
         return {
             "ok": True,
             "code": "ok",
