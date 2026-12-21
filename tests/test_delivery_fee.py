@@ -898,18 +898,45 @@ def _no_network(monkeypatch):
         ("선라이즈 리버사이드", 10.6975, 106.7060, "Sunrise Riverside, Phước Kiển, Nhà Bè"),
         ("Sunrise Riverside Block A 1205", 10.6975, 106.7060, "Sunrise Riverside"),
         ("Happy Valley", 10.7294, 106.7135, "Happy Valley"),
-        ("Happy Valley Block A", 10.7294, 106.7145, "Happy Valley Block A"),
+        ("Happy Valley Block A", 10.7295, 106.7145, "Happy Valley Block A"),
+        ("Happy Valley A", 10.7295, 106.7145, "Happy Valley Block A"),
+        ("Happy Valley Block B", 10.7289, 106.7140, "Happy Valley Block B"),
+        ("Happy Valley B", 10.7289, 106.7140, "Happy Valley Block B"),
+        ("Happy Valley Block C", 10.7289, 106.7128, "Happy Valley Block C"),
+        ("Happy Valley C", 10.7289, 106.7128, "Happy Valley Block C"),
+        ("Happy Valley Block H", 10.7299, 106.7141, "Happy Valley Block H"),
+        ("Happy Valley H", 10.7299, 106.7141, "Happy Valley Block H"),
         ("Happy Valley Block I", 10.7299, 106.7131, "Happy Valley Block I"),
+        ("Happy Valley I", 10.7299, 106.7131, "Happy Valley Block I"),
         ("Happy Valley Block I, B-12-05", 10.7299, 106.7131, "Happy Valley Block I"),
-        ("해피밸리 A동", 10.7294, 106.7145, "Happy Valley Block A"),
-        ("해피밸리A동 1205호", 10.7294, 106.7145, "Happy Valley Block A"),
+        ("Happy Valley Block K", 10.7299, 106.7125, "Happy Valley Block K"),
+        ("Happy Valley K", 10.7299, 106.7125, "Happy Valley Block K"),
+        ("Happy Valley Block M", 10.7310, 106.7133, "Happy Valley Block M"),
+        ("Happy Valley M", 10.7310, 106.7133, "Happy Valley Block M"),
+        ("Happy Valley Block N", 10.7308, 106.7124, "Happy Valley Block N"),
+        ("Happy Valley N", 10.7308, 106.7124, "Happy Valley Block N"),
+        ("Happy Valley Block P", 10.7316, 106.7121, "Happy Valley Block P"),
+        ("Happy Valley P", 10.7316, 106.7121, "Happy Valley Block P"),
+        ("Happy Valley Gate R15", 10.7304, 106.7121, "Happy Valley Gate R15"),
+        ("Happy Valley R15", 10.7304, 106.7121, "Happy Valley Gate R15"),
+        ("Happy Valley Gate R18", 10.7293, 106.7121, "Happy Valley Gate R18"),
+        ("Happy Valley R18", 10.7293, 106.7121, "Happy Valley Gate R18"),
+        ("해피밸리 A동", 10.7295, 106.7145, "Happy Valley Block A"),
+        ("해피밸리 A", 10.7295, 106.7145, "Happy Valley Block A"),
+        ("해피밸리A동 1205호", 10.7295, 106.7145, "Happy Valley Block A"),
+        ("해피밸리 K동", 10.7299, 106.7125, "Happy Valley Block K"),
+        ("해피밸리 K", 10.7299, 106.7125, "Happy Valley Block K"),
+        ("해피밸리 P동", 10.7316, 106.7121, "Happy Valley Block P"),
+        ("해피밸리 P", 10.7316, 106.7121, "Happy Valley Block P"),
+        ("해피밸리 R15", 10.7304, 106.7121, "Happy Valley Gate R15"),
+        ("해피밸리 R18", 10.7293, 106.7121, "Happy Valley Gate R18"),
         ("Sunrise Cityview Block A 1205", 10.7457, 106.7014, "Sunrise Cityview"),
         ("Sunrise Cityview Block B 1205호", 10.7457, 106.7014, "Sunrise Cityview"),
         ("Sunrise Cityview B1205", 10.7457, 106.7014, "Sunrise Cityview"),
         ("sunrise city view B동 1002호", 10.7457, 106.7014, "Sunrise Cityview"),
         ("Sky Garden 3 R1-502", 10.7312, 106.7076, "Sky Garden"),
-        ("해피밸리 B동 1205호", 10.7294, 106.7135, "Happy Valley"),
-        ("해피밸리B동1205호", 10.7294, 106.7135, "Happy Valley"),
+        ("해피밸리 B동 1205호", 10.7289, 106.7140, "Happy Valley Block B"),
+        ("해피밸리B동1205호", 10.7289, 106.7140, "Happy Valley Block B"),
         ("Căn hộ Sunrise City View Tầng 12", 10.7457, 106.7014, "Sunrise Cityview"),
         ("푸미흥 Happy Valley Block I, B-12-05, Quận 7", 10.7299, 106.7131, "Happy Valley Block I"),
         ("해피밸리 I동", 10.7299, 106.7131, "Happy Valley Block I"),
@@ -964,25 +991,68 @@ def test_landmark_longest_key_first_and_standalone_rules():
 
 
 def test_happy_valley_blocks_have_explicit_landmark_coords():
-    # 구글지도에서 Happy Valley 동이 엉뚱한 곳으로 잡히지 않도록 동별 좌표를 명시한다 (사장님 사진 핀)
-    assert delivery_fee.HCMC_LANDMARK_COORDS["happy valley block a"][:2] == (10.7294, 106.7145)
-    assert delivery_fee.HCMC_LANDMARK_COORDS["해피밸리 a동"][:2] == (10.7294, 106.7145)
-    assert delivery_fee.HCMC_LANDMARK_COORDS["happy valley block i"][:2] == (10.7299, 106.7131)
-    assert delivery_fee.HCMC_LANDMARK_COORDS["해피밸리 i동"][:2] == (10.7299, 106.7131)
-    assert delivery_fee.HCMC_LANDMARK_COORDS["happy valley"][:2] == (10.7294, 106.7135)
+    # GrabMaps 해피밸리 전체 동 위치 사진 핀 — 모든 블럭·동·게이트 좌표를 명시한다
+    expected_blocks = {
+        "a": (10.7295, 106.7145),
+        "b": (10.7289, 106.7140),
+        "c": (10.7289, 106.7128),
+        "h": (10.7299, 106.7141),
+        "i": (10.7299, 106.7131),
+        "k": (10.7299, 106.7125),
+        "m": (10.7310, 106.7133),
+        "n": (10.7308, 106.7124),
+        "p": (10.7316, 106.7121),
+    }
+    for letter, (lat, lng) in expected_blocks.items():
+        for key in (
+            f"happy valley block {letter}",
+            f"happy valley {letter}",
+            f"해피밸리 {letter}동",
+            f"해피밸리 {letter}",
+        ):
+            assert delivery_fee.HCMC_LANDMARK_COORDS[key][:2] == (lat, lng), key
+        # 영문/한글 주소 매칭도 해당 블럭 좌표를 돌려준다
+        for query in (
+            f"Happy Valley Block {letter.upper()} 1205",
+            f"Happy Valley {letter.upper()}, Quận 7",
+            f"해피밸리 {letter.upper()}동 1205호",
+            f"해피밸리{letter.upper()}동1205호",
+        ):
+            hit = delivery_fee.match_landmark(query)
+            assert hit is not None, query
+            assert hit["lat"] == lat and hit["lng"] == lng, query
+            assert f"Block {letter.upper()}" in hit["display_name"], query
+
+    # 게이트 R15 · R18
+    for key, (lat, lng) in {
+        "happy valley gate r15": (10.7304, 106.7121),
+        "happy valley r15": (10.7304, 106.7121),
+        "해피밸리 r15": (10.7304, 106.7121),
+        "happy valley gate r18": (10.7293, 106.7121),
+        "happy valley r18": (10.7293, 106.7121),
+        "해피밸리 r18": (10.7293, 106.7121),
+    }.items():
+        assert delivery_fee.HCMC_LANDMARK_COORDS[key][:2] == (lat, lng), key
+    hit_r15 = delivery_fee.match_landmark("Happy Valley Gate R15")
+    assert hit_r15["lat"] == 10.7304 and hit_r15["lng"] == 106.7121
+    assert "Gate R15" in hit_r15["display_name"]
+    hit_r18 = delivery_fee.match_landmark("해피밸리 R18")
+    assert hit_r18["lat"] == 10.7293 and hit_r18["lng"] == 106.7121
+    assert "Gate R18" in hit_r18["display_name"]
+
     hit_i = delivery_fee.match_landmark("Happy Valley Block I, B-12-05")
     assert hit_i["lat"] == 10.7299 and hit_i["lng"] == 106.7131
     assert "Block I" in hit_i["display_name"]
-    hit_i_ko = delivery_fee.match_landmark("해피밸리 I동 1205호")
-    assert hit_i_ko["lat"] == 10.7299 and hit_i_ko["lng"] == 106.7131
     hit_a = delivery_fee.match_landmark("Happy Valley Block A 1205")
-    assert hit_a["lat"] == 10.7294 and hit_a["lng"] == 106.7145
+    assert hit_a["lat"] == 10.7295 and hit_a["lng"] == 106.7145
     assert "Block A" in hit_a["display_name"]
     hit_a_ko = delivery_fee.match_landmark("해피밸리 A동")
-    assert hit_a_ko["lat"] == 10.7294 and hit_a_ko["lng"] == 106.7145
+    assert hit_a_ko["lat"] == 10.7295 and hit_a_ko["lng"] == 106.7145
     # 동을 지정하지 않은 'Happy Valley' 는 단지 중앙 좌표
     center = delivery_fee.match_landmark("Happy Valley")
     assert center["lat"] == 10.7294 and center["lng"] == 106.7135
+    center_ko = delivery_fee.match_landmark("해피밸리")
+    assert center_ko["lat"] == 10.7294 and center_ko["lng"] == 106.7135
     # '호치민 7군' 같은 광역어만으로는 사전에 걸리지 않는다
     assert delivery_fee.match_landmark("호치민 7군") is None
     assert delivery_fee.match_landmark("Ho Chi Minh, Quận 7") is None

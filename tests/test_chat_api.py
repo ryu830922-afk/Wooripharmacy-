@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import base64
 import copy
 import json
 from types import SimpleNamespace
@@ -1218,3 +1219,130 @@ def test_system_prompt_has_delivery_fee_button_and_check_tool_guidance():
     spec = next(t for t in ai_chat.TOOL_SPECS if t["name"] == "check_delivery_fee")
     assert set(spec["input_schema"]["properties"]) == {"address", "lat", "lng", "subtotal_vnd"}
     assert "summary_message" in spec["description"]
+
+
+# ---------------------------------------------------------------------------
+# 사진 첨부 (Claude Vision 멀티모달)
+# ---------------------------------------------------------------------------
+
+TINY_JPEG_B64 = base64.b64encode(b"\xff\xd8\xff\xe0" + b"0" * 60).decode("ascii")
+
+
+def test_validate_chat_image_accepts_allowed_types_and_data_url():
+    assert ai_chat.validate_chat_image(TINY_JPEG_B64, "image/jpeg") == (TINY_JPEG_B64, "image/jpeg")
+    assert ai_chat.validate_chat_image(None, None) is None
+    assert ai_chat.validate_chat_image("   ", "image/png") is None
+    # data URL 로 보내면 media_type 을 접두사에서 읽는다
+    data_url = "data:image/png;base64," + TINY_JPEG_B64
+    assert ai_chat.validate_chat_image(data_url, None) == (TINY_JPEG_B64, "image/png")
+    for media_type in ai_chat.ALLOWED_IMAGE_MEDIA_TYPES:
+        assert ai_chat.validate_chat_image(TINY_JPEG_B64, media_type)[1] == media_type
+
+
+@pytest.mark.parametrize("image_base64, media_type", [
+    (TINY_JPEG_B64, "image/bmp"),
+    (TINY_JPEG_B64, "application/pdf"),
+    ("not-base64!!!", "image/jpeg"),
+    (12345, "image/jpeg"),
+    ("data:image/jpeg;base64", "image/jpeg"),
+])
+def test_validate_chat_image_rejects_bad_input(image_base64, media_type):
+    with pytest.raises(ai_chat.ChatInputError):
+        ai_chat.validate_chat_image(image_base64, media_type)
+
+
+def test_validate_chat_image_rejects_too_large():
+    big = base64.b64encode(b"\xff\xd8\xff" + b"0" * (ai_chat.MAX_IMAGE_BYTES + 10)).decode("ascii")
+    with pytest.raises(ai_chat.ChatInputError) as exc:
+        ai_chat.validate_chat_image(big, "image/jpeg")
+    assert "2MB" in str(exc.value)
+
+
+def test_build_user_content_with_image_blocks_and_placeholder():
+    blocks = ai_chat.build_user_content_with_image("이 약 이름이 뭐예요?", TINY_JPEG_B64, "image/jpeg")
+    assert blocks == [
+        {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": TINY_JPEG_B64}},
+        {"type": "text", "text": "이 약 이름이 뭐예요?"},
+    ]
+    # 텍스트가 없거나 history 표식만 남은 경우 기본 문구로 바꾼다
+    for text in ("", "   ", "[사진 첨부]"):
+        blocks = ai_chat.build_user_content_with_image(text, TINY_JPEG_B64, "image/png")
+        assert blocks[0]["type"] == "image"
+        assert blocks[1] == {"type": "text", "text": "첨부한 사진을 확인해 주세요."}
+
+
+@pytest.mark.parametrize("payload", [
+    {"messages": [{"role": "user", "content": "사진이에요"}], "image_base64": TINY_JPEG_B64, "image_media_type": "image/bmp"},
+    {"messages": [{"role": "user", "content": "사진이에요"}], "image_base64": "!!!not-base64", "image_media_type": "image/jpeg"},
+    {"messages": [{"role": "user", "content": "사진이에요"}], "image_base64": 12345, "image_media_type": "image/jpeg"},
+])
+def test_chat_api_rejects_invalid_image(client, monkeypatch, payload):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    resp = client.post("/api/chat", json=payload)
+    assert resp.status_code == 400
+    data = resp.json()
+    assert data["ok"] is False and data["code"] == "bad_request"
+    assert data["reply"]
+
+
+def test_chat_with_image_sends_multimodal_content_to_claude(client, install_fake, stub_dk):
+    fake = install_fake([
+        FakeResponse([TextBlock("타이레놀 500mg으로 보여요. 재고가 있어요.")]),
+    ])
+    resp = client.post("/api/chat", json={
+        "messages": [
+            {"role": "user", "content": "이전 질문"},
+            {"role": "assistant", "content": "이전 답변"},
+            {"role": "user", "content": "이 약 이름이 뭐예요?"},
+        ],
+        "image_base64": TINY_JPEG_B64,
+        "image_media_type": "image/jpeg",
+    })
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["ok"] is True
+    sent_messages = fake.messages.calls[0]["messages"]
+    # 이전 턴은 문자열 그대로, 마지막 사용자 메시지만 멀티모달 content 블록
+    assert sent_messages[0] == {"role": "user", "content": "이전 질문"}
+    assert sent_messages[1] == {"role": "assistant", "content": "이전 답변"}
+    assert sent_messages[-1] == {
+        "role": "user",
+        "content": [
+            {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": TINY_JPEG_B64}},
+            {"type": "text", "text": "이 약 이름이 뭐예요?"},
+        ],
+    }
+
+
+def test_chat_with_image_only_uses_placeholder_text(client, install_fake, stub_dk):
+    fake = install_fake([FakeResponse([TextBlock("사진을 확인했어요.")])])
+    resp = client.post("/api/chat", json={
+        "messages": [{"role": "user", "content": "[사진 첨부]"}],
+        "image_base64": TINY_JPEG_B64,
+        "image_media_type": "image/jpeg",
+    })
+    assert resp.status_code == 200, resp.text
+    content = fake.messages.calls[0]["messages"][-1]["content"]
+    assert content[0]["type"] == "image" and content[0]["source"]["data"] == TINY_JPEG_B64
+    assert content[1] == {"type": "text", "text": "첨부한 사진을 확인해 주세요."}
+
+
+def test_chat_with_data_url_image_infers_media_type(client, install_fake, stub_dk):
+    fake = install_fake([FakeResponse([TextBlock("확인했어요.")])])
+    resp = client.post("/api/chat", json={
+        "messages": [{"role": "user", "content": "계좌이체 확인증이에요"}],
+        "image_base64": "data:image/png;base64," + TINY_JPEG_B64,
+    })
+    assert resp.status_code == 200, resp.text
+    block = fake.messages.calls[0]["messages"][-1]["content"][0]
+    assert block["source"]["media_type"] == "image/png"
+    assert block["source"]["data"] == TINY_JPEG_B64
+
+
+def test_system_prompt_has_photo_attachment_guidance():
+    prompt = ai_chat.build_system_prompt()
+    assert "사진 첨부 상담" in prompt
+    assert "약 포장" in prompt and "처방전" in prompt
+    assert "계좌이체 확인증" in prompt
+    assert "search_menu" in prompt and "[담기]" in prompt
+    assert "다시 찍어 보내" in prompt
+    assert ai_chat.SEVERE_SYMPTOM_BUTTON_LABEL in prompt

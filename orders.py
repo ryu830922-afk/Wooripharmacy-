@@ -10,6 +10,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import hmac
 import json
 import os
@@ -84,6 +86,9 @@ MAX_OPTION_GROUPS = 12
 MAX_OPTIONS_PER_GROUP = 40
 MAX_OPTION_EXTRA_VND = 50_000_000
 MAX_OPTIONS_TEXT = 500
+MAX_PHOTO_BYTES = 2 * 1024 * 1024  # 주문서 첨부 사진(리사이즈 후) 최대 2MB
+ALLOWED_PHOTO_MEDIA_TYPES = ("image/jpeg", "image/png", "image/webp", "image/gif")
+_PHOTO_DATA_URL_RE = re.compile(r"^data:(image/(?:jpeg|png|webp|gif));base64,(.*)$", re.IGNORECASE | re.DOTALL)
 
 
 class OrderError(ValueError):
@@ -274,6 +279,35 @@ def options_text_from_groups(groups: list[dict]) -> str:
     return text
 
 
+def _clean_photo_data_url(raw: Any) -> str:
+    """주문서 첨부 사진(photo_data_url)을 검증한다. 비어 있으면 빈 문자열, 아니면 data URL 전체를 돌려준다."""
+    if raw is None:
+        return ""
+    if not isinstance(raw, str):
+        raise OrderError("첨부 사진 형식이 올바르지 않습니다.", code="invalid_photo")
+    value = raw.strip()
+    if not value:
+        return ""
+    match = _PHOTO_DATA_URL_RE.match(value)
+    if not match:
+        raise OrderError(
+            "첨부 사진은 JPEG·PNG·WEBP·GIF 이미지(data URL)만 보낼 수 있습니다.", code="invalid_photo"
+        )
+    media_type = match.group(1).lower()
+    data = re.sub(r"\s+", "", match.group(2))
+    if media_type not in ALLOWED_PHOTO_MEDIA_TYPES or not data:
+        raise OrderError("첨부 사진 데이터가 올바르지 않습니다.", code="invalid_photo")
+    if len(data) > (MAX_PHOTO_BYTES * 4) // 3 + 16:
+        raise OrderError("첨부 사진은 2MB 이하만 보낼 수 있습니다.", code="invalid_photo")
+    try:
+        decoded = base64.b64decode(data, validate=True)
+    except (binascii.Error, ValueError):
+        raise OrderError("첨부 사진 데이터(base64)가 올바르지 않습니다.", code="invalid_photo") from None
+    if not decoded or len(decoded) > MAX_PHOTO_BYTES:
+        raise OrderError("첨부 사진은 2MB 이하만 보낼 수 있습니다.", code="invalid_photo")
+    return f"data:{media_type};base64,{data}"
+
+
 def validate_order_payload(payload: Any) -> dict:
     """주문 요청 본문을 검증하고 정규화한 dict를 돌려준다."""
     if not isinstance(payload, dict):
@@ -364,6 +398,7 @@ def validate_order_payload(payload: Any) -> dict:
         "address": address,
         "payment_method": payment_method,
         "note": note,
+        "photo_data_url": _clean_photo_data_url(payload.get("photo_data_url")),
         "items": items,
         "subtotal_vnd": subtotal,
     }
@@ -383,6 +418,7 @@ CREATE TABLE IF NOT EXISTS orders (
     address TEXT NOT NULL,
     payment_method TEXT NOT NULL,
     note TEXT NOT NULL DEFAULT '',
+    photo_data_url TEXT NOT NULL DEFAULT '',
     items_json TEXT NOT NULL,
     subtotal_vnd INTEGER NOT NULL,
     delivery_fee_vnd INTEGER NOT NULL DEFAULT 0,
@@ -411,6 +447,7 @@ _ORDER_EXTRA_COLUMNS: tuple[tuple[str, str], ...] = (
     ("delivery_lng", "REAL"),
     ("delivery_distance_km", "REAL"),
     ("delivery_fee_reason", "TEXT NOT NULL DEFAULT ''"),
+    ("photo_data_url", "TEXT NOT NULL DEFAULT ''"),
 )
 
 
@@ -511,10 +548,10 @@ class OrderStore:
                 conn.execute(
                     """
                     INSERT INTO orders (
-                        order_id, token, customer_name, phone, address, payment_method, note,
+                        order_id, token, customer_name, phone, address, payment_method, note, photo_data_url,
                         items_json, subtotal_vnd, delivery_fee_vnd, delivery_lat, delivery_lng,
                         delivery_distance_km, delivery_fee_reason, total_vnd, status, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
                     """,
                     (
                         order_id,
@@ -524,6 +561,7 @@ class OrderStore:
                         validated["address"],
                         validated["payment_method"],
                         validated.get("note") or "",
+                        validated.get("photo_data_url") or "",
                         json.dumps(validated["items"], ensure_ascii=False),
                         subtotal,
                         fee,
@@ -564,6 +602,7 @@ class OrderStore:
             "payment_method": row["payment_method"],
             "payment_label": PAYMENT_METHODS.get(row["payment_method"], row["payment_method"]),
             "note": row["note"] or "",
+            "photo_data_url": row["photo_data_url"] or "",
             "items": items,
             "subtotal_vnd": int(row["subtotal_vnd"]),
             "delivery_fee_vnd": int(row["delivery_fee_vnd"]),

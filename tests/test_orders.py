@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import base64
 import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
@@ -341,3 +342,111 @@ def test_store_can_cancel_until_final(tmp_store):
     with pytest.raises(orders_mod.OrderError) as exc:
         tmp_store.update_status(order["order_id"], "preparing")
     assert exc.value.status_code == 409
+
+
+# ---------------------------------------------------------------------------
+# 주문서 사진 첨부 (photo_data_url)
+# ---------------------------------------------------------------------------
+
+TINY_PHOTO = "data:image/jpeg;base64," + base64.b64encode(b"\xff\xd8\xff\xe0" + b"0" * 120).decode("ascii")
+
+
+def test_order_saves_photo_data_url_and_admin_list_returns_it(client, tmp_store, stub_dk):
+    resp = _create(client, photo_data_url=TINY_PHOTO)
+    assert resp.status_code == 201, resp.text
+    order = resp.json()["order"]
+    assert order["photo_data_url"] == TINY_PHOTO
+
+    # 고객 폴링에도 그대로 들어온다
+    polled = client.get(f"/api/orders/{order['order_id']}", params={"token": resp.json()["order_token"]}).json()
+    assert polled["order"]["photo_data_url"] == TINY_PHOTO
+
+    # 관리자 주문 목록에 첨부 사진이 포함된다
+    assert client.post("/api/admin/login", json={"password": "woori7537"}).status_code == 200
+    listed = client.get("/api/admin/orders").json()["orders"]
+    assert listed[0]["photo_data_url"] == TINY_PHOTO
+
+
+def test_order_without_photo_has_empty_photo_data_url(client, tmp_store, stub_dk):
+    resp = _create(client)
+    assert resp.status_code == 201
+    assert resp.json()["order"]["photo_data_url"] == ""
+    # 빈 문자열·공백은 "첨부 없음"으로 처리한다
+    assert _create(client, photo_data_url="   ").json()["order"]["photo_data_url"] == ""
+
+
+@pytest.mark.parametrize("photo", [
+    "https://evil.example.com/photo.jpg",
+    "data:text/html;base64,PGh0bWw+",
+    "data:image/svg+xml;base64,PHN2Zy8+",
+    "data:image/jpeg;base64,!!!not-base64",
+    "data:image/jpeg;base64,",
+    12345,
+    {"data": "x"},
+])
+def test_order_rejects_invalid_photo_data_url(client, tmp_store, stub_dk, photo):
+    resp = _create(client, photo_data_url=photo)
+    assert resp.status_code == 400, resp.text
+    data = resp.json()
+    assert data["ok"] is False and data["code"] == "invalid_photo"
+    assert tmp_store.list_orders() == []
+
+
+def test_order_rejects_too_large_photo(client, tmp_store, stub_dk):
+    big = "data:image/jpeg;base64," + base64.b64encode(b"0" * (orders_mod.MAX_PHOTO_BYTES + 10)).decode("ascii")
+    resp = _create(client, photo_data_url=big)
+    assert resp.status_code == 400
+    assert resp.json()["code"] == "invalid_photo"
+    assert "2MB" in resp.json()["error"]
+
+
+def test_order_migration_adds_photo_data_url_column_to_existing_db(tmp_path):
+    db_path = str(tmp_path / "old_orders.db")
+    conn = sqlite3.connect(db_path)
+    conn.executescript(
+        """
+        CREATE TABLE orders (
+            seq INTEGER PRIMARY KEY AUTOINCREMENT,
+            order_id TEXT NOT NULL UNIQUE,
+            token TEXT NOT NULL,
+            customer_name TEXT NOT NULL,
+            phone TEXT NOT NULL,
+            address TEXT NOT NULL,
+            payment_method TEXT NOT NULL,
+            note TEXT NOT NULL DEFAULT '',
+            items_json TEXT NOT NULL,
+            subtotal_vnd INTEGER NOT NULL,
+            delivery_fee_vnd INTEGER NOT NULL DEFAULT 0,
+            total_vnd INTEGER NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        INSERT INTO orders (order_id, token, customer_name, phone, address, payment_method, note,
+                            items_json, subtotal_vnd, total_vnd, status, created_at, updated_at)
+        VALUES ('WR-20261220-001', 'tok', '기존손님', '0901234567', '푸미흥 주소', 'bank_transfer', '',
+                '[]', 150000, 150000, 'pending', '2026-12-20T10:00:00+07:00', '2026-12-20T10:00:00+07:00');
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    store = orders_mod.OrderStore(db_path)
+    try:
+        old = store.get_order("WR-20261220-001")
+        assert old is not None and old["photo_data_url"] == ""
+        validated = orders_mod.validate_order_payload(order_payload(photo_data_url=TINY_PHOTO))
+        created, _ = store.create_order(validated, 0)
+        assert created["photo_data_url"] == TINY_PHOTO
+    finally:
+        store.close()
+
+
+def test_telegram_message_mentions_photo_when_attached(client, tmp_store, stub_dk, monkeypatch):
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "bot-token")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "12345")
+    sent: list[str] = []
+    monkeypatch.setattr(server, "send_telegram", lambda text: sent.append(text) or True)
+    resp = _create(client, photo_data_url=TINY_PHOTO)
+    assert resp.status_code == 201
+    assert len(sent) == 1 and "첨부 사진 있음" in sent[0]

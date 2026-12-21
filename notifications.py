@@ -89,5 +89,7 @@ def new_order_message(order: dict) -> str:
     lines.append(f"배달비: {fee:,}동 ({fee_note}) / 합계: {order['total_vnd']:,}동")
     if order.get("note"):
         lines.append(f"메모: {order['note']}")
+    if order.get("photo_data_url"):
+        lines.append("📷 첨부 사진 있음 — 주문판(/admin)에서 확인")
     lines.append(f"접수: {order['created_at']}")
     return "\n".join(lines)

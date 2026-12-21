@@ -245,3 +245,45 @@ def test_shinhan_qr_image_served(client):
     assert resp.content[:3] == b"\xff\xd8\xff"  # JPEG 매직 바이트
     assert len(resp.content) > 1000
     assert "max-age" in resp.headers.get("cache-control", "")
+
+
+def test_chat_page_has_photo_and_camera_attachment(client):
+    html = client.get("/chat").text
+    # 입력창 왼쪽 📷 버튼 + 이미지 파일 선택(모바일 카메라·사진첩 / PC 파일 선택)
+    assert 'id="chatPhotoInput"' in html and 'type="file"' in html and 'accept="image/*"' in html
+    assert 'id="chatPhotoBtn"' in html and "📷" in html
+    assert 'id="chatPhotoPreview"' in html and "photo-preview" in html
+    assert "photo-remove" in html and "첨부 사진 취소" in html
+    # canvas 리사이즈·압축 (긴 변 1200px, JPEG 0.82, ~400KB)
+    assert "const MAX_PHOTO_SIDE = 1200;" in html
+    assert "const PHOTO_JPEG_QUALITY = 0.82;" in html
+    assert 'canvas.toDataURL("image/jpeg", q)' in html
+    assert "function compressImageFile(file, options)" in html
+    # 입력창 붙여넣기(paste) 이미지 지원
+    assert '$("chatInput").addEventListener("paste"' in html
+    assert "clipboardData.items" in html and 'startsWith("image/")' in html
+    # 전송 시 사용자 말풍선 안에 썸네일 + /api/chat 에 image_base64·image_media_type
+    assert "function attachUserPhoto(dataUrl)" in html and "user-photo" in html
+    assert "body.image_base64 = String(photo.dataUrl).split(\",\")[1] || \"\";" in html
+    assert 'body.image_media_type = photo.mediaType || "image/jpeg";' in html
+    # 후속 history 에는 base64 대신 '[사진 첨부]' 표식만 남긴다
+    assert 'const PHOTO_ATTACH_MARKER = "[사진 첨부]";' in html
+    assert "message + \" \" + PHOTO_ATTACH_MARKER" in html
+    # 주문서(#orderForm) 안의 사진 / 이체확인증 / 처방전 첨부 버튼 + photo_data_url
+    assert 'id="fPhotoInput"' in html and 'accept="image/*"' in html
+    assert 'id="orderPhotoBtn"' in html and "📷 사진 / 이체확인증 / 처방전 첨부" in html
+    assert 'id="orderPhotoPreview"' in html
+    assert "if (orderPhoto) payload.photo_data_url = orderPhoto.dataUrl;" in html
+    # 첨부 사진 크게 보기 모달
+    assert 'id="photoModal"' in html and 'id="photoModalImg"' in html
+
+
+def test_admin_page_shows_order_photo_thumbnail_and_modal(client):
+    html = client.get("/admin").text
+    assert "safePhotoUrl" in html
+    assert '/^data:image\\/(jpeg|png|webp|gif);base64,/i.test(url)' in html
+    assert "order.photo_data_url" in html
+    assert "order-photo-thumb" in html and "order-photo" in html
+    assert "📷 첨부 사진 (클릭해서 크게 보기)" in html
+    assert "openPhotoModal" in html and 'id="photoModal"' in html and 'id="photoModalImg"' in html
+    assert "function closePhotoModal()" in html

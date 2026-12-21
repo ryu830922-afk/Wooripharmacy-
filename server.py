@@ -703,6 +703,13 @@ async def api_chat(request: Request) -> Response:
         messages = ai_chat.validate_chat_messages(payload.get("messages"))
     except ai_chat.ChatInputError as exc:
         return JSONResponse({"ok": False, "code": "bad_request", "reply": str(exc)}, status_code=400)
+    # 선택적 사진 첨부 (마지막 사용자 메시지용): image_base64 + image_media_type
+    try:
+        image = ai_chat.validate_chat_image(payload.get("image_base64"), payload.get("image_media_type"))
+    except ai_chat.ChatInputError as exc:
+        return JSONResponse({"ok": False, "code": "bad_request", "reply": str(exc)}, status_code=400)
+    image_base64 = image[0] if image else None
+    image_media_type = image[1] if image else None
 
     allowed, retry_after = chat_limiter.allow(_client_ip(request))
     if not allowed:
@@ -713,7 +720,9 @@ async def api_chat(request: Request) -> Response:
         )
 
     cart = payload.get("cart") if isinstance(payload.get("cart"), list) else None
-    result = await run_in_threadpool(_chat_with_owner_instructions, messages, cart)
+    result = await run_in_threadpool(
+        _chat_with_owner_instructions, messages, cart, image_base64=image_base64, image_media_type=image_media_type
+    )
     last_user = ""
     for item in reversed(messages):
         if item.get("role") == "user":
@@ -736,14 +745,25 @@ async def api_chat(request: Request) -> Response:
     return JSONResponse(result)
 
 
-def _chat_with_owner_instructions(messages: list[dict[str, str]], cart: list[dict] | None) -> dict:
+def _chat_with_owner_instructions(
+    messages: list[dict[str, str]],
+    cart: list[dict] | None,
+    image_base64: str | None = None,
+    image_media_type: str | None = None,
+) -> dict:
     """매 요청마다 저장된 사장님 지침을 새로 읽어 시스템 프롬프트에 반영한다."""
     try:
         custom_instructions = ai_settings_store.get().get("custom_instructions", "")
     except Exception:  # noqa: BLE001 - 설정을 못 읽어도 기본 지침으로 상담은 계속한다
         log.exception("AI 답변 설정을 읽지 못했습니다(기본 지침으로 진행)")
         custom_instructions = ""
-    return chat_service.chat(messages, cart, custom_instructions=custom_instructions)
+    return chat_service.chat(
+        messages,
+        cart,
+        custom_instructions=custom_instructions,
+        image_base64=image_base64,
+        image_media_type=image_media_type,
+    )
 
 
 @mcp.custom_route("/api/orders", methods=["POST"])

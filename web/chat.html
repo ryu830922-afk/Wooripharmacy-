@@ -171,20 +171,53 @@
   .chip:active { background: var(--teal-soft); }
 
   .composer {
-    display: flex; align-items: flex-end; gap: 8px; padding: 8px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+    display: flex; flex-direction: column; align-items: stretch; gap: 0;
+    padding: 8px 12px calc(10px + env(safe-area-inset-bottom, 0px));
     background: var(--card); border-top: 1px solid var(--line);
   }
+  .composer-row { display: flex; align-items: flex-end; gap: 8px; }
   .composer textarea {
-    flex: 1 1 auto; resize: none; border: 1px solid #cbd5e1; border-radius: 14px; padding: 10px 12px;
+    flex: 1 1 auto; min-width: 0; resize: none; border: 1px solid #cbd5e1; border-radius: 14px; padding: 10px 12px;
     max-height: 120px; line-height: 1.4; outline: none; background: #fff;
   }
   .composer textarea:focus { border-color: var(--teal); box-shadow: 0 0 0 3px rgba(15,118,110,.12); }
-  .composer button {
+  .composer-row button {
     flex: 0 0 auto; border: none; background: var(--teal); color: #fff; border-radius: 14px;
     padding: 10px 15px; font-size: 14px; font-weight: 800; height: 42px;
   }
-  .composer button:disabled { background: #94a3b8; }
-  .composer button:active { background: var(--teal-dark); }
+  .composer-row button:disabled { background: #94a3b8; }
+  .composer-row button:active { background: var(--teal-dark); }
+  .composer-row .photo-btn {
+    width: 42px; padding: 0; font-size: 19px; line-height: 1; background: #f1f5f9; color: #334155;
+    border: 1px solid #cbd5e1; display: inline-flex; align-items: center; justify-content: center;
+  }
+  .composer-row .photo-btn:active { background: #e2e8f0; }
+  .photo-input { display: none; }
+  .photo-preview { display: flex; align-items: center; gap: 10px; padding: 0 2px 8px; }
+  .photo-thumb-wrap { position: relative; flex: 0 0 auto; }
+  .photo-thumb-wrap img {
+    display: block; width: 62px; height: 62px; object-fit: cover; border-radius: 12px;
+    border: 1px solid #cbd5e1; background: #f1f5f9;
+  }
+  .photo-remove {
+    position: absolute; top: -7px; right: -7px; width: 22px; height: 22px; border-radius: 50%;
+    border: none; background: #0f172a; color: #fff; font-size: 11px; font-weight: 800; line-height: 1;
+    display: inline-flex; align-items: center; justify-content: center; padding: 0;
+  }
+  .photo-preview .photo-name { font-size: 11.5px; color: var(--muted); flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .msg.user .bubble .user-photo {
+    display: block; max-width: 190px; max-height: 190px; border-radius: 12px; margin: 0 0 6px; cursor: zoom-in;
+    border: 1px solid rgba(255,255,255,.35); background: #fff;
+  }
+  .photo-modal {
+    position: fixed; inset: 0; z-index: 80; background: rgba(15,23,42,.82);
+    display: flex; align-items: center; justify-content: center; padding: 16px;
+  }
+  .photo-modal img { max-width: 100%; max-height: 86dvh; border-radius: 14px; background: #fff; }
+  .photo-modal .photo-close {
+    position: fixed; top: 14px; right: 14px; width: 38px; height: 38px; border-radius: 50%; border: none;
+    background: #fff; color: #0f172a; font-size: 16px; font-weight: 800;
+  }
 
   /* ---- drawer (cart) ---- */
   .backdrop { position: fixed; inset: 0; background: rgba(15,23,42,.45); z-index: 40; }
@@ -403,8 +436,13 @@
   <div id="quickChips" class="chips" aria-label="추천 질문"></div>
 
   <form id="chatForm" class="composer" autocomplete="off">
-    <textarea id="chatInput" rows="1" maxlength="2000" placeholder="약 이름이나 증상을 적어주세요 (한국어 · Tiếng Việt · English)" enterkeyhint="send" aria-label="메시지 입력"></textarea>
-    <button id="sendBtn" type="submit">전송</button>
+    <div id="chatPhotoPreview" class="photo-preview hidden" aria-live="polite"></div>
+    <div class="composer-row">
+      <input id="chatPhotoInput" class="photo-input" type="file" accept="image/*" aria-label="사진 또는 카메라로 첨부">
+      <button id="chatPhotoBtn" class="photo-btn" type="button" aria-label="사진·카메라 첨부" title="사진·카메라 첨부">📷</button>
+      <textarea id="chatInput" rows="1" maxlength="2000" placeholder="약 이름이나 증상을 적어주세요 (한국어 · Tiếng Việt · English)" enterkeyhint="send" aria-label="메시지 입력"></textarea>
+      <button id="sendBtn" type="submit">전송</button>
+    </div>
   </form>
 </div>
 
@@ -464,6 +502,13 @@
         <label for="fNote">요청 메모 (선택)</label>
         <textarea id="fNote" name="note" maxlength="500" placeholder="예: 같은 약으로 부탁드려요 / 조제약 옵션(성인, 알러지 없음) 기재"></textarea>
       </div>
+      <div class="field">
+        <label>📷 사진 첨부 (선택)</label>
+        <input id="fPhotoInput" class="photo-input" type="file" accept="image/*" aria-label="주문서 사진·이체확인증·처방전 첨부">
+        <button type="button" id="orderPhotoBtn" class="fee-btn">📷 사진 / 이체확인증 / 처방전 첨부</button>
+        <div id="orderPhotoPreview" class="photo-preview hidden" aria-live="polite" style="margin-top:8px"></div>
+        <div class="form-note">계좌이체 확인증·처방전·약 포장 사진을 첨부하면 약국에서 주문과 함께 바로 확인할 수 있어요. (선택)</div>
+      </div>
       <div id="formError" class="form-error hidden" role="alert"></div>
     </form>
   </div>
@@ -508,6 +553,12 @@
 </div>
 
 <div id="toast" role="status" aria-live="polite"></div>
+
+<!-- 첨부 사진 크게 보기 -->
+<div id="photoModal" class="photo-modal hidden" role="dialog" aria-modal="true" aria-label="첨부 사진 크게 보기">
+  <img id="photoModalImg" alt="첨부 사진 크게 보기">
+  <button id="photoModalClose" class="photo-close" type="button" aria-label="사진 닫기">✕</button>
+</div>
 
 <!-- 📍 지도에서 배달 위치 찍기 · 배달비 계산 (Leaflet) -->
 <div id="pinModal" class="pin-modal hidden" role="dialog" aria-modal="true" aria-labelledby="pinTitle">
@@ -567,6 +618,11 @@
   // (앞선 대화에 나온 증상·연령에 맞는 조제약 추천이 이어진다)
   const SEVERE_SYMPTOM_BUTTON_LABEL = "💊 증상이 심한 경우 (조제약 추천)";
   const SEVERE_SYMPTOM_BUTTON_MESSAGE = "증상이 심한 경우예요. 말씀드린 증상에 맞는 조제약으로 추천해 주세요.";
+  // 사진 첨부: 브라우저 canvas 로 리사이즈·압축(긴 변 1200px, JPEG 0.82, ~400KB) 후 미리보기·전송
+  const PHOTO_ATTACH_MARKER = "[사진 첨부]";
+  const MAX_PHOTO_SIDE = 1200;
+  const PHOTO_JPEG_QUALITY = 0.82;
+  const PHOTO_TARGET_CHARS = 560000; // data URL 이 약 400KB 를 넘으면 화질을 낮춰 다시 압축
 
   const $ = (id) => document.getElementById(id);
   const el = (tag, cls, text) => {
@@ -594,6 +650,8 @@
   let sending = false;
   let tracker = { orderId: null, token: null, order: null, timer: null };
   let optionPicker = null;     // 옵션 선택 시트 상태 {product, groups, single[], multi[], note}
+  let chatPhoto = null;        // 채팅 입력창에 첨부한 사진 {dataUrl, mediaType, bytes}
+  let orderPhoto = null;       // 주문서(장바구니)에 첨부한 사진 {dataUrl, mediaType, bytes}
   // 배달비 자동 계산 상태 — deliveryQuote: {lat, lng, delivery_fee_vnd, distance_km, reason, mode: "pin"|"address", address, subtotal_vnd, estimated}
   let deliveryQuote = null;
   let feeLookupSeq = 0;
@@ -608,6 +666,146 @@
     node.classList.add("show");
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => node.classList.remove("show"), 2200);
+  }
+
+  // ---- 사진 첨부 (리사이즈·압축 · 미리보기 · 붙여넣기) ----
+  function compressImageFile(file, options) {
+    const opts = options || {};
+    const maxSide = opts.maxSide || MAX_PHOTO_SIDE;
+    const startQuality = opts.quality || PHOTO_JPEG_QUALITY;
+    return new Promise((resolve, reject) => {
+      if (!file) { reject(new Error("사진 파일이 없어요.")); return; }
+      const type = String(file.type || "").toLowerCase();
+      if (type && !type.startsWith("image/")) { reject(new Error("이미지 파일만 첨부할 수 있어요.")); return; }
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const w0 = img.naturalWidth || img.width;
+          const h0 = img.naturalHeight || img.height;
+          if (!w0 || !h0) throw new Error("사진을 읽지 못했어요.");
+          const scale = Math.min(1, maxSide / Math.max(w0, h0));
+          const w = Math.max(1, Math.round(w0 * scale));
+          const h = Math.max(1, Math.round(h0 * scale));
+          const canvas = document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext("2d");
+          // PNG 투명 배경은 JPEG 로 바꿔도 검게 나오지 않게 흰색을 깐다
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+          let q = startQuality;
+          let dataUrl = canvas.toDataURL("image/jpeg", q);
+          while (dataUrl.length > PHOTO_TARGET_CHARS && q > 0.45) {
+            q = Math.max(0.45, q - 0.1);
+            dataUrl = canvas.toDataURL("image/jpeg", q);
+          }
+          const base64 = dataUrl.split(",")[1] || "";
+          resolve({ dataUrl: dataUrl, mediaType: "image/jpeg", bytes: Math.round((base64.length * 3) / 4) });
+        } catch (err) {
+          reject(err);
+        } finally {
+          try { URL.revokeObjectURL(url); } catch (e) { /* ignore */ }
+        }
+      };
+      img.onerror = () => {
+        try { URL.revokeObjectURL(url); } catch (e) { /* ignore */ }
+        reject(new Error("사진을 불러오지 못했어요."));
+      };
+      img.src = url;
+    });
+  }
+
+  function renderPhotoPreview(box, photo, onRemove) {
+    box.innerHTML = "";
+    if (!photo) { box.classList.add("hidden"); return; }
+    box.classList.remove("hidden");
+    const wrap = document.createElement("div");
+    wrap.className = "photo-thumb-wrap";
+    const img = document.createElement("img");
+    img.src = photo.dataUrl;
+    img.alt = "첨부 사진 미리보기";
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "photo-remove";
+    remove.textContent = "✕";
+    remove.setAttribute("aria-label", "첨부 사진 취소");
+    remove.addEventListener("click", onRemove);
+    wrap.appendChild(img);
+    wrap.appendChild(remove);
+    box.appendChild(wrap);
+    const label = document.createElement("span");
+    label.className = "photo-name";
+    label.textContent = "📷 사진 첨부됨 · " + Math.max(1, Math.round(Number(photo.bytes || 0) / 1024)) + "KB";
+    box.appendChild(label);
+  }
+
+  function clearChatPhoto() {
+    chatPhoto = null;
+    renderPhotoPreview($("chatPhotoPreview"), null, null);
+  }
+
+  function renderChatPhotoPreview() {
+    renderPhotoPreview($("chatPhotoPreview"), chatPhoto, clearChatPhoto);
+  }
+
+  async function handleChatPhotoFile(file) {
+    if (!file) return;
+    try {
+      chatPhoto = await compressImageFile(file);
+      renderChatPhotoPreview();
+    } catch (err) {
+      toast((err && err.message) || "사진을 첨부하지 못했어요.");
+    }
+  }
+
+  function clearOrderPhoto() {
+    orderPhoto = null;
+    renderPhotoPreview($("orderPhotoPreview"), null, null);
+  }
+
+  function renderOrderPhotoPreview() {
+    renderPhotoPreview($("orderPhotoPreview"), orderPhoto, clearOrderPhoto);
+  }
+
+  async function handleOrderPhotoFile(file) {
+    if (!file) return;
+    try {
+      orderPhoto = await compressImageFile(file);
+      renderOrderPhotoPreview();
+    } catch (err) {
+      toast((err && err.message) || "사진을 첨부하지 못했어요.");
+    }
+  }
+
+  function openPhotoModal(dataUrl) {
+    const url = String(dataUrl || "");
+    if (!/^data:image\//i.test(url)) return;
+    $("photoModalImg").src = url;
+    $("photoModal").classList.remove("hidden");
+  }
+
+  function closePhotoModal() {
+    $("photoModal").classList.add("hidden");
+    $("photoModalImg").removeAttribute("src");
+  }
+
+  // 사용자 말풍선 안에 첨부 사진 썸네일 표시
+  function attachUserPhoto(dataUrl) {
+    const rows = document.querySelectorAll("#chatList .msg.user");
+    const row = rows[rows.length - 1];
+    if (!row) return;
+    const bubble = row.querySelector(".bubble");
+    if (!bubble) return;
+    const img = document.createElement("img");
+    img.className = "user-photo";
+    img.src = dataUrl;
+    img.alt = "첨부 사진";
+    img.addEventListener("click", () => openPhotoModal(dataUrl));
+    const p = bubble.querySelector("p");
+    if (p && !p.textContent.trim()) p.remove();
+    bubble.prepend(img);
   }
 
   // ---- markdown-lite (escape first, then format) ----
@@ -1068,23 +1266,36 @@
 
   async function sendMessage(text) {
     const message = String(text || "").trim();
-    if (!message || sending) return;
+    const photo = chatPhoto;
+    if ((!message && !photo) || sending) return;
     if (isDeliveryFeeCheckMessage(message)) { openDeliveryFeeAddressPrompt(message); return; }
     if (isPharmacistConnectMessage(message)) { openPharmacistConnectPrompt(message); return; }
     sending = true;
     $("sendBtn").disabled = true;
     $("chatInput").value = "";
     autoGrow();
+    clearChatPhoto();
 
-    history.push({ role: "user", content: message });
+    // history 에는 base64 대신 '[사진 첨부]' 표식만 남겨 후속 대화를 가볍게 유지한다.
+    const historyText = photo ? (message ? message + " " + PHOTO_ATTACH_MARKER : PHOTO_ATTACH_MARKER) : message;
+    history.push({ role: "user", content: historyText });
     addMessage("user", message);
+    if (photo) attachUserPhoto(photo.dataUrl);
     $("typing").classList.remove("hidden");
 
     try {
+      const outgoing = history.slice(-24).map((m) => Object.assign({}, m));
+      const body = { messages: outgoing, cart: cartSummaryForApi() };
+      if (photo) {
+        // 이번 턴의 마지막 사용자 메시지 본문은 실제 입력 텍스트로 보내고, 사진은 별도 필드로 전달
+        outgoing[outgoing.length - 1].content = message || "첨부한 사진을 확인해 주세요.";
+        body.image_base64 = String(photo.dataUrl).split(",")[1] || "";
+        body.image_media_type = photo.mediaType || "image/jpeg";
+      }
       const resp = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: history.slice(-24), cart: cartSummaryForApi() })
+        body: JSON.stringify(body)
       });
       let data = null;
       try { data = await resp.json(); } catch (e) { data = null; }
@@ -1116,6 +1327,7 @@
       }
     } catch (err) {
       history.pop(); // 실패한 질문은 다시 보낼 수 있게 대화 기록에서 뺀다
+      if (photo) { chatPhoto = photo; renderChatPhotoPreview(); }
       addMessage("assistant", "연결이 조금 불안정해요. 네트워크를 확인하고 다시 보내 주세요. 🙏");
     } finally {
       sending = false;
@@ -1793,6 +2005,7 @@
       })
     };
     Object.assign(payload, deliveryFields);
+    if (orderPhoto) payload.photo_data_url = orderPhoto.dataUrl;
 
     const btn = $("orderSubmit");
     btn.disabled = true;
@@ -1813,6 +2026,7 @@
       saveCart();
       renderCart();
       $("fNote").value = "";
+      clearOrderPhoto();
       closeDrawer();
       toast("주문이 접수되었어요 · " + data.order_id);
       startTracker(data.order_id, data.order_token, data.order);
@@ -1996,6 +2210,31 @@
     }
   });
   $("chatInput").addEventListener("input", autoGrow);
+  // 📷 버튼 → 모바일에서는 카메라 촬영·사진첩 선택, PC 에서는 파일 선택 창이 열린다
+  $("chatPhotoBtn").addEventListener("click", () => { $("chatPhotoInput").click(); });
+  $("chatPhotoInput").addEventListener("change", async (ev) => {
+    const file = ev.target.files && ev.target.files[0];
+    ev.target.value = "";
+    await handleChatPhotoFile(file);
+  });
+  // 입력창에 사진을 붙여넣기(paste)해도 첨부된다
+  $("chatInput").addEventListener("paste", async (ev) => {
+    const items = (ev.clipboardData && ev.clipboardData.items) || [];
+    for (const item of items) {
+      if (item.type && item.type.startsWith("image/")) {
+        const file = item.getAsFile();
+        if (file) { ev.preventDefault(); await handleChatPhotoFile(file); return; }
+      }
+    }
+  });
+  $("orderPhotoBtn").addEventListener("click", () => { $("fPhotoInput").click(); });
+  $("fPhotoInput").addEventListener("change", async (ev) => {
+    const file = ev.target.files && ev.target.files[0];
+    ev.target.value = "";
+    await handleOrderPhotoFile(file);
+  });
+  $("photoModalClose").addEventListener("click", closePhotoModal);
+  $("photoModal").addEventListener("click", (ev) => { if (ev.target === $("photoModal")) closePhotoModal(); });
   $("quickChips").addEventListener("click", (ev) => {
     const chip = ev.target.closest(".chip");
     if (chip) sendMessage(chip.textContent);
@@ -2012,7 +2251,8 @@
   $("optionModal").addEventListener("click", (ev) => { if (ev.target === $("optionModal")) closeOptionPicker(); });
   document.addEventListener("keydown", (ev) => {
     if (ev.key !== "Escape") return;
-    if (optionPicker) closeOptionPicker();
+    if (!$("photoModal").classList.contains("hidden")) closePhotoModal();
+    else if (optionPicker) closeOptionPicker();
     else if (!$("pinModal").classList.contains("hidden")) closePinMap();
   });
 
