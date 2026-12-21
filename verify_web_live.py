@@ -226,8 +226,15 @@ def main() -> int:
         check("delivery_fee_vnd" in shop.get("delivery", {}), "배달비 필드 있음")
         check(
             shop.get("delivery", {}).get("delivery_fee_text")
-            == "호치민 전역 배달 가능 · 2.5km 이내 무료 · 지정 구역 500,000동 이상 무료 · 그 외 도로거리 2.5km 초과 시 기본 30,000동 + 추가 2km당 10,000동",
-            "배달비 정책: 호치민 전역 · 2.5km 이내 무료 · 지정 구역 500,000동 이상 무료 · 그 외 도로거리 2.5km 초과 시 기본 30,000동 + 추가 2km당 10,000동",
+            == "호치민 전역 배달 가능 · 2.5km 이내 무료 · 지정 구역 500,000동 이상 무료 · 그 외 도로거리 2.5km 초과 시 기본 30,000동 + 추가 2km당 10,000동 · 빈홈 그랜드파크 80,000동 · 지정 무료구역 500,000동 미만 시 최대 100,000동",
+            "배달비 정책: 호치민 전역 · 2.5km 이내 무료 · 지정 구역 500,000동 이상 무료 · 그 외 도로거리 2.5km 초과 시 기본 30,000동 + 추가 2km당 10,000동 · 빈홈 그랜드파크 80,000동 · 지정 무료구역 500,000동 미만 시 최대 100,000동",
+        )
+        check(
+            shop.get("delivery", {}).get("delivery_max_fee_vnd") == 100000
+            and shop.get("delivery", {}).get("delivery_vinhomes_grand_park_fee_vnd") == 80000
+            and shop.get("order_policy", {}).get("delivery_max_fee_vnd") == 100000
+            and shop.get("order_policy", {}).get("delivery_vinhomes_grand_park_fee_vnd") == 80000,
+            "최대 100,000동 상한 · 빈홈 그랜드파크 80,000동 정책",
         )
         check(shop.get("delivery", {}).get("min_order_vnd") == 100000, "최소주문금액 100,000동")
         check(shop.get("order_policy", {}).get("delivery_free_radius_km") == 2.5, "order_policy 2.5km")
@@ -501,6 +508,16 @@ def main() -> int:
         outer_expected = expected_delivery_fee(outer.get("distance_km"))
         check(outer.get("in_zone") is False and outer.get("fee_under_500k_vnd") == outer.get("fee_over_500k_vnd") == outer.get("delivery_fee_vnd") == outer_expected, f"무료구역 밖 → 50만동 이상이어도 {outer_expected:,}동 ({outer.get('reason')})")
         check(outer.get("summary_message", "").startswith("현재 주소는 50만동 무료구역 밖(도로거리 약 ") and outer.get("summary_message", "").endswith(f"으로, 배달료 {outer_expected:,}동이 청구됩니다."), f"무료구역 밖 안내 문구: {outer.get('summary_message')}")
+        check(outer.get("max_fee_applied") is False and outer_expected > 100000, f"무료구역 밖은 상한 없이 공식 그대로 {outer_expected:,}동")
+        # 빈홈 그랜드파크(Vinhomes Grand Park) — 구역 밖, 주문금액과 관계없이 정액 80,000동
+        vgp_small = client.post("/api/delivery-fee", json={"lat": 10.8430, "lng": 106.8407, "subtotal_vnd": 300000}).json()
+        vgp_big = client.post("/api/delivery-fee", json={"lat": 10.8430, "lng": 106.8407, "subtotal_vnd": 600000}).json()
+        check(vgp_small.get("rule") == "vinhomes_grand_park_zone" and vgp_small.get("delivery_fee_vnd") == 80000 and vgp_small.get("in_zone") is False, f"빈홈 그랜드파크 300,000동 → 80,000동 정액 ({vgp_small.get('reason')})")
+        check(vgp_big.get("delivery_fee_vnd") == 80000 and vgp_big.get("fee_under_500k_vnd") == 80000 and vgp_big.get("fee_over_500k_vnd") == 80000, f"빈홈 그랜드파크 600,000동 → 80,000동 정액 ({vgp_big.get('summary_message')})")
+        vgp_addr = client.post("/api/delivery-fee", json={"address": "빈홈그랜드파크 101동", "subtotal_vnd": 300000}).json()
+        check(vgp_addr.get("rule") == "vinhomes_grand_park_zone" and vgp_addr.get("delivery_fee_vnd") == 80000, f"빈홈그랜드파크 주소 → 80,000동 ({vgp_addr.get('reason')})")
+        # 빨간 지정 무료구역 안 최대 100,000동 상한 확인용 — 기본 구역(벤탄시장) 안에서 도로거리 25km 로 강제
+        # (실제 OSRM 거리는 약 6.9km 라 상한까지 못 미치므로, 구역 안 500,000동 미만은 공식대로 계산되는지만 확인한다)
         # 주소 지오코딩 (Nominatim, 외부) — 실패해도 주문을 막지 않는 응답이어야 한다
         geo = client.post("/api/delivery-fee", json={"address": "996 Nguyễn Văn Linh, Tân Hưng, Hồ Chí Minh", "subtotal_vnd": 120000}).json()
         check(geo.get("ok") is True and ("estimated" in geo) and (geo.get("estimated") is False or geo.get("delivery_fee_vnd") == 0), f"주소 지오코딩 응답 (estimated={geo.get('estimated')}, {geo.get('distance_km')}km)")

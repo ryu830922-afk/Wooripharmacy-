@@ -199,8 +199,12 @@ def test_api_shop_returns_live_fields_from_deliveryk_client(client, stub_dk):
     assert data["hours"]["open"] == "08:00"
     assert data["delivery"]["delivery_fee_vnd"] == 0
     assert data["delivery"]["delivery_fee_text"] == (
-        "호치민 전역 배달 가능 · 2.5km 이내 무료 · 지정 구역 500,000동 이상 무료 · 그 외 도로거리 2.5km 초과 시 기본 30,000동 + 추가 2km당 10,000동"
+        "호치민 전역 배달 가능 · 2.5km 이내 무료 · 지정 구역 500,000동 이상 무료 · 그 외 도로거리 2.5km 초과 시 기본 30,000동 + 추가 2km당 10,000동 · 빈홈 그랜드파크 80,000동 · 지정 무료구역 500,000동 미만 시 최대 100,000동"
     )
+    assert data["delivery"]["delivery_max_fee_vnd"] == 100000
+    assert data["delivery"]["delivery_vinhomes_grand_park_fee_vnd"] == 80000
+    assert data["order_policy"]["delivery_max_fee_vnd"] == 100000
+    assert data["order_policy"]["delivery_vinhomes_grand_park_fee_vnd"] == 80000
     assert data["delivery"]["delivery_free_radius_km"] == 2.5
     assert data["delivery"]["delivery_zone_free_min_vnd"] == 500000
     assert data["delivery"]["delivery_base_fee_vnd"] == 30000

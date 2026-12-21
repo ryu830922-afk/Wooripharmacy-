@@ -473,7 +473,7 @@
         <textarea id="fAddress" name="address" maxlength="300" placeholder="예: 996 Đường Nguyễn Văn Linh, Phú Mỹ Hưng (또는 Happy Valley Block I, B-12-05)"></textarea>
         <button type="button" id="openPinMap" class="fee-btn">📍 지도에서 위치 찍기 / 배달비 계산</button>
         <div id="feeResult" class="fee-result hidden" role="status" aria-live="polite"></div>
-        <div class="form-note" id="feePolicyNote">호치민 전역 배달 가능 · 약국(996 Nguyễn Văn Linh)에서 도로거리 2.5km 이내 무료 · 지정 구역 안이면서 상품 합계 500,000동 이상이면 무료 · 그 외 도로거리 2.5km 초과 시 기본 30,000동 + 추가 2km당 10,000동 · 최소 주문금액은 100,000동 이상입니다.</div>
+        <div class="form-note" id="feePolicyNote">호치민 전역 배달 가능 · 약국(996 Nguyễn Văn Linh)에서 도로거리 2.5km 이내 무료 · 지정 구역 안이면서 상품 합계 500,000동 이상이면 무료 · 그 외 도로거리 2.5km 초과 시 기본 30,000동 + 추가 2km당 10,000동 · 빈홈 그랜드파크 80,000동 · 지정 무료구역 500,000동 미만 시 최대 100,000동 · 최소 주문금액은 100,000동 이상입니다.</div>
       </div>
       <div class="field">
         <label id="fPaymentLabel">결제 방법 *</label>
@@ -601,7 +601,7 @@
   const CART_KEY = "woori_cart_v1";
   const ORDER_KEY = "woori_order_v1";
   // 우리약국 자체 주문 정책 (서버 shop_policy.py 와 같은 내용 — 매장 정보를 못 불러와도 안내한다)
-  const DELIVERY_FEE_TEXT = "호치민 전역 배달 가능 · 2.5km 이내 무료 · 지정 구역 500,000동 이상 무료 · 그 외 도로거리 2.5km 초과 시 기본 30,000동 + 추가 2km당 10,000동";
+  const DELIVERY_FEE_TEXT = "호치민 전역 배달 가능 · 2.5km 이내 무료 · 지정 구역 500,000동 이상 무료 · 그 외 도로거리 2.5km 초과 시 기본 30,000동 + 추가 2km당 10,000동 · 빈홈 그랜드파크 80,000동 · 지정 무료구역 500,000동 미만 시 최대 100,000동";
   const MIN_ORDER_VND = 100000;
   // 배달비 기준점: 우리약국 996 Đường Nguyễn Văn Linh (Nominatim 지오코딩 10.729335, 106.707028)
   const SHOP_LAT = 10.729335;

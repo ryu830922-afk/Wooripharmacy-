@@ -109,6 +109,12 @@ def test_shop_location_constants_match_exact_address():
     assert delivery_fee.BASE_FEE_VND == 30_000
     assert delivery_fee.STEP_FEE_VND == 10_000
     assert delivery_fee.STEP_KM == 2.0
+    assert delivery_fee.MAX_DELIVERY_FEE_VND == 100_000
+    assert delivery_fee.VINHOMES_GRAND_PARK_FEE_VND == 80_000
+    assert delivery_fee.VINHOMES_GRAND_PARK_CENTER_LAT == 10.8430
+    assert delivery_fee.VINHOMES_GRAND_PARK_CENTER_LNG == 106.8407
+    assert delivery_fee.VINHOMES_GRAND_PARK_RADIUS_KM == 1.5
+    assert delivery_fee.VINHOMES_GRAND_PARK_BOUNDS == (10.8300, 10.8560, 106.8280, 106.8560)
     assert delivery_fee.SPECIAL_ZONES == ()  # 특수 요금 구역 없음 — 모든 지역 단일 공식
     assert delivery_fee.ROAD_DISTANCE_FACTOR == 1.4
     assert delivery_fee.OSRM_TIMEOUT == 3.5
@@ -130,6 +136,14 @@ def test_policy_text_is_new_delivery_policy():
     assert "4.6~6.5km 40,000동" in shop_policy.DELIVERY_FEE_POLICY_TEXT
     assert "12.6~14.5km 80,000동" in shop_policy.DELIVERY_FEE_POLICY_TEXT
     assert "기본 30,000동 + 추가 2km당 10,000동" in shop_policy.POLICY_NOTE
+    assert "빈홈 그랜드파크" in text and "80,000동" in text
+    assert "최대 100,000동" in text
+    assert "최대 100,000동" in shop_policy.DELIVERY_FEE_POLICY_TEXT
+    assert "빈홈 그랜드파크(Vinhomes Grand Park)" in shop_policy.DELIVERY_FEE_POLICY_TEXT
+    assert "80,000동" in shop_policy.DELIVERY_FEE_POLICY_TEXT
+    assert "최대 100,000동" in shop_policy.POLICY_NOTE and "빈홈 그랜드파크" in shop_policy.POLICY_NOTE
+    assert shop_policy.DELIVERY_MAX_FEE_VND == 100_000
+    assert shop_policy.DELIVERY_VINHOMES_GRAND_PARK_FEE_VND == 80_000
     assert shop_policy.DELIVERY_BASE_FEE_VND == 30_000
     assert shop_policy.DELIVERY_FREE_RADIUS_KM == 2.5
     assert shop_policy.SHOP_ADDRESS in shop_policy.POLICY_NOTE or "500,000동" in shop_policy.POLICY_NOTE
@@ -953,6 +967,10 @@ def _no_network(monkeypatch):
         ("Landmark 81", 10.7951, 106.7219, "Landmark 81"),
         ("랜드마크81", 10.7951, 106.7219, "Landmark 81"),
         ("Vinhomes Central Park", 10.7951, 106.7219, "Central Park"),
+        ("Vinhomes Grand Park", 10.8430, 106.8407, "Vinhomes Grand Park"),
+        ("Vinhomes Grand Park, Long Bình, Thủ Đức", 10.8430, 106.8407, "Vinhomes Grand Park"),
+        ("빈홈 그랜드파크", 10.8430, 106.8407, "Vinhomes Grand Park"),
+        ("빈홈그랜드파크 101동", 10.8430, 106.8407, "Vinhomes Grand Park"),
         ("Masteri Thao Dien", 10.8023, 106.7412, "Masteri"),
         ("Estella", 10.8012, 106.7469, "Estella"),
         ("에스텔라", 10.8012, 106.7469, "Estella"),
@@ -2234,3 +2252,213 @@ def test_phu_my_hung_and_happy_valley_are_free_within_2_5km():
     # 4.2km 지점(2.5km 초과)은 일반 요금 공식 그대로 → 30,000동
     south = delivery_fee.calculate_delivery_fee(10.7180, 106.7285, 300_000, [], distance_km=4.2, distance_source="osrm")
     assert south["in_free_radius"] is False and south["rule"] == "over_radius" and south["delivery_fee_vnd"] == 30_000
+
+
+# ---------------------------------------------------------------------------
+# 13. 빈홈 그랜드파크 정액 80,000동 · 지정 무료구역 안 최대 100,000동 상한
+#     (상한은 50만동 이상 무료배달되는 지정 무료구역 안에서만 적용, 무료구역 밖은 상한 없음)
+# ---------------------------------------------------------------------------
+
+VINHOMES_GRAND_PARK_CENTER = (10.8430, 106.8407)
+VINHOMES_GRAND_PARK_BOX_CORNER = (10.8555, 106.8550)   # 사각형 범위 안(중심 반경 1.5km 밖)
+VINHOMES_GRAND_PARK_CIRCLE_EDGE = (10.8296, 106.8407)  # 사각형 남쪽 밖, 중심 반경 1.5km 안
+NOT_VGP_SOUTH = (10.8250, 106.8407)                    # 빈홈 그랜드파크 일대 밖(중심에서 약 2km 남쪽)
+
+
+def test_vinhomes_grand_park_fixed_80000_for_any_subtotal():
+    zones = delivery_fee.default_zones()  # 저장 전 기본 빨간 무료구역(빈홈 그랜드파크는 구역 밖)
+    for subtotal in (0, 120_000, 300_000, 499_999, 500_000, 600_000, 900_000):
+        res = delivery_fee.calculate_delivery_fee(
+            VINHOMES_GRAND_PARK_CENTER[0], VINHOMES_GRAND_PARK_CENTER[1], subtotal, zones,
+            distance_km=27.0, distance_source="osrm",
+        )
+        assert res["in_free_radius"] is False and res["in_zone"] is False
+        assert res["vinhomes_grand_park_zone"] is True and res["vinhomes_grand_park_fee_applied"] is True
+        assert res["rule"] == "vinhomes_grand_park_zone"
+        assert res["delivery_fee_vnd"] == 80_000 == res["vinhomes_grand_park_fee_vnd"]
+        assert res["fee_under_500k_vnd"] == 80_000 and res["fee_over_500k_vnd"] == 80_000
+        assert res["steps"] == 0 and res["max_fee_applied"] is False
+        assert "빈홈 그랜드파크(Vinhomes Grand Park) 정액" in res["reason"]
+        assert "배달비 80,000동" in res["reason"]
+        assert "빈홈 그랜드파크(Vinhomes Grand Park)" in res["summary_message"]
+        assert "정액 배달료 80,000동" in res["summary_message"]
+
+
+def test_vinhomes_grand_park_zone_bounds_and_circle():
+    # 사각형 범위(lat 10.8300~10.8560, lng 106.8280~106.8560)
+    assert delivery_fee.in_vinhomes_grand_park_zone(*VINHOMES_GRAND_PARK_CENTER) is True
+    assert delivery_fee.in_vinhomes_grand_park_zone(*VINHOMES_GRAND_PARK_BOX_CORNER) is True
+    assert delivery_fee.in_vinhomes_grand_park_zone(10.8300, 106.8280) is True
+    assert delivery_fee.in_vinhomes_grand_park_zone(10.8560, 106.8560) is True
+    # 중심 반경 1.5km (사각형 밖으로 살짝 튀어나온 남쪽 가장자리)
+    assert delivery_fee.in_vinhomes_grand_park_zone(*VINHOMES_GRAND_PARK_CIRCLE_EDGE) is True
+    # 구역 밖
+    assert delivery_fee.in_vinhomes_grand_park_zone(*NOT_VGP_SOUTH) is False
+    assert delivery_fee.in_vinhomes_grand_park_zone(10.8290, 106.8407) is False  # 중심에서 약 1.55km 남쪽
+    assert delivery_fee.in_vinhomes_grand_park_zone(SHOP_LAT, SHOP_LNG) is False
+    assert delivery_fee.in_vinhomes_grand_park_zone("bad", "coords") is False
+
+    # 사각형 모서리·원 가장자리 모두 80,000동 정액
+    for lat, lng in (VINHOMES_GRAND_PARK_BOX_CORNER, VINHOMES_GRAND_PARK_CIRCLE_EDGE):
+        res = delivery_fee.calculate_delivery_fee(lat, lng, 300_000, delivery_fee.default_zones(), distance_km=28.0)
+        assert res["rule"] == "vinhomes_grand_park_zone" and res["delivery_fee_vnd"] == 80_000
+    # 빈홈 그랜드파크 일대 밖(2km 남쪽)은 정액이 아니라 무료구역 밖 일반 공식 — 상한 없음
+    outside = delivery_fee.calculate_delivery_fee(*NOT_VGP_SOUTH, 300_000, delivery_fee.default_zones(), distance_km=26.0)
+    assert outside["vinhomes_grand_park_zone"] is False and outside["rule"] == "over_radius"
+    assert outside["in_zone"] is False and outside["max_fee_applied"] is False
+    assert outside["delivery_fee_vnd"] == 140_000  # steps=ceil((26-2.5)/2)=12 → 30,000 + 11*10,000
+
+
+def test_vinhomes_grand_park_landmark_matching():
+    for query in (
+        "Vinhomes Grand Park",
+        "Vinhomes Grand Park, Long Bình, Thủ Đức",
+        "빈홈 그랜드파크",
+        "빈홈그랜드파크 101동 1205호",
+    ):
+        hit = delivery_fee.match_landmark(query)
+        assert hit is not None, query
+        assert hit["source"] == "landmark"
+        assert (hit["lat"], hit["lng"]) == VINHOMES_GRAND_PARK_CENTER
+        assert "Vinhomes Grand Park" in hit["display_name"]
+    assert delivery_fee.HCMC_LANDMARK_COORDS["vinhomes grand park"][2] == "Vinhomes Grand Park, Long Bình, Thủ Đức, Hồ Chí Minh"
+    assert delivery_fee.HCMC_LANDMARK_COORDS["빈홈 그랜드파크"][:2] == VINHOMES_GRAND_PARK_CENTER
+    assert delivery_fee.HCMC_LANDMARK_COORDS["빈홈그랜드파크"][:2] == VINHOMES_GRAND_PARK_CENTER
+
+
+def test_in_zone_under_500k_long_distance_capped_at_100000():
+    # 지정 무료구역(ZONE_POLYGON) 안, 500,000동 미만, 도로거리 25km:
+    # 공식 원요금 = 30,000 + ceil((25-2.5)/2 - eps)=12 → 30,000 + 11*10,000 = 140,000동 → 상한 100,000동
+    res = delivery_fee.calculate_delivery_fee(
+        FAR_3KM_LAT, FAR_3KM_LNG, 120_000, [ZONE_POLYGON], distance_km=25.0, distance_source="osrm"
+    )
+    assert res["in_zone"] is True and res["zone_free_applied"] is False
+    assert res["rule"] == "zone_under_min"
+    assert res["delivery_fee_vnd"] == 100_000 == res["max_delivery_fee_vnd"]
+    assert res["max_fee_applied"] is True
+    assert res["fee_under_500k_vnd"] == 100_000 and res["fee_over_500k_vnd"] == 0
+    assert res["steps"] == 12  # 거리 칸 수는 그대로
+    assert "최대 100,000동 상한 적용" in res["reason"]
+    assert "배달비 100,000동" in res["reason"]
+    assert "500,000동 미만 시에는 도로거리 약 25.0km 기준 배달료 100,000동(최대 100,000동 상한 적용)이 청구됩니다." in res["summary_message"]
+
+    # 같은 구역 + 500,000동 이상 → 기존과 동일하게 0동 무료
+    big = delivery_fee.calculate_delivery_fee(
+        FAR_3KM_LAT, FAR_3KM_LNG, 500_000, [ZONE_POLYGON], distance_km=25.0, distance_source="osrm"
+    )
+    assert big["rule"] == "free_zone" and big["zone_free_applied"] is True
+    assert big["delivery_fee_vnd"] == 0 and big["max_fee_applied"] is False
+    assert big["fee_under_500k_vnd"] == 100_000 and big["fee_over_500k_vnd"] == 0
+
+    # 상한 미만 구간은 공식 그대로 (16km → 90,000동)
+    under = delivery_fee.calculate_delivery_fee(
+        FAR_3KM_LAT, FAR_3KM_LNG, 120_000, [ZONE_POLYGON], distance_km=16.0, distance_source="osrm"
+    )
+    assert under["rule"] == "zone_under_min" and under["delivery_fee_vnd"] == 90_000
+    assert under["steps"] == 7 and under["max_fee_applied"] is False
+    assert "상한" not in under["reason"]
+
+    # 딱 100,000동(17km → steps 8 → 30,000 + 7*10,000)은 상한 적용 표시 없음
+    exact = delivery_fee.calculate_delivery_fee(
+        FAR_3KM_LAT, FAR_3KM_LNG, 120_000, [ZONE_POLYGON], distance_km=17.0, distance_source="osrm"
+    )
+    assert exact["delivery_fee_vnd"] == 100_000 and exact["max_fee_applied"] is False
+    assert "상한" not in exact["reason"]
+
+    # 18.6km → 원요금 110,000동 → 상한 100,000동
+    over = delivery_fee.calculate_delivery_fee(
+        FAR_3KM_LAT, FAR_3KM_LNG, 120_000, [ZONE_POLYGON], distance_km=18.6, distance_source="osrm"
+    )
+    assert over["delivery_fee_vnd"] == 100_000 and over["max_fee_applied"] is True
+    assert over["steps"] == 9
+
+    # 기본 빨간 무료구역(벤탄시장) 안에서도 같은 상한이 적용된다
+    bt = delivery_fee.calculate_delivery_fee(
+        *BEN_THANH, 120_000, delivery_fee.default_zones(), distance_km=25.0, distance_source="osrm"
+    )
+    assert bt["in_zone"] is True and bt["rule"] == "zone_under_min"
+    assert bt["delivery_fee_vnd"] == 100_000 and bt["max_fee_applied"] is True
+
+
+def test_out_of_zone_long_distance_has_no_cap():
+    # 무료구역 밖(빈홈 그랜드파크 제외)은 상한 없이 거리 공식 그대로
+    for distance_km, expected_fee, expected_steps in (
+        (18.6, 110_000, 9),
+        (25.0, 140_000, 12),
+        (30.132, 160_000, 14),
+    ):
+        res = delivery_fee.calculate_delivery_fee(
+            NOT_VGP_SOUTH[0], NOT_VGP_SOUTH[1], 900_000, [], distance_km=distance_km, distance_source="osrm"
+        )
+        assert res["in_zone"] is False and res["rule"] == "over_radius"
+        assert res["max_fee_applied"] is False
+        assert res["delivery_fee_vnd"] == expected_fee == res["fee_under_500k_vnd"] == res["fee_over_500k_vnd"]
+        assert res["steps"] == expected_steps
+        assert "상한" not in res["reason"]
+        assert f"배달비 {expected_fee:,}동" in res["reason"]
+
+    # 같은 25km 라도 지정 무료구역 안(50만동 미만)이면 상한 100,000동 — 구역 안/밖 차이
+    in_zone = delivery_fee.calculate_delivery_fee(
+        FAR_3KM_LAT, FAR_3KM_LNG, 120_000, [ZONE_POLYGON], distance_km=25.0, distance_source="osrm"
+    )
+    out_zone = delivery_fee.calculate_delivery_fee(
+        FAR_3KM_LAT, FAR_3KM_LNG, 120_000, [], distance_km=25.0, distance_source="osrm"
+    )
+    assert in_zone["delivery_fee_vnd"] == 100_000 and out_zone["delivery_fee_vnd"] == 140_000
+
+
+def test_vinhomes_grand_park_and_cap_through_api(client, tmp_zones, monkeypatch):
+    # 기본 빨간 무료구역이 자동 적용되는 상태
+    assert tmp_zones.meta()["is_default"] is True
+
+    def fake_urlopen(request, timeout=None):
+        # 모든 OSRM 도로거리 조회를 25km 로 돌려준다
+        return _fake_urlopen_response({"code": "Ok", "routes": [{"distance": 25000.0}]})
+
+    monkeypatch.setattr(delivery_fee.urllib.request, "urlopen", fake_urlopen)
+    delivery_fee.clear_road_distance_cache()
+
+    # 빈홈 그랜드파크 좌표 — 300,000동/600,000동 모두 80,000동 정액
+    for subtotal in (300_000, 600_000):
+        vgp = client.post(
+            "/api/delivery-fee",
+            json={"lat": VINHOMES_GRAND_PARK_CENTER[0], "lng": VINHOMES_GRAND_PARK_CENTER[1], "subtotal_vnd": subtotal},
+        ).json()
+        assert vgp["ok"] is True and vgp["estimated"] is True
+        assert vgp["distance_km"] == 25.0 and vgp["distance_source"] == "osrm"
+        assert vgp["in_zone"] is False
+        assert vgp["rule"] == "vinhomes_grand_park_zone"
+        assert vgp["vinhomes_grand_park_zone"] is True and vgp["vinhomes_grand_park_fee_applied"] is True
+        assert vgp["delivery_fee_vnd"] == 80_000 and vgp["fee_under_500k_vnd"] == 80_000 and vgp["fee_over_500k_vnd"] == 80_000
+        assert vgp["max_fee_applied"] is False and vgp["max_delivery_fee_vnd"] == 100_000
+        assert "빈홈 그랜드파크" in vgp["summary_message"] and "80,000동" in vgp["summary_message"]
+        assert "빈홈 그랜드파크(Vinhomes Grand Park) 정액" in vgp["reason"]
+
+    # 주소 "빈홈그랜드파크" → 내장 사전(10.8430, 106.8407) → 80,000동
+    by_addr = client.post(
+        "/api/delivery-fee", json={"address": "빈홈그랜드파크 101동", "subtotal_vnd": 300_000}
+    ).json()
+    assert by_addr["ok"] is True and by_addr["estimated"] is True and by_addr["source"] == "geocode"
+    assert by_addr["lat"] == 10.843 and by_addr["lng"] == 106.8407
+    assert by_addr["rule"] == "vinhomes_grand_park_zone" and by_addr["delivery_fee_vnd"] == 80_000
+
+    # 빨간 지정 무료구역 안(벤탄시장) + 500,000동 미만 + 25km → 최대 100,000동 상한
+    bt_small = client.post(
+        "/api/delivery-fee", json={"lat": BEN_THANH[0], "lng": BEN_THANH[1], "subtotal_vnd": 120_000}
+    ).json()
+    assert bt_small["in_zone"] is True and bt_small["rule"] == "zone_under_min"
+    assert bt_small["delivery_fee_vnd"] == 100_000 and bt_small["max_fee_applied"] is True
+    assert "최대 100,000동 상한 적용" in bt_small["reason"]
+    bt_big = client.post(
+        "/api/delivery-fee", json={"lat": BEN_THANH[0], "lng": BEN_THANH[1], "subtotal_vnd": 500_000}
+    ).json()
+    assert bt_big["rule"] == "free_zone" and bt_big["delivery_fee_vnd"] == 0
+
+    # 무료구역 밖(빈홈 그랜드파크 제외) + 25km → 상한 없이 140,000동
+    out = client.post(
+        "/api/delivery-fee", json={"lat": 10.9000, "lng": 106.8000, "subtotal_vnd": 900_000}
+    ).json()
+    assert out["in_zone"] is False and out["vinhomes_grand_park_zone"] is False
+    assert out["rule"] == "over_radius" and out["max_fee_applied"] is False
+    assert out["delivery_fee_vnd"] == 140_000
+    assert out["fee_under_500k_vnd"] == out["fee_over_500k_vnd"] == 140_000

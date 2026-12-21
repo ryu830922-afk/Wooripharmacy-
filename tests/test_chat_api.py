@@ -521,8 +521,11 @@ def test_get_shop_info_tool_result_includes_shop_policy(stub_dk):
     assert delivery["delivery_fee_vnd"] == 0
     assert delivery["delivery_fee_text"] == (
         "호치민 전역 배달 가능 · 2.5km 이내 무료 · 지정 구역 500,000동 이상 무료 · "
-        "그 외 도로거리 2.5km 초과 시 기본 30,000동 + 추가 2km당 10,000동"
+        "그 외 도로거리 2.5km 초과 시 기본 30,000동 + 추가 2km당 10,000동 · "
+        "빈홈 그랜드파크 80,000동 · 지정 무료구역 500,000동 미만 시 최대 100,000동"
     )
+    assert delivery["delivery_max_fee_vnd"] == 100000
+    assert delivery["delivery_vinhomes_grand_park_fee_vnd"] == 80000
     assert delivery["delivery_free_radius_km"] == 2.5
     assert delivery["delivery_zone_free_min_vnd"] == 500000
     assert delivery["delivery_base_fee_vnd"] == 30000
@@ -540,6 +543,10 @@ def test_get_shop_info_tool_result_includes_shop_policy(stub_dk):
     assert policy["min_order_vnd"] == 100000
     assert "호치민 전역" in policy["delivery_fee_policy"] and "2km당 10,000동" in policy["delivery_fee_policy"]
     assert "기본 30,000동" in policy["delivery_fee_policy"]
+    assert "최대 100,000동" in policy["delivery_fee_policy"]
+    assert "빈홈 그랜드파크" in policy["delivery_fee_policy"] and "80,000동" in policy["delivery_fee_policy"]
+    assert policy["delivery_max_fee_vnd"] == 100000
+    assert policy["delivery_vinhomes_grand_park_fee_vnd"] == 80000
     assert "그랩" not in policy["delivery_fee_policy"]
     assert "100,000동" in policy["min_order_policy"]
     # 결제 계좌 · 취소 정책도 get_shop_info 결과에 포함된다

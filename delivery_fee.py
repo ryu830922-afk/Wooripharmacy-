@@ -12,7 +12,12 @@
        steps = max(1, math.ceil((distance_km - 2.5) / 2.0))
        delivery_fee = 30_000 + (steps - 1) * 10_000
        (2.51~4.5km = 30,000동, 4.51~6.5km = 40,000동, 6.51~8.5km = 50,000동, 12.51~14.5km = 80,000동)
-  · 모든 지역이 이 단일 공식으로 계산됩니다 (구역별 예외 요금 없음).
+       · 사장님이 지도에 지정한 무료구역(500,000동 이상 무료배달 지역) 안에서 500,000동 미만이면
+         최대 배달료 100,000동 상한(max_delivery_fee_vnd)을 적용한다: delivery_fee = min(100_000, raw_fee)
+       · 무료구역 밖에서는 상한을 두지 않고 거리 공식 그대로 계산한다.
+    4) 빈홈 그랜드파크(Vinhomes Grand Park) 일대 → 주문금액과 관계없이 정액 80,000동 (구역 밖)
+       rule = "vinhomes_grand_park_zone"
+  · 그 외 구역별 예외 요금은 없습니다.
 
 도로 주행거리
 - OSRM 공개 API (https://router.project-osrm.org/route/v1/driving/{SHOP_LNG},{SHOP_LAT};{lng},{lat}?overview=false)
@@ -91,6 +96,18 @@ ZONE_FREE_MIN_SUBTOTAL_VND = 500_000
 BASE_FEE_VND = 30_000
 STEP_FEE_VND = 10_000
 STEP_KM = 2.0
+
+# 빈홈 그랜드파크(Vinhomes Grand Park) 정액 배달료 — 지정 무료구역 밖이므로 주문금액과 관계없이 80,000동
+VINHOMES_GRAND_PARK_FEE_VND = 80_000
+VINHOMES_GRAND_PARK_CENTER_LAT = 10.8430
+VINHOMES_GRAND_PARK_CENTER_LNG = 106.8407
+VINHOMES_GRAND_PARK_RADIUS_KM = 1.5
+# lat_min, lat_max, lng_min, lng_max — 중심 반경 1.5km 와 합집합으로 판정한다
+VINHOMES_GRAND_PARK_BOUNDS = (10.8300, 10.8560, 106.8280, 106.8560)
+
+# 최대 배달료 상한 — 지정 무료구역(500,000동 이상 무료배달 지역) 안에서 500,000동 미만일 때만 적용
+# (무료구역 밖은 상한 없이 거리 공식 그대로)
+MAX_DELIVERY_FEE_VND = 100_000
 
 # 특수 요금 구역 없음 — 모든 지역이 단일 공식으로 계산된다
 # (예전 Sunrise City / Midtown / Sunrise Riverside 구역별 예외 요금은 제거).
@@ -258,6 +275,9 @@ HCMC_LANDMARK_COORDS: dict[str, tuple[float, float, str]] = {
     "landmark 81": (10.7951, 106.7219, "Vinpearl Landmark 81, Vinhomes Central Park, Bình Thạnh"),
     "랜드마크81": (10.7951, 106.7219, "Vinpearl Landmark 81, Vinhomes Central Park, Bình Thạnh"),
     "vinhomes central park": (10.7951, 106.7219, "Vinhomes Central Park, Bình Thạnh"),
+    "vinhomes grand park": (10.8430, 106.8407, "Vinhomes Grand Park, Long Bình, Thủ Đức, Hồ Chí Minh"),
+    "빈홈 그랜드파크": (10.8430, 106.8407, "Vinhomes Grand Park, Long Bình, Thủ Đức, Hồ Chí Minh"),
+    "빈홈그랜드파크": (10.8430, 106.8407, "Vinhomes Grand Park, Long Bình, Thủ Đức, Hồ Chí Minh"),
     "masteri thao dien": (10.8023, 106.7412, "Masteri Thảo Điền, Xa Lộ Hà Nội, Thảo Điền, Quận 2"),
     "마스테리 타오디엔": (10.8023, 106.7412, "Masteri Thảo Điền, Xa Lộ Hà Nội, Thảo Điền, Quận 2"),
     "estella": (10.8012, 106.7469, "Estella Heights, Xa Lộ Hà Nội, An Phú, Quận 2"),
@@ -335,6 +355,8 @@ MAX_ZONE_MIN_ORDER_VND = 50_000_000
 # 화면·안내에 그대로 쓰는 짧은 배달비 안내 문구
 ZONE_FREE_TEXT = "지정 구역 500,000동 이상 무료"
 OVER_RADIUS_TEXT = "도로거리 2.5km 초과 시 기본 30,000동 + 추가 2km당 10,000동"
+MAX_DELIVERY_FEE_TEXT = f"지정 무료구역 500,000동 미만 시 최대 {MAX_DELIVERY_FEE_VND:,}동"
+VINHOMES_GRAND_PARK_TEXT = f"빈홈 그랜드파크 정액 {VINHOMES_GRAND_PARK_FEE_VND:,}동"
 
 
 class DeliveryZoneError(ValueError):
@@ -624,6 +646,24 @@ def _min_order_text(min_vnd: int) -> str:
     return f"{min_vnd:,}동 이상 무료"
 
 
+def in_vinhomes_grand_park_zone(lat: float, lng: float) -> bool:
+    """빈홈 그랜드파크(Vinhomes Grand Park) 일대 여부 — 사각형 범위(lat 10.8300~10.8560, lng 106.8280~106.8560)
+    또는 중심(10.8430, 106.8407) 반경 1.5km 안이면 True."""
+    try:
+        lat_f, lng_f = float(lat), float(lng)
+    except (TypeError, ValueError):
+        return False
+    if not (math.isfinite(lat_f) and math.isfinite(lng_f)):
+        return False
+    lat_min, lat_max, lng_min, lng_max = VINHOMES_GRAND_PARK_BOUNDS
+    if lat_min <= lat_f <= lat_max and lng_min <= lng_f <= lng_max:
+        return True
+    return (
+        haversine_km(VINHOMES_GRAND_PARK_CENTER_LAT, VINHOMES_GRAND_PARK_CENTER_LNG, lat_f, lng_f)
+        <= VINHOMES_GRAND_PARK_RADIUS_KM
+    )
+
+
 def calculate_delivery_fee(
     lat: float,
     lng: float,
@@ -642,7 +682,8 @@ def calculate_delivery_fee(
 
     반환(dict):
         distance_km, straight_distance_km, distance_source, in_free_radius, in_zone, zone_id, zone_name,
-        zone_free_applied, subtotal_vnd, zone_min_order_vnd, steps(2km 초과 칸 수), base_fee_vnd,
+        zone_free_applied, vinhomes_grand_park_zone, vinhomes_grand_park_fee_applied, vinhomes_grand_park_fee_vnd,
+        max_delivery_fee_vnd, max_fee_applied, subtotal_vnd, zone_min_order_vnd, steps(2km 초과 칸 수), base_fee_vnd,
         delivery_fee_vnd, rule, reason
     """
     coords = parse_coords(lat, lng)
@@ -692,24 +733,51 @@ def calculate_delivery_fee(
     zone_name = str(zone.get("name") or "").strip() if zone else ""
     zone_min = _zone_min_order(zone) if in_zone else ZONE_FREE_MIN_SUBTOTAL_VND
     zone_free = bool(in_zone and subtotal >= zone_min)
+    # 빈홈 그랜드파크(Vinhomes Grand Park) 일대 — 주문금액과 관계없이 정액 80,000동
+    vgp_zone = (not in_free_radius) and in_vinhomes_grand_park_zone(lat_f, lng_f)
+    vgp_fee_applied = bool(vgp_zone and not zone_free)
 
     radius_text = _km_text(FREE_RADIUS_KM)
     over_text = f"{radius_text}km 초과(기본 {BASE_FEE_VND:,}동 + 추가 {int(STEP_KM)}km당 {STEP_FEE_VND:,}동)"
-    # 50만동 기준 참고용 요금: 50만동 미만(무료구역 해당 없음) → 거리 기준 요금, 50만동 이상 → 무료구역이면 0
+    max_text = f"최대 {MAX_DELIVERY_FEE_VND:,}동"
+    # 거리 공식 원요금 (상한 적용 전)
+    raw_steps = 0
+    raw_distance_fee = 0
+    if not in_free_radius:
+        raw_steps = max(1, int(math.ceil((dist - FREE_RADIUS_KM) / STEP_KM - RADIUS_EPS_KM)))
+        raw_distance_fee = BASE_FEE_VND + (raw_steps - 1) * STEP_FEE_VND
+    # 최대 배달료 100,000동 상한은 지정 무료구역(500,000동 이상 무료배달 지역) 안에서만 적용한다.
+    # 무료구역 밖은 상한 없이 거리 공식 그대로 계산한다.
+    capped_in_zone = bool(in_zone and not in_free_radius and raw_distance_fee > MAX_DELIVERY_FEE_VND)
+    zone_distance_fee = min(MAX_DELIVERY_FEE_VND, raw_distance_fee) if in_zone else raw_distance_fee
+
+    # 50만동 기준 참고용 요금
     if in_free_radius:
-        distance_fee = 0
+        fee_under_500k = 0
+        fee_over_500k = 0
+    elif vgp_fee_applied:
+        # 빈홈 그랜드파크 — 무료구역 밖이므로 50만동 이상이어도 정액 80,000동
+        fee_under_500k = VINHOMES_GRAND_PARK_FEE_VND
+        fee_over_500k = VINHOMES_GRAND_PARK_FEE_VND
+    elif in_zone:
+        fee_under_500k = zone_distance_fee
+        fee_over_500k = 0 if zone_min <= ZONE_FREE_MIN_SUBTOTAL_VND else zone_distance_fee
     else:
-        distance_steps = max(1, int(math.ceil((dist - FREE_RADIUS_KM) / STEP_KM - RADIUS_EPS_KM)))
-        distance_fee = BASE_FEE_VND + (distance_steps - 1) * STEP_FEE_VND
-    fee_under_500k = distance_fee
-    fee_over_500k = 0 if (in_free_radius or (in_zone and zone_min <= ZONE_FREE_MIN_SUBTOTAL_VND)) else distance_fee
+        fee_under_500k = raw_distance_fee
+        fee_over_500k = raw_distance_fee
     km1 = f"{dist:.1f}"
     if in_free_radius:
         summary = f"현재 주소는 도로거리 약 {km1}km({radius_text}km 이내)로 주문금액과 무관하게 배달비 무료입니다."
+    elif vgp_fee_applied:
+        summary = (
+            f"현재 주소는 빈홈 그랜드파크(Vinhomes Grand Park) 일대(도로거리 약 {km1}km)로, "
+            f"주문금액과 관계없이 정액 배달료 {VINHOMES_GRAND_PARK_FEE_VND:,}동이 청구됩니다."
+        )
     elif in_zone:
+        cap_note = f"({max_text} 상한 적용)" if capped_in_zone else ""
         summary = (
             f"현재 주소는 주문금액 {zone_min:,}동 이상 시 배달료 무료 지역이며, "
-            f"{zone_min:,}동 미만 시에는 도로거리 약 {km1}km 기준 배달료 {fee_under_500k:,}동이 청구됩니다."
+            f"{zone_min:,}동 미만 시에는 도로거리 약 {km1}km 기준 배달료 {fee_under_500k:,}동{cap_note}이 청구됩니다."
         )
     else:
         summary = (
@@ -718,6 +786,7 @@ def calculate_delivery_fee(
         )
 
     steps = 0
+    max_fee_applied = False
     if in_free_radius:
         fee = 0
         rule = "free_radius"
@@ -729,20 +798,33 @@ def calculate_delivery_fee(
         zone_free_applied = True
         label = f"지정 구역 '{zone_name}'" if zone_name else "지정 구역"
         reason = f"{label} · {_min_order_text(zone_min)} → 배달비 0동"
+    elif vgp_fee_applied:
+        fee = VINHOMES_GRAND_PARK_FEE_VND
+        steps = 0
+        rule = "vinhomes_grand_park_zone"
+        zone_free_applied = False
+        reason = f"{where} · 빈홈 그랜드파크(Vinhomes Grand Park) 정액 → 배달비 {fee:,}동"
     else:
-        over_km = dist - FREE_RADIUS_KM
-        steps = max(1, int(math.ceil(over_km / STEP_KM - RADIUS_EPS_KM)))
-        fee = BASE_FEE_VND + (steps - 1) * STEP_FEE_VND
+        steps = raw_steps
         zone_free_applied = False
         if in_zone:
             rule = "zone_under_min"
+            fee = zone_distance_fee
+            max_fee_applied = capped_in_zone
             label = f"지정 구역 '{zone_name}'" if zone_name else "지정 구역"
-            reason = (
-                f"{where} · {label}이지만 {zone_min:,}동 미만 · "
-                f"{over_text} → 배달비 {fee:,}동"
-            )
+            if max_fee_applied:
+                reason = (
+                    f"{where} · {label}이지만 {zone_min:,}동 미만 · {over_text} · "
+                    f"{max_text} 상한 적용 → 배달비 {fee:,}동"
+                )
+            else:
+                reason = (
+                    f"{where} · {label}이지만 {zone_min:,}동 미만 · "
+                    f"{over_text} → 배달비 {fee:,}동"
+                )
         else:
             rule = "over_radius"
+            fee = raw_distance_fee
             reason = f"{where} · {over_text} → 배달비 {fee:,}동"
 
     return {
@@ -756,6 +838,11 @@ def calculate_delivery_fee(
         "zone_name": zone_name,
         "zone_min_order_vnd": zone_min,
         "zone_free_applied": zone_free_applied,
+        "vinhomes_grand_park_zone": bool(vgp_zone),
+        "vinhomes_grand_park_fee_applied": vgp_fee_applied,
+        "vinhomes_grand_park_fee_vnd": VINHOMES_GRAND_PARK_FEE_VND,
+        "max_delivery_fee_vnd": MAX_DELIVERY_FEE_VND,
+        "max_fee_applied": max_fee_applied,
         "subtotal_vnd": subtotal,
         "zone_free_min_subtotal_vnd": ZONE_FREE_MIN_SUBTOTAL_VND,
         "over_radius_km": round(max(0.0, dist - FREE_RADIUS_KM), 3),

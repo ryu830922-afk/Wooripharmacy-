@@ -103,9 +103,11 @@ def get_shop_info() -> str:
       지금 주문을 받는지(is_accepting_orders), 상태 요약(summary), 공지(notice), 상태 갱신 시각
     - hours: 영업 시작/종료 시간(open/close), 브레이크타임, 배달 가능 시간, 정기휴무
     - delivery: 배달 여부, 배달 유형, 배달비 정책(호치민 전역 배달 가능 · 실제 도로거리 기준 2.5km 이내 무료 · 지정 구역 500,000동 이상 무료 ·
-      그 외 도로거리 2.5km 초과 시 기본 30,000동 + 추가 2km당 10,000동), 최소주문금액(100,000동 이상), 배달 예상시간, 결제방법, 우리약국 자체 주문 정책(policy_note)
+      그 외 도로거리 2.5km 초과 시 기본 30,000동 + 추가 2km당 10,000동 · 지정 무료구역 500,000동 미만 시 최대 100,000동 상한 ·
+      빈홈 그랜드파크(Vinhomes Grand Park) 정액 80,000동), 최소주문금액(100,000동 이상), 배달 예상시간, 결제방법, 우리약국 자체 주문 정책(policy_note)
     - order_policy: 자체 주문 정책 원문 (호치민 전역 배달 / 도로거리 2.5km 이내 무료 / 지정 구역 500,000동 이상 무료 /
-      그 외 도로거리 2.5km 초과 시 기본 30,000동 + 추가 2km당 10,000동 / 최소주문 100,000동 이상 / 결제·입금 계좌 / 배송중 주문취소 시 재주문 불가)
+      그 외 도로거리 2.5km 초과 시 기본 30,000동 + 추가 2km당 10,000동 / 지정 무료구역 내 500,000동 미만 최대 100,000동 상한 /
+      빈홈 그랜드파크 80,000동 / 최소주문 100,000동 이상 / 결제·입금 계좌 / 배송중 주문취소 시 재주문 불가)
     - shop: 상호·주소·전화번호·카카오톡 ID·평점
     - notices: 상태 공지, 주문 전 안내문(order_notice), 매장 소개
 
@@ -314,6 +316,11 @@ def _delivery_fee_calc_payload(
         "zone_name": calc["zone_name"],
         "zone_min_order_vnd": calc["zone_min_order_vnd"],
         "zone_free_applied": calc["zone_free_applied"],
+        "vinhomes_grand_park_zone": calc["vinhomes_grand_park_zone"],
+        "vinhomes_grand_park_fee_applied": calc["vinhomes_grand_park_fee_applied"],
+        "vinhomes_grand_park_fee_vnd": calc["vinhomes_grand_park_fee_vnd"],
+        "max_delivery_fee_vnd": calc["max_delivery_fee_vnd"],
+        "max_fee_applied": calc["max_fee_applied"],
         "rule": calc["rule"],
         "reason": calc["reason"],
         "free_radius_km": calc["free_radius_km"],
@@ -342,8 +349,9 @@ def check_delivery_fee(
     - 주소(address) 또는 좌표(lat, lng) 중 하나로 위치를 잡는다. 좌표가 있으면 좌표 우선.
     - 주소는 Nominatim 으로 지오코딩(호치민 바이어스, 타임아웃 4초), 실패 시 estimated:false 로 안내.
     - 거리는 OSRM 도로 주행거리(실패 시 직선거리*1.4 폴백), 배달비는 delivery_fee.calculate_delivery_fee 와 같은 규칙.
-    - 응답에는 summary_message(50만동 이상/미만 배달료 안내), fee_under_500k_vnd, fee_over_500k_vnd,
-      delivery_fee_vnd(현재 장바구니 합계 기준), distance_km, distance_source, in_zone, zone_free_applied, reason 이 담긴다.
+    - 응답에는 summary_message(주소 기준 배달료 안내), fee_under_500k_vnd, fee_over_500k_vnd,
+      delivery_fee_vnd(현재 장바구니 합계 기준), distance_km, distance_source, in_zone, zone_free_applied,
+      vinhomes_grand_park_zone, max_delivery_fee_vnd, max_fee_applied, reason 이 담긴다.
     """
     addr = (address or "").strip()[:300] if isinstance(address, str) else ""
     try:
@@ -379,6 +387,11 @@ def check_delivery_fee(
             "in_free_radius": False,
             "in_zone": False,
             "zone_free_applied": False,
+            "vinhomes_grand_park_zone": False,
+            "vinhomes_grand_park_fee_applied": False,
+            "vinhomes_grand_park_fee_vnd": delivery_fee.VINHOMES_GRAND_PARK_FEE_VND,
+            "max_delivery_fee_vnd": delivery_fee.MAX_DELIVERY_FEE_VND,
+            "max_fee_applied": False,
             "zone_name": "",
             "rule": "unknown",
             "reason": reason,
@@ -461,6 +474,8 @@ def _delivery_zones_payload() -> dict:
             "base_fee_vnd": delivery_fee.BASE_FEE_VND,
             "over_radius_step_km": delivery_fee.STEP_KM,
             "over_radius_step_vnd": delivery_fee.STEP_FEE_VND,
+            "max_delivery_fee_vnd": delivery_fee.MAX_DELIVERY_FEE_VND,
+            "vinhomes_grand_park_fee_vnd": delivery_fee.VINHOMES_GRAND_PARK_FEE_VND,
             "road_distance_factor": delivery_fee.ROAD_DISTANCE_FACTOR,
             "text": shop_policy.DELIVERY_FEE_TEXT,
         },
@@ -634,6 +649,11 @@ async def api_delivery_fee(request: Request) -> Response:
             "in_free_radius": False,
             "in_zone": False,
             "zone_free_applied": False,
+            "vinhomes_grand_park_zone": False,
+            "vinhomes_grand_park_fee_applied": False,
+            "vinhomes_grand_park_fee_vnd": delivery_fee.VINHOMES_GRAND_PARK_FEE_VND,
+            "max_delivery_fee_vnd": delivery_fee.MAX_DELIVERY_FEE_VND,
+            "max_fee_applied": False,
             "zone_name": "",
             "rule": "unknown",
             "reason": reason,
@@ -787,7 +807,10 @@ async def api_create_order(request: Request) -> Response:
         )
 
     # 우리약국 자체 주문 정책: 배달비는 도로거리 2.5km 이내 무료, 지정 구역 안이면서 500,000동 이상 무료,
-    # 그 외는 도로거리 2.5km 초과 시 기본 30,000동 + 추가 2km당 10,000동. 손님이 지도 핀/지오코딩 좌표(delivery_lat·delivery_lng)를 보내면
+    # 그 외는 도로거리 2.5km 초과 시 기본 30,000동 + 추가 2km당 10,000동.
+    # 지정 무료구역 안에서 500,000동 미만이면 최대 100,000동 상한 적용(구역 밖은 상한 없음),
+    # 빈홈 그랜드파크(Vinhomes Grand Park) 일대는 주문금액과 관계없이 정액 80,000동.
+    # 손님이 지도 핀/지오코딩 좌표(delivery_lat·delivery_lng)를 보내면
     # 서버가 다시 계산해 검증한 값으로 저장한다. (좌표가 없으면 계산할 수 없으므로 0동, 클라이언트가 보낸 값은 믿지 않는다)
     delivery_fee_vnd = 0
     delivery_info: dict | None = None
