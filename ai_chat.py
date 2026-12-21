@@ -904,7 +904,7 @@ def recovery_categories_for_turn(user_message: Any, symptom_context: str = "", r
     reply = str(reply_text or "")
     if is_pharmacist_connect_request(text) or is_sold_out_question(text):
         return []
-    if is_compounded_request(text) or "조제약" in reply:
+    if is_compounded_request(text):
         context = f"{symptom_context} {text} {reply}"
         return ["어린이조제약" if _mentions_child(context) else "증상별 조제약"]
     cats: list[str] = []
@@ -921,6 +921,9 @@ def recovery_categories_for_turn(user_message: Any, symptom_context: str = "", r
             cats.append(DIARRHEA_CATEGORY_NAME)
         if is_stomach_symptom(text):
             cats.append(STOMACH_CATEGORY_NAME)
+    if not cats and ("조제약을 추천" in reply or "조제약 추천드" in reply or "디스크약" in reply):
+        context = f"{symptom_context} {text} {reply}"
+        cats.append("어린이조제약" if _mentions_child(context) else "증상별 조제약")
     return list(dict.fromkeys(cats))
 
 
