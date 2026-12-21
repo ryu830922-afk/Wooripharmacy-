@@ -829,6 +829,54 @@ def _read_web(name: str) -> str:
     return (WEB_DIR / name).read_text(encoding="utf-8")
 
 
+def _public_order(order: dict) -> dict:
+    """고객 화면·API 용 주문 — 기사 전용 토큰(driver_token)은 절대 내보내지 않는다.
+
+    완료·취소된 주문은 손님 화면에서 기사 위치 공유를 숨긴다.
+    """
+    public = dict(order)
+    public.pop("driver_token", None)
+    if public.get("status") in ("completed", "cancelled"):
+        public["driver_lat"] = None
+        public["driver_lng"] = None
+        public["driver_updated_at"] = ""
+    return public
+
+
+def _admin_order(order: dict) -> dict:
+    """약사 주문판용 주문 — 기사 위치 공유 링크 경로(driver_share_path)를 붙인다."""
+    item = dict(order)
+    token = str(item.get("driver_token") or "")
+    order_id = str(item.get("order_id") or "")
+    item["driver_share_path"] = f"/driver/{order_id}?token={token}" if token else ""
+    return item
+
+
+def _driver_order(order: dict) -> dict:
+    """기사님 모바일 화면용 주문 요약 — 주문번호·배달주소·목적지 좌표·연락처·상태·현재 공유 여부."""
+    return {
+        "order_id": order.get("order_id", ""),
+        "customer_name": order.get("customer_name", ""),
+        "phone": order.get("phone", ""),
+        "address": order.get("address", ""),
+        "delivery_lat": order.get("delivery_lat"),
+        "delivery_lng": order.get("delivery_lng"),
+        "status": order.get("status", ""),
+        "status_label": order.get("status_label", ""),
+        "driver_lat": order.get("driver_lat"),
+        "driver_lng": order.get("driver_lng"),
+        "driver_updated_at": order.get("driver_updated_at", ""),
+        "tracking_url": order.get("tracking_url", ""),
+        "sharing": bool(order.get("driver_updated_at")),
+        "shop": {
+            "name": delivery_fee.SHOP_NAME,
+            "address": delivery_fee.SHOP_ADDRESS,
+            "lat": delivery_fee.SHOP_LAT,
+            "lng": delivery_fee.SHOP_LNG,
+        },
+    }
+
+
 def _admin_authed(request: Request) -> bool:
     return admin_auth.verify_session(request.cookies.get(admin_auth.COOKIE_NAME)) is not None
 
@@ -1619,7 +1667,7 @@ async def api_create_order(request: Request) -> Response:
         except Exception as exc:  # noqa: BLE001
             log.warning("Telegram 알림 전송 실패(무시): %s", exc)
     return JSONResponse(
-        {"ok": True, "order_id": order["order_id"], "order_token": token, "order": order},
+        {"ok": True, "order_id": order["order_id"], "order_token": token, "order": _public_order(order)},
         status_code=201,
     )
 
@@ -1635,7 +1683,78 @@ async def api_get_order(request: Request) -> Response:
             {"ok": False, "code": "not_found", "error": "주문을 찾을 수 없습니다. 주문번호와 토큰을 확인해 주세요."},
             status_code=404,
         )
-    return JSONResponse({"ok": True, "order": order, "server_time": now_iso()})
+    return JSONResponse({"ok": True, "order": _public_order(order), "server_time": now_iso()})
+
+
+# -- 기사님 실시간 위치 공유 (기사님 전용 모바일 페이지 · API) -----------------
+
+@mcp.custom_route("/driver/{order_id}", methods=["GET"])
+async def driver_page(request: Request) -> Response:
+    """기사님 전용 모바일 위치 공유 페이지 (토큰 검증은 페이지가 /api/driver/{order_id} 로 한다)."""
+    return HTMLResponse(
+        _read_web("driver.html"),
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0", "Pragma": "no-cache"},
+    )
+
+
+@mcp.custom_route("/api/driver/{order_id}", methods=["GET"])
+async def api_driver_order(request: Request) -> Response:
+    """기사님 화면용 주문 요약 — ?token=... (driver_token) 이 일치해야 돌려준다."""
+    order_id = request.path_params.get("order_id", "")
+    token = request.query_params.get("token", "")
+    try:
+        order = await run_in_threadpool(order_store.get_order_for_driver, order_id, token)
+    except orders.OrderError as exc:
+        return JSONResponse(
+            {"ok": False, "code": exc.code, "error": exc.message},
+            status_code=exc.status_code,
+            headers={"Cache-Control": "no-store"},
+        )
+    return JSONResponse(
+        {"ok": True, "order": _driver_order(order), "server_time": now_iso()},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@mcp.custom_route("/api/driver/{order_id}/location", methods=["POST"])
+async def api_driver_location(request: Request) -> Response:
+    """기사님 실시간 위치 전송 — {"token": ..., "lat": float, "lng": float}."""
+    order_id = request.path_params.get("order_id", "")
+    payload = await _read_json_object(request)
+    if payload is None:
+        return JSONResponse(
+            {"ok": False, "code": "bad_json", "error": "요청 형식이 올바르지 않습니다."},
+            status_code=400,
+            headers={"Cache-Control": "no-store"},
+        )
+    try:
+        order = await run_in_threadpool(
+            order_store.update_driver_location,
+            order_id,
+            payload.get("token"),
+            payload.get("lat"),
+            payload.get("lng"),
+        )
+    except orders.OrderError as exc:
+        return JSONResponse(
+            {"ok": False, "code": exc.code, "error": exc.message},
+            status_code=exc.status_code,
+            headers={"Cache-Control": "no-store"},
+        )
+    return JSONResponse(
+        {
+            "ok": True,
+            "order_id": order["order_id"],
+            "status": order["status"],
+            "status_label": order["status_label"],
+            "driver_lat": order["driver_lat"],
+            "driver_lng": order["driver_lng"],
+            "driver_updated_at": order["driver_updated_at"],
+            "order": _driver_order(order),
+            "server_time": now_iso(),
+        },
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 # -- 약사 관리자 API -------------------------------------------------------
@@ -1723,6 +1842,7 @@ async def admin_orders(request: Request) -> Response:
             item["chat_unread_count"] = int(summary.get("unread_by_staff") or 0)
             item["chat_needs_staff"] = bool(summary.get("needs_staff"))
             item["chat_staff_takeover"] = bool(summary.get("staff_takeover"))
+    items = [_admin_order(item) for item in items]
     return JSONResponse({
         "ok": True,
         "orders": items,
@@ -1745,7 +1865,7 @@ async def admin_order_status(request: Request) -> Response:
         order, changed = order_store.update_status(order_id, new_status)
     except orders.OrderError as exc:
         return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
-    return JSONResponse({"ok": True, "changed": changed, "order": order, "server_time": now_iso()})
+    return JSONResponse({"ok": True, "changed": changed, "order": _admin_order(order), "server_time": now_iso()})
 
 
 @mcp.custom_route("/api/admin/orders/{order_id}/amount", methods=["POST"])
@@ -1769,7 +1889,30 @@ async def admin_order_amount(request: Request) -> Response:
         )
     except orders.OrderError as exc:
         return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
-    return JSONResponse({"ok": True, "order": order, "server_time": now_iso()})
+    return JSONResponse({"ok": True, "order": _admin_order(order), "server_time": now_iso()})
+
+
+@mcp.custom_route("/api/admin/orders/{order_id}/tracking", methods=["POST"])
+async def admin_order_tracking(request: Request) -> Response:
+    """사장님이 그랩 등 외부 배달 추적 링크를 저장/삭제한다 — {"tracking_url": ...}."""
+    if not _admin_authed(request):
+        return _unauthorized()
+    order_id = request.path_params.get("order_id", "")
+    payload = await _read_json_object(request)
+    if payload is None or "tracking_url" not in payload:
+        return JSONResponse(
+            {
+                "ok": False,
+                "code": "invalid_tracking_url",
+                "error": "그랩 추적 링크는 http:// 또는 https:// 로 시작하는 URL 이어야 합니다.",
+            },
+            status_code=400,
+        )
+    try:
+        order = await run_in_threadpool(order_store.update_tracking_url, order_id, payload.get("tracking_url"))
+    except orders.OrderError as exc:
+        return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
+    return JSONResponse({"ok": True, "order": _admin_order(order), "server_time": now_iso()})
 
 
 @mcp.custom_route("/api/admin/ai-settings", methods=["GET", "PUT"])
@@ -1823,11 +1966,13 @@ async def admin_chats(request: Request) -> Response:
         limit = int(request.query_params.get("limit") or 100)
     except ValueError:
         limit = 100
-    sessions = await run_in_threadpool(chat_session_store.list_sessions, limit)
+    include_closed = (request.query_params.get("include_closed") or "").strip().lower() in ("1", "true", "yes")
+    sessions = await run_in_threadpool(chat_session_store.list_sessions, limit, include_closed)
     counts = await run_in_threadpool(chat_session_store.counts)
     return JSONResponse({
         "ok": True,
         "sessions": sessions,
+        "include_closed": include_closed,
         "counts": counts,
         "server_time": now_iso(),
     })
@@ -1944,6 +2089,31 @@ async def admin_chat_takeover(request: Request) -> Response:
         "ok": True,
         "session": session,
         "staff_takeover": bool(session["staff_takeover"]),
+        "counts": counts,
+        "server_time": now_iso(),
+    })
+
+
+@mcp.custom_route("/api/admin/chats/{session_id}/close", methods=["POST"])
+async def admin_chat_close(request: Request) -> Response:
+    """문의 종료 — 주문 없이 문의만 하는 손님 세션을 종료(closed=1)하고 활성 목록에서 뺀다."""
+    if not _admin_authed(request):
+        return _unauthorized()
+    try:
+        session_id = chat_sessions.normalize_session_id(request.path_params.get("session_id", ""))
+    except chat_sessions.ChatSessionError as exc:
+        return _invalid_chat_session(exc)
+    if not session_id:
+        return JSONResponse({"ok": False, "code": "not_found", "error": "손님 채팅 세션을 찾을 수 없습니다."}, status_code=404)
+    try:
+        session = await run_in_threadpool(chat_session_store.close_session, session_id)
+    except chat_sessions.ChatSessionError as exc:
+        return _invalid_chat_session(exc)
+    counts = await run_in_threadpool(chat_session_store.counts)
+    return JSONResponse({
+        "ok": True,
+        "session": session,
+        "closed": True,
         "counts": counts,
         "server_time": now_iso(),
     })

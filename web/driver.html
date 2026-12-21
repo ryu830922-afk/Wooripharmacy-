@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>우리약국 배달 위치 공유 · Chia sẻ vị trí giao hàng</title>
+<style>
+  :root {
+    --teal: #0f766e; --teal-dark: #115e59; --teal-soft: #e6f7f5;
+    --text: #0f172a; --muted: #64748b; --line: #e2e8f0; --card: #ffffff;
+    --green: #16a34a; --green-soft: #dcfce7; --red: #dc2626; --red-soft: #fee2e2;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", "Noto Sans", sans-serif;
+    background: #f1f5f9; color: var(--text); line-height: 1.5; min-height: 100dvh;
+  }
+  .wrap { max-width: 520px; margin: 0 auto; padding: 16px 14px 34px; }
+  .head { text-align: center; margin: 8px 0 14px; }
+  .brand { font-size: 12.5px; font-weight: 800; color: var(--teal-dark); letter-spacing: .3px; }
+  .head h1 { margin: 4px 0 2px; font-size: 22px; letter-spacing: -.2px; }
+  .head .sub { font-size: 13px; color: var(--muted); font-weight: 600; }
+  .card {
+    background: var(--card); border-radius: 16px; padding: 14px 14px;
+    box-shadow: 0 4px 16px rgba(15,23,42,.06); margin-bottom: 12px;
+  }
+  .hidden { display: none !important; }
+  .row { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+  .row:last-child { border-bottom: none; }
+  .row.col { flex-direction: column; gap: 3px; }
+  .row .k { font-size: 12px; color: var(--muted); font-weight: 700; flex: 0 0 auto; }
+  .row b { font-size: 15px; text-align: right; word-break: break-word; overflow-wrap: anywhere; }
+  .row.col b { text-align: left; font-size: 15.5px; }
+  .row a { color: var(--teal-dark); font-weight: 800; font-size: 15px; text-decoration: underline; }
+  .pill { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12.5px; font-weight: 800; background: var(--teal-soft); color: var(--teal-dark); }
+  .pill.completed { background: var(--green-soft); color: #166534; }
+  .pill.cancelled { background: var(--red-soft); color: #991b1b; }
+  .map-btn {
+    display: block; margin-top: 10px; text-align: center; text-decoration: none;
+    background: #eff6ff; color: #1e40af; border: 1px solid #bfdbfe; border-radius: 12px;
+    padding: 11px 12px; font-size: 14px; font-weight: 800;
+  }
+  .share-btn {
+    width: 100%; border: none; border-radius: 16px; padding: 17px 14px; cursor: pointer;
+    background: var(--teal); color: #fff; font-size: 18px; font-weight: 900; line-height: 1.35;
+    box-shadow: 0 8px 20px rgba(15,118,110,.28);
+  }
+  .share-btn:active { background: var(--teal-dark); transform: translateY(1px); }
+  .share-btn span { display: inline-block; font-size: 13px; font-weight: 700; opacity: .95; margin-top: 2px; }
+  .sharing { text-align: center; }
+  .sharing-status {
+    background: var(--green-soft); color: #166534; border-radius: 12px; padding: 12px 10px;
+    font-size: 14.5px; font-weight: 800; margin-bottom: 10px;
+  }
+  .stop-btn {
+    width: 100%; border: 1px solid #cbd5e1; background: #fff; color: #334155;
+    border-radius: 14px; padding: 14px 12px; font-size: 15.5px; font-weight: 800; cursor: pointer;
+  }
+  .stop-btn:active { background: #f1f5f9; }
+  .hint { margin-top: 10px; font-size: 12px; color: var(--muted); text-align: center; line-height: 1.5; }
+  .error { background: var(--red-soft); color: #991b1b; font-weight: 700; font-size: 14px; }
+  .done { text-align: center; padding: 22px 16px; }
+  .done-icon { font-size: 40px; line-height: 1; margin-bottom: 8px; }
+  .done-text { font-size: 16px; font-weight: 800; color: #166534; margin-bottom: 6px; }
+  .done-sub { font-size: 12.5px; color: var(--muted); margin-bottom: 14px; }
+  .loading { text-align: center; color: var(--muted); font-size: 13.5px; }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header class="head">
+    <div class="brand">💊 우리약국(호치민) · Nhà thuốc Woori</div>
+    <h1>🛵 배달 위치 공유</h1>
+    <div class="sub">Chia sẻ vị trí giao hàng</div>
+  </header>
+
+  <section id="loadingBox" class="card loading">주문 정보를 불러오는 중… · Đang tải thông tin đơn hàng…</section>
+  <div id="errorBox" class="card error hidden" role="alert"></div>
+
+  <section id="infoCard" class="card hidden">
+    <div class="row"><span class="k">주문번호 · Mã đơn</span><b id="orderId">-</b></div>
+    <div class="row"><span class="k">상태 · Trạng thái</span><span id="orderStatus" class="pill">-</span></div>
+    <div class="row col"><span class="k">배달 주소 · Địa chỉ giao hàng</span><b id="address">-</b></div>
+    <div class="row"><span class="k">고객 연락처 · SĐT khách</span><a id="phoneLink" href="#">-</a></div>
+    <a id="directionsBtn" class="map-btn hidden" target="_blank" rel="noopener noreferrer">🗺️ 구글지도 길찾기 · Chỉ đường Google Maps</a>
+  </section>
+
+  <section id="shareCard" class="card hidden">
+    <button id="shareStartBtn" class="share-btn" type="button">📍 위치 공유 시작<br><span>Bắt đầu chia sẻ vị trí</span></button>
+    <div id="sharingBox" class="sharing hidden">
+      <div id="sharingStatus" class="sharing-status">🟢 위치 공유 중 · 마지막 전송 --:--:--</div>
+      <button id="shareStopBtn" class="stop-btn" type="button">⏹ 공유 중지 · Dừng chia sẻ</button>
+    </div>
+    <div id="shareHint" class="hint">버튼을 누르고 위치 권한을 허용하면 손님 화면에 기사님 위치가 표시돼요.<br>Nhấn nút và cho phép quyền vị trí để khách theo dõi vị trí của bạn.</div>
+  </section>
+
+  <section id="doneCard" class="card done hidden" aria-live="polite">
+    <div class="done-icon">✅</div>
+    <div id="doneText" class="done-text">✅ 배달이 완료되어 위치 공유가 종료되었습니다. 창을 닫으셔도 됩니다.</div>
+    <div class="done-sub">Giao hàng đã hoàn tất, chia sẻ vị trí đã kết thúc. Bạn có thể đóng cửa sổ.</div>
+    <button id="closeWindowBtn" class="stop-btn" type="button">창 닫기 · Đóng cửa sổ</button>
+  </section>
+</main>
+
+<script>
+(function () {
+  "use strict";
+
+  var $ = function (id) { return document.getElementById(id); };
+  var pathParts = location.pathname.split("/").filter(Boolean);
+  var ORDER_ID = decodeURIComponent(pathParts[pathParts.length - 1] || "");
+  var TOKEN = new URLSearchParams(location.search).get("token") || "";
+  var SEND_INTERVAL_MS = 10000;
+  var POLL_INTERVAL_MS = 10000;
+
+  var order = null;
+  var sharing = false;
+  var watchId = null;
+  var sendTimer = null;
+  var pollTimer = null;
+  var lastPos = null;
+  var lastSentAt = "";
+  var finished = false;
+  var windowCloseTried = false;
+
+  function pad2(n) { return (n < 10 ? "0" : "") + n; }
+  function hhmmss(d) {
+    return pad2(d.getHours()) + ":" + pad2(d.getMinutes()) + ":" + pad2(d.getSeconds());
+  }
+  function apiUrl(path) { return path + "?token=" + encodeURIComponent(TOKEN); }
+  function showError(message) {
+    $("loadingBox").classList.add("hidden");
+    $("errorBox").textContent = message;
+    $("errorBox").classList.remove("hidden");
+  }
+  function isFinalStatus(status) {
+    return status === "completed" || status === "cancelled";
+  }
+  function statusLabel(orderData) {
+    if (orderData.status_label) return orderData.status_label;
+    var labels = { pending: "접수 대기", preparing: "준비 중", delivering: "배달 출발", completed: "배달 완료", cancelled: "취소" };
+    return labels[orderData.status] || orderData.status || "-";
+  }
+
+  function renderOrder() {
+    if (!order) return;
+    $("loadingBox").classList.add("hidden");
+    $("infoCard").classList.remove("hidden");
+    $("orderId").textContent = order.order_id || "-";
+    var pill = $("orderStatus");
+    pill.textContent = statusLabel(order);
+    pill.className = "pill " + (order.status || "");
+    $("address").textContent = order.address || "-";
+    var phone = String(order.phone || "").trim();
+    var phoneLink = $("phoneLink");
+    phoneLink.textContent = phone || "-";
+    phoneLink.href = phone ? "tel:" + phone.replace(/\s+/g, "") : "#";
+
+    var hasCoords = order.delivery_lat != null && order.delivery_lng != null
+      && order.delivery_lat !== "" && order.delivery_lng !== "";
+    var destination = hasCoords ? (order.delivery_lat + "," + order.delivery_lng) : String(order.address || "").trim();
+    var directions = $("directionsBtn");
+    if (destination) {
+      directions.href = "https://www.google.com/maps/dir/?api=1&destination=" + encodeURIComponent(destination);
+      directions.classList.remove("hidden");
+    } else {
+      directions.classList.add("hidden");
+    }
+  }
+
+  function stopSharing() {
+    if (watchId !== null && navigator.geolocation && typeof navigator.geolocation.clearWatch === "function") {
+      try { navigator.geolocation.clearWatch(watchId); } catch (e) { /* ignore */ }
+    }
+    watchId = null;
+    if (sendTimer) { clearInterval(sendTimer); sendTimer = null; }
+    sharing = false;
+    $("sharingBox").classList.add("hidden");
+    $("shareStartBtn").classList.remove("hidden");
+  }
+
+  function stopPolling() {
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+  }
+
+  function finishOrder() {
+    if (finished) return;
+    finished = true;
+    stopSharing();
+    stopPolling();
+    $("loadingBox").classList.add("hidden");
+    $("infoCard").classList.add("hidden");
+    $("shareCard").classList.add("hidden");
+    $("errorBox").classList.add("hidden");
+    $("doneCard").classList.remove("hidden");
+    $("doneText").textContent = "✅ 배달이 완료되어 위치 공유가 종료되었습니다. 창을 닫으셔도 됩니다.";
+    // 모바일 브라우저 정책상 window.close() 가 먹지 않을 수 있으므로,
+    // 종료 화면과 [창 닫기] 버튼을 항상 남겨 둔다.
+    if (!windowCloseTried) {
+      windowCloseTried = true;
+      setTimeout(function () {
+        try { window.close(); } catch (e) { /* ignore */ }
+      }, 400);
+    }
+  }
+
+  async function loadSummary(options) {
+    var silent = !!(options && options.silent);
+    try {
+      var resp = await fetch(apiUrl("/api/driver/" + encodeURIComponent(ORDER_ID)), { cache: "no-store" });
+      var data = await resp.json().catch(function () { return null; });
+      if (resp.status === 403) {
+        stopSharing();
+        stopPolling();
+        showError("기사님 위치 공유 링크가 올바르지 않습니다. 약국에서 받은 링크를 다시 확인해 주세요. · Liên kết không hợp lệ.");
+        return null;
+      }
+      if (resp.status === 404) {
+        stopSharing();
+        stopPolling();
+        showError("주문을 찾을 수 없습니다. · Không tìm thấy đơn hàng.");
+        return null;
+      }
+      if (!data || !data.ok || !data.order) {
+        if (!silent) showError("주문 정보를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요. · Không tải được thông tin đơn hàng.");
+        return null;
+      }
+      order = data.order;
+      if (isFinalStatus(order.status)) {
+        finishOrder();
+        return order;
+      }
+      renderOrder();
+      $("shareCard").classList.remove("hidden");
+      return order;
+    } catch (e) {
+      if (!silent) showError("네트워크 연결이 원활하지 않아요. 다시 시도해 주세요. · Lỗi kết nối mạng.");
+      return null;
+    }
+  }
+
+  function setSharingStatus() {
+    $("sharingStatus").textContent = "🟢 위치 공유 중 · 마지막 전송 " + (lastSentAt || "--:--:--");
+  }
+
+  async function sendLocation(lat, lng) {
+    if (!sharing || finished) return;
+    try {
+      var resp = await fetch("/api/driver/" + encodeURIComponent(ORDER_ID) + "/location", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: TOKEN, lat: lat, lng: lng })
+      });
+      var data = await resp.json().catch(function () { return null; });
+      if (resp.status === 409 || (data && data.order && isFinalStatus(data.order.status))) {
+        // 배달 완료·취소 → 즉시 공유 중지 + 종료 화면
+        finishOrder();
+        return;
+      }
+      if (resp.status === 403) {
+        stopSharing();
+        showError("기사님 위치 공유 링크가 올바르지 않습니다. · Liên kết không hợp lệ.");
+        return;
+      }
+      if (resp.status === 200 && data && data.ok) {
+        var serverUpdated = data.driver_updated_at ? String(data.driver_updated_at).replace("T", " ").slice(11, 19) : "";
+        lastSentAt = serverUpdated || hhmmss(new Date());
+        setSharingStatus();
+        if (data.order && isFinalStatus(data.order.status)) finishOrder();
+      } else {
+        $("shareHint").textContent = "위치 전송에 실패했어요. 다시 시도합니다… · Gửi vị trí thất bại, thử lại…";
+      }
+    } catch (e) {
+      /* 네트워크가 잠시 끊겨도 다음 주기에 다시 보낸다 */
+    }
+  }
+
+  function onPosition(pos) {
+    if (!sharing || finished) return;
+    var lat = Number(pos.coords.latitude);
+    var lng = Number(pos.coords.longitude);
+    if (!isFinite(lat) || !isFinite(lng)) return;
+    lastPos = { lat: lat, lng: lng };
+    sendLocation(lat, lng);
+  }
+
+  function onGeoError(err) {
+    var msg = "⚠️ 위치 권한을 허용해 주세요. 휴대폰 설정에서 이 페이지의 위치 권한을 켜 주세요.\nVui lòng cho phép quyền vị trí trên điện thoại.";
+    if (err && err.code === 1) msg = "⚠️ 위치 권한이 거부되었어요. 브라우저 설정에서 위치 권한을 허용해 주세요.\nQuyền vị trí đã bị từ chối.";
+    $("shareHint").textContent = msg;
+  }
+
+  function requestOnce() {
+    if (!navigator.geolocation) return;
+    try {
+      navigator.geolocation.getCurrentPosition(onPosition, onGeoError, {
+        enableHighAccuracy: true, maximumAge: 5000, timeout: 15000
+      });
+    } catch (e) { /* ignore */ }
+  }
+
+  function startSharing() {
+    if (!order || finished || sharing) return;
+    if (!TOKEN) {
+      showError("기사님 위치 공유 링크가 올바르지 않습니다. · Liên kết không hợp lệ.");
+      return;
+    }
+    sharing = true;
+    lastSentAt = "";
+    $("shareStartBtn").classList.add("hidden");
+    $("sharingBox").classList.remove("hidden");
+    setSharingStatus();
+    $("shareHint").textContent = "위치 권한을 허용하면 10초마다 위치를 전송해요.\nCho phép quyền vị trí để gửi vị trí mỗi 10 giây.";
+
+    if (navigator.geolocation) {
+      try {
+        // 1) 실시간 위치 구독
+        watchId = navigator.geolocation.watchPosition(onPosition, onGeoError, {
+          enableHighAccuracy: true, maximumAge: 5000, timeout: 15000
+        });
+        // 2) 10초 간격 폴백 — 마지막 위치를 다시 전송하거나, 아직 위치가 없으면 한 번 더 요청
+        sendTimer = setInterval(function () {
+          if (!sharing || finished) return;
+          if (lastPos) sendLocation(lastPos.lat, lastPos.lng);
+          else requestOnce();
+        }, SEND_INTERVAL_MS);
+        requestOnce();
+      } catch (e) {
+        onGeoError(null);
+      }
+    } else {
+      onGeoError(null);
+    }
+  }
+
+  $("shareStartBtn").addEventListener("click", startSharing);
+  $("shareStopBtn").addEventListener("click", function () {
+    stopSharing();
+    $("shareHint").textContent = "위치 공유를 중지했어요. 다시 시작하려면 위 버튼을 눌러 주세요.\nĐã dừng chia sẻ vị trí.";
+  });
+  $("closeWindowBtn").addEventListener("click", function () {
+    try { window.close(); } catch (e) { /* ignore */ }
+    setTimeout(function () {
+      // 브라우저가 스크립트로 연 창이 아니면 window.close() 가 동작하지 않는다.
+      $("closeWindowBtn").textContent = "브라우저 탭을 직접 닫아 주세요 · Vui lòng đóng tab trình duyệt";
+    }, 300);
+  });
+
+  (async function init() {
+    if (!ORDER_ID) {
+      showError("주문 번호가 없습니다. 약국에서 받은 링크를 다시 확인해 주세요. · Thiếu mã đơn hàng.");
+      return;
+    }
+    if (!TOKEN) {
+      showError("기사님 위치 공유 링크가 올바르지 않습니다. 약국에서 받은 링크를 다시 확인해 주세요. · Liên kết không hợp lệ.");
+      return;
+    }
+    var loaded = await loadSummary();
+    if (loaded && !finished) {
+      stopPolling();
+      pollTimer = setInterval(function () { loadSummary({ silent: true }); }, POLL_INTERVAL_MS);
+    }
+  })();
+})();
+</script>
+</body>
+</html>

@@ -91,7 +91,8 @@ CREATE TABLE IF NOT EXISTS chat_sessions (
     last_message_role TEXT NOT NULL DEFAULT '',
     last_message_at TEXT NOT NULL DEFAULT '',
     needs_staff_at TEXT NOT NULL DEFAULT '',
-    staff_takeover_at TEXT NOT NULL DEFAULT ''
+    staff_takeover_at TEXT NOT NULL DEFAULT '',
+    closed INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS chat_messages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -129,9 +130,17 @@ class ChatSessionStore:
             except sqlite3.Error:
                 pass
             conn.executescript(_SCHEMA)
+            self._migrate(conn)
             conn.commit()
             self._conn = conn
         return self._conn
+
+    @staticmethod
+    def _migrate(conn: sqlite3.Connection) -> None:
+        """기존 DB 에 closed 컬럼이 없으면 추가한다."""
+        existing = {str(row["name"]) for row in conn.execute("PRAGMA table_info(chat_sessions)").fetchall()}
+        if "closed" not in existing:
+            conn.execute("ALTER TABLE chat_sessions ADD COLUMN closed INTEGER NOT NULL DEFAULT 0")
 
     def close(self) -> None:
         with self._lock:
@@ -166,6 +175,7 @@ class ChatSessionStore:
             "last_message_at": row["last_message_at"] or "",
             "needs_staff_at": row["needs_staff_at"] or "",
             "staff_takeover_at": row["staff_takeover_at"] or "",
+            "closed": bool(row["closed"]) if "closed" in row.keys() else False,
         }
 
     @staticmethod
@@ -215,17 +225,22 @@ class ChatSessionStore:
         assert row is not None
         return self._row_to_session(row)
 
-    def list_sessions(self, limit: int = 100) -> list[dict[str, Any]]:
-        """직원 연결 요청(needs_staff) 세션을 최상단에, 그다음 최근 활동 순으로 돌려준다."""
+    def list_sessions(self, limit: int = 100, include_closed: bool = False) -> list[dict[str, Any]]:
+        """직원 연결 요청(needs_staff) 세션을 최상단에, 그다음 최근 활동 순으로 돌려준다.
+
+        기본은 활성 문의(closed = 0)만 돌려주고, include_closed=True 면 종료된 문의도 함께 보여준다.
+        """
         try:
             limit = max(1, min(int(limit or 100), 500))
         except (TypeError, ValueError):
             limit = 100
         with self._lock:
             conn = self._db()
+            where = "" if include_closed else "WHERE closed = 0"
             rows = conn.execute(
-                """
+                f"""
                 SELECT * FROM chat_sessions
+                {where}
                 ORDER BY needs_staff DESC, updated_at DESC, rowid DESC
                 LIMIT ?
                 """,
@@ -276,7 +291,8 @@ class ChatSessionStore:
                     COALESCE(SUM(CASE WHEN needs_staff = 1 THEN 1 ELSE 0 END), 0) AS needs_staff,
                     COALESCE(SUM(CASE WHEN staff_takeover = 1 THEN 1 ELSE 0 END), 0) AS staff_takeover,
                     COALESCE(SUM(unread_by_staff), 0) AS unread,
-                    COALESCE(SUM(CASE WHEN (needs_staff = 1 OR unread_by_staff > 0) THEN 1 ELSE 0 END), 0) AS attention
+                    COALESCE(SUM(CASE WHEN (needs_staff = 1 OR unread_by_staff > 0) THEN 1 ELSE 0 END), 0) AS attention,
+                    COALESCE(SUM(CASE WHEN closed = 1 THEN 1 ELSE 0 END), 0) AS closed
                 FROM chat_sessions
                 """
             ).fetchone()
@@ -286,6 +302,7 @@ class ChatSessionStore:
             "staff_takeover": int(row["staff_takeover"] or 0),
             "unread": int(row["unread"] or 0),
             "attention": int(row["attention"] or 0),
+            "closed": int(row["closed"] or 0),
         }
 
     # -- 메시지 -------------------------------------------------------------
@@ -369,6 +386,9 @@ class ChatSessionStore:
                     "last_message_at = ?, unread_by_staff = ?"
                 )
                 params: list[Any] = [at, self._preview(clean), role, at, unread]
+                if role == "user":
+                    # 손님의 새 메시지가 오면 종료된 문의도 다시 활성으로 되살린다.
+                    sql += ", closed = 0"
                 if mark_needs_staff:
                     sql += ", needs_staff = 1, needs_staff_at = ?"
                     params.append(at)
@@ -511,6 +531,26 @@ class ChatSessionStore:
                         "UPDATE chat_sessions SET unread_by_staff = 0 WHERE session_id = ?",
                         (session_id,),
                     )
+            row = conn.execute("SELECT * FROM chat_sessions WHERE session_id = ?", (session_id,)).fetchone()
+        return self._row_to_session(row)
+
+    def close_session(self, session_id: str, *, now: Any = None) -> dict[str, Any]:
+        """문의 종료 — closed=1, needs_staff=0, unread_by_staff=0, staff_takeover=0 으로 정리한다.
+
+        손님(/chat)이 새 메시지를 보내면 append_message 가 closed=0 으로 자동 재오픈한다.
+        """
+        session_id = normalize_session_id(session_id)
+        if not session_id:
+            raise ChatSessionError("session_id가 필요합니다.", code="invalid_session_id")
+        with self._lock:
+            conn = self._db()
+            with conn:
+                self._require_session(conn, session_id)
+                conn.execute(
+                    "UPDATE chat_sessions SET closed = 1, needs_staff = 0, unread_by_staff = 0, staff_takeover = 0 "
+                    "WHERE session_id = ?",
+                    (session_id,),
+                )
             row = conn.execute("SELECT * FROM chat_sessions WHERE session_id = ?", (session_id,)).fetchone()
         return self._row_to_session(row)
 

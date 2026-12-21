@@ -212,12 +212,13 @@ def main() -> int:
         check("약추천 (증상말씀해주세요)" in chat_html.text and "약추천 (증상말씀해주세요)" in ai_settings.DEFAULT_QUICK_REPLIES and "감기약 추천해줘" not in chat_html.text, "/chat HTML 기본 빠른 질문 '약추천 (증상말씀해주세요)'")
         check('"약추천 (증상말씀해주세요)", "약 추천 (증상 말씀해주세요)"' in ai_chat.build_system_prompt() and ai_chat.is_delivery_fee_question("배달료 확인") is True and ai_chat.is_delivery_fee_question("배달받을 장소 배달료 확인") is True, "/api/chat 시스템 프롬프트 1단계 '약추천 (증상말씀해주세요)' + '배달받을 장소 배달료 확인' 버튼 트리거")
         check(
-            all(label in chat_html.text for label in ("영업 및 배달시간", "조제약 원해요", "찾으시는 약이 없는 경우", "배달가능지역", "배달받을 장소 배달료 확인"))
+            all(label in chat_html.text for label in ("영업 및 배달시간", "조제약 원해요", "찾으시는 약이 없는 경우", "배달받을 장소 배달료 확인"))
+            and "배달가능지역" not in chat_html.text
             and ai_settings.DEFAULT_QUICK_REPLIES == [
                 "영업 및 배달시간", "약추천 (증상말씀해주세요)", "조제약 원해요",
-                "찾으시는 약이 없는 경우", "배달가능지역", "배달받을 장소 배달료 확인",
+                "찾으시는 약이 없는 경우", "배달받을 장소 배달료 확인",
             ],
-            "/chat HTML 기본 빠른 질문 6개 버튼 = 사장님 설정값",
+            "/chat HTML 기본 빠른 질문 5개 버튼 = 사장님 설정값 ('배달가능지역' 제외)",
         )
         check(
             'compact.includes("배달료확인")' in chat_html.text and "const FREE_RADIUS_KM = 2.5;" in chat_html.text

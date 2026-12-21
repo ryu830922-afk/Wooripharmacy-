@@ -14,6 +14,7 @@ import base64
 import binascii
 import hmac
 import json
+import math
 import os
 import re
 import secrets
@@ -93,6 +94,9 @@ ALLOWED_PHOTO_MEDIA_TYPES = ("image/jpeg", "image/png", "image/webp", "image/gif
 _PHOTO_DATA_URL_RE = re.compile(r"^data:(image/(?:jpeg|png|webp|gif));base64,(.*)$", re.IGNORECASE | re.DOTALL)
 # 주문 ↔ 손님 채팅 세션 연결 (/chat 브라우저 session_id 와 같은 형식 — 영문·숫자·-·_, 8~80자)
 SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,80}$")
+# 그랩 등 외부 배달 추적 링크 — http:// 또는 https:// URL 만 허용 (최대 500자)
+MAX_TRACKING_URL = 500
+_TRACKING_URL_RE = re.compile(r"^https?://[^\s<>\"']+$", re.IGNORECASE)
 
 
 class OrderError(ValueError):
@@ -283,6 +287,55 @@ def options_text_from_groups(groups: list[dict]) -> str:
     return text
 
 
+def clean_tracking_url(raw: Any) -> str:
+    """그랩 등 외부 배달 추적 링크를 검증한다. 빈 문자열은 삭제(허용), 그 외에는 http(s) URL 만 허용."""
+    if raw is None:
+        return ""
+    if not isinstance(raw, str):
+        raise OrderError(
+            "그랩 추적 링크는 http:// 또는 https:// 로 시작하는 URL 이어야 합니다.",
+            code="invalid_tracking_url",
+            status_code=400,
+        )
+    value = raw.strip()
+    if not value:
+        return ""
+    if len(value) > MAX_TRACKING_URL or not _TRACKING_URL_RE.fullmatch(value):
+        raise OrderError(
+            "그랩 추적 링크는 http:// 또는 https:// 로 시작하는 올바른 URL 이어야 합니다.",
+            code="invalid_tracking_url",
+            status_code=400,
+        )
+    host_part = value.split("://", 1)[1]
+    if not host_part or host_part.startswith("/"):
+        raise OrderError(
+            "그랩 추적 링크는 http:// 또는 https:// 로 시작하는 올바른 URL 이어야 합니다.",
+            code="invalid_tracking_url",
+            status_code=400,
+        )
+    return value
+
+
+def _clean_coords(lat: Any, lng: Any) -> tuple[float, float]:
+    """기사 위치 좌표 검증 — 위도 -90~90, 경도 -180~180 의 유한한 숫자."""
+    if isinstance(lat, bool) or isinstance(lng, bool) or lat is None or lng is None:
+        raise OrderError("위치 좌표가 올바르지 않습니다.", code="invalid_coordinates", status_code=400)
+    try:
+        flat = float(lat)
+        flng = float(lng)
+    except (TypeError, ValueError):
+        raise OrderError("위치 좌표가 올바르지 않습니다.", code="invalid_coordinates", status_code=400) from None
+    if not (math.isfinite(flat) and math.isfinite(flng)):
+        raise OrderError("위치 좌표가 올바르지 않습니다.", code="invalid_coordinates", status_code=400)
+    if not (-90.0 <= flat <= 90.0) or not (-180.0 <= flng <= 180.0):
+        raise OrderError(
+            "위치 좌표가 올바르지 않습니다. (위도 -90~90, 경도 -180~180)",
+            code="invalid_coordinates",
+            status_code=400,
+        )
+    return round(flat, 6), round(flng, 6)
+
+
 def _clean_session_id(raw: Any) -> str:
     """주문에 연결할 손님 채팅 session_id 를 검증한다.
 
@@ -457,6 +510,11 @@ CREATE TABLE IF NOT EXISTS orders (
     original_total_vnd INTEGER,
     amount_adjustment_reason TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'pending',
+    driver_token TEXT NOT NULL DEFAULT '',
+    driver_lat REAL,
+    driver_lng REAL,
+    driver_updated_at TEXT NOT NULL DEFAULT '',
+    tracking_url TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -482,6 +540,11 @@ _ORDER_EXTRA_COLUMNS: tuple[tuple[str, str], ...] = (
     ("session_id", "TEXT NOT NULL DEFAULT ''"),
     ("original_total_vnd", "INTEGER"),
     ("amount_adjustment_reason", "TEXT NOT NULL DEFAULT ''"),
+    ("driver_token", "TEXT NOT NULL DEFAULT ''"),
+    ("driver_lat", "REAL"),
+    ("driver_lng", "REAL"),
+    ("driver_updated_at", "TEXT NOT NULL DEFAULT ''"),
+    ("tracking_url", "TEXT NOT NULL DEFAULT ''"),
 )
 
 # 기존 order_events 표에도 이력 라벨·메모 열을 더한다 (금액 수정 이력용).
@@ -528,6 +591,15 @@ class OrderStore:
         for column, ddl in _ORDER_EVENT_EXTRA_COLUMNS:
             if column not in event_existing:
                 conn.execute(f"ALTER TABLE order_events ADD COLUMN {column} {ddl}")
+        # 기사 위치 공유 토큰이 비어 있는 기존 주문에도 토큰을 발급해 둔다.
+        legacy_rows = conn.execute(
+            "SELECT order_id FROM orders WHERE driver_token IS NULL OR driver_token = ''"
+        ).fetchall()
+        for legacy in legacy_rows:
+            conn.execute(
+                "UPDATE orders SET driver_token = ? WHERE order_id = ?",
+                (secrets.token_urlsafe(18), legacy["order_id"]),
+            )
 
     def close(self) -> None:
         with self._lock:
@@ -574,6 +646,7 @@ class OrderStore:
         date_key = datetime.fromisoformat(created_at).astimezone(VN_TZ).strftime("%Y%m%d")
         prefix = f"WR-{date_key}-"
         token = secrets.token_urlsafe(24)
+        driver_token = secrets.token_urlsafe(18)
 
         with self._lock:
             conn = self._db()
@@ -592,14 +665,15 @@ class OrderStore:
                 conn.execute(
                     """
                     INSERT INTO orders (
-                        order_id, token, customer_name, phone, address, payment_method, note, photo_data_url,
+                        order_id, token, driver_token, customer_name, phone, address, payment_method, note, photo_data_url,
                         session_id, items_json, subtotal_vnd, delivery_fee_vnd, delivery_lat, delivery_lng,
                         delivery_distance_km, delivery_fee_reason, total_vnd, status, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
                     """,
                     (
                         order_id,
                         token,
+                        driver_token,
                         validated["customer_name"],
                         validated["phone"],
                         validated["address"],
@@ -674,6 +748,11 @@ class OrderStore:
             "amount_adjustment_reason": (row["amount_adjustment_reason"] or "") if "amount_adjustment_reason" in row.keys() else "",
             "status": status,
             "status_label": status_label(status),
+            "driver_token": (row["driver_token"] or "") if "driver_token" in row.keys() else "",
+            "driver_lat": row["driver_lat"] if "driver_lat" in row.keys() else None,
+            "driver_lng": row["driver_lng"] if "driver_lng" in row.keys() else None,
+            "driver_updated_at": (row["driver_updated_at"] or "") if "driver_updated_at" in row.keys() else "",
+            "tracking_url": (row["tracking_url"] or "") if "tracking_url" in row.keys() else "",
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
             "history": history,
@@ -699,6 +778,106 @@ class OrderStore:
                 if not hmac.compare_digest(provided, expected):
                     return None
             return self._row_to_order(conn, row)
+
+    def ensure_driver_token(self, order_id: str) -> str:
+        """기사 위치 공유 토큰이 비어 있는 주문(구 주문)에 토큰을 만들어 돌려준다."""
+        order_id = str(order_id or "").strip()
+        with self._lock:
+            conn = self._db()
+            row = conn.execute("SELECT order_id, driver_token FROM orders WHERE order_id = ?", (order_id,)).fetchone()
+            if row is None:
+                raise OrderError("주문을 찾을 수 없습니다.", code="not_found", status_code=404)
+            token = (row["driver_token"] or "").strip()
+            if token:
+                return token
+            token = secrets.token_urlsafe(18)
+            with conn:
+                conn.execute("UPDATE orders SET driver_token = ? WHERE order_id = ?", (token, order_id))
+            return token
+
+    def get_order_for_driver(self, order_id: str, driver_token: Any) -> dict:
+        """기사님 화면용 주문 조회 — driver_token 이 일치해야만 돌려준다 (없음 404 · 불일치 403)."""
+        order_id = str(order_id or "").strip()
+        with self._lock:
+            conn = self._db()
+            row = conn.execute("SELECT * FROM orders WHERE order_id = ?", (order_id,)).fetchone()
+            if row is None:
+                raise OrderError("주문을 찾을 수 없습니다.", code="not_found", status_code=404)
+            expected = (row["driver_token"] or "").strip()
+            provided = driver_token.strip() if isinstance(driver_token, str) else ""
+            if not expected or not provided or not hmac.compare_digest(
+                provided.encode("utf-8"), expected.encode("utf-8")
+            ):
+                raise OrderError(
+                    "기사님 위치 공유 링크가 올바르지 않습니다.",
+                    code="invalid_driver_token",
+                    status_code=403,
+                )
+            return self._row_to_order(conn, row)
+
+    def update_driver_location(
+        self,
+        order_id: str,
+        driver_token: Any,
+        lat: Any,
+        lng: Any,
+        *,
+        now: datetime | None = None,
+    ) -> dict:
+        """기사님 실시간 위치를 저장한다.
+
+        - driver_token 불일치 → 403 invalid_driver_token
+        - completed / cancelled 주문 → 409 "이미 완료되거나 취소된 주문입니다"
+        - 좌표 범위(위도 -90~90, 경도 -180~180) 밖 → 400 invalid_coordinates
+        """
+        order_id = str(order_id or "").strip()
+        with self._lock:
+            conn = self._db()
+            row = conn.execute("SELECT * FROM orders WHERE order_id = ?", (order_id,)).fetchone()
+            if row is None:
+                raise OrderError("주문을 찾을 수 없습니다.", code="not_found", status_code=404)
+            expected = (row["driver_token"] or "").strip()
+            provided = driver_token.strip() if isinstance(driver_token, str) else ""
+            if not expected or not provided or not hmac.compare_digest(
+                provided.encode("utf-8"), expected.encode("utf-8")
+            ):
+                raise OrderError(
+                    "기사님 위치 공유 링크가 올바르지 않습니다.",
+                    code="invalid_driver_token",
+                    status_code=403,
+                )
+            status = row["status"]
+            if status in ("completed", "cancelled"):
+                raise OrderError(
+                    "이미 완료되거나 취소된 주문입니다.",
+                    code="invalid_status_transition",
+                    status_code=409,
+                )
+            flat, flng = _clean_coords(lat, lng)
+            at = now_vn(now)
+            with conn:
+                conn.execute(
+                    "UPDATE orders SET driver_lat = ?, driver_lng = ?, driver_updated_at = ? WHERE order_id = ?",
+                    (flat, flng, at, order_id),
+                )
+            updated = self._fetch(conn, order_id)
+        assert updated is not None
+        return updated
+
+    def update_tracking_url(self, order_id: str, tracking_url: Any) -> dict:
+        """그랩 등 외부 배달 추적 링크를 저장한다. 빈 문자열이면 삭제."""
+        url = clean_tracking_url(tracking_url)
+        order_id = str(order_id or "").strip()
+        with self._lock:
+            conn = self._db()
+            row = conn.execute("SELECT order_id FROM orders WHERE order_id = ?", (order_id,)).fetchone()
+            if row is None:
+                raise OrderError("주문을 찾을 수 없습니다.", code="not_found", status_code=404)
+            with conn:
+                conn.execute("UPDATE orders SET tracking_url = ? WHERE order_id = ?", (url, order_id))
+            updated = self._fetch(conn, order_id)
+        assert updated is not None
+        return updated
 
     def list_orders(self, status: str | None = None, limit: int = 200) -> list[dict]:
         status_filter: str | None = None

@@ -49,7 +49,7 @@ def test_chat_page_served_as_mobile_html(client):
     assert '<div id="quickChips" class="chips" aria-label="추천 질문"></div>' in html
     assert "quick_replies" in html
     assert "DEFAULT_QUICK_REPLIES" in html and "renderQuickReplies" in html
-    # 기본 빠른 질문 버튼 6개 — 사장님이 /admin 에서 설정한 버튼 그대로 (chat.html 기본값 = ai_settings 기본값)
+    # 기본 빠른 질문 버튼 5개 — 사장님이 /admin 에서 설정한 버튼 그대로 (chat.html 기본값 = ai_settings 기본값)
     for label in ai_settings.DEFAULT_QUICK_REPLIES:
         assert label in html, label
     assert ai_settings.DEFAULT_QUICK_REPLIES == [
@@ -57,9 +57,9 @@ def test_chat_page_served_as_mobile_html(client):
         "약추천 (증상말씀해주세요)",
         "조제약 원해요",
         "찾으시는 약이 없는 경우",
-        "배달가능지역",
         "배달받을 장소 배달료 확인",
     ]
+    assert "배달가능지역" not in html
     assert "조제약 원해요" in html
     assert "조제약 주문하고 싶어요" not in html
     # '배달받을 장소 배달료 확인' 빠른 질문 버튼 → AI 응답 없이 바로 주소·지도 입력 안내 말풍선 + 위치 입력 모달

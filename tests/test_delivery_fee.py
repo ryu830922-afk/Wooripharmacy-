@@ -1801,7 +1801,9 @@ def test_admin_html_has_delivery_zone_map_and_exact_shop_origin(client):
     assert "const SHOP_LAT = 10.729335;" in html and "const SHOP_LNG = 106.707028;" in html
     assert "도로거리 2.5km 이내" in html and "500,000동 이상" in html and "기본 30,000동" in html and "2km당 10,000동" in html
     assert "const FREE_RADIUS_KM = 2.5;" in html
-    assert "그랩" not in html
+    # 예전 그랩식 배달비 문구는 없고, 🛵 기사 위치 공유(그랩 추적 링크 입력)만 남긴다
+    assert "그랩 3km" not in html and "3km 이상" not in html
+    assert "🔗 그랩 추적 링크" in html
     # 주문 카드: 배달 위치·거리·사유 표시
     assert "delivery_fee_reason" in html and "delivery_distance_km" in html and "지도에서 배달 위치 보기" in html
     # 내장 기본 무료구역 — 지도에 빨간 테두리로 표시, 삭제·복원 버튼
@@ -1818,7 +1820,8 @@ def test_chat_html_has_pin_map_delivery_fee_calculation(client):
     assert "const SHOP_LAT = 10.729335;" in html and "const SHOP_LNG = 106.707028;" in html
     assert "결제 예정 금액" in html
     assert "주소 입력·지도 핀으로 계산" in html
-    assert "그랩" not in html and "3km 이상" not in html and "15,000동" not in html
+    assert "3km 이상" not in html and "15,000동" not in html
+    assert "🛵 그랩/배달 기사 실시간 위치 보기" in html
     assert shop_policy.DELIVERY_FEE_TEXT in html  # DELIVERY_FEE_TEXT 상수·안내 문구
     assert "지정 구역 500,000동 이상 무료" in html
     assert "그 외 도로거리 2.5km 초과 시 기본 30,000동 + 추가 2km당 10,000동" in html

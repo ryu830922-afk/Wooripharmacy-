@@ -45,16 +45,16 @@ def test_store_defaults_when_nothing_saved(tmp_path):
 
 def test_default_quick_replies_values():
     assert ai_settings.MAX_QUICK_REPLIES == 8
-    # 사장님이 /admin 에서 직접 설정한 6개 버튼 (Render 재배포로 초기화되지 않도록 기본값으로 고정)
+    # 사장님이 /admin 에서 직접 설정한 5개 버튼 (Render 재배포로 초기화되지 않도록 기본값으로 고정)
     assert ai_settings.DEFAULT_QUICK_REPLIES == [
         "영업 및 배달시간",
         "약추천 (증상말씀해주세요)",
         "조제약 원해요",
         "찾으시는 약이 없는 경우",
-        "배달가능지역",
         "배달받을 장소 배달료 확인",
     ]
-    assert len(ai_settings.DEFAULT_QUICK_REPLIES) == 6
+    assert len(ai_settings.DEFAULT_QUICK_REPLIES) == 5
+    assert "배달가능지역" not in ai_settings.DEFAULT_QUICK_REPLIES
     assert "감기약 추천해줘" not in ai_settings.DEFAULT_QUICK_REPLIES
     assert "조제약 주문하고 싶어요" not in ai_settings.DEFAULT_QUICK_REPLIES
 

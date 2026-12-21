@@ -372,6 +372,17 @@
   .tracker-summary .trow span:last-child { text-align: right; font-weight: 600; }
   .tracker-summary .t-opt { font-size: 11.5px; color: #78350f; line-height: 1.45; margin: 1px 0 0 2px; word-break: break-word; overflow-wrap: anywhere; }
   .tracker-meta { font-size: 11.5px; color: var(--muted); margin-top: 8px; }
+  /* 🛵 배달 기사님 실시간 위치 (주문 진행 상태 모달) */
+  .tr-tracking { margin-top: 10px; padding: 10px; border: 1px solid #bfdbfe; background: #eff6ff; border-radius: 12px; display: flex; flex-direction: column; gap: 7px; }
+  .tr-tracking-title { font-size: 12.5px; font-weight: 800; color: #1e40af; }
+  .tr-driver-map { height: 190px; border-radius: 10px; overflow: hidden; background: #e2e8f0; border: 1px solid #bfdbfe; }
+  .tr-tracking-time { font-size: 11.5px; color: #1e40af; font-weight: 700; }
+  .tr-tracking-link { display: block; text-align: center; text-decoration: none; background: #2563eb; color: #fff; border-radius: 11px; padding: 11px 12px; font-size: 13.5px; font-weight: 800; }
+  .tr-tracking-link:active { background: #1d4ed8; }
+  .tr-tracking-empty { font-size: 12px; color: #475569; text-align: center; padding: 4px 2px; line-height: 1.45; }
+  .tr-map-fallback { padding: 14px 10px; font-size: 12px; color: #475569; line-height: 1.5; text-align: center; }
+  .tr-pin { background: transparent; border: none; }
+  .tr-pin span { display: flex; align-items: center; justify-content: center; width: 30px; height: 30px; font-size: 22px; line-height: 1; filter: drop-shadow(0 2px 3px rgba(15,23,42,.35)); }
   .modal-actions { display: flex; gap: 8px; margin-top: 12px; }
   .ghost-btn { border: 1px solid var(--line); background: #fff; color: #334155; border-radius: 12px; padding: 11px 12px; font-size: 14px; font-weight: 700; flex: 1 1 auto; }
   .primary-btn.slim { padding: 11px 12px; font-size: 14px; flex: 1 1 auto; }
@@ -615,7 +626,7 @@
 </aside>
 
 <!-- 주문 진행 상태 -->
-<div id="tracker" class="modal hidden" role="dialog" aria-modal="true" aria-label="주문 진행 상태">
+<div id="tracker" class="modal hidden" data-modal="trackerModal" role="dialog" aria-modal="true" aria-label="주문 진행 상태">
   <div class="modal-card">
     <h2>주문 진행 상태</h2>
     <div class="order-id">주문번호 <b id="trOrderId">-</b></div>
@@ -624,6 +635,13 @@
     <div id="trSteps" class="steps"></div>
     <div id="trSummary" class="tracker-summary"></div>
     <div id="trMeta" class="tracker-meta"></div>
+    <div id="trTracking" class="tr-tracking hidden" aria-live="polite">
+      <div class="tr-tracking-title">🛵 배달 기사님 실시간 위치</div>
+      <div id="trDriverMap" class="tr-driver-map hidden" role="application" aria-label="배달 기사 위치 지도"></div>
+      <div id="trDriverUpdated" class="tr-tracking-time hidden"></div>
+      <a id="trTrackingLink" class="tr-tracking-link hidden" target="_blank" rel="noopener noreferrer">🛵 그랩/배달 기사 실시간 위치 보기</a>
+      <div id="trTrackingEmpty" class="tr-tracking-empty hidden">🛵 기사님이 위치 공유를 시작하면 여기에 표시돼요.</div>
+    </div>
     <div class="modal-actions">
       <button id="trRefresh" class="ghost-btn" type="button">지금 확인</button>
       <button id="trClose" class="primary-btn slim" type="button">새 주문하기</button>
@@ -771,7 +789,7 @@
   const SHOP_LNG = 106.707028;
   const FREE_RADIUS_KM = 2.5;
   // 하단 빠른 질문 버튼 기본값 — /api/shop 의 quick_replies 로 덮어쓴다 (로드 실패 시 이 값 사용)
-  const DEFAULT_QUICK_REPLIES = ["영업 및 배달시간", "약추천 (증상말씀해주세요)", "조제약 원해요", "찾으시는 약이 없는 경우", "배달가능지역", "배달받을 장소 배달료 확인"];
+  const DEFAULT_QUICK_REPLIES = ["영업 및 배달시간", "약추천 (증상말씀해주세요)", "조제약 원해요", "찾으시는 약이 없는 경우", "배달받을 장소 배달료 확인"];
   const MAX_QUICK_REPLIES = 8;
   // 하단 '배달받을 장소 배달료 확인' 빠른 질문을 누르면 AI 응답을 기다리지 않고 바로 띄우는 주소·지도 입력 안내
   const DELIVERY_FEE_ADDRESS_GUIDE = "배달 받으실 주소나 아파트 이름을 입력하시거나 지도에서 위치를 찍어 주세요!";
@@ -838,7 +856,7 @@
   let welcomeNotice = "";      // /api/shop 이 준 첫 인사 공지 (사장님 설정)
   let aiConfigured = true;
   let sending = false;
-  let tracker = { orderId: null, token: null, order: null, timer: null };
+  let tracker = { orderId: null, token: null, order: null, timer: null, finishedNotified: new Set() };
   let optionPicker = null;     // 옵션 선택 시트 상태 {product, groups, single[], multi[], note}
   let chatPhoto = null;        // 채팅 입력창에 첨부한 사진 {dataUrl, mediaType, bytes}
   let orderPhoto = null;       // 주문서(장바구니)에 첨부한 사진 {dataUrl, mediaType, bytes}
@@ -2832,6 +2850,9 @@
   function stopTracker(clearSaved) {
     if (tracker.timer) clearInterval(tracker.timer);
     tracker.timer = null;
+    destroyTrackerMap();
+    const trBox = $("trTracking");
+    if (trBox) trBox.classList.add("hidden");
     $("tracker").classList.add("hidden");
     document.body.style.overflow = "";
     if (clearSaved) {
@@ -2853,6 +2874,7 @@
         if (data.order.status === "completed" || data.order.status === "cancelled") {
           if (tracker.timer) clearInterval(tracker.timer);
           tracker.timer = null;
+          handleTrackerFinished(data.order);
         }
       } else if (resp.status === 404) {
         $("trMeta").textContent = "주문 정보를 찾을 수 없어요. 주문번호를 확인해 주세요.";
@@ -2860,6 +2882,137 @@
     } catch (e) {
       $("trMeta").textContent = "상태 확인 중 연결이 원활하지 않아요. 계속 다시 확인할게요…";
     }
+  }
+
+  // ---- 🛵 배달 기사 실시간 위치 (Leaflet 미니 지도 + 그랩 추적 링크) ----
+  const trackerMap = { map: null, driverMarker: null, destMarker: null, lastKey: "" };
+
+  function destroyTrackerMap() {
+    if (trackerMap.map) {
+      try { trackerMap.map.remove(); } catch (e) { /* ignore */ }
+    }
+    trackerMap.map = null;
+    trackerMap.driverMarker = null;
+    trackerMap.destMarker = null;
+    trackerMap.lastKey = "";
+  }
+
+  function trackerPinIcon(emoji, cls) {
+    return L.divIcon({
+      className: "tr-pin " + cls,
+      html: "<span>" + emoji + "</span>",
+      iconSize: [30, 30],
+      iconAnchor: [15, 15]
+    });
+  }
+
+  function updateTrackerTracking(order) {
+    const box = $("trTracking");
+    if (!box) return;
+    const status = order.status || "pending";
+    const active = status !== "completed" && status !== "cancelled";
+    const hasDriverPos = active && order.driver_lat != null && order.driver_lng != null
+      && order.driver_lat !== "" && order.driver_lng !== ""
+      && isFinite(Number(order.driver_lat)) && isFinite(Number(order.driver_lng));
+    const rawUrl = String(order.tracking_url || "").trim();
+    const trackingUrl = /^https?:\/\//i.test(rawUrl) ? rawUrl : "";
+    const showBox = active && (status === "delivering" || (status === "preparing" && (hasDriverPos || !!trackingUrl)));
+    if (!showBox) {
+      box.classList.add("hidden");
+      destroyTrackerMap();
+      return;
+    }
+    box.classList.remove("hidden");
+    const mapBox = $("trDriverMap");
+    const updatedBox = $("trDriverUpdated");
+    const linkBox = $("trTrackingLink");
+    const emptyBox = $("trTrackingEmpty");
+
+    if (hasDriverPos) {
+      mapBox.classList.remove("hidden");
+      const driverLat = Number(order.driver_lat);
+      const driverLng = Number(order.driver_lng);
+      if (window.L) {
+        if (!trackerMap.map) {
+          trackerMap.map = L.map(mapBox, { center: [driverLat, driverLng], zoom: 16, zoomControl: true, attributionControl: false });
+          addLeafletTiles(trackerMap.map);
+          invalidateMapSoon(trackerMap.map);
+        }
+        const dPos = [driverLat, driverLng];
+        if (!trackerMap.driverMarker) {
+          trackerMap.driverMarker = L.marker(dPos, { icon: trackerPinIcon("🛵", "driver"), zIndexOffset: 500 }).addTo(trackerMap.map);
+          trackerMap.driverMarker.bindTooltip("🛵 기사님 현재 위치", { direction: "top", offset: [0, -12] });
+        } else {
+          trackerMap.driverMarker.setLatLng(dPos);
+        }
+        const hasDest = order.delivery_lat != null && order.delivery_lng != null
+          && order.delivery_lat !== "" && order.delivery_lng !== ""
+          && isFinite(Number(order.delivery_lat)) && isFinite(Number(order.delivery_lng));
+        let boundsKey = dPos.join(",");
+        if (hasDest) {
+          const destPos = [Number(order.delivery_lat), Number(order.delivery_lng)];
+          if (!trackerMap.destMarker) {
+            trackerMap.destMarker = L.marker(destPos, { icon: trackerPinIcon("📍", "dest"), zIndexOffset: 400 }).addTo(trackerMap.map);
+            trackerMap.destMarker.bindTooltip("📍 배달 목적지", { direction: "top", offset: [0, -12] });
+          } else {
+            trackerMap.destMarker.setLatLng(destPos);
+          }
+          boundsKey += "|" + destPos.join(",");
+          if (boundsKey !== trackerMap.lastKey) {
+            trackerMap.lastKey = boundsKey;
+            try { trackerMap.map.fitBounds([dPos, destPos], { padding: [28, 28], maxZoom: 17 }); } catch (e) { /* ignore */ }
+          }
+        } else {
+          if (trackerMap.destMarker) {
+            try { trackerMap.map.removeLayer(trackerMap.destMarker); } catch (e) { /* ignore */ }
+            trackerMap.destMarker = null;
+          }
+          if (boundsKey !== trackerMap.lastKey) {
+            trackerMap.lastKey = boundsKey;
+            try { trackerMap.map.setView(dPos, 16); } catch (e) { /* ignore */ }
+          }
+        }
+        invalidateMapSoon(trackerMap.map);
+      } else {
+        mapBox.innerHTML = '<div class="tr-map-fallback">지도를 불러오지 못했어요. 🛵 기사님 위치: '
+          + driverLat.toFixed(5) + ", " + driverLng.toFixed(5) + "</div>";
+      }
+      const upd = String(order.driver_updated_at || "").replace("T", " ");
+      updatedBox.textContent = upd ? ("마지막 업데이트 " + upd.slice(11, 19)) : "";
+      updatedBox.classList.toggle("hidden", !upd);
+    } else {
+      mapBox.classList.add("hidden");
+      destroyTrackerMap();
+      updatedBox.classList.add("hidden");
+    }
+
+    if (trackingUrl) {
+      linkBox.href = trackingUrl;
+      linkBox.classList.remove("hidden");
+    } else {
+      linkBox.classList.add("hidden");
+      linkBox.removeAttribute("href");
+    }
+    const showEmpty = !hasDriverPos && !trackingUrl;
+    emptyBox.classList.toggle("hidden", !showEmpty);
+  }
+
+  // 🎉 배달 완료 · 주문 취소를 처음 감지하면 지도·위치 공유를 정리하고 1회 자동으로 창을 닫는다.
+  function handleTrackerFinished(order) {
+    const status = order && order.status;
+    if (status !== "completed" && status !== "cancelled") return;
+    const key = String(order.order_id || tracker.orderId || "") + ":" + status;
+    if (tracker.finishedNotified.has(key)) return;
+    tracker.finishedNotified.add(key);
+    destroyTrackerMap();
+    const trBox = $("trTracking");
+    if (trBox) trBox.classList.add("hidden");
+    if ($("tracker").classList.contains("hidden")) return;
+    const text = status === "completed" ? "🎉 배달이 완료되었습니다!" : "주문이 취소되었습니다.";
+    addMessage("assistant", text);
+    history.push({ role: "assistant", content: text });
+    toast(text);
+    stopTracker(true);
   }
 
   let trackerCheckedAt = "";
@@ -2951,6 +3104,7 @@
     }
 
     $("trMeta").textContent = "5초마다 자동으로 새로고침돼요" + (trackerCheckedAt ? " · 마지막 확인 " + trackerCheckedAt.slice(11) : "") + " · 주문 시각 " + String(order.created_at || "").replace("T", " ").slice(0, 16);
+    updateTrackerTracking(order);
   }
 
   function restoreTracker() {

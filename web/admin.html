@@ -258,6 +258,29 @@
   .amount-form-actions { display: flex; gap: 7px; margin-top: 2px; }
   .amount-form-actions .act { flex: 1 1 auto; padding: 8px 12px; font-size: 13px; }
   .amount-form-actions .act.danger { flex: 0 0 auto; min-width: 74px; }
+  /* 🛵 기사 위치 공유 · 그랩 추적 링크 */
+  .driver-share-box { display: flex; flex-direction: column; gap: 8px; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 12px; padding: 9px 10px; }
+  .driver-share-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; font-size: 12.5px; font-weight: 800; color: #1e40af; }
+  .driver-live-badge { display: inline-block; background: #dcfce7; color: #166534; border-radius: 999px; padding: 3px 8px; font-size: 11px; font-weight: 800; white-space: nowrap; }
+  .driver-share-btn { background: #2563eb; color: #fff; border: none; border-radius: 11px; padding: 10px 12px; font-size: 13.5px; font-weight: 800; }
+  .driver-share-btn:active { transform: scale(.97); }
+  .driver-share-btn:disabled { opacity: .55; }
+  .tracking-row { display: flex; align-items: center; gap: 6px; }
+  .tracking-row label { flex: 0 0 auto; font-size: 11.5px; font-weight: 800; color: #1e40af; white-space: nowrap; }
+  .tracking-input { flex: 1 1 auto; min-width: 0; border: 1px solid #93c5fd; border-radius: 9px; padding: 8px 9px; font-size: 13px; color: var(--text); background: #fff; outline: none; }
+  .tracking-input:focus { border-color: var(--teal); box-shadow: 0 0 0 3px rgba(15,118,110,.14); }
+  .tracking-row .tracking-save { flex: 0 0 auto; min-width: 54px; padding: 8px 12px; font-size: 12.5px; border-radius: 9px; }
+  /* 💬 문의 종료 · 종료된 문의 보기 */
+  .chat-list-col { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+  .chat-list-tools { display: flex; justify-content: flex-end; }
+  .chat-filter-btn { border: 1px solid var(--line); background: #fff; color: #475569; border-radius: 999px; padding: 4px 10px; font-size: 11.5px; font-weight: 800; }
+  .chat-filter-btn.on { background: var(--teal-soft); border-color: #99d5cc; color: var(--teal-dark); }
+  .chat-filter-btn:active { transform: scale(.97); }
+  .chat-session.closed { opacity: .72; background: #f8fafc; }
+  .cs-badge.closed { background: #e2e8f0; color: #475569; }
+  .zbtn.danger { color: var(--red); border-color: #fca5a5; background: #fff; }
+  .zbtn.danger:active { background: #fef2f2; }
+  .chat-close-btn { padding: 5px 10px; font-size: 12px; border-radius: 999px; margin-left: auto; }
   .history { font-size: 11.5px; color: var(--muted); line-height: 1.55; }
   .history span { white-space: nowrap; }
   .actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 2px; }
@@ -385,7 +408,7 @@
 
     <div class="settings-field">
       <label for="quickReplies">빠른 질문 버튼 (한 줄에 하나씩, 최대 8개)</label>
-      <textarea id="quickReplies" rows="7" maxlength="400" placeholder="예: 영업 및 배달시간&#10;약추천 (증상말씀해주세요)&#10;조제약 원해요&#10;찾으시는 약이 없는 경우&#10;배달가능지역&#10;배달받을 장소 배달료 확인"></textarea>
+      <textarea id="quickReplies" rows="7" maxlength="400" placeholder="예: 영업 및 배달시간&#10;약추천 (증상말씀해주세요)&#10;조제약 원해요&#10;찾으시는 약이 없는 경우&#10;배달받을 장소 배달료 확인"></textarea>
       <div class="settings-help">손님 채팅창 아래 버튼으로 표시돼요. 한 줄에 하나씩 최대 8개(항목당 40자)까지 적을 수 있어요. 비워 두고 저장하거나 [비우기]를 누르면 기본 버튼으로 돌아가요.</div>
     </div>
 
@@ -438,6 +461,7 @@
   <section id="chatsView" class="settings-card hidden" aria-label="손님 실시간 채팅">
     <div class="settings-head">
       <h2>💬 손님 실시간 채팅</h2>
+      <button id="chatCloseBtn" class="zbtn danger chat-close-btn" type="button" disabled title="주문 없이 문의만 하는 손님의 문의를 종료합니다">✅ 문의 종료</button>
       <span id="chatsUpdated" class="settings-updated"></span>
     </div>
     <p class="settings-desc">
@@ -446,7 +470,12 @@
       <b>[🤖 AI 상담 다시 켜기]</b>를 누르면 그 손님은 다시 AI 자동응대로 돌아갑니다.
     </p>
     <div class="chats-layout">
-      <div id="chatSessionList" class="chat-session-list" aria-label="손님 대화 목록"></div>
+      <div class="chat-list-col">
+        <div class="chat-list-tools">
+          <button id="chatShowClosedBtn" class="chat-filter-btn" type="button" aria-pressed="false" title="종료된 문의도 함께 보기">종료된 문의 보기</button>
+        </div>
+        <div id="chatSessionList" class="chat-session-list" aria-label="손님 대화 목록"></div>
+      </div>
       <div class="chat-conv">
         <div id="chatConvHead" class="chat-conv-head">손님을 선택해 주세요.</div>
         <div id="chatConvMessages" class="chat-conv-messages" aria-live="polite"></div>
@@ -476,6 +505,7 @@
     <div id="orderChatMessages" class="chat-modal-messages" aria-live="polite"></div>
     <div class="chat-conv-controls">
       <button id="orderChatTakeoverBtn" class="zbtn" type="button">👨‍⚕️ 직접 답변하기 (AI 일시정지)</button>
+      <button id="orderChatCloseBtn" class="zbtn danger" type="button">✅ 문의 종료</button>
     </div>
     <form id="orderChatReplyForm" class="chat-reply-form" autocomplete="off">
       <textarea id="orderChatReplyInput" rows="1" maxlength="2000" placeholder="손님에게 보낼 답장을 입력하세요 (Enter 전송 · Shift+Enter 줄바꿈)"></textarea>
@@ -654,6 +684,8 @@
     orders: [], counts: {}, filter: "all", soundOn: true,
     knownIds: new Set(), firstLoad: true, timer: null, updating: new Set(),
     amountEdit: { orderId: "", total: "", reason: "", saving: false },
+    trackingFocus: "", trackingSaving: false, trackingDraft: { orderId: "", value: "" },
+    showClosedChats: false, closingChat: false,
     view: "orders", settingsDirty: false, settingsSaving: false,
     zones: [], zonesUpdated: "", zonesLoaded: false, zonesSaving: false, isDefaultZones: false,
     defaultZones: [], zonesFit: false,
@@ -1317,14 +1349,17 @@
       return;
     }
     sessions.forEach((s) => {
-      const item = el("button", "chat-session" + (s.needs_staff ? " needs-staff" : "") + (s.session_id === state.selectedChatId ? " active" : ""));
+      const item = el("button", "chat-session" + (s.needs_staff ? " needs-staff" : "") + (s.closed ? " closed" : "") + (s.session_id === state.selectedChatId ? " active" : ""));
       item.type = "button";
       item.dataset.sessionId = s.session_id;
       const top = el("div", "cs-top");
       top.appendChild(el("b", "cs-id", "손님 " + String(s.session_id || "").slice(0, 8)));
-      if (s.needs_staff) top.appendChild(el("span", "cs-badge staff-req", "🔔 직원 연결"));
-      if (s.staff_takeover) top.appendChild(el("span", "cs-badge takeover", "직접상담중"));
-      else top.appendChild(el("span", "cs-badge ai", "AI응대중"));
+      if (s.closed) top.appendChild(el("span", "cs-badge closed", "종료됨"));
+      else if (s.needs_staff) top.appendChild(el("span", "cs-badge staff-req", "🔔 직원 연결"));
+      if (!s.closed) {
+        if (s.staff_takeover) top.appendChild(el("span", "cs-badge takeover", "직접상담중"));
+        else top.appendChild(el("span", "cs-badge ai", "AI응대중"));
+      }
       if (Number(s.unread_by_staff || 0) > 0) top.appendChild(el("span", "cs-unread", String(s.unread_by_staff)));
       item.appendChild(top);
       item.appendChild(el("div", "cs-preview", s.last_message || "메시지 없음"));
@@ -1335,7 +1370,7 @@
   }
 
   async function loadChats(manual) {
-    const res = await api("/api/admin/chats");
+    const res = await api("/api/admin/chats" + (state.showClosedChats ? "?include_closed=1" : ""));
     if (res.status === 401) { showLogin("로그인이 필요합니다. 다시 로그인해 주세요."); return; }
     if (res.status === 0 || !res.data || !res.data.ok) return;
     const sessions = Array.isArray(res.data.sessions) ? res.data.sessions : [];
@@ -1418,6 +1453,7 @@
     const input = $("chatReplyInput");
     const sendBtn = $("chatReplySend");
     const takeoverBtn = $("chatTakeoverBtn");
+    const closeBtn = $("chatCloseBtn");
     if (!head || !box) return;
     const s = state.chatDetail;
     if (!state.selectedChatId || !s) {
@@ -1431,15 +1467,19 @@
         takeoverBtn.textContent = "👨‍⚕️ 직접 답변하기 (AI 일시정지)";
         takeoverBtn.classList.remove("draw-on");
       }
+      if (closeBtn) { closeBtn.disabled = true; closeBtn.textContent = "✅ 문의 종료"; }
       return;
     }
 
     head.innerHTML = "";
     head.appendChild(el("div", "cs-head-title", "손님 " + String(s.session_id || "").slice(0, 8)));
     const badges = el("div", "cs-head-badges");
-    if (s.needs_staff) badges.appendChild(el("span", "cs-badge staff-req", "🔔 직원 연결 요청"));
-    if (s.staff_takeover) badges.appendChild(el("span", "cs-badge takeover", "직접상담중 · AI 일시정지"));
-    else badges.appendChild(el("span", "cs-badge ai", "AI응대중"));
+    if (s.closed) badges.appendChild(el("span", "cs-badge closed", "종료된 문의"));
+    else if (s.needs_staff) badges.appendChild(el("span", "cs-badge staff-req", "🔔 직원 연결 요청"));
+    if (!s.closed) {
+      if (s.staff_takeover) badges.appendChild(el("span", "cs-badge takeover", "직접상담중 · AI 일시정지"));
+      else badges.appendChild(el("span", "cs-badge ai", "AI응대중"));
+    }
     head.appendChild(badges);
     head.appendChild(el("span", "settings-updated", "마지막 활동 " + shortTime(s.last_message_at || s.updated_at) + " · " + relativeTime(s.last_message_at || s.updated_at)));
 
@@ -1474,6 +1514,67 @@
         takeoverBtn.classList.remove("draw-on");
       }
     }
+    if (closeBtn) {
+      closeBtn.disabled = !!s.closed || !!state.closingChat;
+      closeBtn.textContent = s.closed ? "✅ 종료된 문의" : "✅ 문의 종료";
+    }
+  }
+
+  // ---- ✅ 문의 종료 (주문 없이 문의만 하는 손님 세션을 활성 목록에서 제거) ----
+  async function closeSelectedChat() {
+    const id = state.selectedChatId;
+    if (!id || state.closingChat) return;
+    state.closingChat = true;
+    const btn = $("chatCloseBtn");
+    if (btn) { btn.disabled = true; btn.textContent = "종료 중…"; }
+    try {
+      const res = await api("/api/admin/chats/" + encodeURIComponent(id) + "/close", { method: "POST" });
+      if (res.status === 401) { showLogin("세션이 만료되었습니다. 다시 로그인해 주세요."); return; }
+      if (res.data && res.data.ok) {
+        if (res.data.counts) { state.chatCounts = res.data.counts; renderChatCounts(); }
+        state.chatKnownUnread[id] = 0;
+        const before = state.chats || [];
+        const idx = before.findIndex((x) => x.session_id === id);
+        // 활성 목록에서 즉시 제거 (종료된 문의 보기 중이면 종료됨 뱃지로 갱신)
+        if (state.showClosedChats) {
+          if (idx >= 0 && res.data.session) state.chats[idx] = res.data.session;
+        } else {
+          state.chats = before.filter((x) => x.session_id !== id);
+        }
+        const next = (state.chats || []).find((x) => x.session_id !== id && !x.closed);
+        if (next) {
+          state.selectedChatId = next.session_id;
+          const box = $("chatConvMessages");
+          if (box) delete box.dataset.rendered;
+          renderChatSessions();
+          await loadChatDetail(true);
+        } else {
+          state.selectedChatId = null;
+          state.chatDetail = null;
+          state.chatMessages = [];
+          renderChatSessions();
+          renderChatDetail();
+        }
+        toast("✅ 문의를 종료했어요. 활성 목록에서 제거되었습니다.");
+      } else {
+        toast((res.data && res.data.error) || "문의를 종료하지 못했어요.");
+      }
+    } finally {
+      state.closingChat = false;
+      const b = $("chatCloseBtn");
+      if (b && state.chatDetail) { b.disabled = !!state.chatDetail.closed; b.textContent = state.chatDetail.closed ? "✅ 종료된 문의" : "✅ 문의 종료"; }
+    }
+  }
+
+  async function toggleClosedChatsView() {
+    state.showClosedChats = !state.showClosedChats;
+    const btn = $("chatShowClosedBtn");
+    if (btn) {
+      btn.classList.toggle("on", state.showClosedChats);
+      btn.setAttribute("aria-pressed", state.showClosedChats ? "true" : "false");
+      btn.textContent = state.showClosedChats ? "종료된 문의 숨기기" : "종료된 문의 보기";
+    }
+    await loadChats(false);
   }
 
   async function toggleTakeover() {
@@ -1551,6 +1652,10 @@
   if (chatsTopBtn) chatsTopBtn.addEventListener("click", () => setView(state.view === "chats" ? "orders" : "chats"));
   const chatTakeoverBtnEl = $("chatTakeoverBtn");
   if (chatTakeoverBtnEl) chatTakeoverBtnEl.addEventListener("click", toggleTakeover);
+  const chatCloseBtnEl = $("chatCloseBtn");
+  if (chatCloseBtnEl) chatCloseBtnEl.addEventListener("click", closeSelectedChat);
+  const chatShowClosedBtnEl = $("chatShowClosedBtn");
+  if (chatShowClosedBtnEl) chatShowClosedBtnEl.addEventListener("click", toggleClosedChatsView);
   const chatReplyFormEl = $("chatReplyForm");
   if (chatReplyFormEl) chatReplyFormEl.addEventListener("submit", (ev) => { ev.preventDefault(); sendChatReply(); });
   const chatReplyInputEl = $("chatReplyInput");
@@ -1669,10 +1774,14 @@
     const input = $("orderChatReplyInput");
     const sendBtn = $("orderChatReplySend");
     const takeoverBtn = $("orderChatTakeoverBtn");
+    const closeBtn = $("orderChatCloseBtn");
     const s = state.orderChat.detail;
     if (title) title.textContent = "💬 " + (state.orderChat.customerName || "손님") + " · " + (state.orderChat.orderId || "");
     if (statusBadge) {
-      if (s && s.staff_takeover) {
+      if (s && s.closed) {
+        statusBadge.textContent = "종료됨";
+        statusBadge.className = "cs-badge closed";
+      } else if (s && s.staff_takeover) {
         statusBadge.textContent = "직접답변중";
         statusBadge.className = "cs-badge takeover";
       } else {
@@ -1705,6 +1814,38 @@
         takeoverBtn.textContent = "👨‍⚕️ 직접 답변하기 (AI 일시정지)";
         takeoverBtn.classList.remove("draw-on");
       }
+    }
+    if (closeBtn) {
+      closeBtn.disabled = !s || !!s.closed;
+      closeBtn.textContent = s && s.closed ? "✅ 종료된 문의" : "✅ 문의 종료";
+    }
+  }
+
+  async function closeOrderChatInquiry() {
+    const sid = state.orderChat.sessionId;
+    if (!sid) return;
+    const btn = $("orderChatCloseBtn");
+    if (btn) { btn.disabled = true; btn.textContent = "종료 중…"; }
+    try {
+      const res = await api("/api/admin/chats/" + encodeURIComponent(sid) + "/close", { method: "POST" });
+      if (res.status === 401) { showLogin("세션이 만료되었습니다. 다시 로그인해 주세요."); return; }
+      if (res.data && res.data.ok) {
+        if (res.data.counts) { state.chatCounts = res.data.counts; renderChatCounts(); }
+        state.chatKnownUnread[sid] = 0;
+        if (state.selectedChatId === sid) {
+          state.chats = (state.chats || []).filter((x) => x.session_id !== sid);
+          if (!state.showClosedChats) state.selectedChatId = null;
+        }
+        renderChatSessions();
+        closeOrderChat();
+        toast("✅ 문의를 종료했어요. 활성 목록에서 제거되었습니다.");
+      } else {
+        toast((res.data && res.data.error) || "문의를 종료하지 못했어요.");
+        if (btn) { btn.disabled = false; btn.textContent = "✅ 문의 종료"; }
+      }
+    } finally {
+      const b = $("orderChatCloseBtn");
+      if (b) { b.disabled = false; b.textContent = "✅ 문의 종료"; }
     }
   }
 
@@ -1779,6 +1920,8 @@
   if (orderChatCloseEl) orderChatCloseEl.addEventListener("click", closeOrderChat);
   const orderChatTakeoverEl = $("orderChatTakeoverBtn");
   if (orderChatTakeoverEl) orderChatTakeoverEl.addEventListener("click", toggleOrderChatTakeover);
+  const orderChatCloseBtnEl = $("orderChatCloseBtn");
+  if (orderChatCloseBtnEl) orderChatCloseBtnEl.addEventListener("click", closeOrderChatInquiry);
   const orderChatReplyFormEl = $("orderChatReplyForm");
   if (orderChatReplyFormEl) orderChatReplyFormEl.addEventListener("submit", (ev) => { ev.preventDefault(); sendOrderChatReply(); });
   const orderChatReplyInputEl = $("orderChatReplyInput");
@@ -1822,6 +1965,8 @@
     const stamp = String(res.data.server_time || "").replace("T", " ").slice(11, 19);
     $("liveText").textContent = "5초마다 자동 새로고침 · 마지막 업데이트 " + (stamp || "-");
     renderStats();
+    // 그랩 추적 링크 입력 중에는 5초 자동 새로고침이 입력칸을 지우지 않도록 다시 그리기를 건너뛴다.
+    if (state.trackingFocus && !manual) return;
     // 인라인 금액 수정 폼에 입력 중일 때는 5초 자동 새로고침이 폼을 지우지 않도록 다시 그리기를 건너뛴다.
     if (!state.amountEdit.orderId || manual) renderOrders();
     if (manual) toast("주문 목록을 새로 불러왔어요.");
@@ -2078,6 +2223,11 @@
       card.appendChild(info);
     }
 
+    // 🛵 기사 위치 공유 (준비 중 · 배달 출발) — 기사님 링크 복사 + 그랩 추적 링크
+    if (status === "preparing" || status === "delivering") {
+      card.appendChild(buildDriverShareBox(order));
+    }
+
     // history
     if (Array.isArray(order.history) && order.history.length) {
       const hist = el("div", "history");
@@ -2131,6 +2281,102 @@
     shareBtn.addEventListener("click", () => shareOrderToZalo(order));
     actions.appendChild(shareBtn);
     return card;
+  }
+
+  // ---- 🛵 기사 위치 공유 · 그랩 추적 링크 ----
+  function buildDriverShareBox(order) {
+    const box = el("div", "driver-share-box");
+    const head = el("div", "driver-share-head");
+    head.appendChild(el("span", null, "🛵 기사 위치 공유"));
+    const hasDriverLoc = order.driver_lat != null && order.driver_lng != null
+      && order.driver_lat !== "" && order.driver_lng !== "" && !!order.driver_updated_at;
+    if (hasDriverLoc) {
+      const hhmm = String(order.driver_updated_at || "").replace("T", " ").slice(11, 16);
+      head.appendChild(el("span", "driver-live-badge", "🟢 기사 위치 수신 중 (" + hhmm + ")"));
+    }
+    box.appendChild(head);
+
+    const copyBtn = el("button", "driver-share-btn", "🛵 기사 위치링크 복사");
+    copyBtn.type = "button";
+    copyBtn.dataset.orderId = order.order_id;
+    copyBtn.disabled = !order.driver_share_path;
+    copyBtn.title = "기사님께 보낼 실시간 위치 공유 링크를 복사합니다 (Zalo로 보내세요)";
+    copyBtn.addEventListener("click", () => shareDriverLocationLink(order));
+    box.appendChild(copyBtn);
+
+    const row = el("div", "tracking-row");
+    const inputId = "trackingInput-" + order.order_id;
+    const label = el("label", null, "🔗 그랩 추적 링크");
+    label.htmlFor = inputId;
+    const input = el("input", "tracking-input");
+    input.type = "url";
+    input.inputMode = "url";
+    input.id = inputId;
+    input.maxLength = 500;
+    input.placeholder = "https://... (그랩 실시간 위치 링크)";
+    const draft = state.trackingDraft && state.trackingDraft.orderId === order.order_id
+      ? state.trackingDraft.value
+      : (order.tracking_url || "");
+    input.value = draft;
+    input.disabled = !!state.trackingSaving;
+    input.addEventListener("focus", () => { state.trackingFocus = order.order_id; });
+    input.addEventListener("blur", () => { if (state.trackingFocus === order.order_id) state.trackingFocus = ""; });
+    input.addEventListener("input", () => { state.trackingDraft = { orderId: order.order_id, value: input.value }; });
+    const saveBtn = el("button", "act primary tracking-save", state.trackingSaving ? "저장 중…" : "저장");
+    saveBtn.type = "button";
+    saveBtn.dataset.orderId = order.order_id;
+    saveBtn.disabled = !!state.trackingSaving;
+    saveBtn.addEventListener("click", () => saveTrackingUrl(order.order_id, input.value));
+    row.appendChild(label);
+    row.appendChild(input);
+    row.appendChild(saveBtn);
+    box.appendChild(row);
+    return box;
+  }
+
+  async function shareDriverLocationLink(order) {
+    if (!order.driver_share_path) { toast("기사님 위치 공유 링크가 없어요."); return; }
+    const url = location.origin + order.driver_share_path;
+    // 모바일에서는 공유 시트(Web Share)를 먼저 띄우고, 아니면 클립보드 복사
+    if (typeof navigator.share === "function" && /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent || "")) {
+      try {
+        await navigator.share({ title: "우리약국 배달 위치 공유 " + (order.order_id || ""), text: url, url: url });
+        return;
+      } catch (err) { /* 공유 취소 → 클립보드 복사로 대신 */ }
+    }
+    const copied = await copyTextToClipboard(url);
+    if (copied) toast("기사님 위치 공유 링크가 복사되었습니다. Zalo로 보내세요!");
+    else toast("링크를 복사하지 못했어요. 길게 눌러 복사해 주세요: " + url);
+  }
+
+  async function saveTrackingUrl(orderId, rawValue) {
+    if (state.trackingSaving) return;
+    const value = String(rawValue || "").trim();
+    if (value && !/^https?:\/\//i.test(value)) {
+      toast("그랩 추적 링크는 http:// 또는 https:// 로 시작해야 해요.");
+      return;
+    }
+    state.trackingSaving = true;
+    state.trackingDraft = { orderId: orderId, value: value };
+    renderOrders();
+    const res = await api("/api/admin/orders/" + encodeURIComponent(orderId) + "/tracking", {
+      method: "POST",
+      body: JSON.stringify({ tracking_url: value })
+    });
+    state.trackingSaving = false;
+    if (res.status === 401) { showLogin("세션이 만료되었습니다. 다시 로그인해 주세요."); return; }
+    if (res.status === 200 && res.data && res.data.ok) {
+      const updated = res.data.order;
+      const idx = state.orders.findIndex((o) => o.order_id === orderId);
+      if (idx >= 0 && updated) state.orders[idx] = updated;
+      state.trackingDraft = { orderId: "", value: "" };
+      state.trackingFocus = "";
+      toast(value ? "그랩 추적 링크를 저장했어요" : "그랩 추적 링크를 삭제했어요");
+      renderOrders();
+    } else {
+      toast((res.data && res.data.error) || "추적 링크를 저장하지 못했어요.");
+      renderOrders();
+    }
   }
 
   // ---- ✏️ 총금액 수정 ----
