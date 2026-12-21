@@ -688,8 +688,8 @@ def test_system_prompt_has_in_stock_only_recommendation_and_symptom_step1_rules(
     assert "재고가 없는 약은 절대 추천하지 마세요" in prompt
     assert "정확한 상품명 그대로 답변 본문에 반드시 적으세요" in prompt
     assert "[담기] 버튼이 있는 상품 카드가 무조건 함께 뜹니다" in prompt
-    # 1단계: 증상 없이 "약 추천 (증상 말씀해주세요)"을 누르면 도구 호출·상품 나열 없이 안내 멘트만
-    assert '"약 추천 (증상 말씀해주세요)", "약 추천해줘", "약 추천"' in prompt
+    # 1단계: 증상 없이 "약추천 (증상말씀해주세요)"을 누르면 도구 호출·상품 나열 없이 안내 멘트만
+    assert '"약추천 (증상말씀해주세요)", "약 추천 (증상 말씀해주세요)", "약 추천(증상 말씀해주세요)", "약 추천해줘", "약 추천"' in prompt
     assert f'"{ai_chat.SYMPTOM_STEP1_MESSAGE}"' in prompt
     assert "도구를 호출하거나 상품을 나열하지 말고" in prompt
     assert "이 단계에서는 어떤 상품명도 답변에 적지 마세요" in prompt
@@ -704,7 +704,7 @@ def test_symptom_step1_message_is_symptom_question_without_cards():
     assert ai_chat.select_product_cards(products, ai_chat.SYMPTOM_STEP1_MESSAGE) == []
     # 증상 예시 낱말(두통·기침·콧물…)이 답변에 있어도 1단계 멘트에는 카드가 0개다
     assert ai_chat.select_product_cards(
-        products, ai_chat.SYMPTOM_STEP1_MESSAGE, user_message="약 추천 (증상 말씀해주세요)"
+        products, ai_chat.SYMPTOM_STEP1_MESSAGE, user_message="약추천 (증상말씀해주세요)"
     ) == []
     # 증상을 말한 추천 답변까지 막지는 않는다
     assert ai_chat._is_symptom_question("두통 증상이 있으시면 타이레놀 500mg을 추천해요.") is False
@@ -715,13 +715,17 @@ def test_chat_symptom_less_recommend_request_shows_guide_message_only(client, in
         FakeResponse([ToolUseBlock("tu_1", "get_category_items", {"category_name": "증상별 조제약"})], stop_reason="tool_use"),
         FakeResponse([TextBlock(ai_chat.SYMPTOM_STEP1_MESSAGE)]),
     ])
-    data = client.post("/api/chat", json=_user_msg("약 추천 (증상 말씀해주세요)")).json()
+    # 새 빠른 질문 버튼 문구 그대로('약추천 (증상말씀해주세요)', '약추천' 붙여쓰기) 눌러도 1단계 안내가 동작한다
+    data = client.post("/api/chat", json=_user_msg("약추천 (증상말씀해주세요)")).json()
     assert data["ok"] is True
     assert data["reply"] == ai_chat.SYMPTOM_STEP1_MESSAGE
     assert data["products"] == []  # 안내 멘트만 나가고 상품 카드([담기] 버튼)는 0개
     system = fake.messages.calls[0]["system"]
-    assert '"약 추천 (증상 말씀해주세요)", "약 추천해줘", "약 추천"' in system
+    assert '"약추천 (증상말씀해주세요)", "약 추천 (증상 말씀해주세요)", "약 추천(증상 말씀해주세요)", "약 추천해줘", "약 추천"' in system
     assert ai_chat.SYMPTOM_STEP1_MESSAGE in system
+    # 새 기본 빠른 질문 버튼 5개 중 '약추천 (증상말씀해주세요)'가 기본값에 들어 있다
+    import ai_settings
+    assert "약추천 (증상말씀해주세요)" in ai_settings.DEFAULT_QUICK_REPLIES
 
 
 def test_chat_recommendation_returns_only_in_stock_cards_with_add_button(client, install_fake, stub_dk):
@@ -868,6 +872,7 @@ def test_chat_single_symptom_uses_general_otc_not_compounded(client, install_fak
     "text, expected",
     [
         ("배달비 얼마예요?", True),
+        ("배달료 얼마인가요?", True),  # 새 기본 빠른 질문 버튼
         ("배달료 확인", True),
         ("배송비 있나요?", True),
         ("배달 요금 알려줘", True),
@@ -887,6 +892,10 @@ def test_chat_sets_show_delivery_fee_button_for_delivery_fee_question_without_ap
     fee_q = client.post("/api/chat", json=_user_msg("배달비 얼마예요?")).json()
     assert fee_q["ok"] is False and fee_q["code"] == "missing_api_key"
     assert fee_q["show_delivery_fee_button"] is True
+
+    # 새 기본 빠른 질문 버튼 '배달료 얼마인가요?' → 배달료 확인 버튼 표시
+    fee_q_btn = client.post("/api/chat", json=_user_msg("배달료 얼마인가요?")).json()
+    assert fee_q_btn["show_delivery_fee_button"] is True
 
     fee_q2 = client.post("/api/chat", json=_user_msg("배달료 확인")).json()
     assert fee_q2["show_delivery_fee_button"] is True

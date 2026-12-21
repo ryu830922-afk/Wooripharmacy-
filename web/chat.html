@@ -552,8 +552,10 @@
   const SHOP_LNG = 106.707028;
   const FREE_RADIUS_KM = 3;
   // 하단 빠른 질문 버튼 기본값 — /api/shop 의 quick_replies 로 덮어쓴다 (로드 실패 시 이 값 사용)
-  const DEFAULT_QUICK_REPLIES = ["지금 영업해요?", "조제약 원해요", "약 추천 (증상 말씀해주세요)", "타이레놀 있어요?", "배달비 얼마예요?", "품절 약 있어요?"];
+  const DEFAULT_QUICK_REPLIES = ["영업 및 배달시간", "약추천 (증상말씀해주세요)", "조제약 원해요", "배달가능지역", "배달료 확인"];
   const MAX_QUICK_REPLIES = 8;
+  // 하단 '배달료 확인' 빠른 질문을 누르면 AI 응답을 기다리지 않고 바로 띄우는 주소·지도 입력 안내
+  const DELIVERY_FEE_ADDRESS_GUIDE = "배달 받으실 주소나 아파트 이름을 입력하시거나 지도에서 위치를 찍어 주세요!";
 
   const $ = (id) => document.getElementById(id);
   const el = (tag, cls, text) => {
@@ -1006,9 +1008,31 @@
   }
 
   // ---- chat send ----
+  // '배달료 확인' 버튼/입력인지 — 띄어쓰기·대소문자 차이를 무시하고 비교한다.
+  function isDeliveryFeeCheckMessage(text) {
+    const compact = String(text || "").replace(/\s+/g, "").toLowerCase();
+    if (!compact) return false;
+    return compact === "배달료확인" || compact === "배달비확인" || compact === "배달료" || compact === "배달비"
+      || compact.includes("배달료확인") || compact.includes("배달비확인");
+  }
+
+  // '배달료 확인'을 누르면 Claude API 호출을 기다리지 않고 즉시
+  // 안내 말풍선(+ 배달 주소 입력 버튼)을 띄우고 주소/지도 입력 모달을 바로 연다.
+  function openDeliveryFeeAddressPrompt(message) {
+    $("chatInput").value = "";
+    autoGrow();
+    history.push({ role: "user", content: message });
+    addMessage("user", message);
+    addMessage("assistant", DELIVERY_FEE_ADDRESS_GUIDE, [], null, true);
+    history.push({ role: "assistant", content: DELIVERY_FEE_ADDRESS_GUIDE });
+    openPinMap();
+    setTimeout(() => { try { $("pinSearchInput").focus(); } catch (e) { /* ignore */ } }, 150);
+  }
+
   async function sendMessage(text) {
     const message = String(text || "").trim();
     if (!message || sending) return;
+    if (isDeliveryFeeCheckMessage(message)) { openDeliveryFeeAddressPrompt(message); return; }
     sending = true;
     $("sendBtn").disabled = true;
     $("chatInput").value = "";
