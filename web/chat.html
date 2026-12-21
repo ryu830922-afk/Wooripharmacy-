@@ -3596,9 +3596,8 @@
       "증상별 조제약은 상품 카드의 [담기]를 누르면 증상과 추가 약을 체크하실 수 있어요.\n\n" +
       "한국어 · Tiếng Việt · English 모두 괜찮아요.";
     const d = (shopInfo && shopInfo.delivery) || {};
-    text += "\n\n- 배달비: " + (d.delivery_fee_text || DELIVERY_FEE_TEXT);
-    text += " · 주문서에 주소를 적거나 📍 지도에서 위치를 찍으면 배달비가 자동으로 계산돼요.";
-    text += "\n- 최소주문 " + fmtVnd(Math.max(MIN_ORDER_VND, Number(d.min_order_vnd || 0))) + " 이상";
+    // 배달비 항목은 첫 인사 말풍선에서 뺀다 (사장님 요청 · 배달비는 주문서 주소 입력·배달료 확인 버튼에서 안내).
+    text += "\n\n- 최소주문 " + fmtVnd(Math.max(MIN_ORDER_VND, Number(d.min_order_vnd || 0))) + " 이상";
     text += "\n- 영업시간: 월~토 08:00~22:00 · 배달 가능 시간: 08:00~21:40 · 일요일 정기휴무";
     if (d.estimated_time_text) text += " · 배달 예상 " + d.estimated_time_text;
     addMessage("assistant", text, null, welcomeNotice);

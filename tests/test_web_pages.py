@@ -385,3 +385,27 @@ def test_chat_page_shows_amount_adjustment_in_tracker(client):
     assert 'el("div", "t-opt", "금액 조정: " + order.amount_adjustment_reason)' in html
     assert 'el("div", "t-opt", "원래 금액: " + fmtVnd(order.original_total_vnd))' in html
     assert "order.total_vnd" in html
+
+
+def test_chat_welcome_message_has_no_delivery_fee_line(client):
+    """첫 인사 말풍선(addWelcome)에서 배달비 항목을 뺐다 — 최소주문·영업시간 등 나머지 항목은 유지."""
+    html = client.get("/chat").text
+    start = html.index("function addWelcome()")
+    end = html.index("// ---- events ----", start)
+    welcome = html[start:end]
+    assert "addMessage(\"assistant\", text, null, welcomeNotice)" in welcome
+    # 배달비 안내 줄·문구·delivery_fee_text 사용이 첫 인사에서 빠졌다
+    assert "- 배달비" not in welcome
+    assert "배달비:" not in welcome
+    assert "delivery_fee_text" not in welcome
+    assert "배달비가 자동으로 계산돼요" not in welcome
+    assert "지도에서 위치를 찍으면" not in welcome
+    # 유지되는 항목
+    assert "- 최소주문 " in welcome and " 이상" in welcome
+    assert "- 영업시간: 월~토 08:00~22:00 · 배달 가능 시간: 08:00~21:40 · 일요일 정기휴무" in welcome
+    assert "배달 예상 " in welcome
+    # 앞 문단(언어 안내)과 목록 사이 빈 줄 유지
+    assert 'text += "\\n\\n- 최소주문 "' in welcome
+    # 장바구니 합계의 배달비 힌트·DELIVERY_FEE_TEXT 상수는 다른 곳에서 계속 사용한다
+    assert "DELIVERY_FEE_TEXT = \"호치민 전역 배달 가능" in html
+    assert "hintParts.push(delivery.delivery_fee_text || DELIVERY_FEE_TEXT);" in html
