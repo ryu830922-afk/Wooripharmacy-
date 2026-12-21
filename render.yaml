@@ -18,3 +18,20 @@ services:
       # Authorization: Bearer <값> 헤더가 있어야 /mcp 가 동작합니다.
       - key: MCP_AUTH_TOKEN
         sync: false
+      # 고객용 AI 주문 상담(/chat) — Anthropic Claude API 키 (Render 대시보드 Environment 에서 입력)
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      # 사용할 Claude 모델 (기본값: claude-sonnet-5-5)
+      - key: CLAUDE_MODEL
+        value: "claude-sonnet-5-5"
+      # 약사 주문판(/admin) 비밀번호. 비워 두면 기본값 woori7537 로 열립니다. (운영 전 꼭 설정)
+      - key: ADMIN_PASSWORD
+        sync: false
+      # 주문 저장 SQLite 경로 (기본값: 앱 폴더의 orders.db — Render 무료 플랜은 재배포 시 초기화됨)
+      - key: ORDERS_DB_PATH
+        value: "orders.db"
+      # 선택: 새 주문이 들어오면 Telegram 으로 알림 받기 (둘 다 설정해야 동작)
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_CHAT_ID
+        sync: false

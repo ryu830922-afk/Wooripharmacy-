@@ -1,0 +1,286 @@
+# -*- coding: utf-8 -*-
+"""POST /api/orders · GET /api/orders/{id} · SQLite 주문 저장소."""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+import orders as orders_mod
+import server
+from conftest import StubDeliveryK
+from rate_limit import SlidingWindowLimiter
+
+VN_TZ = timezone(timedelta(hours=7))
+
+
+def order_payload(**overrides):
+    payload = {
+        "customer_name": "홍길동",
+        "phone": "090 123 4567",
+        "address": "푸미흥 Happy Valley Block I, B-12-05, Quận 7",
+        "payment_method": "bank_transfer",
+        "note": "같은 약으로 부탁드려요",
+        "items": [
+            {"id": "101", "name": "타이레놀 500mg", "price_vnd": 15000, "qty": 2},
+            {"id": "201", "name": "감기 조제약 (성인)", "price_vnd": 90000, "qty": 1, "option_note": "약물 알러지 없음"},
+        ],
+    }
+    payload.update(overrides)
+    return payload
+
+
+def _create(client, **overrides):
+    return client.post("/api/orders", json=order_payload(**overrides))
+
+
+def test_create_order_returns_id_token_and_polls_status(client, tmp_store, stub_dk):
+    resp = _create(client)
+    assert resp.status_code == 201, resp.text
+    data = resp.json()
+    assert data["ok"] is True
+    order_id = data["order_id"]
+    token = data["order_token"]
+    assert re.fullmatch(r"WR-\d{8}-001", order_id)
+    assert len(token) >= 20
+
+    order = data["order"]
+    assert order["status"] == "pending"
+    assert order["status_label"] == "접수 대기"
+    assert order["customer_name"] == "홍길동"
+    assert order["payment_method"] == "bank_transfer"
+    assert order["payment_label"] == "계좌이체"
+    assert order["subtotal_vnd"] == 120000
+    assert order["delivery_fee_vnd"] == 0
+    assert order["total_vnd"] == 120000
+    assert order["items"][0]["line_total_vnd"] == 30000
+    assert order["items"][1]["option_note"] == "약물 알러지 없음"
+    assert [h["status"] for h in order["history"]] == ["pending"]
+    assert "token" not in order
+
+    # 고객 폴링
+    poll = client.get(f"/api/orders/{order_id}", params={"token": token})
+    assert poll.status_code == 200
+    polled = poll.json()["order"]
+    assert polled["status"] == "pending"
+    assert polled["status_label"] == "접수 대기"
+    assert polled["total_vnd"] == 120000
+    assert "server_time" in poll.json()
+
+    # 토큰이 없거나 틀리면 404 (존재 여부를 알려주지 않는다)
+    assert client.get(f"/api/orders/{order_id}").status_code == 404
+    assert client.get(f"/api/orders/{order_id}", params={"token": "wrong"}).status_code == 404
+    assert client.get("/api/orders/WR-20260101-999", params={"token": token}).status_code == 404
+
+
+def test_order_numbers_increment_and_persist_in_sqlite(client, tmp_store, stub_dk):
+    first = _create(client).json()
+    second = _create(client, customer_name="김하늘").json()
+    assert first["order_id"].endswith("-001")
+    assert second["order_id"].endswith("-002")
+    assert first["order_id"] != second["order_id"]
+
+    db_path = tmp_store.db_path
+    conn = sqlite3.connect(db_path)
+    try:
+        rows = conn.execute("SELECT order_id, status, total_vnd FROM orders ORDER BY seq").fetchall()
+        events = conn.execute("SELECT order_id, status FROM order_events ORDER BY id").fetchall()
+    finally:
+        conn.close()
+    assert [r[0] for r in rows] == [first["order_id"], second["order_id"]]
+    assert all(r[1] == "pending" and r[2] == 120000 for r in rows)
+    assert events == [(first["order_id"], "pending"), (second["order_id"], "pending")]
+
+    # 새 저장소 인스턴스로 다시 열어도 주문이 남아 있다 (SQLite 영속성)
+    reopened = orders_mod.OrderStore(db_path)
+    try:
+        loaded = reopened.get_order(first["order_id"], token=first["order_token"])
+        assert loaded is not None
+        assert loaded["customer_name"] == "홍길동"
+        assert len(reopened.list_orders()) == 2
+    finally:
+        reopened.close()
+
+
+def test_order_number_resets_per_day_and_uses_ho_chi_min_timezone(tmp_store):
+    validated = orders_mod.validate_order_payload(order_payload())
+    day1 = datetime(2026, 12, 21, 23, 55, tzinfo=VN_TZ)
+    day2 = datetime(2026, 12, 22, 0, 5, tzinfo=VN_TZ)
+    o1, _ = tmp_store.create_order(validated, 0, now=day1)
+    o2, _ = tmp_store.create_order(validated, 0, now=day1)
+    o3, _ = tmp_store.create_order(validated, 0, now=day2)
+    assert o1["order_id"] == "WR-20261221-001"
+    assert o2["order_id"] == "WR-20261221-002"
+    assert o3["order_id"] == "WR-20261222-001"
+    assert o1["created_at"].startswith("2026-12-21T23:55:00+07:00")
+    assert o3["created_at"].startswith("2026-12-22T00:05:00+07:00")
+
+
+@pytest.mark.parametrize("overrides, code_part", [
+    ({"customer_name": ""}, "이름"),
+    ({"customer_name": "가" * 61}, "60자"),
+    ({"phone": ""}, "전화번호"),
+    ({"phone": "abc-defg"}, "전화번호"),
+    ({"phone": "1234"}, "전화번호"),
+    ({"address": "abc"}, "배달 주소"),
+    ({"address": ""}, "배달 주소"),
+    ({"payment_method": "bitcoin"}, "결제 방법"),
+    ({"payment_method": ""}, "결제 방법"),
+    ({"items": []}, "장바구니"),
+    ({"items": "not-a-list"}, "장바구니"),
+    ({"note": "메모" * 300}, "500자"),
+])
+def test_order_validation_rejects_bad_input(client, tmp_store, stub_dk, overrides, code_part):
+    resp = _create(client, **overrides)
+    assert resp.status_code == 400, resp.text
+    data = resp.json()
+    assert data["ok"] is False
+    assert code_part in data["error"]
+    assert tmp_store.list_orders() == []
+
+
+@pytest.mark.parametrize("item", [
+    {"id": "1", "name": "", "price_vnd": 1000, "qty": 1},
+    {"id": "1", "name": "약", "price_vnd": -1, "qty": 1},
+    {"id": "1", "name": "약", "price_vnd": "abc", "qty": 1},
+    {"id": "1", "name": "약", "price_vnd": 1000, "qty": 0},
+    {"id": "1", "name": "약", "price_vnd": 1000, "qty": 100},
+    {"id": "1", "name": "약", "price_vnd": 1000, "qty": 1.5},
+    {"id": "1", "name": "약", "price_vnd": 1000, "qty": 1, "option_note": "옵" * 201},
+    "not-a-dict",
+])
+def test_order_item_validation(client, tmp_store, stub_dk, item):
+    resp = _create(client, items=[item])
+    assert resp.status_code == 400, resp.text
+    assert resp.json()["ok"] is False
+
+
+def test_order_rejects_too_many_items(client, tmp_store, stub_dk):
+    items = [{"id": str(i), "name": f"약 {i}", "price_vnd": 1000, "qty": 1} for i in range(31)]
+    resp = _create(client, items=items)
+    assert resp.status_code == 400
+    assert "최대 30" in resp.json()["error"]
+
+
+def test_payment_method_korean_labels_are_accepted(client, tmp_store, stub_dk):
+    for label, code in [("계좌이체", "bank_transfer"), ("현금", "cash"), ("배달 시 결제", "pay_on_delivery")]:
+        resp = _create(client, payment_method=label)
+        assert resp.status_code == 201, resp.text
+        order = resp.json()["order"]
+        assert order["payment_method"] == code
+        assert order["payment_label"] == label
+
+
+def test_delivery_fee_added_from_shop_info(client, tmp_store, monkeypatch):
+    monkeypatch.setattr(server, "client", StubDeliveryK(fee=10000))
+    resp = _create(client)
+    assert resp.status_code == 201
+    order = resp.json()["order"]
+    assert order["subtotal_vnd"] == 120000
+    assert order["delivery_fee_vnd"] == 10000
+    assert order["total_vnd"] == 130000
+
+
+def test_min_order_amount_is_enforced(client, tmp_store, monkeypatch):
+    monkeypatch.setattr(server, "client", StubDeliveryK(min_order=500000))
+    resp = _create(client)
+    assert resp.status_code == 400
+    data = resp.json()
+    assert data["code"] == "min_order"
+    assert "500,000동" in data["error"]
+    assert tmp_store.list_orders() == []
+
+
+def test_order_still_succeeds_when_deliveryk_is_down(client, tmp_store, monkeypatch):
+    monkeypatch.setattr(server, "client", StubDeliveryK(fail=True))
+    resp = _create(client)
+    assert resp.status_code == 201
+    order = resp.json()["order"]
+    assert order["delivery_fee_vnd"] == 0
+    assert order["total_vnd"] == 120000
+
+
+def test_order_rate_limit(client, tmp_store, stub_dk, monkeypatch):
+    monkeypatch.setattr(server, "order_limiter", SlidingWindowLimiter(2, 60))
+    assert _create(client).status_code == 201
+    assert _create(client).status_code == 201
+    third = _create(client)
+    assert third.status_code == 429
+    assert third.json()["code"] == "rate_limited"
+    assert "Retry-After" in third.headers
+
+
+def test_telegram_notification_is_sent_when_configured(client, tmp_store, stub_dk, monkeypatch):
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "bot-token")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "12345")
+    sent: list[str] = []
+    monkeypatch.setattr(server, "send_telegram", lambda text: sent.append(text) or True)
+
+    resp = _create(client)
+    assert resp.status_code == 201
+    order_id = resp.json()["order_id"]
+    assert len(sent) == 1
+    message = sent[0]
+    assert order_id in message
+    assert "홍길동" in message
+    assert "090 123 4567" in message
+    assert "타이레놀 500mg ×2" in message
+    assert "약물 알러지 없음" in message
+    assert "120,000동" in message
+    assert "계좌이체" in message
+
+
+def test_telegram_not_called_when_not_configured(client, tmp_store, stub_dk, monkeypatch):
+    monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
+    monkeypatch.delenv("TELEGRAM_CHAT_ID", raising=False)
+    sent: list[str] = []
+    monkeypatch.setattr(server, "send_telegram", lambda text: sent.append(text) or True)
+    assert _create(client).status_code == 201
+    assert sent == []
+
+
+def test_store_status_flow_and_invalid_transitions(tmp_store):
+    validated = orders_mod.validate_order_payload(order_payload())
+    order, _ = tmp_store.create_order(validated, 0)
+    oid = order["order_id"]
+
+    updated, changed = tmp_store.update_status(oid, "preparing")
+    assert changed is True and updated["status"] == "preparing" and updated["status_label"] == "준비 중"
+    # 같은 상태로 다시 바꾸면 changed=False, 이력은 늘지 않는다
+    same, changed = tmp_store.update_status(oid, "preparing")
+    assert changed is False and len(same["history"]) == 2
+
+    updated, _ = tmp_store.update_status(oid, "배달 출발")  # 한국어 별칭 허용
+    assert updated["status"] == "delivering"
+    updated, _ = tmp_store.update_status(oid, "completed")
+    assert updated["status"] == "completed"
+    assert [h["status"] for h in updated["history"]] == ["pending", "preparing", "delivering", "completed"]
+
+    for bad in ("preparing", "delivering", "cancelled"):
+        with pytest.raises(orders_mod.OrderError) as exc:
+            tmp_store.update_status(oid, bad)
+        assert exc.value.status_code == 409
+        assert exc.value.code == "invalid_transition"
+
+    with pytest.raises(orders_mod.OrderError) as exc:
+        tmp_store.update_status(oid, "teleported")
+    assert exc.value.status_code == 400 and exc.value.code == "invalid_status"
+
+    with pytest.raises(orders_mod.OrderError) as exc:
+        tmp_store.update_status("WR-20000101-001", "preparing")
+    assert exc.value.status_code == 404
+
+
+def test_store_can_cancel_until_final(tmp_store):
+    validated = orders_mod.validate_order_payload(order_payload())
+    order, _ = tmp_store.create_order(validated, 0)
+    cancelled, changed = tmp_store.update_status(order["order_id"], "cancelled")
+    assert changed is True
+    assert cancelled["status"] == "cancelled" and cancelled["status_label"] == "취소"
+    assert cancelled["history"][-1]["status"] == "cancelled"
+    with pytest.raises(orders_mod.OrderError) as exc:
+        tmp_store.update_status(order["order_id"], "preparing")
+    assert exc.value.status_code == 409

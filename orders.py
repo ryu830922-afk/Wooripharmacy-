@@ -1,0 +1,483 @@
+# -*- coding: utf-8 -*-
+"""우리약국(호치민) 자체 웹 주문 저장소 — SQLite.
+
+- 주문 번호: WR-YYYYMMDD-NNN (호치민 시간 기준, 날짜별 3자리 일련번호)
+- 고객은 주문 생성 시 받은 order_token 으로만 자기 주문 상태를 조회할 수 있다.
+- 상태: pending(접수 대기) -> preparing(준비 중) -> delivering(배달 출발) -> completed(배달 완료)
+        언제든 (최종 상태 전까지) cancelled(취소)
+- DB 경로: ORDERS_DB_PATH 환경변수, 기본값은 이 파일과 같은 폴더의 orders.db
+"""
+
+from __future__ import annotations
+
+import hmac
+import json
+import os
+import re
+import secrets
+import sqlite3
+import threading
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+VN_TZ = timezone(timedelta(hours=7))
+
+STATUS_FLOW: dict[str, dict[str, Any]] = {
+    "pending": {"label": "접수 대기", "next": ["preparing", "cancelled"]},
+    "preparing": {"label": "준비 중", "next": ["delivering", "cancelled"]},
+    "delivering": {"label": "배달 출발", "next": ["completed", "cancelled"]},
+    "completed": {"label": "배달 완료", "next": []},
+    "cancelled": {"label": "취소", "next": []},
+}
+STATUS_ORDER = ["pending", "preparing", "delivering", "completed", "cancelled"]
+STATUS_ALIASES = {
+    "pending": "pending",
+    "접수 대기": "pending",
+    "접수대기": "pending",
+    "preparing": "preparing",
+    "접수 확인": "preparing",
+    "접수확인": "preparing",
+    "준비 중": "preparing",
+    "준비중": "preparing",
+    "delivering": "delivering",
+    "배달 출발": "delivering",
+    "배달출발": "delivering",
+    "completed": "completed",
+    "배달 완료": "completed",
+    "배달완료": "completed",
+    "완료": "completed",
+    "cancelled": "cancelled",
+    "canceled": "cancelled",
+    "취소": "cancelled",
+}
+
+PAYMENT_METHODS: dict[str, str] = {
+    "bank_transfer": "계좌이체",
+    "cash": "현금",
+    "pay_on_delivery": "배달 시 결제",
+}
+PAYMENT_ALIASES = {
+    "bank_transfer": "bank_transfer",
+    "bank-transfer": "bank_transfer",
+    "banktransfer": "bank_transfer",
+    "transfer": "bank_transfer",
+    "계좌이체": "bank_transfer",
+    "계좌 이체": "bank_transfer",
+    "cash": "cash",
+    "현금": "cash",
+    "현금결제": "cash",
+    "pay_on_delivery": "pay_on_delivery",
+    "pay-on-delivery": "pay_on_delivery",
+    "cod": "pay_on_delivery",
+    "배달 시 결제": "pay_on_delivery",
+    "배달시결제": "pay_on_delivery",
+    "배달 시 현금결제": "pay_on_delivery",
+}
+
+MAX_ITEMS = 30
+MAX_QTY = 99
+
+
+class OrderError(ValueError):
+    """주문 입력/상태 오류."""
+
+    def __init__(self, message: str, code: str = "invalid", status_code: int = 400) -> None:
+        super().__init__(message)
+        self.message = message
+        self.code = code
+        self.status_code = status_code
+
+
+def now_vn(now: datetime | None = None) -> str:
+    """호치민 시간(UTC+7) ISO 문자열."""
+    dt = now or datetime.now(VN_TZ)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=VN_TZ)
+    return dt.astimezone(VN_TZ).isoformat(timespec="seconds")
+
+
+def _default_db_path() -> str:
+    env = (os.getenv("ORDERS_DB_PATH") or "").strip()
+    if env:
+        return env
+    return str(Path(__file__).resolve().parent / "orders.db")
+
+
+def status_label(status: str) -> str:
+    return (STATUS_FLOW.get(status) or {}).get("label", status)
+
+
+def normalize_status(value: Any) -> str:
+    key = str(value or "").strip()
+    code = STATUS_ALIASES.get(key) or STATUS_ALIASES.get(key.lower())
+    if not code or code not in STATUS_FLOW:
+        raise OrderError(
+            f"알 수 없는 주문 상태입니다: '{key}'. 사용 가능: preparing, delivering, completed, cancelled",
+            code="invalid_status",
+        )
+    return code
+
+
+def normalize_payment(value: Any) -> str:
+    key = str(value or "").strip()
+    code = PAYMENT_ALIASES.get(key) or PAYMENT_ALIASES.get(key.lower())
+    if not code or code not in PAYMENT_METHODS:
+        raise OrderError(
+            "결제 방법을 선택해 주세요. (계좌이체 / 현금 / 배달 시 결제)",
+            code="invalid_payment",
+        )
+    return code
+
+
+# ---------------------------------------------------------------------------
+# 입력 검증
+# ---------------------------------------------------------------------------
+
+def _text(
+    value: Any,
+    *,
+    field: str,
+    min_len: int = 0,
+    max_len: int,
+    required: bool = True,
+    multiline: bool = False,
+) -> str:
+    if value is None:
+        value = ""
+    if not isinstance(value, str):
+        raise OrderError(f"{field} 형식이 올바르지 않습니다.")
+    text = value.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if multiline:
+        text = "\n".join(line.strip() for line in text.split("\n") if line.strip())
+    else:
+        text = re.sub(r"\s+", " ", text)
+    if required and len(text) < max(1, min_len):
+        raise OrderError(f"{field}을(를) 입력해 주세요.")
+    if len(text) > max_len:
+        raise OrderError(f"{field}은(는) {max_len}자까지 입력할 수 있습니다.")
+    return text
+
+
+def _int_in(value: Any, lo: int, hi: int, field: str) -> int:
+    if isinstance(value, bool) or value is None:
+        raise OrderError(f"{field} 값이 올바르지 않습니다.")
+    if isinstance(value, float) and not value.is_integer():
+        raise OrderError(f"{field} 값이 올바르지 않습니다.")
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        raise OrderError(f"{field} 값이 올바르지 않습니다.") from None
+    if number < lo or number > hi:
+        raise OrderError(f"{field}은(는) {lo}에서 {hi} 사이여야 합니다.")
+    return number
+
+
+def validate_order_payload(payload: Any) -> dict:
+    """주문 요청 본문을 검증하고 정규화한 dict를 돌려준다."""
+    if not isinstance(payload, dict):
+        raise OrderError("주문 형식이 올바르지 않습니다.")
+
+    customer_name = _text(payload.get("customer_name"), field="주문자 이름", min_len=1, max_len=60)
+    phone = _text(payload.get("phone"), field="전화번호", min_len=8, max_len=25)
+    if not re.fullmatch(r"[0-9+\-\s().]+", phone):
+        raise OrderError("전화번호는 숫자와 +, -, 공백만 입력할 수 있습니다.", code="invalid_phone")
+    digits = re.sub(r"\D", "", phone)
+    if not (8 <= len(digits) <= 15):
+        raise OrderError("전화번호를 정확히 입력해 주세요. (예: +84 366 551 106)", code="invalid_phone")
+
+    address = _text(payload.get("address"), field="배달 주소", min_len=5, max_len=300)
+    payment_method = normalize_payment(payload.get("payment_method"))
+    note = _text(payload.get("note"), field="요청 메모", max_len=500, required=False, multiline=True)
+
+    raw_items = payload.get("items")
+    if not isinstance(raw_items, list) or not raw_items:
+        raise OrderError("장바구니가 비어 있습니다. 상품을 먼저 담아주세요.", code="empty_items")
+    if len(raw_items) > MAX_ITEMS:
+        raise OrderError(f"한 번에 최대 {MAX_ITEMS}종류까지 주문할 수 있습니다.", code="too_many_items")
+
+    items: list[dict] = []
+    subtotal = 0
+    for idx, raw in enumerate(raw_items, start=1):
+        if not isinstance(raw, dict):
+            raise OrderError(f"{idx}번째 상품 형식이 올바르지 않습니다.")
+        pid = str(raw.get("id") or "").strip()[:64]
+        name = _text(raw.get("name"), field=f"{idx}번째 상품 이름", min_len=1, max_len=200)
+        price = _int_in(raw.get("price_vnd"), 0, 50_000_000, "상품 가격")
+        qty = _int_in(raw.get("qty", 1), 1, MAX_QTY, "수량")
+        option_note = _text(
+            raw.get("option_note"), field=f"'{name}' 옵션 메모", max_len=200, required=False
+        )
+        item = {
+            "id": pid,
+            "name": name,
+            "price_vnd": price,
+            "qty": qty,
+            "line_total_vnd": price * qty,
+        }
+        if option_note:
+            item["option_note"] = option_note
+        items.append(item)
+        subtotal += price * qty
+        if subtotal > 200_000_000:
+            raise OrderError("주문 금액이 너무 큽니다.", code="amount_too_large")
+
+    return {
+        "customer_name": customer_name,
+        "phone": phone,
+        "address": address,
+        "payment_method": payment_method,
+        "note": note,
+        "items": items,
+        "subtotal_vnd": subtotal,
+    }
+
+
+# ---------------------------------------------------------------------------
+# SQLite 저장소
+# ---------------------------------------------------------------------------
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS orders (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    order_id TEXT NOT NULL UNIQUE,
+    token TEXT NOT NULL,
+    customer_name TEXT NOT NULL,
+    phone TEXT NOT NULL,
+    address TEXT NOT NULL,
+    payment_method TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    items_json TEXT NOT NULL,
+    subtotal_vnd INTEGER NOT NULL,
+    delivery_fee_vnd INTEGER NOT NULL DEFAULT 0,
+    total_vnd INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS order_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    order_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_orders_created ON orders(created_at);
+CREATE INDEX IF NOT EXISTS idx_events_order ON order_events(order_id);
+"""
+
+
+class OrderStore:
+    """주문 1건 = orders 행 1개 + order_events 상태 이력."""
+
+    def __init__(self, db_path: str | None = None) -> None:
+        self.db_path = str(db_path or _default_db_path())
+        self._lock = threading.RLock()
+        self._conn: sqlite3.Connection | None = None
+
+    # -- 연결 ---------------------------------------------------------------
+
+    def _db(self) -> sqlite3.Connection:
+        if self._conn is None:
+            if self.db_path != ":memory:":
+                Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
+            conn = sqlite3.connect(self.db_path, check_same_thread=False, timeout=10)
+            conn.row_factory = sqlite3.Row
+            try:
+                if self.db_path != ":memory:":
+                    conn.execute("PRAGMA journal_mode=WAL")
+            except sqlite3.Error:
+                pass
+            conn.executescript(_SCHEMA)
+            conn.commit()
+            self._conn = conn
+        return self._conn
+
+    def close(self) -> None:
+        with self._lock:
+            if self._conn is not None:
+                try:
+                    self._conn.close()
+                except sqlite3.Error:
+                    pass
+                self._conn = None
+
+    # -- 생성 ---------------------------------------------------------------
+
+    def create_order(
+        self,
+        validated: dict,
+        delivery_fee_vnd: int = 0,
+        *,
+        now: datetime | None = None,
+    ) -> tuple[dict, str]:
+        """검증된 주문을 저장하고 (주문 dict, order_token)을 돌려준다."""
+        fee = max(0, int(delivery_fee_vnd or 0))
+        subtotal = int(validated["subtotal_vnd"])
+        total = subtotal + fee
+        created_at = now_vn(now)
+        date_key = datetime.fromisoformat(created_at).astimezone(VN_TZ).strftime("%Y%m%d")
+        prefix = f"WR-{date_key}-"
+        token = secrets.token_urlsafe(24)
+
+        with self._lock:
+            conn = self._db()
+            with conn:
+                row = conn.execute(
+                    "SELECT order_id FROM orders WHERE order_id LIKE ? ORDER BY order_id DESC LIMIT 1",
+                    (prefix + "%",),
+                ).fetchone()
+                seq = 1
+                if row is not None:
+                    try:
+                        seq = int(str(row["order_id"]).rsplit("-", 1)[-1]) + 1
+                    except ValueError:
+                        seq = 1
+                order_id = f"{prefix}{seq:03d}"
+                conn.execute(
+                    """
+                    INSERT INTO orders (
+                        order_id, token, customer_name, phone, address, payment_method, note,
+                        items_json, subtotal_vnd, delivery_fee_vnd, total_vnd, status, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+                    """,
+                    (
+                        order_id,
+                        token,
+                        validated["customer_name"],
+                        validated["phone"],
+                        validated["address"],
+                        validated["payment_method"],
+                        validated.get("note") or "",
+                        json.dumps(validated["items"], ensure_ascii=False),
+                        subtotal,
+                        fee,
+                        total,
+                        created_at,
+                        created_at,
+                    ),
+                )
+                conn.execute(
+                    "INSERT INTO order_events (order_id, status, at) VALUES (?, 'pending', ?)",
+                    (order_id, created_at),
+                )
+            order = self._fetch(conn, order_id)
+        assert order is not None
+        return order, token
+
+    # -- 조회 ---------------------------------------------------------------
+
+    def _row_to_order(self, conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
+        events = conn.execute(
+            "SELECT status, at FROM order_events WHERE order_id = ? ORDER BY id ASC",
+            (row["order_id"],),
+        ).fetchall()
+        status = row["status"]
+        try:
+            items = json.loads(row["items_json"] or "[]")
+        except json.JSONDecodeError:
+            items = []
+        return {
+            "order_id": row["order_id"],
+            "customer_name": row["customer_name"],
+            "phone": row["phone"],
+            "address": row["address"],
+            "payment_method": row["payment_method"],
+            "payment_label": PAYMENT_METHODS.get(row["payment_method"], row["payment_method"]),
+            "note": row["note"] or "",
+            "items": items,
+            "subtotal_vnd": int(row["subtotal_vnd"]),
+            "delivery_fee_vnd": int(row["delivery_fee_vnd"]),
+            "total_vnd": int(row["total_vnd"]),
+            "status": status,
+            "status_label": status_label(status),
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+            "history": [
+                {"status": e["status"], "label": status_label(e["status"]), "at": e["at"]}
+                for e in events
+            ],
+        }
+
+    def _fetch(self, conn: sqlite3.Connection, order_id: str) -> dict | None:
+        row = conn.execute("SELECT * FROM orders WHERE order_id = ?", (order_id,)).fetchone()
+        return self._row_to_order(conn, row) if row is not None else None
+
+    def get_order(self, order_id: str, token: str | None = None) -> dict | None:
+        """주문 조회. token 이 주어지면(빈 문자열 포함) 토큰도 일치해야 돌려준다."""
+        order_id = str(order_id or "").strip()
+        if not order_id:
+            return None
+        with self._lock:
+            conn = self._db()
+            row = conn.execute("SELECT * FROM orders WHERE order_id = ?", (order_id,)).fetchone()
+            if row is None:
+                return None
+            if token is not None:
+                provided = str(token or "").encode("utf-8")
+                expected = str(row["token"]).encode("utf-8")
+                if not hmac.compare_digest(provided, expected):
+                    return None
+            return self._row_to_order(conn, row)
+
+    def list_orders(self, status: str | None = None, limit: int = 200) -> list[dict]:
+        status_filter: str | None = None
+        if status not in (None, "", "all", "전체"):
+            status_filter = normalize_status(status)
+        try:
+            limit = max(1, min(int(limit or 200), 500))
+        except (TypeError, ValueError):
+            limit = 200
+        with self._lock:
+            conn = self._db()
+            if status_filter:
+                rows = conn.execute(
+                    "SELECT * FROM orders WHERE status = ? ORDER BY seq DESC LIMIT ?",
+                    (status_filter, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute("SELECT * FROM orders ORDER BY seq DESC LIMIT ?", (limit,)).fetchall()
+            return [self._row_to_order(conn, row) for row in rows]
+
+    def status_counts(self) -> dict[str, int]:
+        counts = {code: 0 for code in STATUS_ORDER}
+        with self._lock:
+            conn = self._db()
+            for row in conn.execute("SELECT status, COUNT(*) AS c FROM orders GROUP BY status").fetchall():
+                counts[row["status"]] = int(row["c"])
+        return counts
+
+    # -- 상태 변경 ----------------------------------------------------------
+
+    def update_status(self, order_id: str, new_status: Any, *, now: datetime | None = None) -> tuple[dict, bool]:
+        """상태를 바꾸고 (주문 dict, 실제로 바뀌었는지)를 돌려준다."""
+        code = normalize_status(new_status)
+        order_id = str(order_id or "").strip()
+        with self._lock:
+            conn = self._db()
+            row = conn.execute("SELECT * FROM orders WHERE order_id = ?", (order_id,)).fetchone()
+            if row is None:
+                raise OrderError("주문을 찾을 수 없습니다.", code="not_found", status_code=404)
+            current = row["status"]
+            if code == current:
+                return self._row_to_order(conn, row), False
+            allowed = STATUS_FLOW.get(current, {}).get("next", [])
+            if code not in allowed:
+                raise OrderError(
+                    f"'{status_label(current)}' 주문은 '{status_label(code)}'(으)로 바꿀 수 없습니다.",
+                    code="invalid_transition",
+                    status_code=409,
+                )
+            at = now_vn(now)
+            with conn:
+                conn.execute(
+                    "UPDATE orders SET status = ?, updated_at = ? WHERE order_id = ?",
+                    (code, at, order_id),
+                )
+                conn.execute(
+                    "INSERT INTO order_events (order_id, status, at) VALUES (?, ?, ?)",
+                    (order_id, code, at),
+                )
+            updated = self._fetch(conn, order_id)
+        assert updated is not None
+        return updated, True
+

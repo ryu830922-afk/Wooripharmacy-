@@ -1,11 +1,15 @@
-# 우리약국(호치민) 배달K 실시간 MCP 서버 — 설치 가이드
+# 우리약국(호치민) 배달K 실시간 MCP 서버 · 자체 AI 주문 웹 — 설치 가이드
 
-이 폴더는 **클로드(Claude) 사용자 정의 커넥터(Custom Connector)**에 연결해,
-클로드 폰 앱·웹에서 **우리약국(호치민)의 배달K 매장(shop 7537) 공개 정보를 실시간으로 물어볼 수 있게** 해 주는
-Remote MCP 서버입니다. (MCP = Model Context Protocol, Streamable HTTP 방식)
+이 폴더는 두 가지를 한 번에 제공합니다.
 
-> **읽기 전용**입니다. 배달K 공개 스토어프론트에 **GET 요청만** 보내며,
-> 로그인·주문·결제·가격 수정·재고 변경은 절대 하지 않습니다.
+1. **클로드(Claude) 사용자 정의 커넥터(Custom Connector)**용 Remote MCP 서버 (`/mcp`) —
+   클로드 폰 앱·웹에서 **우리약국(호치민)의 배달K 매장(shop 7537) 공개 정보를 실시간으로 물어볼 수 있게** 해 줍니다. (MCP = Model Context Protocol, Streamable HTTP 방식)
+2. **자체 AI 주문 웹** — 고객용 AI 주문 상담 채팅(`/chat`)과 약사용 주문판(`/admin`).
+   Claude API(`ANTHROPIC_API_KEY`)의 Tool Use로 배달K 실시간 가격·재고를 확인해 답하고, 고객이 장바구니로 주문하면 SQLite에 저장해 약사 주문판에서 상태를 바꾸면 고객 화면에 5초마다 실시간 반영됩니다.
+
+> **읽기 전용 원칙**은 그대로입니다. 서버는 배달K 공개 스토어프론트에 **GET 요청만** 보내며,
+> 배달K 로그인·주문·결제·가격 수정·재고 변경은 절대 하지 않습니다.
+> 고객 주문은 이 서버의 자체 주문함(SQLite `orders.db`)에만 쌓입니다.
 
 ---
 
@@ -28,14 +32,24 @@ Remote MCP 서버입니다. (MCP = Model Context Protocol, Streamable HTTP 방�
 
 ```
 woori-pharmacy-claude-mcp/
-├─ server.py              MCP 서버 (FastMCP + Streamable HTTP, /mcp · /health)
+├─ server.py              서버 (FastMCP + Streamable HTTP: /mcp · /health, 웹: /chat · /admin · /api/*)
 ├─ deliveryk.py           배달K 공개 API 읽기 전용 클라이언트 + 45초 캐시 + 상태 판정
+├─ ai_chat.py             Claude Tool Use AI 주문 상담 (배달K 실시간 도구 5개 연결, 상품 카드 선택)
+├─ orders.py              주문 저장소 (SQLite, 주문번호 WR-YYYYMMDD-NNN, 상태 전이 규칙)
+├─ admin_auth.py          관리자 비밀번호·서명 세션 쿠키·로그인 시도 제한
+├─ rate_limit.py          공개 API 요청 제한 (분당)
+├─ notifications.py       선택적 Telegram 새 주문 알림
+├─ web/chat.html          고객용 AI 주문 상담 페이지 (모바일 우선, 장바구니·주문서·5초 상태 추적)
+├─ web/admin.html         약사용 주문판 (로그인, 5초 폴링, Web Audio 알림음, 원탭 상태 변경)
+├─ tests/                 pytest 자동 테스트 (86개)
 ├─ requirements.txt       필요한 파이썬 패키지
+├─ requirements-dev.txt   테스트용 (pytest)
 ├─ render.yaml            Render 1클릭 Blueprint 배포 설정 (plan: free)
 ├─ Dockerfile             다른 곳에서 돌릴 때 쓰는 도커 파일
 ├─ .env.example           환경변수 견본
 ├─ test_local.py          인터넷 없이 동작하는 자체 점검 (75개 항목)
-├─ verify_live.py         실제 배달K 데이터로 MCP HTTP 끝까지 검증
+├─ verify_live.py         실제 배달K 데이터로 MCP HTTP 끝까지 검증 (50개 항목)
+├─ verify_web_live.py     실제 배달K 데이터로 자체 주문 웹 E2E 검증 (47개 항목)
 └─ README_설치가이드.md    (이 파일)
 ```
 
@@ -64,9 +78,9 @@ woori-pharmacy-claude-mcp/
 7. 브라우저에서 **`주소/health`** 를 열어 아래처럼 보이면 성공입니다.
 
 ```json
-{"status":"ok","service":"woori-pharmacy-deliveryk-mcp","version":"1.0.0","shop_id":"7537",
+{"status":"ok","service":"woori-pharmacy-deliveryk-mcp","version":"1.1.0","shop_id":"7537",
  "mcp_endpoint":"/mcp","auth":"none","tools":["get_shop_info","search_menu","list_categories",
- "get_category_items","get_sold_out_items"]}
+ "get_category_items","get_sold_out_items"],"chat_endpoint":"/chat","admin_endpoint":"/admin"}
 ```
 
 > 클로드에 넣을 **MCP 주소**는 `https://<위 주소>/mcp` 입니다. **끝에 `/mcp` 를 꼭 붙이세요.**
@@ -86,6 +100,12 @@ woori-pharmacy-claude-mcp/
 | `DELIVERYK_SHOP_ID` | `7537` | 아니오 (기본값 7537) | 배달K 매장 번호 |
 | `CACHE_TTL_SECONDS` | `45` | 아니오 | 캐시 시간(초). 30~60 권장 |
 | `MCP_AUTH_TOKEN` | 비움(권장) 또는 긴 임의 문자열 | 아니오 | 값이 있으면 `/mcp` 요청에 `Authorization: Bearer <값>` 헤더가 필요 |
+| `ANTHROPIC_API_KEY` | `sk-ant-...` | **AI 채팅에 필수** | Anthropic Console에서 발급. 없으면 `/chat` 이 친절한 안내만 표시 |
+| `CLAUDE_MODEL` | `claude-sonnet-5-5` | 아니오 | 사용할 Claude 모델. 기본값이 현행 활성 모델 alias |
+| `ADMIN_PASSWORD` | 긴 임의 문자열 | **운영 전 필수** | `/admin` 비밀번호. 비워 두면 `woori7537` (테스트용, 화면에 경고 배너 표시) |
+| `ORDERS_DB_PATH` | `orders.db` | 아니오 | 주문 SQLite 파일 경로 |
+| `TELEGRAM_BOT_TOKEN` | 선택 | 아니오 | `TELEGRAM_CHAT_ID` 와 둘 다 넣으면 새 주문을 Telegram 으로 알림 |
+| `TELEGRAM_CHAT_ID` | 선택 | 아니오 | Telegram 알림 받을 채팅 ID |
 | `PYTHON_VERSION` | `3.12.6` | 아니오 | 파이썬 버전 |
 
 ---
@@ -143,19 +163,68 @@ Render 주소가 공개 인터넷(HTTPS 443)에서 열려 있으면 됩니다. R
 
 ---
 
-## 4단계. 내 컴퓨터에서 직접 실행·점검하기 (선택)
+## 4단계. 자체 AI 주문 채팅(/chat) · 약사 주문판(/admin) — Render 에서 켜기
+
+배포된 주소(예: `https://woori-pharmacy-claude-mcp.onrender.com`) 뒤에 경로만 붙이면 됩니다.
+
+| 주소 | 누가 | 하는 일 |
+|---|---|---|
+| `/chat` | 고객 (휴대폰) | AI 주문 상담 — 실시간 가격·재고로 추천, 상품 카드 [담기], 장바구니·주문서, 주문번호로 5초마다 상태 확인 |
+| `/admin` | 약사·운영자 | 주문판 — 로그인, 5초마다 새 주문 확인, 새 주문 알림음(Web Audio), 원탭 상태 변경 |
+| `/mcp` | 클로드 커넥터 | 기존 배달K 실시간 조회 MCP (변경 없음) |
+| `/health` | Render 헬스체크 | 서버 상태 JSON |
+| `/` | 브라우저 | `/chat` 으로 안내 (API 클라이언트에는 기존 JSON 안내) |
+
+### 4-1. Render Environment 에 값 넣기 (2단계, 3분)
+
+1. <https://dashboard.render.com> → 서비스 **woori-pharmacy-claude-mcp** → 왼쪽 **Environment** → **Add Environment Variable**:
+   - `ANTHROPIC_API_KEY` = Anthropic Console(<https://console.anthropic.com/settings/keys>)에서 만든 **API 키** (`sk-ant-...`)
+   - `ADMIN_PASSWORD` = 약사 주문판에 쓸 **새 비밀번호** (기본값 `woori7537` 대신)
+   - **Save Changes** → Render 가 자동으로 다시 배포합니다(1~3분).
+2. 배포가 끝나면 폰 브라우저에서 확인:
+   - `https://<주소>/chat` → 상단에 AI 상담이 바로 대화되는지 ("지금 영업해요?")
+   - `https://<주소>/admin` → 위에서 정한 비밀번호로 로그인 → 노란 경고 배너가 사라졌는지
+
+> `ANTHROPIC_API_KEY` 가 없어도 사이트는 열리고 주문 접수도 됩니다. 다만 AI 답변 대신 “운영자가 Render → Environment 에서 `ANTHROPIC_API_KEY` 를 등록하면 대화할 수 있습니다” 안내가 나옵니다.
+> `ADMIN_PASSWORD` 가 없으면 기본값 `woori7537` 로 열리고 `/admin` 화면 위에 경고 배너가 뜹니다.
+
+### 4-2. 주문 흐름과 상태
+
+1. 고객이 `/chat` 에서 질문 → Claude(기본 `claude-sonnet-5-5`)가 **배달K 실시간 도구 5개**(`get_shop_info`, `search_menu`, `list_categories`, `get_category_items`, `get_sold_out_items`)를 직접 호출해 확인한 가격·재고만 답합니다.
+2. 답변 아래 상품 카드(사진·이름·가격 VND·품절 배지·옵션 메모·[담기]) → 장바구니(이름·전화·배달 주소·결제 방법·메모) → **주문 접수**.
+3. `POST /api/orders` → SQLite(`orders.db`)에 저장, 주문번호 `WR-YYYYMMDD-NNN`(호치민 시간) 과 `order_token` 발급.
+4. 고객 화면은 `/api/orders/{주문번호}?token=...` 을 **5초마다** 확인해 `접수 대기 → 준비 중 → 배달 출발 → 배달 완료`(또는 `취소`)를 실시간 표시합니다.
+5. 약사는 `/admin` 에서 [접수 확인] → [배달 출발] → [완료] / [취소] 원탭 버튼으로 바꾸면 고객 화면에 5초 안에 반영됩니다. 새 주문이 들어오면 알림음이 울립니다(🔊 켜짐/꺼짐, 🔔 알림음 테스트 버튼 있음).
+6. (선택) `TELEGRAM_BOT_TOKEN`·`TELEGRAM_CHAT_ID` 를 넣으면 새 주문마다 Telegram 메시지도 옵니다.
+
+### 4-3. 알아 둘 점
+
+- **주문 저장 위치**: Render 무료 플랜은 파일 시스템이 임시라 **재배포·재시작 시 `orders.db` 가 초기화**됩니다. 주문을 오래 보관하려면 Render 유료 Disk를 붙이고 `ORDERS_DB_PATH` 를 그 경로(예: `/var/data/orders.db`)로 바꾸세요. 고객에게는 주문번호와 토큰이 있으면 서버가 살아 있는 동안 계속 조회됩니다.
+- **모델**: 2026-12 기준 `claude-sonnet-4-5-20250929` 와 `claude-sonnet-4-20250514` 는 Anthropic 에서 retired(사용 종료)되어, 현행 활성 alias 인 `claude-sonnet-5-5` 를 기본값으로 썼습니다. 다른 모델을 쓰려면 `CLAUDE_MODEL` 환경변수만 바꾸면 됩니다.
+- **읽기 전용 원칙 유지**: AI 도구도 기존 MCP 도구와 같은 배달K GET 조회 함수만 씁니다. 서버가 배달K 에 주문·수정 요청을 보내는 일은 없습니다.
+- **보안**: `/admin` 은 서명된 HttpOnly 쿠키(24시간)로 보호되고, 짧은 시간에 8번 틀리면 5분 잠깁니다. 고객 주문 조회는 주문번호+`order_token` 이 모두 맞아야 보입니다. 비밀번호를 바꾸면 이전 관리자 세션은 자동으로 무효가 됩니다.
+
+---
+
+## 5단계. 내 컴퓨터에서 직접 실행·점검하기 (선택)
 
 ```bash
 cd woori-pharmacy-claude-mcp
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 
 # 1) 인터넷 없이 하는 자체 점검 (가짜 배달K 서버 사용)
 python3 test_local.py          # 75개 항목
 
-# 2) 실제 배달K 데이터로 MCP HTTP 끝까지 점검 (로컬 테스트 서버는 자동으로 꺼집니다)
-python3 verify_live.py
+# 2) 자동 테스트 (가짜 Anthropic · 가짜 배달K · 임시 SQLite)
+python3 -m pytest -q           # 86개 테스트
 
-# 3) 직접 띄워 보기 → 브라우저로 http://127.0.0.1:8000/health
+# 3) 실제 배달K 데이터로 MCP HTTP 끝까지 점검
+python3 verify_live.py         # 50개 항목
+
+# 4) 실제 배달K 데이터로 자체 주문 웹 E2E 점검 (임시 DB, 끝나면 정리)
+python3 verify_web_live.py     # 47개 항목
+
+# 5) 직접 띄워 보기 → 브라우저로 http://127.0.0.1:8000/chat · /admin · /health
 uvicorn server:app --host 127.0.0.1 --port 8000
 ```
 
@@ -171,3 +240,6 @@ uvicorn server:app --host 127.0.0.1 --port 8000
 
 서버는 이 공개 주소들에만 `GET` 요청을 보냅니다. 로그인 세션·비밀번호·개인 계정 정보는 저장하지 않으며,
 응답에도 매장의 공개 스토어프론트 정보(상호·주소·전화번호·영업시간·메뉴)만 담습니다.
+
+자체 주문 웹이 추가로 저장하는 것: 고객이 주문서에 직접 입력한 **이름·전화번호·배달 주소·결제 방법·요청 메모·장바구니** 뿐이며,
+이 서버의 SQLite(`orders.db`)에만 있습니다. 외부로 보내는 것은 (설정한 경우) Telegram 새 주문 알림과 Claude API 상담 요청뿐입니다.

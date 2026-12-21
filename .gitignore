@@ -6,3 +6,7 @@ __pycache__/
 venv/
 .pytest_cache/
 .DS_Store
+orders.db
+orders.db-*
+*.db
+*.db-*

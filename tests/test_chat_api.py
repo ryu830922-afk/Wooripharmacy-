@@ -1,0 +1,452 @@
+# -*- coding: utf-8 -*-
+"""POST /api/chat — Anthropic 클라이언트를 가짜로 바꿔 Tool Use 루프를 검증."""
+
+from __future__ import annotations
+
+import copy
+import json
+from types import SimpleNamespace
+
+import anthropic
+import pytest
+
+import ai_chat
+import server
+from conftest import StubDeliveryK, TOOL_NAMES
+from rate_limit import SlidingWindowLimiter
+
+
+# ---------------------------------------------------------------------------
+# 가짜 Anthropic SDK
+# ---------------------------------------------------------------------------
+
+class TextBlock:
+    type = "text"
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+
+    def model_dump(self, exclude_none: bool = True) -> dict:
+        return {"type": "text", "text": self.text}
+
+
+class ToolUseBlock:
+    type = "tool_use"
+
+    def __init__(self, id: str, name: str, input: dict) -> None:  # noqa: A002
+        self.id = id
+        self.name = name
+        self.input = input
+
+    def model_dump(self, exclude_none: bool = True) -> dict:
+        return {"type": "tool_use", "id": self.id, "name": self.name, "input": self.input}
+
+
+class FakeResponse:
+    def __init__(self, content, stop_reason: str = "end_turn", input_tokens: int = 100, output_tokens: int = 20) -> None:
+        self.content = content
+        self.stop_reason = stop_reason
+        self.usage = SimpleNamespace(input_tokens=input_tokens, output_tokens=output_tokens)
+
+
+class FakeMessages:
+    def __init__(self, responses: list) -> None:
+        self.responses = list(responses)
+        self.calls: list[dict] = []
+
+    def create(self, **kwargs):
+        # api_messages 는 호출 사이에 이어 붙이므로 호출 시점의 스냅샷을 남긴다.
+        self.calls.append(copy.deepcopy(kwargs))
+        if not self.responses:
+            raise AssertionError("가짜 응답이 모두 소진되었습니다.")
+        nxt = self.responses.pop(0)
+        if isinstance(nxt, Exception):
+            raise nxt
+        return nxt
+
+
+class FakeAnthropic:
+    def __init__(self, responses: list) -> None:
+        self.messages = FakeMessages(responses)
+        self.init_kwargs: dict | None = None
+
+
+@pytest.fixture()
+def install_fake(monkeypatch):
+    def _install(responses: list, *, api_key: str = "sk-ant-test-key") -> FakeAnthropic:
+        fake = FakeAnthropic(responses)
+        monkeypatch.setenv("ANTHROPIC_API_KEY", api_key)
+        monkeypatch.delenv("CLAUDE_MODEL", raising=False)
+        monkeypatch.setattr(ai_chat.anthropic, "Anthropic", lambda **kwargs: fake)
+        server.chat_service.reset_client()
+        return fake
+
+    return _install
+
+
+def _user_msg(text: str = "안녕하세요") -> dict:
+    return {"messages": [{"role": "user", "content": text}]}
+
+
+# ---------------------------------------------------------------------------
+# 키 없음 / 입력 검증
+# ---------------------------------------------------------------------------
+
+def test_missing_api_key_returns_friendly_json(client, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    resp = client.post("/api/chat", json=_user_msg("영업해요?"))
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["ok"] is False
+    assert data["code"] == "missing_api_key"
+    assert data["configured"] is False
+    assert data["products"] == []
+    assert "ANTHROPIC_API_KEY" in data["reply"]
+    assert "Render" in data["reply"]
+    assert data["model"] == "claude-sonnet-5-5"
+
+
+@pytest.mark.parametrize("payload", [
+    {"messages": []},
+    {},
+    {"messages": "안녕"},
+    {"messages": [{"role": "system", "content": "x"}]},
+    {"messages": [{"role": "user", "content": 123}]},
+    {"messages": [{"role": "user", "content": "   "}]},
+    {"messages": [{"role": "user", "content": "안녕"}, {"role": "assistant", "content": "네"}]},
+    {"messages": [{"role": "user", "content": "가" * 2001}]},
+])
+def test_chat_validation_errors(client, monkeypatch, payload):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    resp = client.post("/api/chat", json=payload)
+    assert resp.status_code == 400
+    data = resp.json()
+    assert data["ok"] is False
+    assert data["code"] == "bad_request"
+    assert data["reply"]
+
+
+def test_chat_rejects_bad_json(client):
+    resp = client.post("/api/chat", content=b"{not json", headers={"Content-Type": "application/json"})
+    assert resp.status_code == 400
+    assert resp.json()["code"] == "bad_json"
+
+
+# ---------------------------------------------------------------------------
+# Tool Use 루프
+# ---------------------------------------------------------------------------
+
+def test_chat_tool_use_loop_calls_deliveryk_and_returns_cards(client, install_fake, stub_dk):
+    fake = install_fake([
+        FakeResponse(
+            [
+                ToolUseBlock("tu_1", "get_shop_info", {}),
+                ToolUseBlock("tu_2", "search_menu", {"query": "타이레놀"}),
+            ],
+            stop_reason="tool_use",
+            input_tokens=120,
+            output_tokens=30,
+        ),
+        FakeResponse(
+            [TextBlock("타이레놀 500mg은 15,000동이고 재고가 있어요. 타이레놀 160mg 어린이는 지금 품절이에요.")],
+            input_tokens=200,
+            output_tokens=40,
+        ),
+    ])
+
+    resp = client.post("/api/chat", json=_user_msg("타이레놀 얼마예요?"))
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["ok"] is True
+    assert data["code"] == "ok"
+    assert "타이레놀 500mg" in data["reply"]
+    assert data["tools_used"] == ["get_shop_info", "search_menu"]
+    assert data["model"] == "claude-sonnet-5-5"
+    assert data["configured"] is True
+    assert data["usage"] == {"input_tokens": 320, "output_tokens": 70}
+
+    # 서버의 배달K 실시간 함수가 실제로 호출됐다 (server.client → StubDeliveryK)
+    called = [c[0] for c in stub_dk.calls]
+    assert called == ["get_shop_info", "search_products"]
+    assert stub_dk.calls[1][1] == ("타이레놀", 10)
+
+    # 상품 카드
+    cards = {c["id"]: c for c in data["products"]}
+    assert set(cards) == {"101", "102"}
+    card = cards["101"]
+    assert card["name"] == "타이레놀 500mg"
+    assert card["price_vnd"] == 15000
+    assert card["price_text"] == "15,000동"
+    assert card["image_url"] == "https://img.example.com/tylenol.jpg"
+    assert card["available"] is True
+    assert card["sold_out"] is False
+    assert cards["102"]["sold_out"] is True
+    assert cards["102"]["available"] is False
+
+    # shop 정보가 함께 돌아온다
+    assert data["shop"]["is_open_now"] is True
+    assert data["shop"]["open"] == "08:00"
+    assert data["shop"]["summary"]
+
+    # Anthropic 호출 검증: 모델·도구·시스템 프롬프트·thinking 없음
+    assert len(fake.messages.calls) == 2
+    first = fake.messages.calls[0]
+    assert first["model"] == "claude-sonnet-5-5"
+    assert [t["name"] for t in first["tools"]] == TOOL_NAMES
+    assert first["thinking"] == {"type": "disabled"}
+    assert "실시간" in first["system"] and "우리약국" in first["system"]
+    assert first["messages"] == [{"role": "user", "content": "타이레놀 얼마예요?"}]
+
+    second = fake.messages.calls[1]
+    roles = [m["role"] for m in second["messages"]]
+    assert roles == ["user", "assistant", "user"]
+    assistant_content = second["messages"][1]["content"]
+    assert [b["type"] for b in assistant_content] == ["tool_use", "tool_use"]
+    tool_results = second["messages"][2]["content"]
+    assert [b["tool_use_id"] for b in tool_results] == ["tu_1", "tu_2"]
+    assert all(b["type"] == "tool_result" for b in tool_results)
+    assert "타이레놀 500mg" in tool_results[1]["content"]
+    assert "is_error" not in tool_results[0]
+
+
+def test_cards_only_for_products_mentioned_in_reply(client, install_fake, stub_dk):
+    install_fake([
+        FakeResponse([ToolUseBlock("tu_1", "search_menu", {"query": "감기"})], stop_reason="tool_use"),
+        FakeResponse([TextBlock("감기 조제약 (성인)을 추천해요. 증상에 맞춰 베트남 약사가 조제합니다.")]),
+    ])
+    data = client.post("/api/chat", json=_user_msg("감기약 뭐 있어요?")).json()
+    assert data["ok"] is True
+    assert len(data["products"]) == 1
+    card = data["products"][0]
+    assert card["id"] == "201"
+    assert card["has_options"] is True
+    assert "알러지" in card["options_summary"]
+    assert card["price_text"] == "90,000동"
+    assert card["available"] is True
+
+
+def test_no_cards_when_reply_says_nothing_found(client, install_fake, stub_dk):
+    install_fake([
+        FakeResponse([ToolUseBlock("tu_1", "search_menu", {"query": "타이레놀"})], stop_reason="tool_use"),
+        FakeResponse([TextBlock("죄송해요, 지금 찾으시는 약은 메뉴에 없어요.")]),
+    ])
+    data = client.post("/api/chat", json=_user_msg("타이레놀 있어요?")).json()
+    assert data["ok"] is True
+    assert data["products"] == []
+
+
+def test_get_category_items_products_become_cards(client, install_fake, stub_dk):
+    install_fake([
+        FakeResponse([ToolUseBlock("tu_1", "get_category_items", {"category_name": "진통해열/소염제"})], stop_reason="tool_use"),
+        FakeResponse([TextBlock("진통해열/소염제 카테고리에는 타이레놀 500mg과 타이레놀 160mg 어린이 제품이 있어요.")]),
+    ])
+    data = client.post("/api/chat", json=_user_msg("진통해열/소염제 뭐 있어요?")).json()
+    assert [c["id"] for c in data["products"]] == ["101", "102"]
+    assert stub_dk.calls[0][0] == "get_category_items"
+    assert stub_dk.calls[0][1] == ("진통해열/소염제",)
+
+
+def test_tool_arguments_are_filtered_to_function_signature(monkeypatch):
+    seen: list[dict] = []
+
+    def fake_search(query, limit=10):
+        seen.append({"query": query, "limit": limit})
+        return json.dumps({"items": [{"id": "9", "name": "비타민C", "price_vnd": 50000, "status": "판매중"}]}, ensure_ascii=False)
+
+    chat = ai_chat.PharmacyChat({"search_menu": fake_search})
+    fake = FakeAnthropic([
+        FakeResponse([ToolUseBlock("tu_1", "search_menu", {"query": "비타민", "limit": 3, "bogus": True})], stop_reason="tool_use"),
+        FakeResponse([TextBlock("비타민C가 50,000동에 있어요.")]),
+    ])
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    monkeypatch.setattr(ai_chat.anthropic, "Anthropic", lambda **kwargs: fake)
+
+    result = chat.chat([{"role": "user", "content": "비타민 있어요?"}])
+    assert result["ok"] is True
+    assert seen == [{"query": "비타민", "limit": 3}]
+    assert [c["name"] for c in result["products"]] == ["비타민C"]
+
+
+def test_unknown_tool_and_tool_exception_return_tool_errors_to_model(client):
+    calls: list[tuple] = []
+
+    def broken_tool(query=None):
+        calls.append(query)
+        raise RuntimeError("도구 폭발")
+
+    chat = ai_chat.PharmacyChat({"search_menu": broken_tool})
+    fake = FakeAnthropic([
+        FakeResponse([
+            ToolUseBlock("tu_1", "delete_everything", {}),
+            ToolUseBlock("tu_2", "search_menu", {"query": "감기"}),
+        ], stop_reason="tool_use"),
+        FakeResponse([TextBlock("잠시 후 다시 시도해 주세요.")]),
+    ])
+    import os
+    os.environ["ANTHROPIC_API_KEY"] = "sk-test"
+    try:
+        import ai_chat as ac
+        old = ac.anthropic.Anthropic
+        ac.anthropic.Anthropic = lambda **kwargs: fake
+        try:
+            result = chat.chat([{"role": "user", "content": "테스트"}])
+        finally:
+            ac.anthropic.Anthropic = old
+    finally:
+        os.environ.pop("ANTHROPIC_API_KEY", None)
+
+    assert result["ok"] is True
+    assert result["reply"] == "잠시 후 다시 시도해 주세요."
+    assert calls == ["감기"]
+    tool_results = fake.messages.calls[1]["messages"][2]["content"]
+    assert tool_results[0]["is_error"] is True
+    assert "알 수 없는 도구" in tool_results[0]["content"]
+    assert tool_results[1]["is_error"] is True
+    assert "도구 실행 실패" in tool_results[1]["content"]
+
+
+def test_max_tool_rounds_falls_back_to_final_answer_without_tools(client, install_fake, stub_dk):
+    responses = [
+        FakeResponse([ToolUseBlock(f"tu_{i}", "search_menu", {"query": "타이레놀"})], stop_reason="tool_use")
+        for i in range(ai_chat.MAX_TOOL_ROUNDS)
+    ]
+    responses.append(FakeResponse([TextBlock("확인 결과 타이레놀 500mg이 15,000동에 있어요.")]))
+    fake = install_fake(responses)
+
+    data = client.post("/api/chat", json=_user_msg("타이레놀 있어요?")).json()
+    assert data["ok"] is True
+    assert data["reply"] == "확인 결과 타이레놀 500mg이 15,000동에 있어요."
+    assert len(fake.messages.calls) == ai_chat.MAX_TOOL_ROUNDS + 1
+    assert "tools" in fake.messages.calls[0]
+    assert "tools" not in fake.messages.calls[-1]
+    # 마지막 호출 전에는 모든 tool_use 에 tool_result 가 채워져 있어야 한다
+    last_messages = fake.messages.calls[-1]["messages"]
+    assert last_messages[-1]["role"] == "user"
+    assert last_messages[-1]["content"][0]["type"] == "tool_result"
+
+
+def test_empty_reply_gets_fallback_message(client, install_fake, stub_dk):
+    install_fake([FakeResponse([], stop_reason="end_turn")])
+    data = client.post("/api/chat", json=_user_msg("안녕")).json()
+    assert data["ok"] is True
+    assert data["reply"]
+
+
+# ---------------------------------------------------------------------------
+# 오류 처리
+# ---------------------------------------------------------------------------
+
+def test_generic_exception_returns_friendly_api_error(client, install_fake, stub_dk):
+    install_fake([RuntimeError("secret stack detail")])
+    resp = client.post("/api/chat", json=_user_msg("안녕"))
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["ok"] is False
+    assert data["code"] == "api_error"
+    assert "secret stack detail" not in data["reply"]
+    assert "잠시 후" in data["reply"]
+
+
+def test_anthropic_error_returns_friendly_api_error(client, install_fake, stub_dk):
+    class Boom(anthropic.AnthropicError):
+        pass
+
+    install_fake([Boom("upstream boom")])
+    data = client.post("/api/chat", json=_user_msg("안녕")).json()
+    assert data["ok"] is False
+    assert data["code"] == "api_error"
+    assert "upstream boom" not in data["reply"]
+
+
+# ---------------------------------------------------------------------------
+# 요청 제한 · 대화 정리 · 장바구니 컨텍스트
+# ---------------------------------------------------------------------------
+
+def test_chat_rate_limit(client, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setattr(server, "chat_limiter", SlidingWindowLimiter(2, 60))
+    assert client.post("/api/chat", json=_user_msg("1")).status_code == 200
+    assert client.post("/api/chat", json=_user_msg("2")).status_code == 200
+    third = client.post("/api/chat", json=_user_msg("3"))
+    assert third.status_code == 429
+    assert third.json()["code"] == "rate_limited"
+    assert "Retry-After" in third.headers
+
+
+def test_validate_chat_messages_trims_merges_and_caps():
+    with pytest.raises(ai_chat.ChatInputError):
+        ai_chat.validate_chat_messages("nope")
+    with pytest.raises(ai_chat.ChatInputError):
+        ai_chat.validate_chat_messages([])
+
+    merged = ai_chat.validate_chat_messages([
+        {"role": "user", "content": " 첫 줄 "},
+        {"role": "user", "content": "둘째 줄"},
+        {"role": "assistant", "content": "네"},
+        {"role": "user", "content": "질문"},
+    ])
+    assert merged[0] == {"role": "user", "content": "첫 줄\n둘째 줄"}
+    assert [m["role"] for m in merged] == ["user", "assistant", "user"]
+
+    # 앞의 assistant 메시지는 잘라내고, 최근 MAX_HISTORY_MESSAGES 개만 남긴다
+    long_history = []
+    for i in range(20):
+        long_history.append({"role": "user", "content": f"질문 {i}"})
+        long_history.append({"role": "assistant", "content": f"답 {i}"})
+    long_history.append({"role": "user", "content": "마지막"})
+    cleaned = ai_chat.validate_chat_messages(long_history)
+    assert len(cleaned) <= ai_chat.MAX_HISTORY_MESSAGES
+    assert len(cleaned) >= ai_chat.MAX_HISTORY_MESSAGES - 1
+    assert cleaned[0]["role"] == "user"
+    assert cleaned[-1] == {"role": "user", "content": "마지막"}
+
+
+def test_chat_sends_cart_context_and_trimmed_history(client, install_fake, stub_dk):
+    fake = install_fake([FakeResponse([TextBlock("장바구니에 타이레놀 500mg이 2개 담겨 있네요.")])])
+    history = [{"role": "user", "content": "타이레놀"}] + [
+        {"role": "assistant", "content": "네"} if i % 2 else {"role": "user", "content": f"메시지 {i}"} for i in range(1, 40)
+    ]
+    history.append({"role": "user", "content": "지금 장바구니 봐줘"})
+    cart = [{"id": "101", "name": "타이레놀 500mg", "price_vnd": 15000, "qty": 2}]
+    resp = client.post("/api/chat", json={"messages": history, "cart": cart})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["ok"] is True
+    assert data["products"] == []  # 도구를 쓰지 않은 답변에는 상품 카드가 없다
+
+    sent = fake.messages.calls[0]
+    assert len(sent["messages"]) <= ai_chat.MAX_HISTORY_MESSAGES
+    assert sent["messages"][-1]["content"] == "지금 장바구니 봐줘"
+    assert sent["messages"][0]["role"] == "user"
+    assert "현재 고객 장바구니" in sent["system"]
+    assert "타이레놀 500mg ×2 (30,000동)" in sent["system"]
+
+
+def test_system_prompt_contains_vietnamese_english_guidance():
+    prompt = ai_chat.build_system_prompt()
+    assert "Tiếng Việt" in prompt
+    assert "115" in prompt
+    assert "계좌이체" in prompt
+    assert "호치민" in prompt
+    assert "claude" not in prompt.lower()
+
+
+def test_select_product_cards_token_match_and_fallback():
+    products = [
+        {"id": "1", "name": "타이레놀 500mg", "price_vnd": 15000, "status": "판매중", "orderable_now": True},
+        {"id": "2", "name": "타이레놀 160mg 어린이", "price_vnd": 9000, "status": "품절", "orderable_now": False},
+        {"id": "3", "name": "판콜에이", "price_vnd": 12000, "status": "판매중지", "orderable_now": False},
+    ]
+    cards = ai_chat.select_product_cards(products, "어린이 타이레놀을 찾으시면 160mg 제품이 있어요.")
+    assert [c["id"] for c in cards] == ["2"]
+    assert cards[0]["sold_out"] is True
+
+    cards = ai_chat.select_product_cards(products, "판콜에이는 판매중지예요.")
+    assert [c["id"] for c in cards] == ["3"]
+    assert cards[0]["paused"] is True
+    assert cards[0]["available"] is False
+
+    # 이름이 전혀 닿지 않는데 '없다'는 말도 없으면 상위 4개를 카드로 보여준다
+    cards = ai_chat.select_product_cards(products, "이런 약들을 준비해 두었어요.")
+    assert len(cards) == 3
+    assert ai_chat.select_product_cards([], "안녕") == []

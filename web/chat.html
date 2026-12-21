@@ -1,0 +1,1002 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f766e">
+<meta name="description" content="우리약국(호치민) AI 주문 상담 — 실시간 가격·재고 확인, 장바구니, 주문 접수">
+<title>우리약국(호치민) AI 주문 상담</title>
+<style>
+  :root {
+    --teal: #0f766e;
+    --teal-dark: #115e59;
+    --teal-soft: #e6f4f1;
+    --bg: #f4f7f6;
+    --card: #ffffff;
+    --text: #14201e;
+    --muted: #64748b;
+    --line: #e2e8f0;
+    --red: #dc2626;
+    --red-soft: #fee2e2;
+    --amber: #b45309;
+    --amber-soft: #fef3c7;
+    --blue: #1d4ed8;
+    --blue-soft: #dbeafe;
+    --green: #15803d;
+    --green-soft: #dcfce7;
+    --shadow: 0 6px 20px rgba(15, 23, 42, .08);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; height: 100%; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    font-size: 15px;
+    line-height: 1.5;
+    -webkit-text-size-adjust: 100%;
+  }
+  button { font-family: inherit; cursor: pointer; }
+  input, select, textarea { font-family: inherit; font-size: 16px; }
+  .hidden { display: none !important; }
+
+  /* ---- layout ---- */
+  #app {
+    display: flex; flex-direction: column;
+    height: 100dvh; max-width: 820px; margin: 0 auto;
+    background: var(--bg); position: relative;
+  }
+  .topbar {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 12px 14px calc(12px + env(safe-area-inset-top, 0px));
+    background: var(--card); border-bottom: 1px solid var(--line);
+    position: sticky; top: 0; z-index: 10;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .logo {
+    width: 40px; height: 40px; border-radius: 12px; flex: 0 0 auto;
+    background: linear-gradient(135deg, #14b8a6, #0f766e);
+    color: #fff; font-weight: 800; font-size: 18px;
+    display: flex; align-items: center; justify-content: center;
+    letter-spacing: -1px;
+  }
+  .brand h1 { margin: 0; font-size: 16px; font-weight: 700; letter-spacing: -.2px; white-space: nowrap; }
+  .brand h1 span { color: var(--muted); font-weight: 500; font-size: 13px; }
+  .status-line { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 210px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #94a3b8; flex: 0 0 auto; }
+  .dot.open { background: #22c55e; box-shadow: 0 0 0 3px rgba(34,197,94,.18); }
+  .dot.warn { background: #f59e0b; }
+  .cart-btn {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: var(--teal-soft); color: var(--teal-dark); border: 1px solid #99d5cc;
+    border-radius: 999px; padding: 8px 12px; font-size: 13px; font-weight: 700; white-space: nowrap;
+  }
+  .cart-btn:active { transform: scale(.97); }
+  .cart-btn .badge {
+    min-width: 20px; height: 20px; border-radius: 999px; background: var(--teal); color: #fff;
+    font-size: 11px; display: inline-flex; align-items: center; justify-content: center; padding: 0 5px;
+  }
+  .banner {
+    margin: 8px 12px 0; padding: 10px 12px; border-radius: 12px; font-size: 13px; line-height: 1.45;
+  }
+  .banner.warn { background: var(--amber-soft); color: #78350f; border: 1px solid #fcd34d; }
+  .banner code { background: rgba(255,255,255,.7); padding: 1px 5px; border-radius: 5px; font-size: 12px; }
+
+  .chat-list {
+    flex: 1 1 auto; overflow-y: auto; padding: 14px 12px 10px;
+    display: flex; flex-direction: column; gap: 12px; scroll-behavior: smooth;
+  }
+  .msg { display: flex; gap: 8px; max-width: 100%; }
+  .msg.user { justify-content: flex-end; }
+  .avatar {
+    width: 30px; height: 30px; border-radius: 50%; background: var(--teal-soft); color: var(--teal-dark);
+    display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 800; flex: 0 0 auto; margin-top: 2px;
+  }
+  .msg-body { max-width: min(86%, 640px); min-width: 0; }
+  .msg.user .msg-body { max-width: 82%; }
+  .bubble {
+    padding: 10px 13px; border-radius: 16px; background: var(--card); border: 1px solid var(--line);
+    box-shadow: 0 1px 2px rgba(15,23,42,.04); word-break: break-word; overflow-wrap: anywhere;
+  }
+  .msg.assistant .bubble { border-top-left-radius: 4px; }
+  .msg.user .bubble { background: var(--teal); color: #fff; border-color: var(--teal); border-top-right-radius: 4px; }
+  .bubble p { margin: 0 0 6px; }
+  .bubble p:last-child { margin-bottom: 0; }
+  .bubble ul { margin: 4px 0 6px; padding-left: 18px; }
+  .bubble li { margin: 2px 0; }
+  .bubble code { background: rgba(15,118,110,.09); padding: 1px 5px; border-radius: 5px; font-size: 13px; }
+  .msg.user .bubble code { background: rgba(255,255,255,.2); }
+
+  /* product cards */
+  .cards {
+    display: flex; gap: 10px; overflow-x: auto; padding: 10px 2px 6px;
+    scroll-snap-type: x mandatory; -webkit-overflow-scrolling: touch;
+  }
+  .cards::-webkit-scrollbar { height: 4px; }
+  .cards::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+  .pcard {
+    flex: 0 0 158px; width: 158px; scroll-snap-align: start;
+    background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+    overflow: hidden; display: flex; flex-direction: column; box-shadow: var(--shadow);
+  }
+  .pcard .thumb {
+    position: relative; width: 100%; height: 104px; background: #eef2f1;
+    display: flex; align-items: center; justify-content: center; color: #94a3b8; font-size: 24px;
+  }
+  .pcard .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .pcard .badge-sold {
+    position: absolute; top: 6px; left: 6px; background: var(--red); color: #fff;
+    font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 999px;
+  }
+  .pcard .badge-paused { background: #475569; }
+  .pcard .info { padding: 8px 9px 9px; display: flex; flex-direction: column; gap: 4px; flex: 1 1 auto; }
+  .pcard .cat { font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pcard .name { font-size: 13px; font-weight: 700; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 2.6em; }
+  .pcard .price { font-size: 14px; font-weight: 800; color: var(--teal-dark); }
+  .pcard .desc { font-size: 11px; color: var(--muted); line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .pcard .opt-hint { font-size: 10.5px; color: var(--amber); line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .pcard .opt-input {
+    width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 5px 6px; font-size: 12px; margin-top: 2px;
+  }
+  .pcard .add-btn {
+    margin-top: auto; border: none; border-radius: 9px; padding: 8px 6px; font-size: 13px; font-weight: 800;
+    background: var(--teal); color: #fff; width: 100%;
+  }
+  .pcard .add-btn:active { transform: scale(.97); }
+  .pcard .add-btn:disabled { background: #e2e8f0; color: #64748b; cursor: default; }
+  .pcard.is-out .thumb img { filter: grayscale(.8) opacity(.65); }
+
+  .typing { display: flex; gap: 8px; align-items: center; padding: 0 14px 6px; color: var(--muted); font-size: 12px; }
+  .typing .dots { display: inline-flex; gap: 4px; }
+  .typing .dots i { width: 6px; height: 6px; border-radius: 50%; background: #94a3b8; animation: blink 1.2s infinite both; }
+  .typing .dots i:nth-child(2) { animation-delay: .2s; }
+  .typing .dots i:nth-child(3) { animation-delay: .4s; }
+  @keyframes blink { 0%, 80%, 100% { opacity: .25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-2px); } }
+
+  .chips { display: flex; gap: 7px; overflow-x: auto; padding: 6px 12px; background: transparent; }
+  .chips::-webkit-scrollbar { display: none; }
+  .chip {
+    flex: 0 0 auto; border: 1px solid #99d5cc; background: var(--card); color: var(--teal-dark);
+    border-radius: 999px; padding: 6px 11px; font-size: 12.5px; font-weight: 600; white-space: nowrap;
+  }
+  .chip:active { background: var(--teal-soft); }
+
+  .composer {
+    display: flex; align-items: flex-end; gap: 8px; padding: 8px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+    background: var(--card); border-top: 1px solid var(--line);
+  }
+  .composer textarea {
+    flex: 1 1 auto; resize: none; border: 1px solid #cbd5e1; border-radius: 14px; padding: 10px 12px;
+    max-height: 120px; line-height: 1.4; outline: none; background: #fff;
+  }
+  .composer textarea:focus { border-color: var(--teal); box-shadow: 0 0 0 3px rgba(15,118,110,.12); }
+  .composer button {
+    flex: 0 0 auto; border: none; background: var(--teal); color: #fff; border-radius: 14px;
+    padding: 10px 15px; font-size: 14px; font-weight: 800; height: 42px;
+  }
+  .composer button:disabled { background: #94a3b8; }
+  .composer button:active { background: var(--teal-dark); }
+
+  /* ---- drawer (cart) ---- */
+  .backdrop { position: fixed; inset: 0; background: rgba(15,23,42,.45); z-index: 40; }
+  .drawer {
+    position: fixed; left: 50%; bottom: 0; transform: translateX(-50%);
+    width: min(560px, 100%); max-height: 90dvh; background: var(--card); z-index: 50;
+    border-radius: 20px 20px 0 0; box-shadow: 0 -10px 40px rgba(15,23,42,.25);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .drawer-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px 10px; border-bottom: 1px solid var(--line); }
+  .drawer-head h2 { margin: 0; font-size: 17px; }
+  .icon-btn { border: none; background: #f1f5f9; width: 34px; height: 34px; border-radius: 50%; font-size: 16px; color: #334155; }
+  .drawer-body { padding: 12px 16px 6px; overflow-y: auto; flex: 1 1 auto; }
+  .cart-empty { color: var(--muted); text-align: center; padding: 26px 10px; font-size: 14px; }
+  .cart-item { display: flex; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .cart-item .ci-img { width: 52px; height: 52px; border-radius: 10px; background: #eef2f1; object-fit: cover; flex: 0 0 auto; }
+  .cart-item .ci-main { flex: 1 1 auto; min-width: 0; }
+  .cart-item .ci-name { font-size: 13.5px; font-weight: 700; line-height: 1.35; }
+  .cart-item .ci-opt { font-size: 11.5px; color: var(--amber); margin-top: 1px; }
+  .cart-item .ci-price { font-size: 12.5px; color: var(--muted); margin-top: 2px; }
+  .cart-item .ci-side { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex: 0 0 auto; }
+  .qty { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
+  .qty button { border: none; background: #f8fafc; width: 28px; height: 28px; font-size: 16px; color: #334155; }
+  .qty span { min-width: 26px; text-align: center; font-size: 13px; font-weight: 700; }
+  .ci-remove { border: none; background: none; color: var(--muted); font-size: 12px; text-decoration: underline; padding: 0; }
+  .totals { margin-top: 10px; padding: 10px 12px; background: var(--bg); border-radius: 12px; font-size: 13.5px; }
+  .totals .row { display: flex; justify-content: space-between; margin: 3px 0; }
+  .totals .row.total { font-size: 16px; font-weight: 800; color: var(--teal-dark); margin-top: 6px; padding-top: 6px; border-top: 1px dashed #cbd5e1; }
+  .totals .hint { font-size: 11.5px; color: var(--muted); margin-top: 4px; }
+  .form-grid { display: grid; gap: 9px; margin-top: 14px; }
+  .field label { display: block; font-size: 12px; font-weight: 700; color: #334155; margin-bottom: 4px; }
+  .field input, .field select, .field textarea {
+    width: 100%; border: 1px solid #cbd5e1; border-radius: 10px; padding: 9px 10px; background: #fff; outline: none;
+  }
+  .field input:focus, .field select:focus, .field textarea:focus { border-color: var(--teal); box-shadow: 0 0 0 3px rgba(15,118,110,.12); }
+  .field textarea { resize: vertical; min-height: 58px; }
+  .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+  .form-note { font-size: 11.5px; color: var(--muted); line-height: 1.45; margin-top: 4px; }
+  .form-error { color: var(--red); font-size: 12.5px; margin-top: 6px; font-weight: 600; }
+  .drawer-foot { padding: 10px 16px calc(14px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--line); background: var(--card); }
+  .primary-btn {
+    width: 100%; border: none; border-radius: 13px; padding: 13px; font-size: 15px; font-weight: 800;
+    background: var(--teal); color: #fff;
+  }
+  .primary-btn:disabled { background: #94a3b8; }
+  .primary-btn:active { background: var(--teal-dark); }
+  .footer-links { text-align: center; font-size: 11.5px; color: var(--muted); padding: 4px 0 0; }
+
+  /* ---- tracker modal ---- */
+  .modal { position: fixed; inset: 0; z-index: 60; background: rgba(15,23,42,.5); display: flex; align-items: center; justify-content: center; padding: 16px; }
+  .modal-card {
+    width: min(440px, 100%); max-height: 88dvh; overflow-y: auto; background: var(--card); border-radius: 18px;
+    padding: 18px 16px 16px; box-shadow: 0 20px 50px rgba(15,23,42,.3);
+  }
+  .modal-card h2 { margin: 0 0 2px; font-size: 18px; }
+  .order-id { font-size: 13px; color: var(--muted); margin-bottom: 12px; }
+  .order-id b { color: var(--teal-dark); font-size: 15px; letter-spacing: .3px; }
+  .steps { display: flex; flex-direction: column; gap: 0; margin: 12px 0 4px; }
+  .step { display: flex; gap: 10px; align-items: flex-start; position: relative; padding-bottom: 16px; }
+  .step:last-child { padding-bottom: 0; }
+  .step::before { content: ""; position: absolute; left: 9px; top: 20px; bottom: 0; width: 2px; background: var(--line); }
+  .step:last-child::before { display: none; }
+  .step .sdot { width: 20px; height: 20px; border-radius: 50%; border: 2px solid #cbd5e1; background: #fff; flex: 0 0 auto; display: flex; align-items: center; justify-content: center; font-size: 11px; color: #fff; z-index: 1; }
+  .step .slabel { font-size: 14px; color: var(--muted); font-weight: 600; }
+  .step .stime { font-size: 11.5px; color: var(--muted); }
+  .step.done .sdot { background: var(--teal); border-color: var(--teal); }
+  .step.done::before { background: var(--teal); }
+  .step.done .slabel { color: var(--text); }
+  .step.current .sdot { box-shadow: 0 0 0 4px rgba(15,118,110,.18); }
+  .step.current .slabel { color: var(--teal-dark); font-weight: 800; }
+  .step.cancelled .sdot { background: var(--red); border-color: var(--red); }
+  .status-cancelled { background: var(--red-soft); color: #991b1b; padding: 10px 12px; border-radius: 12px; font-size: 13.5px; font-weight: 700; margin-top: 8px; }
+  .status-current { background: var(--teal-soft); color: var(--teal-dark); padding: 10px 12px; border-radius: 12px; font-size: 14px; font-weight: 800; margin-top: 8px; }
+  .tracker-summary { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 13px; }
+  .tracker-summary .trow { display: flex; justify-content: space-between; gap: 10px; margin: 4px 0; }
+  .tracker-summary .trow span:first-child { color: var(--muted); flex: 0 0 auto; }
+  .tracker-summary .trow span:last-child { text-align: right; font-weight: 600; }
+  .tracker-meta { font-size: 11.5px; color: var(--muted); margin-top: 8px; }
+  .modal-actions { display: flex; gap: 8px; margin-top: 12px; }
+  .ghost-btn { border: 1px solid var(--line); background: #fff; color: #334155; border-radius: 12px; padding: 11px 12px; font-size: 14px; font-weight: 700; flex: 1 1 auto; }
+  .primary-btn.slim { padding: 11px 12px; font-size: 14px; flex: 1 1 auto; }
+
+  #toast {
+    position: fixed; left: 50%; bottom: calc(84px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%) translateY(20px);
+    background: #0f172a; color: #fff; padding: 9px 14px; border-radius: 999px; font-size: 13px; z-index: 80;
+    opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; max-width: 90vw; text-align: center;
+  }
+  #toast.show { opacity: .95; transform: translateX(-50%) translateY(0); }
+
+  @media (min-width: 720px) {
+    .brand h1 { font-size: 17px; }
+    .status-line { max-width: 340px; }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo" aria-hidden="true">약</div>
+      <div style="min-width:0">
+        <h1>우리약국 <span>(호치민)</span></h1>
+        <div class="status-line"><span id="shopDot" class="dot"></span><span id="shopStatus">영업 정보 확인 중…</span></div>
+      </div>
+    </div>
+    <button id="cartBtn" class="cart-btn" type="button" aria-label="장바구니 열기">
+      🛒 <span>장바구니</span><span id="cartCount" class="badge">0</span>
+    </button>
+  </header>
+
+  <div id="apiBanner" class="banner warn hidden" role="status">
+    ⚠️ AI 상담이 아직 설정되지 않았어요 — 운영자가 <b>Render → Environment</b>에 <code>ANTHROPIC_API_KEY</code>를 등록하면 바로 대화할 수 있습니다.
+  </div>
+
+  <main id="chatList" class="chat-list" aria-live="polite" aria-label="대화 내용"></main>
+
+  <div id="typing" class="typing hidden" aria-live="polite">
+    <span class="avatar" aria-hidden="true">약</span>
+    <span>답변을 준비하고 있어요</span>
+    <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+  </div>
+
+  <div id="quickChips" class="chips" aria-label="추천 질문">
+    <button class="chip" type="button">지금 영업해요?</button>
+    <button class="chip" type="button">감기약 추천해줘</button>
+    <button class="chip" type="button">타이레놀 있어요?</button>
+    <button class="chip" type="button">배달비 얼마예요?</button>
+    <button class="chip" type="button">품절 약 있어요?</button>
+  </div>
+
+  <form id="chatForm" class="composer" autocomplete="off">
+    <textarea id="chatInput" rows="1" maxlength="2000" placeholder="약 이름이나 증상을 적어주세요 (한국어 · Tiếng Việt · English)" enterkeyhint="send" aria-label="메시지 입력"></textarea>
+    <button id="sendBtn" type="submit">전송</button>
+  </form>
+</div>
+
+<!-- 장바구니 / 주문서 -->
+<div id="drawerBackdrop" class="backdrop hidden"></div>
+<aside id="cartDrawer" class="drawer hidden" role="dialog" aria-modal="true" aria-label="장바구니와 주문서">
+  <div class="drawer-head">
+    <h2>🛒 장바구니 <span id="drawerCount" style="color:#64748b;font-weight:600;font-size:13px"></span></h2>
+    <button id="drawerClose" class="icon-btn" type="button" aria-label="닫기">✕</button>
+  </div>
+  <div class="drawer-body">
+    <div id="cartItems"></div>
+    <div id="cartTotals" class="totals hidden"></div>
+
+    <form id="orderForm" class="form-grid" novalidate>
+      <div class="field-row">
+        <div class="field">
+          <label for="fName">주문자 이름 *</label>
+          <input id="fName" name="customer_name" type="text" maxlength="60" placeholder="예: 홍길동" autocomplete="name">
+        </div>
+        <div class="field">
+          <label for="fPhone">전화번호 *</label>
+          <input id="fPhone" name="phone" type="tel" maxlength="25" placeholder="예: 090 123 4567" autocomplete="tel">
+        </div>
+      </div>
+      <div class="field">
+        <label for="fAddress">배달 주소 (호치민 / 푸미흥) *</label>
+        <textarea id="fAddress" name="address" maxlength="300" placeholder="예: 푸미흥 Happy Valley Block I, B-12-05 (Tân Phong, Quận 7)"></textarea>
+      </div>
+      <div class="field">
+        <label for="fPayment">결제 방법 *</label>
+        <select id="fPayment" name="payment_method">
+          <option value="bank_transfer">계좌이체 (입금 확인 후 배달 출발)</option>
+          <option value="cash">현금 (약국 기사 배달 시)</option>
+          <option value="pay_on_delivery">배달 시 결제</option>
+        </select>
+        <div class="form-note">계좌이체를 권장해요. 현금 결제는 약국 기사 배달 시에만 가능하며 배달까지 1~2시간 걸릴 수 있어요.</div>
+      </div>
+      <div class="field">
+        <label for="fNote">요청 메모 (선택)</label>
+        <textarea id="fNote" name="note" maxlength="500" placeholder="예: 같은 약으로 부탁드려요 / 조제약 옵션(성인, 알러지 없음) 기재"></textarea>
+      </div>
+      <div id="formError" class="form-error hidden" role="alert"></div>
+    </form>
+  </div>
+  <div class="drawer-foot">
+    <button id="orderSubmit" class="primary-btn" type="button">주문 접수하기</button>
+    <div class="footer-links">주문 접수 후 약국 확인 → 준비 → 배달 출발 → 완료까지 실시간으로 안내드려요.</div>
+  </div>
+</aside>
+
+<!-- 주문 진행 상태 -->
+<div id="tracker" class="modal hidden" role="dialog" aria-modal="true" aria-label="주문 진행 상태">
+  <div class="modal-card">
+    <h2>주문 진행 상태</h2>
+    <div class="order-id">주문번호 <b id="trOrderId">-</b></div>
+    <div id="trStatus" class="status-current">불러오는 중…</div>
+    <div id="trSteps" class="steps"></div>
+    <div id="trSummary" class="tracker-summary"></div>
+    <div id="trMeta" class="tracker-meta"></div>
+    <div class="modal-actions">
+      <button id="trRefresh" class="ghost-btn" type="button">지금 확인</button>
+      <button id="trClose" class="primary-btn slim" type="button">새 주문하기</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(function () {
+  "use strict";
+
+  const STATUS_LABELS = {
+    pending: "접수 대기",
+    preparing: "준비 중",
+    delivering: "배달 출발",
+    completed: "배달 완료",
+    cancelled: "취소"
+  };
+  const STEP_FLOW = ["pending", "preparing", "delivering", "completed"];
+  const CART_KEY = "woori_cart_v1";
+  const ORDER_KEY = "woori_order_v1";
+
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, cls, text) => {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined && text !== null) node.textContent = text;
+    return node;
+  };
+  const esc = (value) => String(value === undefined || value === null ? "" : value)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  const safeUrl = (value) => {
+    const url = String(value || "").trim();
+    return /^https?:\/\//i.test(url) ? url : "";
+  };
+  const fmtVnd = (n) => Number(n || 0).toLocaleString("ko-KR") + "동";
+  const norm = (s) => String(s || "").replace(/\s+/g, "").toLowerCase();
+
+  // ---- state ----
+  let history = [];            // [{role, content}] for /api/chat
+  let cart = [];               // [{id, name, price_vnd, image_url, qty, option_note}]
+  let shopInfo = null;         // {status, hours, delivery, shop}
+  let aiConfigured = true;
+  let sending = false;
+  let tracker = { orderId: null, token: null, order: null, timer: null };
+
+  // ---- toast ----
+  let toastTimer = null;
+  function toast(message) {
+    const node = $("toast");
+    node.textContent = message;
+    node.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => node.classList.remove("show"), 2200);
+  }
+
+  // ---- markdown-lite (escape first, then format) ----
+  function formatReply(text) {
+    const raw = String(text || "").replace(/\r\n/g, "\n").trim();
+    if (!raw) return "";
+    const lines = raw.split("\n");
+    let html = "";
+    let inList = false;
+    const inline = (line) => esc(line)
+      .replace(/`([^`]+)`/g, "<code>$1</code>")
+      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    for (const line of lines) {
+      const trimmed = line.trim();
+      const bullet = trimmed.match(/^[-•*]\s+(.*)$/);
+      if (bullet) {
+        if (!inList) { html += "<ul>"; inList = true; }
+        html += "<li>" + inline(bullet[1]) + "</li>";
+        continue;
+      }
+      if (inList) { html += "</ul>"; inList = false; }
+      if (trimmed) html += "<p>" + inline(trimmed) + "</p>";
+    }
+    if (inList) html += "</ul>";
+    return html || "<p></p>";
+  }
+
+  function scrollToBottom() {
+    const list = $("chatList");
+    requestAnimationFrame(() => { list.scrollTop = list.scrollHeight; });
+  }
+
+  // ---- chat bubbles ----
+  function addMessage(role, text, products) {
+    const row = el("div", "msg " + role);
+    if (role === "assistant") {
+      const av = el("span", "avatar", "약");
+      av.setAttribute("aria-hidden", "true");
+      row.appendChild(av);
+    }
+    const body = el("div", "msg-body");
+    const bubble = el("div", "bubble");
+    bubble.innerHTML = formatReply(text);
+    body.appendChild(bubble);
+
+    if (role === "assistant" && Array.isArray(products) && products.length) {
+      const wrap = el("div", "cards");
+      wrap.setAttribute("aria-label", "상품 카드");
+      products.forEach((p) => wrap.appendChild(buildProductCard(p)));
+      body.appendChild(wrap);
+    }
+    row.appendChild(body);
+    $("chatList").appendChild(row);
+    scrollToBottom();
+  }
+
+  function buildProductCard(p) {
+    const card = el("div", "pcard" + (p.available ? "" : " is-out"));
+    const thumb = el("div", "thumb");
+    const imgUrl = safeUrl(p.image_url);
+    if (imgUrl) {
+      const img = document.createElement("img");
+      img.src = imgUrl;
+      img.alt = p.name || "상품 사진";
+      img.loading = "lazy";
+      img.referrerPolicy = "no-referrer";
+      img.onerror = () => { img.remove(); thumb.textContent = "💊"; };
+      thumb.appendChild(img);
+    } else {
+      thumb.textContent = "💊";
+    }
+    if (p.sold_out) {
+      thumb.appendChild(el("span", "badge-sold", "품절"));
+    } else if (p.paused) {
+      thumb.appendChild(el("span", "badge-sold badge-paused", "판매중지"));
+    }
+    card.appendChild(thumb);
+
+    const info = el("div", "info");
+    if (p.category_name) info.appendChild(el("span", "cat", p.category_name));
+    info.appendChild(el("div", "name", p.name || "상품"));
+    info.appendChild(el("div", "price", fmtVnd(p.price_vnd)));
+    if (p.description) info.appendChild(el("div", "desc", p.description));
+
+    let optInput = null;
+    if (p.has_options && p.available) {
+      if (p.options_summary) {
+        const hint = el("div", "opt-hint", "옵션: " + p.options_summary);
+        hint.title = p.options_summary;
+        info.appendChild(hint);
+      }
+      optInput = document.createElement("input");
+      optInput.className = "opt-input";
+      optInput.maxLength = 200;
+      optInput.placeholder = "옵션 메모 (예: 성인, 알러지 없음)";
+      optInput.setAttribute("aria-label", (p.name || "상품") + " 옵션 메모");
+      info.appendChild(optInput);
+    }
+
+    const btn = el("button", "add-btn");
+    btn.type = "button";
+    if (!p.available) {
+      btn.disabled = true;
+      btn.textContent = p.sold_out ? "품절" : (p.paused ? "판매중지" : "주문 불가");
+    } else {
+      btn.textContent = "담기";
+      btn.addEventListener("click", () => {
+        const optionNote = optInput ? optInput.value.trim() : "";
+        addToCart(p, optionNote);
+        btn.textContent = "담았어요 ✓";
+        setTimeout(() => { btn.textContent = "담기"; }, 1200);
+      });
+    }
+    info.appendChild(btn);
+    card.appendChild(info);
+    return card;
+  }
+
+  // ---- chat send ----
+  async function sendMessage(text) {
+    const message = String(text || "").trim();
+    if (!message || sending) return;
+    sending = true;
+    $("sendBtn").disabled = true;
+    $("chatInput").value = "";
+    autoGrow();
+
+    history.push({ role: "user", content: message });
+    addMessage("user", message);
+    $("typing").classList.remove("hidden");
+
+    try {
+      const resp = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messages: history.slice(-24), cart: cartSummaryForApi() })
+      });
+      let data = null;
+      try { data = await resp.json(); } catch (e) { data = null; }
+      if (!data) {
+        throw new Error("서버 응답을 읽지 못했어요");
+      }
+      const reply = data.reply || "답변을 받지 못했어요. 잠시 후 다시 시도해 주세요.";
+      addMessage("assistant", reply, data.products || []);
+      history.push({ role: "assistant", content: reply });
+      if (data.shop) applyShopInfo({ shop: data.shop, status: data.shop, hours: { open: data.shop.open, close: data.shop.close }, delivery: { delivery_fee_vnd: data.shop.delivery_fee_vnd, min_order_vnd: data.shop.min_order_vnd } });
+      if (data.code === "missing_api_key") {
+        aiConfigured = false;
+        $("apiBanner").classList.remove("hidden");
+      }
+    } catch (err) {
+      history.pop(); // 실패한 질문은 다시 보낼 수 있게 대화 기록에서 뺀다
+      addMessage("assistant", "연결이 조금 불안정해요. 네트워크를 확인하고 다시 보내 주세요. 🙏");
+    } finally {
+      sending = false;
+      $("sendBtn").disabled = false;
+      $("typing").classList.add("hidden");
+      scrollToBottom();
+      $("chatInput").focus();
+    }
+  }
+
+  function cartSummaryForApi() {
+    return cart.slice(0, 20).map((it) => ({
+      id: it.id, name: it.name, qty: it.qty, price_vnd: it.price_vnd
+    }));
+  }
+
+  function autoGrow() {
+    const ta = $("chatInput");
+    ta.style.height = "auto";
+    ta.style.height = Math.min(ta.scrollHeight, 120) + "px";
+  }
+
+  // ---- shop info ----
+  function applyShopInfo(info) {
+    if (!info) return;
+    shopInfo = info;
+    const status = info.status || {};
+    const hours = info.hours || {};
+    const dot = $("shopDot");
+    dot.className = "dot";
+    let text = status.summary || "";
+    if (status.is_open_now === true && status.is_delivery_now === true) {
+      dot.classList.add("open");
+      text = "지금 영업 중 · 배달 가능";
+      if (hours.open && hours.close) text += " (" + hours.open + "~" + hours.close + ")";
+    } else if (status.is_open_now === true) {
+      dot.classList.add("warn");
+      text = "영업 중 · 지금은 배달 시간이 아니에요";
+    } else if (status.is_open_now === false) {
+      text = "지금은 영업시간이 아니에요" + (hours.open && hours.close ? " (" + hours.open + "~" + hours.close + ")" : "");
+    }
+    $("shopStatus").textContent = text || "우리약국(호치민)";
+    if (status.summary && status.is_open_now === false) $("shopDot").title = status.summary;
+    renderCart();
+  }
+
+  async function loadShop() {
+    try {
+      const resp = await fetch("/api/shop");
+      const data = await resp.json();
+      if (data && data.ok) applyShopInfo(data);
+    } catch (e) { /* 상태 표시는 실패해도 대화는 가능 */ }
+  }
+
+  async function loadStatus() {
+    try {
+      const resp = await fetch("/api/status");
+      const data = await resp.json();
+      aiConfigured = !!data.ai_configured;
+      $("apiBanner").classList.toggle("hidden", aiConfigured);
+    } catch (e) { /* ignore */ }
+  }
+
+  // ---- cart ----
+  function loadCart() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(CART_KEY) || "[]");
+      cart = Array.isArray(raw) ? raw.filter((it) => it && it.name && Number(it.qty) > 0) : [];
+    } catch (e) { cart = []; }
+  }
+  function saveCart() {
+    try { localStorage.setItem(CART_KEY, JSON.stringify(cart)); } catch (e) { /* ignore */ }
+  }
+  function cartKey(id, optionNote) { return String(id || "") + "||" + String(optionNote || "").trim(); }
+  function cartCount() { return cart.reduce((s, it) => s + Number(it.qty || 0), 0); }
+  function cartSubtotal() { return cart.reduce((s, it) => s + Number(it.price_vnd || 0) * Number(it.qty || 0), 0); }
+
+  function addToCart(product, optionNote) {
+    const note = String(optionNote || "").trim();
+    const key = cartKey(product.id, note);
+    const existing = cart.find((it) => cartKey(it.id, it.option_note) === key);
+    if (existing) {
+      existing.qty = Math.min(99, Number(existing.qty) + 1);
+    } else {
+      if (cart.length >= 30) { toast("한 번에 최대 30종류까지 담을 수 있어요"); return; }
+      const item = {
+        id: String(product.id || ""),
+        name: product.name || "상품",
+        price_vnd: Number(product.price_vnd || 0),
+        image_url: safeUrl(product.image_url),
+        qty: 1,
+        option_note: note
+      };
+      cart.push(item);
+    }
+    saveCart();
+    renderCart();
+    toast("장바구니에 담았어요 · " + (note ? product.name + " (" + note + ")" : product.name));
+  }
+
+  function renderCart() {
+    $("cartCount").textContent = String(cartCount());
+    $("drawerCount").textContent = cart.length ? "(" + cartCount() + "개)" : "";
+
+    const box = $("cartItems");
+    box.innerHTML = "";
+    const totals = $("cartTotals");
+
+    if (!cart.length) {
+      box.appendChild(el("div", "cart-empty", "장바구니가 비어 있어요.\nAI 상담에서 상품 카드의 [담기]를 눌러 주세요."));
+      totals.classList.add("hidden");
+      $("orderSubmit").disabled = true;
+      return;
+    }
+    $("orderSubmit").disabled = false;
+
+    cart.forEach((it, index) => {
+      const row = el("div", "cart-item");
+      if (it.image_url) {
+        const img = document.createElement("img");
+        img.className = "ci-img"; img.src = it.image_url; img.alt = ""; img.loading = "lazy"; img.referrerPolicy = "no-referrer";
+        img.onerror = () => { img.replaceWith(el("div", "ci-img")); };
+        row.appendChild(img);
+      } else {
+        const ph = el("div", "ci-img");
+        ph.textContent = "💊"; ph.style.display = "flex"; ph.style.alignItems = "center"; ph.style.justifyContent = "center";
+        row.appendChild(ph);
+      }
+      const main = el("div", "ci-main");
+      main.appendChild(el("div", "ci-name", it.name));
+      if (it.option_note) main.appendChild(el("div", "ci-opt", "옵션: " + it.option_note));
+      main.appendChild(el("div", "ci-price", fmtVnd(it.price_vnd) + " × " + it.qty + " = " + fmtVnd(it.price_vnd * it.qty)));
+      row.appendChild(main);
+
+      const side = el("div", "ci-side");
+      const qty = el("div", "qty");
+      const minus = el("button", null, "−"); minus.type = "button"; minus.setAttribute("aria-label", "수량 줄이기");
+      minus.addEventListener("click", () => { if (it.qty > 1) { it.qty -= 1; } else { cart.splice(index, 1); } saveCart(); renderCart(); });
+      const num = el("span", null, String(it.qty));
+      const plus = el("button", null, "+"); plus.type = "button"; plus.setAttribute("aria-label", "수량 늘리기");
+      plus.addEventListener("click", () => { it.qty = Math.min(99, it.qty + 1); saveCart(); renderCart(); });
+      qty.appendChild(minus); qty.appendChild(num); qty.appendChild(plus);
+      side.appendChild(qty);
+      const rm = el("button", "ci-remove", "빼기"); rm.type = "button";
+      rm.addEventListener("click", () => { cart.splice(index, 1); saveCart(); renderCart(); });
+      side.appendChild(rm);
+      row.appendChild(side);
+      box.appendChild(row);
+    });
+
+    const delivery = (shopInfo && shopInfo.delivery) || {};
+    const fee = Math.max(0, Number(delivery.delivery_fee_vnd || 0));
+    const minOrder = Math.max(0, Number(delivery.min_order_vnd || 0));
+    const subtotal = cartSubtotal();
+    const total = subtotal + fee;
+
+    totals.innerHTML = "";
+    const row1 = el("div", "row"); row1.appendChild(el("span", null, "상품 합계")); row1.appendChild(el("b", null, fmtVnd(subtotal)));
+    const row2 = el("div", "row"); row2.appendChild(el("span", null, "배달비")); row2.appendChild(el("b", null, fee === 0 ? "무료" : fmtVnd(fee)));
+    const row3 = el("div", "row total"); row3.appendChild(el("span", null, "결제 예정 금액")); row3.appendChild(el("span", null, fmtVnd(total)));
+    totals.appendChild(row1); totals.appendChild(row2); totals.appendChild(row3);
+    const hintParts = [];
+    if (delivery.estimated_time_text) hintParts.push("배달 예상 " + delivery.estimated_time_text);
+    if (minOrder > 0) hintParts.push(subtotal < minOrder ? ("최소주문금액 " + fmtVnd(minOrder) + " — 금액이 부족해요") : ("최소주문금액 " + fmtVnd(minOrder) + " 충족"));
+    hintParts.push("정확한 배달비는 주문 확인 시 안내드려요.");
+    totals.appendChild(el("div", "hint", hintParts.join(" · ")));
+    totals.classList.remove("hidden");
+  }
+
+  function openDrawer() {
+    $("drawerBackdrop").classList.remove("hidden");
+    $("cartDrawer").classList.remove("hidden");
+    renderCart();
+    document.body.style.overflow = "hidden";
+  }
+  function closeDrawer() {
+    $("drawerBackdrop").classList.add("hidden");
+    $("cartDrawer").classList.add("hidden");
+    document.body.style.overflow = "";
+  }
+
+  function showFormError(message) {
+    const node = $("formError");
+    node.textContent = message || "";
+    node.classList.toggle("hidden", !message);
+  }
+
+  async function submitOrder() {
+    showFormError("");
+    if (!cart.length) { showFormError("장바구니가 비어 있어요. 상품을 먼저 담아주세요."); return; }
+    const name = $("fName").value.trim();
+    const phone = $("fPhone").value.trim();
+    const address = $("fAddress").value.trim();
+    const payment = $("fPayment").value;
+    const note = $("fNote").value.trim();
+
+    if (!name) { showFormError("주문자 이름을 입력해 주세요."); $("fName").focus(); return; }
+    if (!phone || phone.replace(/\D/g, "").length < 8) { showFormError("전화번호를 정확히 입력해 주세요. (예: +84 366 551 106)"); $("fPhone").focus(); return; }
+    if (address.length < 5) { showFormError("배달 주소를 자세히 입력해 주세요. (동·호수까지)"); $("fAddress").focus(); return; }
+
+    const payload = {
+      customer_name: name,
+      phone: phone,
+      address: address,
+      payment_method: payment,
+      note: note,
+      items: cart.map((it) => ({
+        id: it.id, name: it.name, price_vnd: Number(it.price_vnd), qty: Number(it.qty),
+        option_note: it.option_note || ""
+      }))
+    };
+
+    const btn = $("orderSubmit");
+    btn.disabled = true;
+    btn.textContent = "접수 중…";
+    try {
+      const resp = await fetch("/api/orders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok || !data || !data.ok) {
+        const msg = (data && data.error) || "주문 접수에 실패했어요. 잠시 후 다시 시도해 주세요.";
+        showFormError(msg);
+        return;
+      }
+      cart = [];
+      saveCart();
+      renderCart();
+      $("fNote").value = "";
+      closeDrawer();
+      toast("주문이 접수되었어요 · " + data.order_id);
+      startTracker(data.order_id, data.order_token, data.order);
+    } catch (err) {
+      showFormError("네트워크 연결이 원활하지 않아요. 다시 시도해 주세요.");
+    } finally {
+      btn.disabled = cart.length === 0;
+      btn.textContent = "주문 접수하기";
+    }
+  }
+
+  // ---- order tracker ----
+  function saveTracker() {
+    try {
+      if (tracker.orderId && tracker.token) {
+        localStorage.setItem(ORDER_KEY, JSON.stringify({ order_id: tracker.orderId, token: tracker.token }));
+      } else {
+        localStorage.removeItem(ORDER_KEY);
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  function startTracker(orderId, token, order) {
+    tracker.orderId = orderId;
+    tracker.token = token;
+    tracker.order = order || null;
+    saveTracker();
+    $("tracker").classList.remove("hidden");
+    document.body.style.overflow = "hidden";
+    renderTracker();
+    pollOrder();
+    if (tracker.timer) clearInterval(tracker.timer);
+    tracker.timer = setInterval(pollOrder, 5000);
+  }
+
+  function stopTracker(clearSaved) {
+    if (tracker.timer) clearInterval(tracker.timer);
+    tracker.timer = null;
+    $("tracker").classList.add("hidden");
+    document.body.style.overflow = "";
+    if (clearSaved) {
+      tracker.orderId = null; tracker.token = null; tracker.order = null;
+      saveTracker();
+    }
+  }
+
+  async function pollOrder() {
+    if (!tracker.orderId || !tracker.token) return;
+    try {
+      const url = "/api/orders/" + encodeURIComponent(tracker.orderId) + "?token=" + encodeURIComponent(tracker.token);
+      const resp = await fetch(url);
+      const data = await resp.json().catch(() => null);
+      if (data && data.ok && data.order) {
+        tracker.order = data.order;
+        applyTrackerTime(data.server_time);
+        renderTracker();
+        if (data.order.status === "completed" || data.order.status === "cancelled") {
+          if (tracker.timer) clearInterval(tracker.timer);
+          tracker.timer = null;
+        }
+      } else if (resp.status === 404) {
+        $("trMeta").textContent = "주문 정보를 찾을 수 없어요. 주문번호를 확인해 주세요.";
+      }
+    } catch (e) {
+      $("trMeta").textContent = "상태 확인 중 연결이 원활하지 않아요. 계속 다시 확인할게요…";
+    }
+  }
+
+  let trackerCheckedAt = "";
+  function applyTrackerTime(serverTime) {
+    trackerCheckedAt = serverTime ? String(serverTime).replace("T", " ").slice(0, 19) : "";
+  }
+
+  function renderTracker() {
+    const order = tracker.order;
+    $("trOrderId").textContent = tracker.orderId || "-";
+    if (!order) return;
+    const status = order.status || "pending";
+    const statusBox = $("trStatus");
+    if (status === "cancelled") {
+      statusBox.className = "status-cancelled";
+      statusBox.textContent = "주문이 취소되었습니다. 궁금한 점은 약국으로 연락해 주세요 (" + ((shopInfo && shopInfo.shop && shopInfo.shop.phone) || "+84 366 551 106") + ")";
+    } else {
+      statusBox.className = "status-current";
+      statusBox.textContent = "현재 상태: " + (order.status_label || STATUS_LABELS[status] || status);
+    }
+
+    const times = {};
+    (order.history || []).forEach((h) => { if (!times[h.status]) times[h.status] = h.at; });
+
+    const stepsBox = $("trSteps");
+    stepsBox.innerHTML = "";
+    if (status === "cancelled") {
+      const step = el("div", "step cancelled");
+      step.appendChild(el("div", "sdot", "✕"));
+      const txt = el("div");
+      txt.appendChild(el("div", "slabel", "취소"));
+      if (times.cancelled) txt.appendChild(el("div", "stime", String(times.cancelled).replace("T", " ").slice(0, 16)));
+      step.appendChild(txt);
+      stepsBox.appendChild(step);
+    } else {
+      const currentIndex = STEP_FLOW.indexOf(status);
+      STEP_FLOW.forEach((code, idx) => {
+        const step = el("div", "step" + (idx <= currentIndex ? " done" : "") + (idx === currentIndex ? " current" : ""));
+        step.appendChild(el("div", "sdot", idx <= currentIndex ? "✓" : ""));
+        const txt = el("div");
+        txt.appendChild(el("div", "slabel", STATUS_LABELS[code]));
+        if (times[code]) txt.appendChild(el("div", "stime", String(times[code]).replace("T", " ").slice(0, 16)));
+        step.appendChild(txt);
+        stepsBox.appendChild(step);
+      });
+    }
+
+    const summary = $("trSummary");
+    summary.innerHTML = "";
+    (order.items || []).forEach((it) => {
+      const row = el("div", "trow");
+      const label = it.name + (it.option_note ? " (" + it.option_note + ")" : "") + " ×" + it.qty;
+      row.appendChild(el("span", null, label));
+      row.appendChild(el("span", null, fmtVnd(it.line_total_vnd !== undefined ? it.line_total_vnd : it.price_vnd * it.qty)));
+      summary.appendChild(row);
+    });
+    const trow = el("div", "trow");
+    trow.appendChild(el("span", null, "결제 예정 (" + (order.payment_label || "") + ")"));
+    trow.appendChild(el("span", null, fmtVnd(order.total_vnd)));
+    summary.appendChild(trow);
+
+    $("trMeta").textContent = "5초마다 자동으로 새로고침돼요" + (trackerCheckedAt ? " · 마지막 확인 " + trackerCheckedAt.slice(11) : "") + " · 주문 시각 " + String(order.created_at || "").replace("T", " ").slice(0, 16);
+  }
+
+  function restoreTracker() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(ORDER_KEY) || "null");
+      if (saved && saved.order_id && saved.token) {
+        tracker.orderId = saved.order_id;
+        tracker.token = saved.token;
+        $("tracker").classList.remove("hidden");
+        document.body.style.overflow = "hidden";
+        pollOrder();
+        tracker.timer = setInterval(pollOrder, 5000);
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  // ---- welcome ----
+  function addWelcome() {
+    let text = "안녕하세요! 우리약국(호치민) 주문 도우미입니다. 💊\n\n" +
+      "약 이름이나 증상을 말해 주시면 실시간 가격·재고를 확인해 드려요. 상품 카드의 [담기]를 누르면 장바구니에 담기고, 주문서를 보내면 약국으로 접수됩니다.\n\n" +
+      "한국어 · Tiếng Việt · English 모두 괜찮아요.";
+    if (shopInfo && shopInfo.delivery) {
+      const d = shopInfo.delivery;
+      text += "\n\n- 배달비: " + (d.delivery_fee_text || (Number(d.delivery_fee_vnd || 0) === 0 ? "무료" : fmtVnd(d.delivery_fee_vnd)));
+      if (d.estimated_time_text) text += " · 배달 예상 " + d.estimated_time_text;
+      if (Number(d.min_order_vnd || 0) > 0) text += " · 최소주문 " + fmtVnd(d.min_order_vnd);
+    }
+    addMessage("assistant", text);
+  }
+
+  // ---- events ----
+  $("chatForm").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    sendMessage($("chatInput").value);
+  });
+  $("chatInput").addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
+      ev.preventDefault();
+      sendMessage($("chatInput").value);
+    }
+  });
+  $("chatInput").addEventListener("input", autoGrow);
+  $("quickChips").addEventListener("click", (ev) => {
+    const chip = ev.target.closest(".chip");
+    if (chip) sendMessage(chip.textContent);
+  });
+  $("cartBtn").addEventListener("click", openDrawer);
+  $("drawerClose").addEventListener("click", closeDrawer);
+  $("drawerBackdrop").addEventListener("click", closeDrawer);
+  $("orderSubmit").addEventListener("click", submitOrder);
+  $("trRefresh").addEventListener("click", () => { pollOrder(); });
+  $("trClose").addEventListener("click", () => stopTracker(true));
+
+  // ---- init ----
+  loadCart();
+  renderCart();
+  loadShop().then(() => { addWelcome(); });
+  loadStatus();
+  restoreTracker();
+})();
+</script>
+</body>
+</html>

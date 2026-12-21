@@ -20,17 +20,25 @@ import hmac
 import json
 import logging
 import os
+from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
+from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+import admin_auth
+import ai_chat
+import orders
+from ai_chat import PharmacyChat
 from deliveryk import DeliveryKClient, DeliveryKError, now_iso
+from notifications import new_order_message, send_telegram, telegram_configured
+from rate_limit import SlidingWindowLimiter
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 TOOL_NAMES = [
     "get_shop_info",
     "search_menu",
@@ -211,20 +219,321 @@ async def health(request: Request) -> Response:
         "auth": "bearer" if AUTH_TOKEN else "none",
         "cache_ttl_seconds": int(client.cache_ttl),
         "tools": TOOL_NAMES,
+        "chat_endpoint": "/chat",
+        "admin_endpoint": "/admin",
+        "ai_chat": "configured" if chat_service.is_configured() else "missing_api_key",
+        "admin_password": "custom" if not admin_auth.using_default_password() else "default",
         "time": now_iso(),
     })
 
 
 @mcp.custom_route("/", methods=["GET"])
 async def index(request: Request) -> Response:
+    # 브라우저로 들어오면 고객용 AI 주문 채팅(/chat)으로 보낸다.
+    # API 클라이언트(*/* Accept)에는 기존처럼 JSON 안내를 돌려준다.
+    if "text/html" in (request.headers.get("accept") or "").lower():
+        return RedirectResponse(url="/chat", status_code=307)
     return JSONResponse({
         "service": "우리약국(호치민) 배달K 실시간 MCP 서버",
         "version": VERSION,
         "mcp_endpoint": "/mcp",
         "health_endpoint": "/health",
+        "chat_endpoint": "/chat",
+        "admin_endpoint": "/admin",
         "auth": "Authorization: Bearer <MCP_AUTH_TOKEN>" if AUTH_TOKEN else "none (로그인 없음)",
         "tools": TOOL_NAMES,
     })
+
+
+# ---------------------------------------------------------------------------
+# 우리약국 자체 웹 주문: AI 주문 상담(/chat) · 약사 주문판(/admin) · 주문 API
+# ---------------------------------------------------------------------------
+
+BASE_DIR = Path(__file__).resolve().parent
+WEB_DIR = BASE_DIR / "web"
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int((os.getenv(name) or "").strip() or default)
+    except ValueError:
+        return default
+
+
+order_store = orders.OrderStore()
+chat_limiter = SlidingWindowLimiter(_env_int("CHAT_RATE_LIMIT", 30), 60.0)
+order_limiter = SlidingWindowLimiter(_env_int("ORDER_RATE_LIMIT", 20), 60.0)
+
+# Claude Tool Use 도구 → 이 파일의 배달K 실시간 조회 함수 그대로 연결
+chat_service = PharmacyChat({
+    "get_shop_info": get_shop_info,
+    "search_menu": search_menu,
+    "list_categories": list_categories,
+    "get_category_items": get_category_items,
+    "get_sold_out_items": get_sold_out_items,
+})
+
+
+def _client_ip(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for") or ""
+    if forwarded:
+        first = forwarded.split(",")[0].strip()
+        if first:
+            return first
+    return request.client.host if request.client else "unknown"
+
+
+def _is_https(request: Request) -> bool:
+    proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+    if proto:
+        return proto == "https"
+    return request.url.scheme == "https"
+
+
+def _read_web(name: str) -> str:
+    return (WEB_DIR / name).read_text(encoding="utf-8")
+
+
+def _admin_authed(request: Request) -> bool:
+    return admin_auth.verify_session(request.cookies.get(admin_auth.COOKIE_NAME)) is not None
+
+
+def _unauthorized() -> JSONResponse:
+    return JSONResponse(
+        {"ok": False, "code": "unauthorized", "error": "관리자 로그인이 필요합니다."},
+        status_code=401,
+    )
+
+
+@mcp.custom_route("/chat", methods=["GET"])
+async def chat_page(request: Request) -> Response:
+    """고객용 AI 주문 상담 페이지."""
+    return HTMLResponse(_read_web("chat.html"), headers={"Cache-Control": "no-cache"})
+
+
+@mcp.custom_route("/admin", methods=["GET"])
+async def admin_page(request: Request) -> Response:
+    """약사용 주문판 페이지 (로그인은 /api/admin/login)."""
+    return HTMLResponse(_read_web("admin.html"), headers={"Cache-Control": "no-cache"})
+
+
+@mcp.custom_route("/api/status", methods=["GET"])
+async def api_status(request: Request) -> Response:
+    """웹 화면이 AI 상담 설정 여부 등을 확인한다."""
+    return JSONResponse({
+        "ok": True,
+        "service": "woori-pharmacy-web-order",
+        "version": VERSION,
+        "shop_id": client.shop_id,
+        "ai_configured": chat_service.is_configured(),
+        "chat_model": chat_service.model,
+        "chat_endpoint": "/chat",
+        "admin_endpoint": "/admin",
+        "time": now_iso(),
+    })
+
+
+@mcp.custom_route("/api/shop", methods=["GET"])
+async def api_shop(request: Request) -> Response:
+    """매장 상태·영업시간·배달 정보 (배달K 실시간)."""
+    try:
+        info = await run_in_threadpool(client.get_shop_info)
+    except DeliveryKError as exc:
+        return JSONResponse({"ok": False, "code": "deliveryk_error", "error": f"매장 정보를 불러오지 못했습니다: {exc}"}, status_code=502)
+    except Exception as exc:  # noqa: BLE001
+        log.exception("api_shop 실패")
+        return JSONResponse({"ok": False, "code": "deliveryk_error", "error": f"매장 정보를 불러오지 못했습니다: {exc}"}, status_code=502)
+    return JSONResponse({
+        "ok": True,
+        "shop": info.get("shop") or {},
+        "status": info.get("status") or {},
+        "hours": info.get("hours") or {},
+        "delivery": info.get("delivery") or {},
+        "fetched_at": info.get("fetched_at"),
+    })
+
+
+@mcp.custom_route("/api/chat", methods=["POST"])
+async def api_chat(request: Request) -> Response:
+    """Claude Tool Use 기반 AI 주문 상담."""
+    try:
+        payload = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"ok": False, "code": "bad_json", "reply": "요청 형식이 올바르지 않습니다."}, status_code=400)
+    if not isinstance(payload, dict):
+        return JSONResponse({"ok": False, "code": "bad_json", "reply": "요청 형식이 올바르지 않습니다."}, status_code=400)
+    try:
+        messages = ai_chat.validate_chat_messages(payload.get("messages"))
+    except ai_chat.ChatInputError as exc:
+        return JSONResponse({"ok": False, "code": "bad_request", "reply": str(exc)}, status_code=400)
+
+    allowed, retry_after = chat_limiter.allow(_client_ip(request))
+    if not allowed:
+        return JSONResponse(
+            {"ok": False, "code": "rate_limited", "reply": "메시지를 너무 빠르게 보내고 있어요. 잠시 후 다시 시도해 주세요."},
+            status_code=429,
+            headers={"Retry-After": str(retry_after)},
+        )
+
+    cart = payload.get("cart") if isinstance(payload.get("cart"), list) else None
+    result = await run_in_threadpool(chat_service.chat, messages, cart)
+    return JSONResponse(result)
+
+
+@mcp.custom_route("/api/orders", methods=["POST"])
+async def api_create_order(request: Request) -> Response:
+    """고객 주문 접수 → SQLite 저장, 주문번호 + order_token 반환."""
+    try:
+        payload = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"ok": False, "code": "bad_json", "error": "요청 형식이 올바르지 않습니다."}, status_code=400)
+    try:
+        clean = orders.validate_order_payload(payload)
+    except orders.OrderError as exc:
+        return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
+
+    allowed, retry_after = order_limiter.allow(_client_ip(request))
+    if not allowed:
+        return JSONResponse(
+            {"ok": False, "code": "rate_limited", "error": "주문 요청이 너무 많아요. 잠시 후 다시 시도해 주세요."},
+            status_code=429,
+            headers={"Retry-After": str(retry_after)},
+        )
+
+    delivery_fee = 0
+    min_order = 0
+    try:
+        info = await run_in_threadpool(client.get_shop_info)
+        delivery = info.get("delivery") or {}
+        delivery_fee = max(0, int(delivery.get("delivery_fee_vnd") or 0))
+        min_order = max(0, int(delivery.get("min_order_vnd") or 0))
+    except Exception as exc:  # noqa: BLE001 - 매장 정보 실패가 주문을 막지 않는다
+        log.warning("주문 접수 중 매장 정보 조회 실패(배달비 0으로 진행): %s", exc)
+    if min_order and clean["subtotal_vnd"] < min_order:
+        return JSONResponse(
+            {"ok": False, "code": "min_order", "error": f"최소주문금액은 {min_order:,}동입니다. 장바구니 금액을 확인해 주세요."},
+            status_code=400,
+        )
+
+    order, token = await run_in_threadpool(order_store.create_order, clean, delivery_fee)
+    if telegram_configured():
+        try:
+            await run_in_threadpool(send_telegram, new_order_message(order))
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Telegram 알림 전송 실패(무시): %s", exc)
+    return JSONResponse(
+        {"ok": True, "order_id": order["order_id"], "order_token": token, "order": order},
+        status_code=201,
+    )
+
+
+@mcp.custom_route("/api/orders/{order_id}", methods=["GET"])
+async def api_get_order(request: Request) -> Response:
+    """고객이 주문번호 + 토큰으로 진행 상태를 5초마다 확인한다."""
+    order_id = request.path_params.get("order_id", "")
+    token = request.query_params.get("token", "")
+    order = order_store.get_order(order_id, token=token)
+    if order is None:
+        return JSONResponse(
+            {"ok": False, "code": "not_found", "error": "주문을 찾을 수 없습니다. 주문번호와 토큰을 확인해 주세요."},
+            status_code=404,
+        )
+    return JSONResponse({"ok": True, "order": order, "server_time": now_iso()})
+
+
+# -- 약사 관리자 API -------------------------------------------------------
+
+@mcp.custom_route("/api/admin/login", methods=["POST"])
+async def admin_login(request: Request) -> Response:
+    try:
+        payload = await request.json()
+    except Exception:  # noqa: BLE001
+        payload = {}
+    ip = _client_ip(request)
+    locked, retry_after = admin_auth.is_locked_out(ip)
+    if locked:
+        return JSONResponse(
+            {"ok": False, "code": "locked_out", "error": f"로그인 시도가 너무 많습니다. {retry_after}초 후 다시 시도해 주세요."},
+            status_code=429,
+            headers={"Retry-After": str(retry_after)},
+        )
+    password = payload.get("password") if isinstance(payload, dict) else None
+    if not admin_auth.check_password(password):
+        admin_auth.record_failure(ip)
+        return JSONResponse({"ok": False, "code": "invalid_password", "error": "비밀번호가 올바르지 않습니다."}, status_code=401)
+    admin_auth.clear_failures(ip)
+    response = JSONResponse({
+        "ok": True,
+        "default_password": admin_auth.using_default_password(),
+        "session_ttl_seconds": admin_auth.SESSION_TTL_SECONDS,
+    })
+    response.set_cookie(
+        admin_auth.COOKIE_NAME,
+        admin_auth.create_session(),
+        max_age=admin_auth.SESSION_TTL_SECONDS,
+        httponly=True,
+        samesite="lax",
+        secure=_is_https(request),
+        path="/",
+    )
+    return response
+
+
+@mcp.custom_route("/api/admin/logout", methods=["POST"])
+async def admin_logout(request: Request) -> Response:
+    response = JSONResponse({"ok": True})
+    response.delete_cookie(admin_auth.COOKIE_NAME, path="/")
+    return response
+
+
+@mcp.custom_route("/api/admin/me", methods=["GET"])
+async def admin_me(request: Request) -> Response:
+    authed = _admin_authed(request)
+    return JSONResponse({
+        "ok": True,
+        "authenticated": authed,
+        "default_password": admin_auth.using_default_password() if authed else None,
+        "session_ttl_seconds": admin_auth.SESSION_TTL_SECONDS,
+        "ai_configured": chat_service.is_configured(),
+    })
+
+
+@mcp.custom_route("/api/admin/orders", methods=["GET"])
+async def admin_orders(request: Request) -> Response:
+    if not _admin_authed(request):
+        return _unauthorized()
+    status = request.query_params.get("status")
+    try:
+        limit = int(request.query_params.get("limit") or 200)
+    except ValueError:
+        limit = 200
+    try:
+        items = order_store.list_orders(status=status, limit=limit)
+    except orders.OrderError as exc:
+        return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
+    return JSONResponse({
+        "ok": True,
+        "orders": items,
+        "counts": order_store.status_counts(),
+        "server_time": now_iso(),
+    })
+
+
+@mcp.custom_route("/api/admin/orders/{order_id}/status", methods=["POST"])
+async def admin_order_status(request: Request) -> Response:
+    if not _admin_authed(request):
+        return _unauthorized()
+    order_id = request.path_params.get("order_id", "")
+    try:
+        payload = await request.json()
+    except Exception:  # noqa: BLE001
+        payload = {}
+    new_status = payload.get("status") if isinstance(payload, dict) else None
+    try:
+        order, changed = order_store.update_status(order_id, new_status)
+    except orders.OrderError as exc:
+        return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
+    return JSONResponse({"ok": True, "changed": changed, "order": order, "server_time": now_iso()})
 
 
 # ---------------------------------------------------------------------------

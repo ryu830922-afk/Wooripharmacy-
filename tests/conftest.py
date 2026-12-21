@@ -1,0 +1,242 @@
+# -*- coding: utf-8 -*-
+"""pytest 공통 준비 — 테스트 전용 임시 SQLite 경로와 환경변수."""
+
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+# server 모듈을 import 하기 전에 테스트용 환경을 만든다.
+_TMP_DIR = tempfile.mkdtemp(prefix="woori-pharmacy-tests-")
+os.environ["ORDERS_DB_PATH"] = str(Path(_TMP_DIR) / "orders.db")
+for _key in (
+    "ANTHROPIC_API_KEY",
+    "ADMIN_PASSWORD",
+    "MCP_AUTH_TOKEN",
+    "TELEGRAM_BOT_TOKEN",
+    "TELEGRAM_CHAT_ID",
+    "CLAUDE_MODEL",
+):
+    os.environ.pop(_key, None)
+os.environ["DELIVERYK_SHOP_ID"] = "7537"
+
+from starlette.testclient import TestClient  # noqa: E402
+
+import admin_auth  # noqa: E402
+import ai_chat  # noqa: E402
+import orders as orders_mod  # noqa: E402
+import server  # noqa: E402
+from deliveryk import DeliveryKError  # noqa: E402
+
+TOOL_NAMES = [
+    "get_shop_info",
+    "search_menu",
+    "list_categories",
+    "get_category_items",
+    "get_sold_out_items",
+]
+
+
+class StubDeliveryK:
+    """실제 배달K 대신 고정 응답을 돌려주는 테스트용 클라이언트."""
+
+    def __init__(self, *, fee: int = 0, min_order: int = 0, fail: bool = False) -> None:
+        self.shop_id = "7537"
+        self.cache_ttl = 45.0
+        self.fee = fee
+        self.min_order = min_order
+        self.fail = fail
+        self.calls: list[tuple[str, tuple, dict]] = []
+        self.products = [
+            {
+                "id": "101",
+                "name": "타이레놀 500mg",
+                "price_vnd": 15000,
+                "price_text": "15,000동",
+                "status": "판매중",
+                "orderable_now": True,
+                "stock": 12,
+                "stock_tracked": True,
+                "category_id": "2",
+                "category_name": "진통해열/소염제",
+                "image_url": "https://img.example.com/tylenol.jpg",
+                "description": "해열·진통제",
+                "has_options": False,
+            },
+            {
+                "id": "102",
+                "name": "타이레놀 160mg 어린이",
+                "price_vnd": 9000,
+                "price_text": "9,000동",
+                "status": "품절",
+                "orderable_now": False,
+                "stock": 0,
+                "stock_tracked": True,
+                "category_id": "2",
+                "category_name": "진통해열/소염제",
+                "image_url": "https://img.example.com/tylenol-kids.jpg",
+            },
+            {
+                "id": "201",
+                "name": "감기 조제약 (성인)",
+                "price_vnd": 90000,
+                "price_text": "90,000동",
+                "status": "판매중",
+                "orderable_now": True,
+                "stock": None,
+                "stock_tracked": False,
+                "category_id": "1",
+                "category_name": "증상별 조제약",
+                "has_options": True,
+                "options_summary": "약물 알러지 유무 체크(택1): 알러지 없음, 알러지 있음",
+                "image_url": "",
+            },
+        ]
+
+    def _record(self, name, *args, **kwargs):
+        self.calls.append((name, args, kwargs))
+        if self.fail:
+            raise DeliveryKError("DeliveryK HTTP 500 (/stub)")
+
+    def get_shop_info(self):
+        self._record("get_shop_info")
+        return {
+            "shop": {
+                "id": "7537",
+                "name": "우리약국(호치민)",
+                "address": "Ho Chi Minh City, District 7, Phu My Hung",
+                "phone": "+84 366551106",
+                "kakaotalk_id": "wooriyak",
+                "rating": 5.0,
+            },
+            "status": {
+                "is_open_now": True,
+                "is_delivery_now": True,
+                "is_break_now": False,
+                "is_holiday_now": False,
+                "is_weekly_holiday_now": False,
+                "is_accepting_orders": True,
+                "summary": "지금 영업 중이고 배달 주문을 받고 있습니다",
+                "notice": "테스트 공지",
+            },
+            "hours": {
+                "timezone": "Asia/Ho_Chi_Minh",
+                "open": "08:00",
+                "close": "22:00",
+                "break_time": None,
+                "delivery_start": "08:00",
+                "delivery_end": "21:40",
+                "weekly_holiday": None,
+            },
+            "delivery": {
+                "is_delivery": True,
+                "delivery_fee_vnd": self.fee,
+                "delivery_fee_text": "무료" if self.fee == 0 else f"{self.fee:,}동",
+                "min_order_vnd": self.min_order,
+                "min_order_text": "최소주문금액 없음" if self.min_order == 0 else f"{self.min_order:,}동",
+                "estimated_time_text": "24-32분",
+                "payment_methods": ["만나서 현금결제", "계좌이체"],
+            },
+            "notices": {
+                "status_notice": "테스트 공지",
+                "order_notice": "계좌이체 부탁드립니다",
+                "shop_description": "우리약국 소개",
+            },
+            "fetched_at": "2026-12-21T08:00:00+07:00",
+            "cache_ttl_seconds": 45,
+            "from_cache": False,
+        }
+
+    def search_products(self, query, limit=10, *, with_description=True):
+        self._record("search_products", query, limit)
+        q = (query or "").lower()
+        items = [p for p in self.products if q in p["name"].lower() or q in "감기약 타이레놀"]
+        return {
+            "shop_id": "7537",
+            "query": query,
+            "total_matches": len(items),
+            "returned": len(items[:limit]),
+            "currency": "VND",
+            "shop_open_now": True,
+            "shop_status_summary": "지금 영업 중이고 배달 주문을 받고 있습니다",
+            "items": items[:limit],
+        }
+
+    def get_categories(self):
+        self._record("get_categories")
+        return {
+            "shop_id": "7537",
+            "category_count": 2,
+            "total_products": 3,
+            "categories": [
+                {"id": "1", "name": "증상별15세이상성인조제약(전문의약품)", "grid_name": "증상별 조제약", "products_count": 1},
+                {"id": "2", "name": "진통해열/소염제", "grid_name": "", "products_count": 2},
+            ],
+        }
+
+    def get_category_items(self, category_name, *, on_sale_only=False):
+        self._record("get_category_items", category_name)
+        if category_name == "진통해열/소염제":
+            items = self.products[:2]
+            return {
+                "shop_id": "7537",
+                "category": {"id": "2", "name": "진통해열/소염제", "products_count": 2},
+                "total_in_category": 2,
+                "returned": len(items),
+                "items": items,
+            }
+        return {"error": f"'{category_name}' 카테고리를 찾지 못했습니다.", "available_categories": ["진통해열/소염제", "증상별 조제약"]}
+
+    def get_sold_out_items(self):
+        self._record("get_sold_out_items")
+        return {
+            "shop_id": "7537",
+            "scanned_products": 3,
+            "sold_out_count": 1,
+            "paused_count": 0,
+            "sold_out": [self.products[1]],
+            "paused": [],
+            "summary": "품절 1개, 판매중지 0개",
+        }
+
+
+@pytest.fixture(scope="session")
+def client():
+    with TestClient(server.app, base_url="http://testserver") as test_client:
+        yield test_client
+
+
+@pytest.fixture(autouse=True)
+def _clean_state(client):
+    """매 테스트 전: 쿠키·요청 제한·로그인 실패 기록 초기화."""
+    client.cookies.clear()
+    server.chat_limiter.reset()
+    server.order_limiter.reset()
+    admin_auth.reset_rate_limits()
+    server.chat_service.reset_client()
+    yield
+
+
+@pytest.fixture()
+def tmp_store(tmp_path):
+    store = orders_mod.OrderStore(str(tmp_path / "orders.db"))
+    previous = server.order_store
+    server.order_store = store
+    yield store
+    server.order_store = previous
+    store.close()
+
+
+@pytest.fixture()
+def stub_dk(monkeypatch):
+    stub = StubDeliveryK()
+    monkeypatch.setattr(server, "client", stub)
+    return stub

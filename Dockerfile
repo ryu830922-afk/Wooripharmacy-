@@ -7,7 +7,8 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY server.py deliveryk.py ./
+COPY server.py deliveryk.py orders.py ai_chat.py admin_auth.py rate_limit.py notifications.py ./
+COPY web ./web
 COPY README_설치가이드.md ./
 
 EXPOSE 8000

@@ -1,0 +1,642 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f766e">
+<meta name="robots" content="noindex, nofollow">
+<title>우리약국(호치민) 주문판</title>
+<style>
+  :root {
+    --teal: #0f766e;
+    --teal-dark: #115e59;
+    --teal-soft: #e6f4f1;
+    --bg: #eef3f2;
+    --card: #ffffff;
+    --text: #14201e;
+    --muted: #64748b;
+    --line: #e2e8f0;
+    --red: #dc2626;
+    --red-soft: #fee2e2;
+    --amber: #b45309;
+    --amber-soft: #fef3c7;
+    --blue: #1d4ed8;
+    --blue-soft: #dbeafe;
+    --green: #15803d;
+    --green-soft: #dcfce7;
+    --shadow: 0 4px 16px rgba(15, 23, 42, .07);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; min-height: 100%; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+    background: var(--bg); color: var(--text); font-size: 15px; line-height: 1.5;
+    -webkit-text-size-adjust: 100%;
+  }
+  button { font-family: inherit; cursor: pointer; }
+  input { font-family: inherit; font-size: 16px; }
+  .hidden { display: none !important; }
+
+  /* ---- login ---- */
+  .login-wrap { min-height: 100dvh; display: flex; align-items: center; justify-content: center; padding: 20px; }
+  .login-card { width: min(380px, 100%); background: var(--card); border-radius: 20px; padding: 26px 22px 22px; box-shadow: var(--shadow); }
+  .login-card .logo { width: 52px; height: 52px; border-radius: 15px; background: linear-gradient(135deg, #14b8a6, #0f766e); color: #fff; font-weight: 800; font-size: 22px; display: flex; align-items: center; justify-content: center; margin-bottom: 12px; }
+  .login-card h1 { margin: 0 0 4px; font-size: 20px; }
+  .login-card p { margin: 0 0 16px; font-size: 13.5px; color: var(--muted); }
+  .login-card input { width: 100%; border: 1px solid #cbd5e1; border-radius: 12px; padding: 12px 12px; margin-bottom: 10px; outline: none; }
+  .login-card input:focus { border-color: var(--teal); box-shadow: 0 0 0 3px rgba(15,118,110,.14); }
+  .login-btn { width: 100%; border: none; border-radius: 12px; padding: 13px; background: var(--teal); color: #fff; font-size: 15px; font-weight: 800; }
+  .login-btn:disabled { background: #94a3b8; }
+  .login-error { color: var(--red); font-size: 13px; font-weight: 600; margin-top: 8px; min-height: 18px; }
+  .login-hint { font-size: 12px; color: var(--muted); margin-top: 10px; line-height: 1.5; }
+
+  /* ---- board ---- */
+  .app { max-width: 1080px; margin: 0 auto; padding: 14px 12px 60px; }
+  .topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 4px 2px 10px; }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .brand .logo { width: 38px; height: 38px; border-radius: 11px; background: linear-gradient(135deg, #14b8a6, #0f766e); color: #fff; font-weight: 800; display: flex; align-items: center; justify-content: center; }
+  .brand h1 { margin: 0; font-size: 18px; letter-spacing: -.2px; }
+  .brand .sub { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+  .live-dot { width: 8px; height: 8px; border-radius: 50%; background: #22c55e; box-shadow: 0 0 0 3px rgba(34,197,94,.2); animation: pulse 1.8s infinite; }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+  .controls { display: flex; flex-wrap: wrap; gap: 7px; }
+  .ctrl-btn { border: 1px solid var(--line); background: var(--card); color: #334155; border-radius: 11px; padding: 8px 11px; font-size: 13px; font-weight: 700; }
+  .ctrl-btn:active { transform: scale(.97); }
+  .ctrl-btn.on { background: var(--teal-soft); border-color: #99d5cc; color: var(--teal-dark); }
+  .ctrl-btn.muted { background: #f1f5f9; color: #64748b; }
+
+  .banner { margin: 0 0 10px; padding: 10px 12px; border-radius: 12px; font-size: 13px; line-height: 1.5; }
+  .banner.warn { background: var(--amber-soft); color: #78350f; border: 1px solid #fcd34d; }
+  .banner code { background: rgba(255,255,255,.7); padding: 1px 5px; border-radius: 5px; font-size: 12px; }
+
+  .stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-bottom: 10px; }
+  .stat { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 10px 8px; text-align: center; box-shadow: var(--shadow); cursor: pointer; }
+  .stat .num { font-size: 22px; font-weight: 800; line-height: 1.15; }
+  .stat .lab { font-size: 11.5px; color: var(--muted); font-weight: 600; }
+  .stat.pending .num { color: var(--red); }
+  .stat.preparing .num { color: var(--amber); }
+  .stat.delivering .num { color: var(--blue); }
+  .stat.completed .num { color: var(--green); }
+  .stat.cancelled .num { color: #64748b; }
+  .stat.active { border-color: var(--teal); box-shadow: 0 0 0 2px rgba(15,118,110,.16); }
+
+  .tabs { display: flex; gap: 6px; overflow-x: auto; padding: 2px 0 10px; }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tab { flex: 0 0 auto; border: 1px solid var(--line); background: var(--card); color: #475569; border-radius: 999px; padding: 6px 12px; font-size: 12.5px; font-weight: 700; }
+  .tab.active { background: var(--teal); color: #fff; border-color: var(--teal); }
+
+  .grid { display: grid; gap: 10px; grid-template-columns: 1fr; }
+  @media (min-width: 760px) { .grid { grid-template-columns: 1fr 1fr; } }
+  .empty { text-align: center; color: var(--muted); padding: 40px 10px; background: var(--card); border-radius: 16px; border: 1px dashed #cbd5e1; }
+
+  .order-card { background: var(--card); border: 1px solid var(--line); border-left: 5px solid #94a3b8; border-radius: 16px; padding: 12px 13px 11px; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 8px; }
+  .order-card.status-pending { border-left-color: var(--red); }
+  .order-card.status-preparing { border-left-color: #f59e0b; }
+  .order-card.status-delivering { border-left-color: #3b82f6; }
+  .order-card.status-completed { border-left-color: #22c55e; opacity: .86; }
+  .order-card.status-cancelled { border-left-color: #94a3b8; opacity: .72; }
+  .oc-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .oid { font-weight: 800; font-size: 15px; letter-spacing: .2px; }
+  .pill { display: inline-block; font-size: 11.5px; font-weight: 800; padding: 2px 9px; border-radius: 999px; margin-left: 5px; vertical-align: middle; }
+  .pill.pending { background: var(--red-soft); color: #991b1b; }
+  .pill.preparing { background: var(--amber-soft); color: #92400e; }
+  .pill.delivering { background: var(--blue-soft); color: #1e40af; }
+  .pill.completed { background: var(--green-soft); color: #166534; }
+  .pill.cancelled { background: #e2e8f0; color: #475569; }
+  .otime { font-size: 12px; color: var(--muted); white-space: nowrap; }
+
+  .kv { display: grid; grid-template-columns: 46px 1fr; gap: 3px 8px; font-size: 13.5px; }
+  .kv .k { color: var(--muted); font-weight: 600; font-size: 12.5px; padding-top: 1px; }
+  .kv .v { word-break: break-word; overflow-wrap: anywhere; }
+  .kv a { color: var(--teal-dark); font-weight: 700; text-decoration: none; }
+  .note-box { background: var(--amber-soft); color: #78350f; border-radius: 10px; padding: 8px 10px; font-size: 13px; white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; }
+  .note-box b { display: block; font-size: 11.5px; margin-bottom: 2px; color: #92400e; }
+
+  .items { list-style: none; margin: 0; padding: 8px 10px; background: #f8fafc; border-radius: 11px; border: 1px solid var(--line); display: flex; flex-direction: column; gap: 5px; }
+  .items li { display: flex; justify-content: space-between; gap: 10px; font-size: 13.5px; }
+  .items .nm { font-weight: 600; word-break: break-word; }
+  .items .opt { display: block; font-size: 11.5px; color: var(--amber); font-weight: 600; }
+  .items .qty { color: var(--muted); font-weight: 700; margin-left: 3px; }
+  .items .amt { white-space: nowrap; font-weight: 700; }
+  .oc-total { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; font-size: 12.5px; color: var(--muted); }
+  .oc-total b { font-size: 16px; color: var(--teal-dark); }
+  .history { font-size: 11.5px; color: var(--muted); line-height: 1.55; }
+  .history span { white-space: nowrap; }
+  .actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 2px; }
+  .act { border: none; border-radius: 11px; padding: 10px 13px; font-size: 13.5px; font-weight: 800; flex: 1 1 auto; min-width: 96px; }
+  .act:active { transform: scale(.97); }
+  .act:disabled { opacity: .55; }
+  .act.primary { background: var(--teal); color: #fff; }
+  .act.blue { background: #2563eb; color: #fff; }
+  .act.green { background: #16a34a; color: #fff; }
+  .act.danger { background: #fff; color: var(--red); border: 1px solid #fca5a5; flex: 0 1 auto; min-width: 70px; }
+  .done-label { font-size: 12.5px; color: var(--muted); font-weight: 600; padding: 4px 2px 0; }
+
+  #toast {
+    position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%) translateY(16px);
+    background: #0f172a; color: #fff; padding: 10px 15px; border-radius: 999px; font-size: 13px; z-index: 90;
+    opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; max-width: 92vw; text-align: center;
+  }
+  #toast.show { opacity: .96; transform: translateX(-50%) translateY(0); }
+  @media (max-width: 520px) {
+    .stats { grid-template-columns: repeat(3, 1fr); }
+  }
+</style>
+</head>
+<body>
+
+<!-- 로그인 화면 -->
+<div id="loginView" class="login-wrap">
+  <form id="loginForm" class="login-card" autocomplete="off">
+    <div class="logo" aria-hidden="true">약</div>
+    <h1>우리약국(호치민) 주문판</h1>
+    <p>약사·운영자 전용 화면입니다. 비밀번호를 입력해 주세요.</p>
+    <input id="loginPassword" type="password" placeholder="관리자 비밀번호" autocomplete="current-password" aria-label="관리자 비밀번호">
+    <button id="loginBtn" class="login-btn" type="submit">로그인</button>
+    <div id="loginError" class="login-error" role="alert"></div>
+    <div class="login-hint">비밀번호는 Render → Environment 의 <b>ADMIN_PASSWORD</b> 값입니다. (설정 전에는 기본 비밀번호 woori7537)</div>
+  </form>
+</div>
+
+<!-- 주문판 -->
+<div id="boardView" class="app hidden">
+  <div class="topbar">
+    <div class="brand">
+      <div class="logo" aria-hidden="true">약</div>
+      <div>
+        <h1>우리약국(호치민) 주문판</h1>
+        <div class="sub"><span class="live-dot" aria-hidden="true"></span><span id="liveText">5초마다 자동 새로고침</span></div>
+      </div>
+    </div>
+    <div class="controls">
+      <button id="soundBtn" class="ctrl-btn on" type="button" aria-pressed="true">🔊 알림음 켜짐</button>
+      <button id="testSoundBtn" class="ctrl-btn" type="button">🔔 알림음 테스트</button>
+      <button id="refreshBtn" class="ctrl-btn" type="button">↻ 새로고침</button>
+      <button id="logoutBtn" class="ctrl-btn muted" type="button">로그아웃</button>
+    </div>
+  </div>
+
+  <div id="pwBanner" class="banner warn hidden">
+    ⚠️ 지금 <b>기본 비밀번호(woori7537)</b>를 쓰고 있습니다. Render → Environment 에서 <code>ADMIN_PASSWORD</code> 를 꼭 설정해 주세요.
+  </div>
+  <div id="aiBanner" class="banner warn hidden">
+    ⚠️ AI 채팅이 아직 설정되지 않았습니다 — Render → Environment 에 <code>ANTHROPIC_API_KEY</code> 를 등록하면 고객 AI 상담이 동작합니다.
+  </div>
+
+  <div class="stats" role="tablist" aria-label="상태별 주문 수">
+    <div class="stat pending" data-filter="pending" role="tab" tabindex="0"><div class="num" id="cnt-pending">0</div><div class="lab">접수 대기</div></div>
+    <div class="stat preparing" data-filter="preparing" role="tab" tabindex="0"><div class="num" id="cnt-preparing">0</div><div class="lab">준비 중</div></div>
+    <div class="stat delivering" data-filter="delivering" role="tab" tabindex="0"><div class="num" id="cnt-delivering">0</div><div class="lab">배달 출발</div></div>
+    <div class="stat completed" data-filter="completed" role="tab" tabindex="0"><div class="num" id="cnt-completed">0</div><div class="lab">배달 완료</div></div>
+    <div class="stat cancelled" data-filter="cancelled" role="tab" tabindex="0"><div class="num" id="cnt-cancelled">0</div><div class="lab">취소</div></div>
+  </div>
+
+  <div class="tabs" id="tabs" role="tablist" aria-label="주문 상태 필터">
+    <button class="tab active" data-filter="all" type="button">전체</button>
+    <button class="tab" data-filter="pending" type="button">접수 대기</button>
+    <button class="tab" data-filter="preparing" type="button">준비 중</button>
+    <button class="tab" data-filter="delivering" type="button">배달 출발</button>
+    <button class="tab" data-filter="completed" type="button">배달 완료</button>
+    <button class="tab" data-filter="cancelled" type="button">취소</button>
+  </div>
+
+  <div id="ordersGrid" class="grid" aria-live="polite"></div>
+</div>
+
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(function () {
+  "use strict";
+
+  const STATUS_LABELS = {
+    pending: "접수 대기", preparing: "준비 중", delivering: "배달 출발", completed: "배달 완료", cancelled: "취소"
+  };
+  const ACTIONS = {
+    pending: [
+      { status: "preparing", label: "접수 확인", cls: "primary" },
+      { status: "cancelled", label: "취소", cls: "danger" }
+    ],
+    preparing: [
+      { status: "delivering", label: "배달 출발", cls: "blue" },
+      { status: "cancelled", label: "취소", cls: "danger" }
+    ],
+    delivering: [
+      { status: "completed", label: "완료", cls: "green" },
+      { status: "cancelled", label: "취소", cls: "danger" }
+    ],
+    completed: [],
+    cancelled: []
+  };
+  const SOUND_KEY = "woori_admin_sound_v1";
+  const $ = (id) => document.getElementById(id);
+
+  function el(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined && text !== null) node.textContent = text;
+    return node;
+  }
+  const fmtVnd = (n) => Number(n || 0).toLocaleString("ko-KR") + "동";
+  const shortTime = (iso) => String(iso || "").replace("T", " ").slice(5, 16);
+  function relativeTime(iso) {
+    const t = new Date(iso).getTime();
+    if (!t) return "";
+    const mins = Math.floor((Date.now() - t) / 60000);
+    if (mins < 1) return "방금 전";
+    if (mins < 60) return mins + "분 전";
+    const hours = Math.floor(mins / 60);
+    if (hours < 24) return hours + "시간 전";
+    return Math.floor(hours / 24) + "일 전";
+  }
+
+  let toastTimer = null;
+  function toast(message) {
+    const node = $("toast");
+    node.textContent = message;
+    node.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => node.classList.remove("show"), 2600);
+  }
+
+  // ---- state ----
+  const state = {
+    orders: [], counts: {}, filter: "all", soundOn: true,
+    knownIds: new Set(), firstLoad: true, timer: null, updating: new Set()
+  };
+
+  async function api(url, options) {
+    const opts = Object.assign({ headers: { "Content-Type": "application/json" } }, options || {});
+    try {
+      const resp = await fetch(url, opts);
+      let data = null;
+      try { data = await resp.json(); } catch (e) { data = null; }
+      return { status: resp.status, data: data };
+    } catch (e) {
+      return { status: 0, data: null };
+    }
+  }
+
+  // ---- audio ----
+  let audioCtx = null;
+  function ensureAudio() {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      if (!audioCtx) audioCtx = new AC();
+      if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+      return audioCtx;
+    } catch (e) { return null; }
+  }
+  function scheduleChime(ctx) {
+    try {
+      const now = ctx.currentTime + 0.03;
+      const notes = [[880, 0], [1174.66, 0.17], [1567.98, 0.34], [1174.66, 0.51]];
+      notes.forEach((pair) => {
+        const freq = pair[0], offset = pair[1];
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(0.0001, now + offset);
+        gain.gain.exponentialRampToValueAtTime(0.4, now + offset + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + offset + 0.6);
+        osc.connect(gain); gain.connect(ctx.destination);
+        osc.start(now + offset); osc.stop(now + offset + 0.65);
+      });
+    } catch (e) { /* ignore */ }
+  }
+  function playChime() {
+    if (!state.soundOn) return;
+    const ctx = ensureAudio();
+    if (!ctx) return;
+    scheduleChime(ctx);
+    if (ctx.state !== "running") {
+      toast("🔔 새 주문! 소리를 들으려면 화면을 한 번 눌러 주세요.");
+    }
+  }
+  function updateSoundButton() {
+    const btn = $("soundBtn");
+    btn.textContent = state.soundOn ? "🔊 알림음 켜짐" : "🔇 알림음 꺼짐";
+    btn.classList.toggle("on", state.soundOn);
+    btn.classList.toggle("muted", !state.soundOn);
+    btn.setAttribute("aria-pressed", state.soundOn ? "true" : "false");
+  }
+  function loadSoundPref() {
+    try {
+      const saved = localStorage.getItem(SOUND_KEY);
+      state.soundOn = saved === null ? true : saved === "1";
+    } catch (e) { state.soundOn = true; }
+    updateSoundButton();
+  }
+
+  // ---- login / logout ----
+  function showLogin(message) {
+    if (state.timer) { clearInterval(state.timer); state.timer = null; }
+    $("boardView").classList.add("hidden");
+    $("loginView").classList.remove("hidden");
+    $("loginError").textContent = message || "";
+    $("loginPassword").value = "";
+    document.title = "우리약국(호치민) 주문판";
+    setTimeout(() => { try { $("loginPassword").focus(); } catch (e) { /* ignore */ } }, 50);
+  }
+
+  function showBoard(me) {
+    $("loginView").classList.add("hidden");
+    $("boardView").classList.remove("hidden");
+    $("pwBanner").classList.toggle("hidden", !(me && me.default_password));
+    $("aiBanner").classList.toggle("hidden", !(me && me.ai_configured === false));
+    state.filter = "all";
+    state.firstLoad = true;
+    state.knownIds = new Set();
+    state.orders = [];
+    syncTabs();
+    renderOrders();
+    loadOrders(true);
+    if (state.timer) clearInterval(state.timer);
+    state.timer = setInterval(() => loadOrders(false), 5000);
+  }
+
+  $("loginForm").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const password = $("loginPassword").value;
+    if (!password) { $("loginError").textContent = "비밀번호를 입력해 주세요."; return; }
+    $("loginBtn").disabled = true;
+    $("loginBtn").textContent = "확인 중…";
+    $("loginError").textContent = "";
+    ensureAudio(); // 사용자 동작 시점에 오디오 준비
+    try {
+      const res = await api("/api/admin/login", { method: "POST", body: JSON.stringify({ password: password }) });
+      if (res.status === 200 && res.data && res.data.ok) {
+        showBoard({ default_password: res.data.default_password });
+        loadMeExtras();
+      } else if (res.status === 0) {
+        $("loginError").textContent = "서버에 연결할 수 없어요. 네트워크를 확인해 주세요.";
+      } else {
+        $("loginError").textContent = (res.data && res.data.error) || "로그인에 실패했어요.";
+      }
+    } finally {
+      $("loginBtn").disabled = false;
+      $("loginBtn").textContent = "로그인";
+    }
+  });
+
+  async function loadMeExtras() {
+    const res = await api("/api/admin/me");
+    if (res.data && res.data.ok && res.data.authenticated) {
+      $("pwBanner").classList.toggle("hidden", !res.data.default_password);
+      $("aiBanner").classList.toggle("hidden", res.data.ai_configured !== false);
+    }
+  }
+
+  $("logoutBtn").addEventListener("click", async () => {
+    await api("/api/admin/logout", { method: "POST", body: "{}" });
+    state.firstLoad = true;
+    state.knownIds = new Set();
+    showLogin("로그아웃했습니다.");
+  });
+
+  // ---- orders loading & notifications ----
+  async function loadOrders(manual) {
+    const res = await api("/api/admin/orders");
+    if (res.status === 401) { showLogin("로그인이 필요합니다. 다시 로그인해 주세요."); return; }
+    if (res.status === 0) { $("liveText").textContent = "서버 연결 재시도 중…"; return; }
+    if (!res.data || !res.data.ok) { toast((res.data && res.data.error) || "주문을 불러오지 못했어요."); return; }
+
+    const orders = Array.isArray(res.data.orders) ? res.data.orders : [];
+    const counts = res.data.counts || {};
+
+    if (state.firstLoad) {
+      orders.forEach((o) => state.knownIds.add(o.order_id));
+      state.firstLoad = false;
+    } else {
+      const fresh = orders.filter((o) => !state.knownIds.has(o.order_id));
+      orders.forEach((o) => state.knownIds.add(o.order_id));
+      const freshPending = fresh.filter((o) => o.status === "pending");
+      if (freshPending.length) {
+        playChime();
+        toast("🔔 새 주문 " + freshPending.length + "건: " + freshPending.map((o) => o.order_id).join(", "));
+      } else if (fresh.length) {
+        toast("새 주문 " + fresh.length + "건이 들어왔어요: " + fresh.map((o) => o.order_id).join(", "));
+      }
+    }
+
+    state.orders = orders;
+    state.counts = counts;
+    const stamp = String(res.data.server_time || "").replace("T", " ").slice(11, 19);
+    $("liveText").textContent = "5초마다 자동 새로고침 · 마지막 업데이트 " + (stamp || "-");
+    renderStats();
+    renderOrders();
+    if (manual) toast("주문 목록을 새로 불러왔어요.");
+  }
+
+  function renderStats() {
+    const c = state.counts || {};
+    ["pending", "preparing", "delivering", "completed", "cancelled"].forEach((code) => {
+      const node = $("cnt-" + code);
+      if (node) node.textContent = String(c[code] || 0);
+    });
+    const pending = Number(c.pending || 0);
+    document.title = pending > 0 ? "(" + pending + ") 주문판 · 우리약국(호치민)" : "우리약국(호치민) 주문판";
+    syncTabs();
+  }
+
+  function recomputeCounts() {
+    const c = { pending: 0, preparing: 0, delivering: 0, completed: 0, cancelled: 0 };
+    state.orders.forEach((o) => { if (c[o.status] !== undefined) c[o.status] += 1; });
+    state.counts = c;
+  }
+
+  function setFilter(filter) {
+    state.filter = filter;
+    syncTabs();
+    renderOrders();
+  }
+
+  function syncTabs() {
+    document.querySelectorAll(".tab").forEach((tab) => {
+      tab.classList.toggle("active", tab.dataset.filter === state.filter);
+    });
+    document.querySelectorAll(".stat").forEach((stat) => {
+      stat.classList.toggle("active", stat.dataset.filter === state.filter);
+    });
+  }
+
+  function renderOrders() {
+    const grid = $("ordersGrid");
+    grid.innerHTML = "";
+    const list = state.filter === "all" ? state.orders : state.orders.filter((o) => o.status === state.filter);
+    if (!list.length) {
+      const text = state.orders.length === 0 ? "아직 들어온 주문이 없어요. 고객이 주문하면 5초 안에 여기에 표시됩니다." : "이 상태의 주문이 없어요.";
+      grid.appendChild(el("div", "empty", text));
+      return;
+    }
+    list.forEach((order) => grid.appendChild(buildOrderCard(order)));
+  }
+
+  function buildOrderCard(order) {
+    const status = order.status || "pending";
+    const card = el("article", "order-card status-" + status);
+    card.dataset.orderId = order.order_id;
+
+    // head
+    const head = el("div", "oc-head");
+    const headLeft = el("div");
+    headLeft.appendChild(el("span", "oid", order.order_id));
+    headLeft.appendChild(el("span", "pill " + status, order.status_label || STATUS_LABELS[status] || status));
+    head.appendChild(headLeft);
+    head.appendChild(el("span", "otime", shortTime(order.created_at) + " · " + relativeTime(order.created_at)));
+    card.appendChild(head);
+
+    // customer info
+    const kv = el("div", "kv");
+    const addKv = (key, valueNode) => {
+      kv.appendChild(el("span", "k", key));
+      const v = el("span", "v");
+      v.appendChild(valueNode);
+      kv.appendChild(v);
+    };
+    addKv("주문자", document.createTextNode(order.customer_name || "-"));
+    const phoneLink = el("a", null, order.phone || "-");
+    phoneLink.href = "tel:" + String(order.phone || "").replace(/\s+/g, "");
+    addKv("전화", phoneLink);
+    addKv("주소", document.createTextNode(order.address || "-"));
+    addKv("결제", document.createTextNode(order.payment_label || order.payment_method || "-"));
+    card.appendChild(kv);
+
+    if (order.note) {
+      const noteBox = el("div", "note-box");
+      noteBox.appendChild(el("b", null, "요청 메모"));
+      noteBox.appendChild(document.createTextNode(order.note));
+      card.appendChild(noteBox);
+    }
+
+    // items
+    const items = el("ul", "items");
+    (order.items || []).forEach((it) => {
+      const li = el("li");
+      const left = el("span", "nm");
+      left.appendChild(document.createTextNode(it.name || "상품"));
+      left.appendChild(el("span", "qty", "×" + it.qty));
+      if (it.option_note) left.appendChild(el("span", "opt", "옵션: " + it.option_note));
+      li.appendChild(left);
+      li.appendChild(el("span", "amt", fmtVnd(it.line_total_vnd !== undefined ? it.line_total_vnd : it.price_vnd * it.qty)));
+      items.appendChild(li);
+    });
+    card.appendChild(items);
+
+    // total
+    const totalRow = el("div", "oc-total");
+    totalRow.appendChild(el("span", null, "상품 " + fmtVnd(order.subtotal_vnd) + " · 배달비 " + (Number(order.delivery_fee_vnd || 0) === 0 ? "무료" : fmtVnd(order.delivery_fee_vnd)) + " · 합계"));
+    totalRow.appendChild(el("b", null, fmtVnd(order.total_vnd)));
+    card.appendChild(totalRow);
+
+    // history
+    if (Array.isArray(order.history) && order.history.length) {
+      const hist = el("div", "history");
+      hist.appendChild(el("span", null, "진행: "));
+      order.history.forEach((h, idx) => {
+        if (idx > 0) hist.appendChild(document.createTextNode(" → "));
+        const span = el("span", null, (h.label || STATUS_LABELS[h.status] || h.status) + " " + String(h.at || "").replace("T", " ").slice(11, 16));
+        hist.appendChild(span);
+      });
+      card.appendChild(hist);
+    }
+
+    // actions
+    const actions = el("div", "actions");
+    const actionList = ACTIONS[status] || [];
+    if (!actionList.length) {
+      actions.appendChild(el("div", "done-label", status === "completed" ? "✅ 배달 완료된 주문입니다." : "🚫 취소된 주문입니다."));
+    } else {
+      actionList.forEach((act) => {
+        const btn = el("button", "act " + act.cls, act.label);
+        btn.type = "button";
+        const key = order.order_id + ":" + act.status;
+        if (state.updating.has(key)) btn.disabled = true;
+        btn.addEventListener("click", () => updateStatus(order, act.status, act.label, btn));
+        actions.appendChild(btn);
+      });
+    }
+    card.appendChild(actions);
+    return card;
+  }
+
+  async function updateStatus(order, newStatus, label, btn) {
+    if (newStatus === "cancelled") {
+      if (!confirm(order.order_id + " 주문을 취소할까요?\n고객 화면에도 바로 '취소'로 표시됩니다.")) return;
+    }
+    const key = order.order_id + ":" + newStatus;
+    if (state.updating.has(key)) return;
+    state.updating.add(key);
+    if (btn) { btn.disabled = true; btn.textContent = "처리 중…"; }
+    try {
+      const res = await api("/api/admin/orders/" + encodeURIComponent(order.order_id) + "/status", {
+        method: "POST",
+        body: JSON.stringify({ status: newStatus })
+      });
+      if (res.status === 401) { showLogin("세션이 만료되었습니다. 다시 로그인해 주세요."); return; }
+      if (res.status === 200 && res.data && res.data.ok) {
+        const updated = res.data.order;
+        const idx = state.orders.findIndex((o) => o.order_id === order.order_id);
+        if (idx >= 0 && updated) state.orders[idx] = updated;
+        recomputeCounts();
+        toast(order.order_id + " → " + (label || STATUS_LABELS[newStatus] || newStatus));
+        renderStats();
+        renderOrders();
+      } else {
+        toast((res.data && res.data.error) || "상태를 바꾸지 못했어요.");
+        renderOrders();
+      }
+    } finally {
+      state.updating.delete(key);
+    }
+  }
+
+  // ---- controls ----
+  $("tabs").addEventListener("click", (ev) => {
+    const tab = ev.target.closest(".tab");
+    if (tab) setFilter(tab.dataset.filter);
+  });
+  document.querySelectorAll(".stat").forEach((stat) => {
+    stat.addEventListener("click", () => setFilter(stat.dataset.filter));
+    stat.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); setFilter(stat.dataset.filter); }
+    });
+  });
+  $("refreshBtn").addEventListener("click", () => loadOrders(true));
+  $("soundBtn").addEventListener("click", () => {
+    state.soundOn = !state.soundOn;
+    try { localStorage.setItem(SOUND_KEY, state.soundOn ? "1" : "0"); } catch (e) { /* ignore */ }
+    updateSoundButton();
+    if (state.soundOn) ensureAudio();
+    toast(state.soundOn ? "알림음을 켰어요 🔊" : "알림음을 껐어요 🔇");
+  });
+  $("testSoundBtn").addEventListener("click", () => {
+    if (!state.soundOn) { toast("알림음이 꺼져 있어요. 먼저 [알림음 켜짐]을 눌러 주세요."); return; }
+    const ctx = ensureAudio();
+    if (!ctx) { toast("이 브라우저는 알림음을 지원하지 않아요."); return; }
+    if (ctx.state === "suspended") ctx.resume().catch(() => {});
+    scheduleChime(ctx);
+    toast("🔔 알림음 테스트");
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && !$("boardView").classList.contains("hidden")) loadOrders(false);
+  });
+
+  // ---- init ----
+  loadSoundPref();
+  (async function init() {
+    const res = await api("/api/admin/me");
+    if (res.data && res.data.ok && res.data.authenticated) {
+      showBoard({ default_password: res.data.default_password, ai_configured: res.data.ai_configured });
+      state.timer && clearInterval(state.timer);
+      state.timer = setInterval(() => loadOrders(false), 5000);
+    } else {
+      showLogin("");
+    }
+  })();
+})();
+</script>
+</body>
+</html>

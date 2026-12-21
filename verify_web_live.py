@@ -1,0 +1,254 @@
+# -*- coding: utf-8 -*-
+"""실제 배달K 데이터로 자체 주문 웹(/chat · /admin · /api/*)을 끝까지 검증하는 스크립트.
+
+- 로컬 uvicorn 을 임시 SQLite 경로로 띄워 실제 배달K 데이터(매장 7537)로 주문을 만든다.
+- ANTHROPIC_API_KEY 없이 실행하므로 /api/chat 은 친절한 'missing_api_key' 응답을 확인한다.
+- 서버를 껐다 켜도 주문이 남는지(SQLite 영속성)까지 확인한다.
+
+실행:
+    python3 verify_web_live.py [--port 8767]
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import httpx
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT))
+
+from deliveryk import DeliveryKClient  # noqa: E402
+
+RESULTS = {"pass": 0, "fail": 0, "failures": []}
+
+
+def check(condition: bool, label: str) -> None:
+    if condition:
+        RESULTS["pass"] += 1
+        print(f"  ✓ {label}")
+    else:
+        RESULTS["fail"] += 1
+        RESULTS["failures"].append(label)
+        print(f"  ✗ {label}")
+
+
+def section(title: str) -> None:
+    print(f"\n== {title}")
+
+
+def port_open(port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.settimeout(0.5)
+        return sock.connect_ex(("127.0.0.1", port)) == 0
+
+
+def start_server(port: int, extra_env: dict) -> subprocess.Popen:
+    env = os.environ.copy()
+    for key in ("ANTHROPIC_API_KEY", "ADMIN_PASSWORD", "MCP_AUTH_TOKEN", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "CLAUDE_MODEL"):
+        env.pop(key, None)
+    env.update({"PYTHONUNBUFFERED": "1", "LOG_LEVEL": "WARNING", "MCP_LOG_LEVEL": "WARNING"})
+    env.update(extra_env)
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "uvicorn", "server:app", "--host", "127.0.0.1", "--port", str(port), "--log-level", "warning"],
+        cwd=str(ROOT),
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    )
+    deadline = time.time() + 40
+    while time.time() < deadline:
+        if proc.poll() is not None:
+            out = proc.stdout.read().decode("utf-8", "ignore") if proc.stdout else ""
+            raise RuntimeError(f"서버가 일찍 종료됨 (code {proc.returncode}):\n{out[-2000:]}")
+        try:
+            resp = httpx.get(f"http://127.0.0.1:{port}/health", timeout=3)
+            if resp.status_code == 200:
+                return proc
+        except Exception:  # noqa: BLE001
+            pass
+        time.sleep(0.3)
+    stop_server(proc)
+    raise RuntimeError("서버가 제때 뜨지 않음")
+
+
+def stop_server(proc: subprocess.Popen | None) -> None:
+    if proc is None:
+        return
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=10)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, default=8767)
+    args = parser.parse_args()
+    port = args.port
+    base = f"http://127.0.0.1:{port}"
+
+    tmp_dir = tempfile.mkdtemp(prefix="woori-web-verify-")
+    db_path = str(Path(tmp_dir) / "orders.db")
+    env = {"ORDERS_DB_PATH": db_path}
+    proc = None
+    client = httpx.Client(base_url=base, timeout=60, follow_redirects=False)
+    admin = httpx.Client(base_url=base, timeout=60, follow_redirects=False)
+
+    try:
+        section("1. 서버 기동 + /health · 루트")
+        proc = start_server(port, env)
+        health = client.get("/health").json()
+        print("  /health →", health)
+        check(health.get("status") == "ok" and health.get("shop_id") == "7537", "/health 정상")
+        check(health.get("chat_endpoint") == "/chat" and health.get("admin_endpoint") == "/admin", "새 엔드포인트 안내")
+        check(health.get("ai_chat") == "missing_api_key", "API 키 없으면 ai_chat=missing_api_key")
+        check(health.get("admin_password") == "default", "기본 관리자 비밀번호 사용 표시")
+
+        root_json = client.get("/", headers={"Accept": "*/*"}).json()
+        check(root_json.get("mcp_endpoint") == "/mcp", "루트 JSON 에 기존 /mcp 유지")
+        root_browser = client.get("/", headers={"Accept": "text/html"})
+        check(root_browser.status_code == 307 and root_browser.headers.get("location") == "/chat", "브라우저 루트 → /chat 리다이렉트")
+
+        section("2. /chat · /admin HTML · /api/status")
+        chat_html = client.get("/chat")
+        check(chat_html.status_code == 200 and "우리약국" in chat_html.text and "/api/chat" in chat_html.text, "/chat HTML 200")
+        admin_html = client.get("/admin")
+        check(admin_html.status_code == 200 and "주문판" in admin_html.text and "/api/admin/login" in admin_html.text, "/admin HTML 200")
+        status = client.get("/api/status").json()
+        check(status.get("ai_configured") is False and status.get("chat_model") == "claude-sonnet-5-5", "/api/status: AI 미설정·기본 모델")
+
+        section("3. /api/shop 실제 배달K 데이터")
+        shop_resp = client.get("/api/shop")
+        shop = shop_resp.json()
+        print("  /api/shop →", {k: shop.get(k) for k in ("ok", "status")})
+        check(shop_resp.status_code == 200 and shop.get("ok") is True, "/api/shop 200")
+        check(shop.get("shop", {}).get("name") == "우리약국(호치민)", "상호 우리약국(호치민)")
+        check(shop.get("hours", {}).get("open") == "08:00" and shop.get("hours", {}).get("close") == "22:00", "영업시간 08:00~22:00")
+        check("delivery_fee_vnd" in shop.get("delivery", {}), "배달비 필드 있음")
+
+        section("4. /api/chat (키 없음 → 친절 안내)")
+        chat_resp = client.post("/api/chat", json={"messages": [{"role": "user", "content": "지금 영업해요?"}]})
+        chat_data = chat_resp.json()
+        check(chat_resp.status_code == 200 and chat_data.get("ok") is False, "/api/chat 200 ok=false")
+        check(chat_data.get("code") == "missing_api_key", "code=missing_api_key")
+        check("ANTHROPIC_API_KEY" in chat_data.get("reply", "") and "Render" in chat_data.get("reply", ""), "안내 문구에 ANTHROPIC_API_KEY·Render 포함")
+
+        section("5. 실제 배달K 상품으로 주문 생성")
+        dk = DeliveryKClient(cache_ttl=45)
+        found = dk.search_products("타이레놀", limit=5)
+        sale = next((it for it in found.get("items", []) if it.get("status") == "판매중"), None) or (found.get("items") or [None])[0]
+        check(sale is not None and sale.get("status") == "판매중", f"실제 판매중 상품 조회: {sale.get('name') if sale else None} ({sale.get('price_text') if sale else ''}, orderable_now={sale.get('orderable_now') if sale else None})")
+        items = [{"id": sale["id"], "name": sale["name"], "price_vnd": sale["price_vnd"], "qty": 1}]
+        if sale.get("has_options"):
+            items[0]["option_note"] = "검증 테스트"
+        payload = {
+            "customer_name": "E2E 검증",
+            "phone": "+84 366 551 106",
+            "address": "푸미흥 Happy Valley Block I, 검증 테스트 주소",
+            "payment_method": "bank_transfer",
+            "note": "자동 검증 주문입니다",
+            "items": items,
+        }
+        created_resp = client.post("/api/orders", json=payload)
+        created = created_resp.json()
+        print("  주문 생성 →", {k: created.get(k) for k in ("ok", "order_id")})
+        check(created_resp.status_code == 201 and created.get("ok") is True, "주문 생성 201")
+        order_id = created.get("order_id") or ""
+        token = created.get("order_token") or ""
+        order = created.get("order") or {}
+        check(bool(re.fullmatch(r"WR-\d{8}-\d{3}", order_id)), f"주문번호 형식 {order_id}")
+        check(bool(token) and len(token) >= 20, "order_token 발급")
+        expected_fee = int(shop.get("delivery", {}).get("delivery_fee_vnd") or 0)
+        check(order.get("subtotal_vnd") == sale["price_vnd"], "상품 합계 = 실제 판매가")
+        check(order.get("total_vnd") == sale["price_vnd"] + expected_fee, "합계 = 상품가 + 배달비")
+        check(order.get("status") == "pending" and order.get("status_label") == "접수 대기", "초기 상태 접수 대기")
+
+        poll = client.get(f"/api/orders/{order_id}", params={"token": token})
+        check(poll.status_code == 200 and poll.json()["order"]["status"] == "pending", "고객 폴링 200 · 접수 대기")
+        check(client.get(f"/api/orders/{order_id}").status_code == 404, "토큰 없이 조회 → 404")
+        check(client.get(f"/api/orders/{order_id}", params={"token": "wrong"}).status_code == 404, "틀린 토큰 → 404")
+
+        section("6. 약사 주문판 로그인 · 주문 목록")
+        bad_login = admin.post("/api/admin/login", json={"password": "wrong"})
+        check(bad_login.status_code == 401, "틀린 비밀번호 → 401")
+        login = admin.post("/api/admin/login", json={"password": "woori7537"})
+        print("  관리자 로그인 →", login.status_code, login.json())
+        check(login.status_code == 200 and login.json().get("default_password") is True, "기본 비밀번호 로그인 + 경고 플래그")
+        me = admin.get("/api/admin/me").json()
+        check(me.get("authenticated") is True, "세션 쿠키 인증")
+        check(client.get("/api/admin/orders").status_code == 401, "로그인 없이 주문 목록 → 401")
+        orders_data = admin.get("/api/admin/orders").json()
+        check(orders_data.get("ok") is True and any(o["order_id"] == order_id for o in orders_data.get("orders", [])), "주문 목록에 새 주문 포함")
+        check(orders_data.get("counts", {}).get("pending", 0) >= 1, "접수 대기 카운트 ≥ 1")
+
+        section("7. 상태 변경 → 고객 폴링 반영")
+        r = admin.post(f"/api/admin/orders/{order_id}/status", json={"status": "preparing"})
+        check(r.status_code == 200 and r.json()["order"]["status"] == "preparing", "접수 확인 → 준비 중")
+        polled = client.get(f"/api/orders/{order_id}", params={"token": token}).json()["order"]
+        check(polled["status"] == "preparing" and polled["status_label"] == "준비 중", "고객 폴링에 준비 중 표시")
+        r = admin.post(f"/api/admin/orders/{order_id}/status", json={"status": "delivering"})
+        check(r.json()["order"]["status"] == "delivering", "배달 출발")
+        r = admin.post(f"/api/admin/orders/{order_id}/status", json={"status": "completed"})
+        check(r.json()["order"]["status"] == "completed", "배달 완료")
+        polled = client.get(f"/api/orders/{order_id}", params={"token": token}).json()["order"]
+        check(polled["status"] == "completed" and len(polled["history"]) == 4, "고객 폴링: 배달 완료 + 이력 4개")
+        blocked = admin.post(f"/api/admin/orders/{order_id}/status", json={"status": "preparing"})
+        check(blocked.status_code == 409, "완료된 주문 되돌리기 → 409")
+        check(admin.get("/api/admin/orders", params={"status": "completed"}).json()["counts"]["completed"] >= 1, "상태 필터/카운트 반영")
+
+        second = client.post("/api/orders", json=payload).json()
+        check(second["order_id"].endswith("-002"), f"두 번째 주문번호 {second['order_id']}")
+        cancel = admin.post(f"/api/admin/orders/{second['order_id']}/status", json={"status": "cancelled"})
+        check(cancel.status_code == 200 and cancel.json()["order"]["status"] == "cancelled", "취소 처리")
+        check(client.get(f"/api/orders/{second['order_id']}", params={"token": second["order_token"]}).json()["order"]["status"] == "cancelled", "고객 폴링에 취소 표시")
+
+        section("8. 서버 재시작 후 SQLite 영속성")
+        stop_server(proc)
+        proc = None
+        time.sleep(0.5)
+        check(not port_open(port), f"포트 {port} 닫힘 확인")
+        proc = start_server(port, env)
+        again = client.get(f"/api/orders/{order_id}", params={"token": token})
+        check(again.status_code == 200 and again.json()["order"]["status"] == "completed", "재시작 후에도 주문·상태 유지")
+        relogin = admin.post("/api/admin/login", json={"password": "woori7537"})
+        check(relogin.status_code == 200, "재시작 후 관리자 로그인")
+        check(any(o["order_id"] == order_id for o in admin.get("/api/admin/orders").json()["orders"]), "재시작 후 주문 목록 유지")
+
+        check(not (ROOT / "orders.db").exists(), "저장소 폴더에 orders.db 가 생기지 않음 (ORDERS_DB_PATH 사용)")
+    except Exception as exc:  # noqa: BLE001
+        RESULTS["fail"] += 1
+        RESULTS["failures"].append(f"예외: {exc}")
+        print(f"\n예외 발생: {exc!r}")
+    finally:
+        stop_server(proc)
+        client.close()
+        admin.close()
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    total = RESULTS["pass"] + RESULTS["fail"]
+    print("\n" + "=" * 54)
+    print(f"자체 주문 웹 실데이터 검증: {RESULTS['pass']}/{total} 통과")
+    if RESULTS["fail"]:
+        print("실패 항목:")
+        for label in RESULTS["failures"]:
+            print("  -", label)
+        return 1
+    print("실제 배달K 데이터로 자체 주문 웹 E2E 검증 통과 ✅")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
