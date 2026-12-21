@@ -439,6 +439,22 @@ def is_compounded_request(text: Any) -> bool:
     return "조제약" in compact or is_severe_symptom_request(text)
 
 
+def is_compounded_follow_up(messages: list[dict[str, str]] | None) -> bool:
+    """직전 턴에서 손님이 '조제약 원해요'를 누르고 AI가 증상을 물은 뒤, 이번 턴에 증상을 입력한 경우인지."""
+    if not messages or len(messages) < 3:
+        return False
+    last = messages[-1]
+    prev_assistant = messages[-2]
+    prev_user = messages[-3]
+    if not (isinstance(last, dict) and isinstance(prev_assistant, dict) and isinstance(prev_user, dict)):
+        return False
+    if last.get("role") != "user" or prev_assistant.get("role") != "assistant" or prev_user.get("role") != "user":
+        return False
+    if not is_compounded_request(prev_user.get("content") or ""):
+        return False
+    return _is_symptom_question(str(prev_assistant.get("content") or ""))
+
+
 def is_compounded_product(item: Any) -> bool:
     """상품이 조제약(증상별 조제약·어린이조제약)인지 — 카테고리명 또는 상품명에 '조제약'이 들어 있다."""
     if not isinstance(item, dict):
@@ -899,13 +915,13 @@ def compounded_symptom_turn_hint(user_message: Any, symptom_context: str = "") -
     return ""
 
 
-def recovery_categories_for_turn(user_message: Any, symptom_context: str = "", reply_text: str = "") -> list[str]:
+def recovery_categories_for_turn(user_message: Any, symptom_context: str = "", reply_text: str = "", is_compounded: bool = False) -> list[str]:
     """도구 결과가 비어 카드가 누락될 때 보강 조회할 카테고리 목록을 돌려준다."""
     text = str(user_message or "")
     reply = str(reply_text or "")
     if is_pharmacist_connect_request(text) or is_sold_out_question(text):
         return []
-    if is_compounded_request(text):
+    if is_compounded or is_compounded_request(text):
         context = f"{symptom_context} {text} {reply}"
         return ["어린이조제약" if _mentions_child(context) else "증상별 조제약"]
     cats: list[str] = []
@@ -1117,7 +1133,7 @@ def build_system_prompt(
 - 1단계 (증상 → 일반의약품만): "기침, 목통증, 콧물", "감기증상", "배탈 났어요", "두통이 있어요", "어린이 열이 나요"처럼 증상을 말하면 지금 재고 있는 일반의약품만 먼저 추천하세요. (성인 → 해당 증상의 일반의약품 카테고리·search_menu, 15세 미만 어린이 → "어린이 일반의약품". 아래 "단일 증상 · 어린이 증상 추천 규칙"도 함께 따르세요.) 이 단계에서는 조제약을 조회하거나 추천하지 말고 조제약 상품명을 답변에 적지 마세요. 일반의약품 추천 답변 아래에는 손님이 누를 수 있는 "{SEVERE_SYMPTOM_BUTTON_LABEL}" 버튼이 자동으로 붙습니다.
 - 1단계 (약 추천) — 증상 없이 약 추천을 원할 때: 고객이 "약추천 (증상말씀해주세요)", "약 추천 (증상 말씀해주세요)", "약 추천(증상 말씀해주세요)", "약 추천해줘", "약 추천"처럼 증상 없이 약 추천만 요청하면 도구를 호출하거나 상품을 나열하지 말고, 바로 이 안내 멘트만 답하세요: "{SYMPTOM_STEP1_MESSAGE}" 이 단계에서는 어떤 상품명도 답변에 적지 마세요.
 - 1단계 — 증상 없이 조제약을 원할 때: 고객이 "조제약 원해요", "조제약"처럼 증상 없이 조제약만 말하면 조제약을 조회하거나 상품명을 나열하지 마세요. 수십 개 조제약 카드를 한꺼번에 띄우지 말고, 먼저 증상을 입력하도록 안내하세요: "어떤 증상인지 알려주세요! 증상을 적어주시면 딱 맞는 조제약으로 추천해 드릴게요. (예: 기침·목통증·콧물 / 속쓰림·소화불량 / 피부 두드러기·가려움 / 어린이 감기 등)" 이 단계에서는 조제약 상품명을 답변에 적지 마세요.
-- 2단계 — "증상이 심한 경우" 버튼·조제약 요청: 고객이 "{SEVERE_SYMPTOM_BUTTON_MESSAGE}" 또는 "증상이 심한 경우", "조제약 원해요", "조제약 추가"처럼 조제약을 요청하면, 앞선 대화에 나온 그 손님의 증상과 연령을 확인해 get_category_items(category_name="증상별 조제약") (15세 미만 어린이면 category_name="어린이조제약")으로 실제 조제약 목록을 조회한 뒤, 재고 있는 조제약 중 그 증상에 가장 잘 맞는 조제약 1~3개만 골라 추천하세요. (예: 기침·목통증·콧물 → 감기약 조제약 위주 / 아이 열+기침 → 어린이 감기 조제약) 이 요청에는 일반의약품을 다시 나열하지 말고 조제약만 추천하세요. 앞선 대화에서 증상을 알 수 없으면 조제약을 나열하지 말고 먼저 증상을 물어보세요.
+- 2단계 — "증상이 심한 경우" 버튼·조제약 요청(및 1단계 증상 질문 후 증상 입력): 고객이 "{SEVERE_SYMPTOM_BUTTON_MESSAGE}" 또는 "증상이 심한 경우", "조제약 원해요", "조제약 추가"처럼 조제약을 요청하거나, 직전 턴에 "조제약 원해요"를 누른 뒤 이번 턴에 증상(예: "배탈", "기침·콧물")을 입력하면, 이 손님은 이미 조제약을 원한 상태이므로 일반의약품을 먼저 권하지 말고 즉시 앞선 대화의 증상·연령에 맞는 재고 있는 조제약 1~3개(성인 → get_category_items(category_name="증상별 조제약"), 15세 미만 어린이 → get_category_items(category_name="어린이조제약"))만 골라 추천하고 "[담기 · 옵션 선택]" 카드가 뜨게 하세요. (예: 기침·목통증·콧물 → 감기약 조제약 위주 / 배탈·설사 → 장염약 조제약 위주 / 아이 열+기침 → 어린이 감기 조제약) 앞선 대화에서도 증상을 전혀 알 수 없을 때만 증상을 물어보세요.
 - 추천한 상품명만 도구 결과에 나온 이름 그대로 답변에 적어 해당 상품 카드만 뜨게 하고, 추천하지 않는 조제약 이름은 답변에 쓰지 마세요.
 - 조제약을 추천할 때는 "상품 카드의 [담기 · 옵션 선택]을 누르면 세부 증상·추가 약을 체크하실 수 있어요" 라고 함께 안내하세요. 선택 창에서 약물 알러지 유무(택1), 증상 체크(복수 선택), 항생제·연고 등 추가 약을 고르고 추가 금액이 합산됩니다.
 - 옵션 그룹·옵션명·추가 금액은 도구 결과의 options / options_summary 에 있는 값만 말하고 추측하지 마세요. (예: 항생제 추가 +200,000동)
@@ -1496,6 +1512,7 @@ def select_product_cards(
     reply_text: str,
     limit: int = MAX_CARD_PRODUCTS,
     user_message: str = "",
+    is_compounded: bool | None = None,
 ) -> list[dict]:
     """도구가 찾아 둔 상품 중 답변에 이름이 언급된 상품을 카드로 고른다.
 
@@ -1516,10 +1533,15 @@ def select_product_cards(
         return []
 
     # 손님이 조제약을 요청하기 전에는 일반의약품만 먼저 추천한다 (조제약은 함께 띄우지 않는다).
-    if user_message and not is_compounded_request(user_message):
+    compounded_allowed = is_compounded if is_compounded is not None else is_compounded_request(user_message)
+    if user_message and not compounded_allowed:
         products = [p for p in products if not is_compounded_product(p)]
         if not products:
             return []
+    elif compounded_allowed:
+        compounded_only = [p for p in products if is_compounded_product(p)]
+        if compounded_only and ("조제약" in reply_text or "장염약" in reply_text or "디스크약" in reply_text):
+            products = compounded_only
 
     allow_out_of_stock = is_sold_out_question(user_message)
     candidates = list(products) if allow_out_of_stock else [p for p in products if _is_in_stock(p)]
@@ -2099,7 +2121,8 @@ class PharmacyChat:
             user_message = str(messages[-1].get("content") or "")
         if has_image and not user_message.strip():
             user_message = IMAGE_PLACEHOLDER_TEXT
-        cards = select_product_cards(list(found.values()), reply_text, user_message=user_message)
+        compounded_turn = is_compounded_request(user_message) or is_compounded_follow_up(messages)
+        cards = select_product_cards(list(found.values()), reply_text, user_message=user_message, is_compounded=compounded_turn)
         # 도구 호출이 없었거나 도구 결과가 비어 카드가 0개면, 증상·조제약 카테고리를 한 번 더 조회해
         # 답변에 이름이 언급된 재고 있는 상품 카드가 빠지지 않게 보강한다.
         if (
@@ -2107,10 +2130,10 @@ class PharmacyChat:
             and not _is_symptom_question(reply_text)
             and "get_category_items" in self.tools
         ):
-            for cat in recovery_categories_for_turn(user_message, symptom_context, reply_text=reply_text)[:4]:
+            for cat in recovery_categories_for_turn(user_message, symptom_context, reply_text=reply_text, is_compounded=compounded_turn)[:4]:
                 _rt, _err, raw = self._run_tool("get_category_items", {"category_name": cat})
                 _collect_products("get_category_items", raw, found, shop_box)
-            cards = select_product_cards(list(found.values()), reply_text, user_message=user_message)
+            cards = select_product_cards(list(found.values()), reply_text, user_message=user_message, is_compounded=compounded_turn)
         if (
             not cards
             and not _is_symptom_question(reply_text)
