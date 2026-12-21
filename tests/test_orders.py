@@ -460,3 +460,112 @@ def test_telegram_message_mentions_photo_when_attached(client, tmp_store, stub_d
     resp = _create(client, photo_data_url=TINY_PHOTO)
     assert resp.status_code == 201
     assert len(sent) == 1 and "첨부 사진 있음" in sent[0]
+
+
+# ---------------------------------------------------------------------------
+# 주문 ↔ 손님 채팅 세션 연결 (session_id)
+# ---------------------------------------------------------------------------
+
+CHAT_SESSION_ID = "chat-session-order-0001"
+
+
+def test_order_saves_session_id_and_admin_orders_has_chat_summary(client, tmp_store, stub_dk):
+    resp = _create(client, session_id=CHAT_SESSION_ID)
+    assert resp.status_code == 201, resp.text
+    data = resp.json()
+    order = data["order"]
+    assert order["session_id"] == CHAT_SESSION_ID
+    # 응답 order 외에 고객 폴링·SQLite 저장소에서도 유지된다
+    polled = client.get(f"/api/orders/{data['order_id']}", params={"token": data["order_token"]}).json()
+    assert polled["order"]["session_id"] == CHAT_SESSION_ID
+    assert tmp_store.get_order(data["order_id"])["session_id"] == CHAT_SESSION_ID
+    # 주문 시 해당 채팅 세션이 미리 만들어져 있어야 /admin 카드에서 바로 답장할 수 있다
+    assert server.chat_session_store.get_session(CHAT_SESSION_ID) is not None
+
+    # 손님이 주문 후 보낸 메시지 → /admin 주문 목록에 채팅 요약 배지 정보가 붙는다
+    server.chat_session_store.append_message(CHAT_SESSION_ID, "user", "언제 배달돼요?", mark_needs_staff=True)
+
+    assert client.post("/api/admin/login", json={"password": "woori7537"}).status_code == 200
+    listed = client.get("/api/admin/orders").json()["orders"]
+    by_id = {o["order_id"]: o for o in listed}
+    card = by_id[data["order_id"]]
+    assert card["session_id"] == CHAT_SESSION_ID
+    assert card["chat_unread_count"] == 1
+    assert card["chat_needs_staff"] is True
+    assert card["chat_staff_takeover"] is False
+
+    # 사장님이 답장하면 직접답변중(takeover)·읽음 처리로 요약이 바뀐다
+    reply = client.post(f"/api/admin/chats/{CHAT_SESSION_ID}/reply", json={"text": "곧 출발합니다."})
+    assert reply.status_code == 200 and reply.json()["ok"] is True
+    card = {o["order_id"]: o for o in client.get("/api/admin/orders").json()["orders"]}[data["order_id"]]
+    assert card["chat_unread_count"] == 0
+    assert card["chat_needs_staff"] is False
+    assert card["chat_staff_takeover"] is True
+
+
+def test_order_without_session_id_has_empty_session_and_no_chat_summary(client, tmp_store, stub_dk):
+    resp = _create(client)
+    assert resp.status_code == 201, resp.text
+    order = resp.json()["order"]
+    assert order["session_id"] == ""
+    # 공백만 보내면 미연결로 저장
+    assert _create(client, session_id="   ").json()["order"]["session_id"] == ""
+
+    assert client.post("/api/admin/login", json={"password": "woori7537"}).status_code == 200
+    listed = client.get("/api/admin/orders").json()["orders"]
+    for item in listed:
+        assert item["session_id"] == ""
+        assert "chat_unread_count" not in item
+        assert "chat_needs_staff" not in item
+        assert "chat_staff_takeover" not in item
+
+
+@pytest.mark.parametrize("bad", ["bad id!", "short", "가" * 12, "x" * 81, 12345, ["a"]])
+def test_order_rejects_invalid_session_id(client, tmp_store, stub_dk, bad):
+    resp = _create(client, session_id=bad)
+    assert resp.status_code == 400, resp.text
+    data = resp.json()
+    assert data["ok"] is False and data["code"] == "invalid_session_id"
+    assert tmp_store.list_orders() == []
+
+
+def test_order_migration_adds_session_id_column_to_existing_db(tmp_path):
+    db_path = str(tmp_path / "old_orders.db")
+    conn = sqlite3.connect(db_path)
+    conn.executescript(
+        """
+        CREATE TABLE orders (
+            seq INTEGER PRIMARY KEY AUTOINCREMENT,
+            order_id TEXT NOT NULL UNIQUE,
+            token TEXT NOT NULL,
+            customer_name TEXT NOT NULL,
+            phone TEXT NOT NULL,
+            address TEXT NOT NULL,
+            payment_method TEXT NOT NULL,
+            note TEXT NOT NULL DEFAULT '',
+            items_json TEXT NOT NULL,
+            subtotal_vnd INTEGER NOT NULL,
+            delivery_fee_vnd INTEGER NOT NULL DEFAULT 0,
+            total_vnd INTEGER NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        INSERT INTO orders (order_id, token, customer_name, phone, address, payment_method, note,
+                            items_json, subtotal_vnd, total_vnd, status, created_at, updated_at)
+        VALUES ('WR-20261220-001', 'tok', '기존손님', '0901234567', '푸미흥 주소', 'bank_transfer', '',
+                '[]', 150000, 150000, 'pending', '2026-12-20T10:00:00+07:00', '2026-12-20T10:00:00+07:00');
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    store = orders_mod.OrderStore(db_path)
+    try:
+        old = store.get_order("WR-20261220-001")
+        assert old is not None and old["session_id"] == ""
+        validated = orders_mod.validate_order_payload(order_payload(session_id=CHAT_SESSION_ID))
+        created, _ = store.create_order(validated, 0)
+        assert created["session_id"] == CHAT_SESSION_ID
+    finally:
+        store.close()

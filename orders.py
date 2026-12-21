@@ -89,6 +89,8 @@ MAX_OPTIONS_TEXT = 500
 MAX_PHOTO_BYTES = 2 * 1024 * 1024  # 주문서 첨부 사진(리사이즈 후) 최대 2MB
 ALLOWED_PHOTO_MEDIA_TYPES = ("image/jpeg", "image/png", "image/webp", "image/gif")
 _PHOTO_DATA_URL_RE = re.compile(r"^data:(image/(?:jpeg|png|webp|gif));base64,(.*)$", re.IGNORECASE | re.DOTALL)
+# 주문 ↔ 손님 채팅 세션 연결 (/chat 브라우저 session_id 와 같은 형식 — 영문·숫자·-·_, 8~80자)
+SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,80}$")
 
 
 class OrderError(ValueError):
@@ -279,6 +281,27 @@ def options_text_from_groups(groups: list[dict]) -> str:
     return text
 
 
+def _clean_session_id(raw: Any) -> str:
+    """주문에 연결할 손님 채팅 session_id 를 검증한다.
+
+    /chat 이 localStorage 에 만드는 session_id 와 같은 형식(영문·숫자·-·_, 8~80자)만 허용한다.
+    비어 있으면 빈 문자열(채팅 세션 미연결 — 구 주문과 동일하게 취급).
+    """
+    if raw is None:
+        return ""
+    if not isinstance(raw, str):
+        raise OrderError("session_id 형식이 올바르지 않습니다.", code="invalid_session_id")
+    text = raw.strip()
+    if not text:
+        return ""
+    if not SESSION_ID_RE.fullmatch(text):
+        raise OrderError(
+            "session_id 형식이 올바르지 않습니다. (영문·숫자·-·_ 8~80자)",
+            code="invalid_session_id",
+        )
+    return text
+
+
 def _clean_photo_data_url(raw: Any) -> str:
     """주문서 첨부 사진(photo_data_url)을 검증한다. 비어 있으면 빈 문자열, 아니면 data URL 전체를 돌려준다."""
     if raw is None:
@@ -399,6 +422,7 @@ def validate_order_payload(payload: Any) -> dict:
         "payment_method": payment_method,
         "note": note,
         "photo_data_url": _clean_photo_data_url(payload.get("photo_data_url")),
+        "session_id": _clean_session_id(payload.get("session_id")),
         "items": items,
         "subtotal_vnd": subtotal,
     }
@@ -419,6 +443,7 @@ CREATE TABLE IF NOT EXISTS orders (
     payment_method TEXT NOT NULL,
     note TEXT NOT NULL DEFAULT '',
     photo_data_url TEXT NOT NULL DEFAULT '',
+    session_id TEXT NOT NULL DEFAULT '',
     items_json TEXT NOT NULL,
     subtotal_vnd INTEGER NOT NULL,
     delivery_fee_vnd INTEGER NOT NULL DEFAULT 0,
@@ -448,6 +473,7 @@ _ORDER_EXTRA_COLUMNS: tuple[tuple[str, str], ...] = (
     ("delivery_distance_km", "REAL"),
     ("delivery_fee_reason", "TEXT NOT NULL DEFAULT ''"),
     ("photo_data_url", "TEXT NOT NULL DEFAULT ''"),
+    ("session_id", "TEXT NOT NULL DEFAULT ''"),
 )
 
 
@@ -549,9 +575,9 @@ class OrderStore:
                     """
                     INSERT INTO orders (
                         order_id, token, customer_name, phone, address, payment_method, note, photo_data_url,
-                        items_json, subtotal_vnd, delivery_fee_vnd, delivery_lat, delivery_lng,
+                        session_id, items_json, subtotal_vnd, delivery_fee_vnd, delivery_lat, delivery_lng,
                         delivery_distance_km, delivery_fee_reason, total_vnd, status, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
                     """,
                     (
                         order_id,
@@ -562,6 +588,7 @@ class OrderStore:
                         validated["payment_method"],
                         validated.get("note") or "",
                         validated.get("photo_data_url") or "",
+                        validated.get("session_id") or "",
                         json.dumps(validated["items"], ensure_ascii=False),
                         subtotal,
                         fee,
@@ -603,6 +630,7 @@ class OrderStore:
             "payment_label": PAYMENT_METHODS.get(row["payment_method"], row["payment_method"]),
             "note": row["note"] or "",
             "photo_data_url": row["photo_data_url"] or "",
+            "session_id": (row["session_id"] or "") if "session_id" in row.keys() else "",
             "items": items,
             "subtotal_vnd": int(row["subtotal_vnd"]),
             "delivery_fee_vnd": int(row["delivery_fee_vnd"]),

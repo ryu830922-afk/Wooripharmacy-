@@ -16,6 +16,7 @@ import os
 import re
 import sqlite3
 import threading
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +28,8 @@ MAX_USER_MESSAGE_LEN = 2000
 MAX_ASSISTANT_MESSAGE_LEN = 20000
 MAX_STAFF_MESSAGE_LEN = 2000
 MAX_PREVIEW_LEN = 160
+# 모바일 더블탭 등으로 같은 메시지가 짧은 간격에 두 번 저장되는 것을 막는 중복 가드 창(초)
+DEDUP_WINDOW_SECONDS = 3.0
 
 
 class ChatSessionError(ValueError):
@@ -230,6 +233,38 @@ class ChatSessionStore:
             ).fetchall()
             return [self._row_to_session(row) for row in rows]
 
+    def session_summaries(self, session_ids: Any) -> dict[str, dict[str, Any]]:
+        """주문 카드용 요약 — session_id 목록에 대해 세션이 있는 것만 상태 값을 돌려준다.
+
+        반환: {session_id: {"unread_by_staff": int, "needs_staff": bool, "staff_takeover": bool}}
+        """
+        ids: list[str] = []
+        for raw in session_ids or []:
+            try:
+                sid = normalize_session_id(raw)
+            except ChatSessionError:
+                continue
+            if sid and sid not in ids:
+                ids.append(sid)
+        if not ids:
+            return {}
+        placeholders = ",".join("?" for _ in ids)
+        with self._lock:
+            conn = self._db()
+            rows = conn.execute(
+                f"SELECT session_id, unread_by_staff, needs_staff, staff_takeover "
+                f"FROM chat_sessions WHERE session_id IN ({placeholders})",
+                tuple(ids),
+            ).fetchall()
+        return {
+            str(row["session_id"]): {
+                "unread_by_staff": int(row["unread_by_staff"] or 0),
+                "needs_staff": bool(row["needs_staff"]),
+                "staff_takeover": bool(row["staff_takeover"]),
+            }
+            for row in rows
+        }
+
     def counts(self) -> dict[str, int]:
         """관리자 배지용 카운트 — 전체 세션·직원 연결 요청·안 읽은 메시지·직접 상담 중."""
         with self._lock:
@@ -310,6 +345,11 @@ class ChatSessionStore:
         with self._lock:
             conn = self._db()
             with conn:
+                # 모바일 더블탭 중복 저장 방지 — 3초 이내 같은 (session_id, role, text) 이면
+                # 새로 저장하지 않고 기존 메시지를 그대로 돌려준다(세션 카운터도 건드리지 않는다).
+                dup = self._find_recent_duplicate(conn, session_id, role, clean, at)
+                if dup is not None:
+                    return dup
                 conn.execute(
                     "INSERT OR IGNORE INTO chat_sessions (session_id, created_at, updated_at) VALUES (?, ?, ?)",
                     (session_id, at, at),
@@ -336,6 +376,36 @@ class ChatSessionStore:
                 params.append(session_id)
                 conn.execute(sql, tuple(params))
         return message
+
+    @staticmethod
+    def _find_recent_duplicate(
+        conn: sqlite3.Connection,
+        session_id: str,
+        role: str,
+        text: str,
+        at: str,
+    ) -> dict[str, Any] | None:
+        """같은 세션·역할·내용의 마지막 메시지가 DEDUP_WINDOW_SECONDS 이내면 그 메시지를 돌려준다."""
+        row = conn.execute(
+            "SELECT * FROM chat_messages WHERE session_id = ? AND role = ? AND text = ? "
+            "ORDER BY id DESC LIMIT 1",
+            (session_id, role, text),
+        ).fetchone()
+        if row is None:
+            return None
+        try:
+            at_dt = datetime.fromisoformat(at)
+            prev_dt = datetime.fromisoformat(str(row["created_at"]))
+            if at_dt.tzinfo is not None and prev_dt.tzinfo is None:
+                prev_dt = prev_dt.replace(tzinfo=at_dt.tzinfo)
+            elif at_dt.tzinfo is None and prev_dt.tzinfo is not None:
+                at_dt = at_dt.replace(tzinfo=prev_dt.tzinfo)
+            delta = (at_dt - prev_dt).total_seconds()
+        except (TypeError, ValueError):
+            return None
+        if -DEDUP_WINDOW_SECONDS <= delta <= DEDUP_WINDOW_SECONDS:
+            return ChatSessionStore._row_to_message(row)
+        return None
 
     def record_messages(
         self,

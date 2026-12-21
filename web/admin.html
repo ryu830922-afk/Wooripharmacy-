@@ -139,6 +139,21 @@
   .chat-reply-form button { flex: 0 0 auto; min-width: 92px; border-radius: 12px; padding: 12px 13px; }
   .chat-reply-form button:disabled { opacity: .45; }
 
+  /* ---- 주문 카드 [💬 손님 채팅] 버튼 + 주문 카드 위에서 바로 열리는 채팅 모달 ---- */
+  .act.chat-act { background: #eef2ff; color: #3730a3; border: 1px solid #c7d2fe; }
+  .act.chat-act:disabled { background: #f1f5f9; color: #94a3b8; border-color: var(--line); }
+  .chat-modal { position: fixed; inset: 0; z-index: 96; background: rgba(15, 23, 42, .64); display: flex; align-items: center; justify-content: center; padding: 12px; }
+  .chat-modal-card { width: min(560px, 100%); max-height: 90dvh; background: #fff; border-radius: 18px; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 20px 50px rgba(15, 23, 42, .35); }
+  .chat-modal-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 11px 13px; border-bottom: 1px solid var(--line); background: #f8fafc; }
+  .chat-modal-title { flex: 1 1 auto; min-width: 0; font-size: 14.5px; font-weight: 800; word-break: break-word; }
+  .chat-modal-close { flex: 0 0 auto; width: 34px; height: 34px; border: none; border-radius: 50%; background: #e2e8f0; color: #0f172a; font-size: 15px; font-weight: 800; }
+  .chat-modal-messages { flex: 1 1 auto; overflow-y: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; min-height: 240px; max-height: 52dvh; background: #f1f5f9; }
+  .chat-modal-messages .zone-empty { background: transparent; }
+  @media (max-width: 520px) {
+    .chat-modal { padding: 0; align-items: flex-end; }
+    .chat-modal-card { width: 100%; max-height: 92dvh; border-radius: 18px 18px 0 0; }
+  }
+
   /* ---- AI 답변 설정 ---- */
   .settings-card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 14px 14px 12px; box-shadow: var(--shadow); margin-bottom: 12px; }
   .settings-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
@@ -434,6 +449,26 @@
 
 <div id="toast" role="status" aria-live="polite"></div>
 
+<!-- 💬 주문 카드 내 손님 바로 채팅 모달 (주문 카드 위에서 열림 · 3초 폴링 · 기존 /api/admin/chats 재사용) -->
+<div id="orderChatModal" class="chat-modal hidden" role="dialog" aria-modal="true" aria-labelledby="orderChatTitle">
+  <div class="chat-modal-card">
+    <div class="chat-modal-head">
+      <div id="orderChatTitle" class="chat-modal-title">💬 손님 채팅</div>
+      <span id="orderChatStatus" class="cs-badge ai">AI응대중</span>
+      <span id="orderChatNeedsBadge" class="cs-badge staff-req hidden">🔔 직원 연결</span>
+      <button id="orderChatClose" class="chat-modal-close" type="button" aria-label="채팅 닫기">✕</button>
+    </div>
+    <div id="orderChatMessages" class="chat-modal-messages" aria-live="polite"></div>
+    <div class="chat-conv-controls">
+      <button id="orderChatTakeoverBtn" class="zbtn" type="button">👨‍⚕️ 직접 답변하기 (AI 일시정지)</button>
+    </div>
+    <form id="orderChatReplyForm" class="chat-reply-form" autocomplete="off">
+      <textarea id="orderChatReplyInput" rows="1" maxlength="2000" placeholder="손님에게 보낼 답장을 입력하세요 (Enter 전송 · Shift+Enter 줄바꿈)"></textarea>
+      <button id="orderChatReplySend" class="act primary" type="submit">답장 보내기</button>
+    </form>
+  </div>
+</div>
+
 <!-- 주문 첨부 사진 크게 보기 -->
 <div id="photoModal" class="photo-modal hidden" role="dialog" aria-modal="true" aria-label="주문 첨부 사진 크게 보기">
   <img id="photoModalImg" alt="주문 첨부 사진">
@@ -514,7 +549,9 @@
     // 💬 손님 실시간 채팅
     chats: [], chatCounts: {}, chatFirstLoad: true, chatTimer: null,
     chatKnownSessions: new Set(), chatKnownUnread: {},
-    selectedChatId: null, chatDetail: null, chatMessages: []
+    selectedChatId: null, chatDetail: null, chatMessages: [],
+    // 💬 주문 카드 내 손님 바로 채팅 모달
+    orderChat: { open: false, orderId: "", sessionId: "", customerName: "", detail: null, messages: [], timer: null, loading: false }
   };
 
   async function api(url, options) {
@@ -592,6 +629,7 @@
     state.chatFirstLoad = true;
     state.chatKnownSessions = new Set();
     state.chatKnownUnread = {};
+    closeOrderChat();
     $("boardView").classList.add("hidden");
     $("loginView").classList.remove("hidden");
     $("loginError").textContent = message || "";
@@ -625,6 +663,9 @@
     state.selectedChatId = null;
     state.chatDetail = null;
     state.chatMessages = [];
+    closeOrderChat();
+    state.orderChat.detail = null;
+    state.orderChat.messages = [];
     showSettingsFeedback("", "");
     setView("orders");
     syncTabs();
@@ -1405,6 +1446,234 @@
     });
   }
 
+  // ---- 💬 주문 카드에서 바로 손님과 채팅 (모달 · 3초 폴링 · 기존 /api/admin/chats 재사용) ----
+  function findOrderById(orderId) {
+    return (state.orders || []).find((o) => o.order_id === orderId) || null;
+  }
+
+  function chatMessageNode(m) {
+    const role = m.role === "staff" ? "staff" : (m.role === "user" ? "user" : "assistant");
+    const row = el("div", "admin-msg role-" + role);
+    const meta = el("div", "am-meta");
+    meta.appendChild(el("b", null, role === "user" ? "👤 손님" : (role === "staff" ? "👨‍⚕️ 약국 직원" : "🤖 AI")));
+    meta.appendChild(el("span", null, shortTime(m.created_at)));
+    row.appendChild(meta);
+    row.appendChild(el("div", "am-text", m.text));
+    return row;
+  }
+
+  function openOrderChat(order) {
+    const sid = String((order && order.session_id) || "");
+    if (!sid) { toast("이 주문은 손님 채팅 세션이 연결되어 있지 않아요."); return; }
+    state.orderChat.open = true;
+    state.orderChat.orderId = order.order_id || "";
+    state.orderChat.sessionId = sid;
+    state.orderChat.customerName = order.customer_name || "손님";
+    state.orderChat.detail = null;
+    state.orderChat.messages = [];
+    state.orderChat.loading = false;
+    const modal = $("orderChatModal");
+    if (modal) modal.classList.remove("hidden");
+    const box = $("orderChatMessages");
+    if (box) { box.innerHTML = ""; delete box.dataset.rendered; }
+    const input = $("orderChatReplyInput");
+    if (input) input.disabled = true;
+    renderOrderChatDetail();
+    loadOrderChatDetail(true);
+    if (state.orderChat.timer) clearInterval(state.orderChat.timer);
+    state.orderChat.timer = setInterval(() => {
+      if (state.orderChat.open) loadOrderChatDetail(true);
+    }, 3000);
+    setTimeout(() => { try { if (input) input.focus(); } catch (e) { /* ignore */ } }, 50);
+  }
+
+  function closeOrderChat() {
+    state.orderChat.open = false;
+    if (state.orderChat.timer) { clearInterval(state.orderChat.timer); state.orderChat.timer = null; }
+    const modal = $("orderChatModal");
+    if (modal) modal.classList.add("hidden");
+    const input = $("orderChatReplyInput");
+    if (input) input.value = "";
+  }
+
+  function syncOrderChatBadge() {
+    const s = state.orderChat.detail;
+    if (!state.orderChat.sessionId || !s) return;
+    const order = findOrderById(state.orderChat.orderId);
+    if (!order) return;
+    const nextUnread = Number(s.unread_by_staff || 0);
+    const nextNeeds = !!s.needs_staff;
+    const nextTakeover = !!s.staff_takeover;
+    if (Number(order.chat_unread_count || 0) !== nextUnread
+      || !!order.chat_needs_staff !== nextNeeds
+      || !!order.chat_staff_takeover !== nextTakeover) {
+      order.chat_unread_count = nextUnread;
+      order.chat_needs_staff = nextNeeds;
+      order.chat_staff_takeover = nextTakeover;
+      renderOrders();
+    }
+  }
+
+  async function loadOrderChatDetail(markRead) {
+    const sid = state.orderChat.sessionId;
+    if (!state.orderChat.open || !sid || state.orderChat.loading) return;
+    state.orderChat.loading = true;
+    try {
+      const res = await api("/api/admin/chats/" + encodeURIComponent(sid) + (markRead ? "?mark_read=1" : ""));
+      if (res.status === 401) { showLogin("세션이 만료되었습니다. 다시 로그인해 주세요."); return; }
+      if (!state.orderChat.open || state.orderChat.sessionId !== sid) return;
+      if (res.status === 404) {
+        // 세션이 아직 없거나 지워졌으면 빈 대화로 표시 (답장은 세션이 있을 때만 가능)
+        state.orderChat.detail = { session_id: sid, needs_staff: false, staff_takeover: false, unread_by_staff: 0, last_message_at: "" };
+        state.orderChat.messages = [];
+        renderOrderChatDetail();
+        return;
+      }
+      if (!res.data || !res.data.ok) return;
+      const prevLen = (state.orderChat.messages || []).length;
+      state.orderChat.detail = res.data.session;
+      state.orderChat.messages = Array.isArray(res.data.messages) ? res.data.messages : [];
+      if (markRead) {
+        state.chatKnownUnread[sid] = 0;
+        const idx = state.chats.findIndex((x) => x.session_id === sid);
+        if (idx >= 0 && res.data.session) state.chats[idx] = res.data.session;
+        renderChatSessions();
+      }
+      renderOrderChatDetail(prevLen !== state.orderChat.messages.length);
+      syncOrderChatBadge();
+    } finally {
+      state.orderChat.loading = false;
+    }
+  }
+
+  function renderOrderChatDetail(scrollToEnd) {
+    const box = $("orderChatMessages");
+    if (!box) return;
+    const title = $("orderChatTitle");
+    const statusBadge = $("orderChatStatus");
+    const needsBadge = $("orderChatNeedsBadge");
+    const input = $("orderChatReplyInput");
+    const sendBtn = $("orderChatReplySend");
+    const takeoverBtn = $("orderChatTakeoverBtn");
+    const s = state.orderChat.detail;
+    if (title) title.textContent = "💬 " + (state.orderChat.customerName || "손님") + " · " + (state.orderChat.orderId || "");
+    if (statusBadge) {
+      if (s && s.staff_takeover) {
+        statusBadge.textContent = "직접답변중";
+        statusBadge.className = "cs-badge takeover";
+      } else {
+        statusBadge.textContent = "AI응대중";
+        statusBadge.className = "cs-badge ai";
+      }
+    }
+    if (needsBadge) needsBadge.classList.toggle("hidden", !(s && s.needs_staff));
+    const wasNearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+    box.innerHTML = "";
+    const msgs = state.orderChat.messages || [];
+    if (!s) {
+      box.appendChild(el("div", "zone-empty", "대화를 불러오는 중…"));
+    } else if (!msgs.length) {
+      box.appendChild(el("div", "zone-empty", "아직 나눈 대화가 없어요. 아래에 첫 메시지를 보내면 손님 /chat 화면에 바로 표시됩니다."));
+    }
+    msgs.forEach((m) => box.appendChild(chatMessageNode(m)));
+    if (scrollToEnd || wasNearBottom || !box.dataset.rendered) {
+      box.scrollTop = box.scrollHeight;
+      box.dataset.rendered = "1";
+    }
+    if (input) input.disabled = !s;
+    if (sendBtn) sendBtn.disabled = !s;
+    if (takeoverBtn) {
+      takeoverBtn.disabled = !s;
+      if (s && s.staff_takeover) {
+        takeoverBtn.textContent = "🤖 AI 상담 다시 켜기";
+        takeoverBtn.classList.add("draw-on");
+      } else {
+        takeoverBtn.textContent = "👨‍⚕️ 직접 답변하기 (AI 일시정지)";
+        takeoverBtn.classList.remove("draw-on");
+      }
+    }
+  }
+
+  async function toggleOrderChatTakeover() {
+    const sid = state.orderChat.sessionId;
+    const s = state.orderChat.detail;
+    if (!sid || !s) return;
+    const next = !s.staff_takeover;
+    const btn = $("orderChatTakeoverBtn");
+    if (btn) btn.disabled = true;
+    try {
+      const res = await api("/api/admin/chats/" + encodeURIComponent(sid) + "/takeover", {
+        method: "POST",
+        body: JSON.stringify({ staff_takeover: next })
+      });
+      if (res.status === 401) { showLogin("세션이 만료되었습니다. 다시 로그인해 주세요."); return; }
+      if (res.data && res.data.ok) {
+        state.orderChat.detail = res.data.session;
+        if (res.data.counts) { state.chatCounts = res.data.counts; renderChatCounts(); }
+        const idx = state.chats.findIndex((x) => x.session_id === sid);
+        if (idx >= 0 && res.data.session) state.chats[idx] = res.data.session;
+        renderChatSessions();
+        renderOrderChatDetail();
+        syncOrderChatBadge();
+        toast(next ? "👨‍⚕️ 직접 답변 모드로 전환했어요. AI 자동응대가 멈춥니다." : "🤖 AI 상담을 다시 켰어요.");
+      } else {
+        toast((res.data && res.data.error) || "모드를 바꾸지 못했어요.");
+        renderOrderChatDetail();
+      }
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function sendOrderChatReply() {
+    const sid = state.orderChat.sessionId;
+    if (!sid) return;
+    const input = $("orderChatReplyInput");
+    const text = String((input && input.value) || "").trim();
+    if (!text) { toast("답장 내용을 입력해 주세요."); if (input) input.focus(); return; }
+    const btn = $("orderChatReplySend");
+    if (btn) btn.disabled = true;
+    try {
+      const res = await api("/api/admin/chats/" + encodeURIComponent(sid) + "/reply", {
+        method: "POST",
+        body: JSON.stringify({ text: text })
+      });
+      if (res.status === 401) { showLogin("세션이 만료되었습니다. 다시 로그인해 주세요."); return; }
+      if (res.data && res.data.ok) {
+        if (input) input.value = "";
+        state.orderChat.detail = res.data.session;
+        state.orderChat.messages = (state.orderChat.messages || []).concat(res.data.message ? [res.data.message] : []);
+        if (res.data.counts) { state.chatCounts = res.data.counts; renderChatCounts(); }
+        const idx = state.chats.findIndex((x) => x.session_id === sid);
+        if (idx >= 0 && res.data.session) state.chats[idx] = res.data.session;
+        state.chatKnownUnread[sid] = 0;
+        renderChatSessions();
+        renderOrderChatDetail(true);
+        syncOrderChatBadge();
+        toast("👨‍⚕️ 답장을 보냈어요 · AI 자동응대가 멈췄습니다.");
+      } else {
+        toast((res.data && res.data.error) || "답장을 보내지 못했어요.");
+      }
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  const orderChatModalEl = $("orderChatModal");
+  if (orderChatModalEl) orderChatModalEl.addEventListener("click", (ev) => { if (ev.target === orderChatModalEl) closeOrderChat(); });
+  const orderChatCloseEl = $("orderChatClose");
+  if (orderChatCloseEl) orderChatCloseEl.addEventListener("click", closeOrderChat);
+  const orderChatTakeoverEl = $("orderChatTakeoverBtn");
+  if (orderChatTakeoverEl) orderChatTakeoverEl.addEventListener("click", toggleOrderChatTakeover);
+  const orderChatReplyFormEl = $("orderChatReplyForm");
+  if (orderChatReplyFormEl) orderChatReplyFormEl.addEventListener("submit", (ev) => { ev.preventDefault(); sendOrderChatReply(); });
+  const orderChatReplyInputEl = $("orderChatReplyInput");
+  if (orderChatReplyInputEl) {
+    orderChatReplyInputEl.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); sendOrderChatReply(); }
+    });
+  }
+
   // ---- orders loading & notifications ----
   async function loadOrders(manual) {
     const res = await api("/api/admin/orders");
@@ -1646,6 +1915,23 @@
       });
     }
     card.appendChild(actions);
+    // 💬 손님 채팅 — 주문에 연결된 /chat 세션이 있으면 주문 카드 위 모달에서 바로 대화
+    const chatBtn = el("button", "act chat-act", "💬 손님 채팅");
+    chatBtn.type = "button";
+    chatBtn.dataset.orderId = order.order_id;
+    if (order.session_id) {
+      const unread = Number(order.chat_unread_count || 0);
+      if (unread > 0 || order.chat_needs_staff) {
+        chatBtn.appendChild(el("span", "ctrl-badge", unread > 0 ? String(unread) : "🔔"));
+      }
+      chatBtn.title = "이 주문 손님과 바로 채팅 (3초마다 자동 새로고침 · 답장하면 AI 일시정지)";
+      chatBtn.addEventListener("click", () => openOrderChat(order));
+    } else {
+      chatBtn.disabled = true;
+      chatBtn.textContent = "💬 손님 채팅 (세션 없음)";
+      chatBtn.title = "이 주문은 손님 채팅 세션이 연결되지 않은 주문이에요.";
+    }
+    actions.appendChild(chatBtn);
     return card;
   }
 
@@ -1700,7 +1986,7 @@
   // ---- controls ----
   $("photoModalClose").addEventListener("click", closePhotoModal);
   $("photoModal").addEventListener("click", (ev) => { if (ev.target === $("photoModal")) closePhotoModal(); });
-  document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && !$("photoModal").classList.contains("hidden")) closePhotoModal(); });
+  document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && !$("photoModal").classList.contains("hidden")) closePhotoModal(); else if (ev.key === "Escape" && state.orderChat.open) closeOrderChat(); });
   $("tabs").addEventListener("click", (ev) => {
     const tab = ev.target.closest(".tab");
     if (tab) setFilter(tab.dataset.filter);

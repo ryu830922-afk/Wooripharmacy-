@@ -1605,6 +1605,14 @@ async def api_create_order(request: Request) -> Response:
         )
 
     order, token = await run_in_threadpool(order_store.create_order, clean, delivery_fee_vnd, delivery_info)
+    # 주문에 /chat 세션(session_id)이 연결되어 있으면 채팅 세션을 미리 만들어 둔다.
+    # → 손님이 채팅을 한 번도 안 보내고 바로 주문했어도 /admin 주문 카드 [💬 손님 채팅]에서 바로 답장할 수 있다.
+    order_session_id = clean.get("session_id") or ""
+    if order_session_id:
+        try:
+            await run_in_threadpool(chat_session_store.ensure_session, order_session_id)
+        except Exception as exc:  # noqa: BLE001 - 채팅 세션 연결 실패로 주문을 막지 않는다
+            log.warning("주문의 채팅 세션 연결 실패(무시): %s", exc)
     if telegram_configured():
         try:
             await run_in_threadpool(send_telegram, new_order_message(order))
@@ -1700,6 +1708,21 @@ async def admin_orders(request: Request) -> Response:
         items = order_store.list_orders(status=status, limit=limit)
     except orders.OrderError as exc:
         return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
+    # 주문 카드의 [💬 손님 채팅] 배지용 — 주문에 연결된 채팅 세션이 있으면 요약 정보를 함께 싣는다.
+    try:
+        summaries = await run_in_threadpool(
+            chat_session_store.session_summaries, [o.get("session_id") or "" for o in items]
+        )
+    except Exception:  # noqa: BLE001 - 채팅 요약을 못 읽어도 주문 목록은 내려준다
+        log.exception("주문 목록의 채팅 세션 요약을 읽지 못했습니다")
+        summaries = {}
+    for item in items:
+        sid = item.get("session_id") or ""
+        summary = summaries.get(sid) if sid else None
+        if summary:
+            item["chat_unread_count"] = int(summary.get("unread_by_staff") or 0)
+            item["chat_needs_staff"] = bool(summary.get("needs_staff"))
+            item["chat_staff_takeover"] = bool(summary.get("staff_takeover"))
     return JSONResponse({
         "ok": True,
         "orders": items,

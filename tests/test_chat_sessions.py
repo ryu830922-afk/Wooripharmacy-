@@ -11,6 +11,18 @@ import server
 from test_chat_api import FakeResponse, TextBlock, install_fake  # noqa: F401
 
 
+class _FixedDateTime:
+    """now_vn(now) 에 넘길 고정 시각 헬퍼."""
+
+    def __init__(self, hour: int, minute: int = 0, second: int = 0):
+        from datetime import datetime, timedelta, timezone
+
+        self._dt = datetime(2026, 12, 21, hour, minute, second, tzinfo=timezone(timedelta(hours=7)))
+
+    def at(self, second: int):
+        return self._dt.replace(second=second)
+
+
 def _sid(n: int = 1) -> str:
     return f"test-session-{n:04d}"
 
@@ -55,6 +67,37 @@ def test_chat_session_store_saves_messages_and_tracks_flags(tmp_path):
         "타이레놀 있나요?",
         "네, 타이레놀 500mg 재고 있어요.",
     ]
+    store.close()
+
+
+# ---------------------------------------------------------------------------
+# append_message 3초 이내 동일 메시지 중복 저장 방지 (모바일 더블탭)
+# ---------------------------------------------------------------------------
+
+def test_append_message_dedups_same_message_within_3_seconds(tmp_path):
+    store = chat_sessions.ChatSessionStore(str(tmp_path / "sessions.db"))
+    sid = _sid(31)
+    base = _FixedDateTime(10)
+
+    first = store.append_message(sid, "user", "타이레놀 있나요?", now=base.at(0))
+    dup = store.append_message(sid, "user", "타이레놀 있나요?", now=base.at(2))  # 2초 뒤 동일 메시지
+    assert dup["id"] == first["id"]
+    msgs = store.messages(sid)
+    assert len(msgs) == 1
+    session = store.get_session(sid)
+    assert session["unread_by_staff"] == 1  # 두 번 세지 않는다
+
+    # 다른 내용·다른 역할은 3초 이내라도 따로 저장한다
+    other_role = store.append_message(sid, "assistant", "타이레놀 있나요?", now=base.at(2))
+    assert other_role["id"] != first["id"]
+    other_text = store.append_message(sid, "user", "다른 질문이에요", now=base.at(2))
+    assert other_text["id"] not in (first["id"], other_role["id"])
+
+    # 3초를 넘긴 같은 메시지는 새 메시지로 저장한다
+    later = store.append_message(sid, "user", "타이레놀 있나요?", now=base.at(4))
+    assert later["id"] != first["id"]
+    user_texts = [m["text"] for m in store.messages(sid) if m["role"] == "user"]
+    assert user_texts.count("타이레놀 있나요?") == 2
     store.close()
 
 
@@ -461,6 +504,38 @@ def test_chat_page_has_session_polling_staff_banner_and_child_modal(client):
     assert "if (age.under3)" in html
     # 기존 AI 호출 버튼 플래그 라인은 그대로 유지된다
     assert 'addMessage("assistant", reply, data.products || [], null, !!data.show_delivery_fee_button, !!data.show_severe_symptom_button);' in html
+
+
+def test_chat_page_order_payload_sends_session_id(client):
+    html = client.get("/chat").text
+    submit_start = html.index("async function submitOrder()")
+    submit_end = html.index("// ---- order tracker ----", submit_start)
+    submit = html[submit_start:submit_end]
+    assert "session_id: sessionId," in submit
+    assert submit.index("session_id: sessionId,") < submit.index('fetch("/api/orders"')
+
+
+def test_admin_order_card_has_inline_chat_modal_controls(client):
+    html = client.get("/admin").text
+    # 주문 카드 [💬 손님 채팅] 버튼 + 주문 카드 위에서 열리는 모달
+    assert "💬 손님 채팅" in html and "act chat-act" in html
+    assert "order.session_id" in html
+    assert "chat_unread_count" in html and "chat_needs_staff" in html
+    assert "openOrderChat" in html and "closeOrderChat" in html
+    assert 'id="orderChatModal"' in html and "chat-modal" in html
+    assert 'id="orderChatTitle"' in html and 'id="orderChatClose"' in html
+    assert 'id="orderChatStatus"' in html and "AI응대중" in html and "직접답변중" in html
+    assert 'id="orderChatMessages"' in html
+    assert 'id="orderChatTakeoverBtn"' in html
+    assert 'id="orderChatReplyForm"' in html and 'id="orderChatReplyInput"' in html and 'id="orderChatReplySend"' in html
+    assert "👨‍⚕️ 직접 답변하기 (AI 일시정지)" in html and "🤖 AI 상담 다시 켜기" in html
+    assert "답장 보내기" in html
+    # 기존 /api/admin/chats 상세·답장·takeover 를 그대로 재사용하고 3초마다 폴링한다
+    assert "loadOrderChatDetail" in html and "toggleOrderChatTakeover" in html and "sendOrderChatReply" in html
+    assert "if (state.orderChat.open) loadOrderChatDetail(true);" in html
+    assert "}, 3000);" in html
+    # 세션이 없는 구 주문은 비활성 안내
+    assert "세션 없음" in html
 
 
 def test_admin_page_has_realtime_chat_tab_and_takeover_controls(client):
