@@ -322,6 +322,48 @@ def main() -> int:
             "특정 브랜드(목앤스프레이) 유무 문의 — 다른 브랜드 제품만 검색되면 '저희 약국에는 해당 약이 없습니다.' 한 문장 · 다른 브랜드 대체 나열 금지",
         )
         check(
+            ai_chat.ingredient_base_query("철분제") == "철분"
+            and ai_chat.ingredient_base_query("칼슘제") == "칼슘"
+            and ai_chat.ingredient_base_query("마그네슘제") == "마그네슘"
+            and ai_chat.ingredient_base_query("비타민제") == "비타민"
+            and ai_chat.ingredient_base_query("유산균제") == "유산균"
+            and ai_chat.ingredient_base_query("목앤스프레이") == ""
+            and all(
+                ai_chat.is_unavailable_specific_product_request(
+                    msg, [{"name": "바코민 헤비트 (엽산, 철분, 멀티비타민 60정)", "category_name": "건강기능식품/마시는수액"}], ["search_menu"]
+                ) is False
+                for msg in (
+                    "철분제 있나요?", "칼슘제 있나요?", "영양제 있나요?", "유산균 있나요?", "소화제 있나요?",
+                    "지사제 있나요?", "해열제 있나요?", "진통제 있나요?", "간영양제 있나요?", "숙취해소제 있나요?",
+                )
+            )
+            and ai_chat.is_unavailable_specific_product_request("목앤스프레이 있나요?", [], ["search_menu"]) is True
+            and ai_chat.is_unavailable_specific_product_request("졸피뎀 있나요?", [], ["search_menu"]) is True,
+            "~제·~약 성분·효능 명사(철분제·칼슘제·영양제·유산균·소화제·지사제·해열제·진통제·간영양제·숙취해소제)는 미보유 가드 제외 · 목앤스프레이·졸피뎀은 유지",
+        )
+        check(
+            "## 빈혈 · 간영양제 · 숙취해소제 추천 규칙" in ai_chat.build_system_prompt()
+            and "바코민 헤비트 (엽산, 철분, 멀티비타민 60정)를 최우선으로 추천" in ai_chat.build_system_prompt()
+            and "밀크씨슬, 우루사, 아티소를 함께 우선 추천" in ai_chat.build_system_prompt()
+            and "숙취해소제(숙취해소제 combo 1·2, 컨디션 등)와 아티소(아티소 DHG·아티소 BMT PREMIUM)를 함께 우선 추천" in ai_chat.build_system_prompt()
+            and "## 이번 손님 메시지 — 빈혈 증상 감지" in ai_chat.build_system_prompt(user_message="빈혈 증상")
+            and "## 이번 손님 메시지 — 간영양제 문의 (밀크씨슬 · 우루사 · 아티소 우선)" in ai_chat.build_system_prompt(user_message="간영양제 추천해줘")
+            and "## 이번 손님 메시지 — 숙취해소제 문의 (숙취해소제 · 아티소 함께)" in ai_chat.build_system_prompt(user_message="숙취해소제 추천해줘")
+            and ai_chat.should_show_severe_symptom_button(
+                "아티소 있나요?", [{"id": "1", "name": "아티소 DHG 한 박스 (10개입) / actiso", "category_name": "숙취해소제/아티소"}], "아티소 DHG 한 박스를 추천해요."
+            ) is False
+            and ai_chat.should_show_severe_symptom_button(
+                "철분제 있나요?", [{"id": "2", "name": "바코민 헤비트 (엽산, 철분, 멀티비타민 60정)", "category_name": "건강기능식품/마시는수액"}], "바코민 헤비트를 추천해요."
+            ) is False
+            and ai_chat.should_show_severe_symptom_button(
+                "간영양제 추천해줘", [{"id": "3", "name": "밀크씨슬 SHINCARE LIVER  한박스 90정", "category_name": "건강기능식품/마시는수액"}], "밀크씨슬, 우루사, 아티소를 추천해요."
+            ) is False
+            and ai_chat.should_show_severe_symptom_button(
+                "숙취해소제 있나요?", [{"id": "4", "name": "숙취해소제 combo 1", "category_name": "숙취해소제/아티소"}], "숙취해소제 combo 1을 추천해요."
+            ) is False,
+            "빈혈·간영양제·숙취해소제 추천 규칙 · 영양제/건강기능식품/음료 문의에는 조제약 추천 버튼 미표시",
+        )
+        check(
             "show_severe_symptom_button" in chat_html.text and ".severe-symptom-btn" in chat_html.text
             and 'const SEVERE_SYMPTOM_BUTTON_LABEL = "💊 증상이 심한 경우 (조제약 추천)";' in chat_html.text
             and 'const SEVERE_SYMPTOM_BUTTON_MESSAGE = "증상이 심한 경우예요. 말씀드린 증상에 맞는 조제약으로 추천해 주세요.";' in chat_html.text
@@ -628,6 +670,41 @@ def main() -> int:
             mcp_stomach.get("matched_category", {}).get("name") == "제산제/역류성식도염/소화제"
             and bool(stomach_items) and stomach_items[0].get("in_stock") is True,
             f"MCP search_menu('속쓰림') → 제산제/소화제 카테고리 확장: {stomach_names[0] if stomach_names else None}",
+        )
+        mcp_iron = mcp_call(client, "search_menu", {"query": "철분제", "limit": 10})
+        iron_names = [it.get("name") for it in mcp_iron.get("items", [])]
+        check(
+            mcp_iron.get("ingredient_query") == "철분"
+            and bool(iron_names) and "바코민 헤비트" in iron_names[0] and "철분" in iron_names[0],
+            f"MCP search_menu('철분제') → '철분' 확장 검색 · 바코민 헤비트: {iron_names[0] if iron_names else None}",
+        )
+        mcp_anemia = mcp_call(client, "search_menu", {"query": "빈혈", "limit": 10})
+        anemia_items = mcp_anemia.get("items") or []
+        anemia_names = [it.get("name") for it in anemia_items]
+        check(
+            bool(anemia_items) and "바코민 헤비트" in anemia_names[0] and anemia_items[0].get("in_stock") is True,
+            f"MCP search_menu('빈혈') → 철분제 바코민 헤비트 우선: {anemia_names[0] if anemia_names else None}",
+        )
+        mcp_liver = mcp_call(client, "search_menu", {"query": "간영양제", "limit": 10})
+        liver_items = mcp_liver.get("items") or []
+        liver_names = [it.get("name") for it in liver_items]
+        check(
+            mcp_liver.get("matched_category", {}).get("name") == "건강기능식품/마시는수액"
+            and any("밀크씨슬" in n or "밀크시슬" in n for n in liver_names)
+            and any("우루사" in n for n in liver_names)
+            and any("아티소" in n for n in liver_names)
+            and all(it.get("in_stock") is True for it in liver_items[:5]),
+            f"MCP search_menu('간영양제') → 밀크씨슬·우루사·아티소 우선: {liver_names[:5]}",
+        )
+        mcp_hangover = mcp_call(client, "search_menu", {"query": "숙취해소제", "limit": 10})
+        hangover_items = mcp_hangover.get("items") or []
+        hangover_names = [it.get("name") for it in hangover_items]
+        check(
+            mcp_hangover.get("matched_category", {}).get("name") == "숙취해소제/아티소"
+            and any("숙취해소제" in n for n in hangover_names)
+            and any("아티소" in n for n in hangover_names)
+            and bool(hangover_items) and hangover_items[0].get("in_stock") is True,
+            f"MCP search_menu('숙취해소제') → 숙취해소제+아티소 카테고리 확장: {hangover_names[:4]}",
         )
         found = dk.search_products("타이레놀", limit=5)
         sale = next((it for it in found.get("items", []) if it.get("status") == "판매중"), None) or (found.get("items") or [None])[0]

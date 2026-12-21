@@ -392,8 +392,305 @@ def _simple_category_search(
     }
 
 
+HEALTH_SUPPLEMENT_CATEGORY_NAME = "건강기능식품/마시는수액"
+HANGOVER_CATEGORY_NAME = "숙취해소제/아티소"
+CHILD_OTC_CATEGORY_NAME = "어린이 일반의약품/어린이 제품"
+_STATUS_NOTE = (
+    "status: 판매중=메뉴 노출·구매가능, 품절=재고 0, 판매중지=매장이 주문 스위치를 끔. "
+    "orderable_now=true 는 지금(영업 중·주문 가능 시간) 바로 주문할 수 있다는 뜻입니다."
+)
+
+
+def _is_iron_product(item: dict) -> bool:
+    """철분제·빈혈 보충제(철분·Iron·Feroglobin 등) 상품인지."""
+    name = _compact_name(item.get("name"))
+    return any(k in name for k in ("철분", "철결핍", "빈혈", "iron", "feroglobin", "헤모글로빈", "헤마틴"))
+
+
+def _anemia_item_tier(item: dict) -> int:
+    """빈혈 정렬: 바코민 헤비트 → 철분 → Iron·Feroglobin → 기타."""
+    name = _compact_name(item.get("name"))
+    if "바코민" in name and "헤비트" in name:
+        return 0
+    if "철분" in name:
+        return 1
+    if "iron" in name or "feroglobin" in name:
+        return 2
+    return 3
+
+
+def _anemia_search(query: str, limit: int = 10) -> dict | None:
+    """빈혈 검색어를 철분제(바코민 헤비트 우선) 조회로 확장한다."""
+    limit = max(1, min(int(limit or 10), 30))
+    collected: dict[str, dict] = {}
+    categories: list[dict] = []
+    meta: dict = {}
+
+    def add_items(items: list[dict]) -> None:
+        for it in items:
+            if not isinstance(it, dict) or not it.get("name") or not _is_iron_product(it):
+                continue
+            key = str(it.get("id") or "") or _compact_name(it.get("name"))
+            if key and key not in collected:
+                collected[key] = it
+
+    for cat_name in (HEALTH_SUPPLEMENT_CATEGORY_NAME, CHILD_OTC_CATEGORY_NAME):
+        res = client.get_category_items(cat_name)
+        if res.get("error"):
+            continue
+        if not meta:
+            meta = res
+        cat = res.get("category") or {}
+        categories.append({"id": cat.get("id") or "", "name": cat.get("name") or cat_name})
+        add_items(list(res.get("items") or []))
+
+    for kw in ("철분제", "철분"):
+        res = client.search_products(kw, limit=limit)
+        if not meta:
+            meta = res
+        add_items(list(res.get("items") or []))
+
+    if not collected:
+        return None
+    ranked = _rank_items(list(collected.values()), _anemia_item_tier)
+    first_cat = categories[0] if categories else {"id": "", "name": HEALTH_SUPPLEMENT_CATEGORY_NAME}
+    return {
+        "shop_id": meta.get("shop_id"),
+        "query": query,
+        "expanded_from": query,
+        "matched_category": first_cat,
+        "matched_categories": categories,
+        "priority_keywords": ["바코민 헤비트", "철분제"],
+        "total_matches": len(ranked),
+        "returned": len(ranked[:limit]),
+        "currency": "VND",
+        "shop_open_now": meta.get("shop_open_now"),
+        "shop_status_summary": meta.get("shop_status_summary"),
+        "note": (
+            "빈혈 검색어를 철분제 조회로 확장했습니다. 재고 있는(in_stock: true) 철분제 중 "
+            "'바코민 헤비트 (엽산, 철분, 멀티비타민 60정)'를 최우선으로 추천하고, 재고 있는 다른 철분제"
+            "(Feroglobin B12 등)를 함께 안내해도 됩니다. 품절·판매중지 상품은 추천하지 않습니다. "
+            + _STATUS_NOTE
+        ),
+        "items": ranked[:limit],
+        "fetched_at": meta.get("fetched_at"),
+        "from_cache": meta.get("from_cache"),
+    }
+
+
+_LIVER_SUPPLEMENT_ACCEPT = {
+    "밀크씨슬": ("밀크씨슬", "밀크시슬", "실리마린"),
+    "우루사": ("우루사",),
+    "아티소": ("아티소", "actiso", "아티초크"),
+}
+
+
+def _is_liver_supplement_item(item: dict) -> bool:
+    """간영양제 관련 상품(밀크씨슬·우루사·아티소·리버 등)인지."""
+    name = _compact_name(item.get("name"))
+    return any(
+        k in name
+        for k in ("밀크씨슬", "밀크시슬", "실리마린", "우루사", "아티소", "actiso", "아티초크", "리버", "liver", "간영양", "간보호")
+    )
+
+
+def _liver_supplement_item_tier(item: dict) -> int:
+    """간영양제 정렬: 밀크씨슬 → 우루사 → 아티소 → 리버 → 기타."""
+    name = _compact_name(item.get("name"))
+    if "밀크씨슬" in name or "밀크시슬" in name or "실리마린" in name:
+        return 0
+    if "우루사" in name:
+        return 1
+    if "아티소" in name or "actiso" in name or "아티초크" in name:
+        return 2
+    if "리버" in name or "liver" in name:
+        return 3
+    return 4
+
+
+def _liver_supplement_search(query: str, limit: int = 10) -> dict | None:
+    """간영양제 검색어를 밀크씨슬·우루사·아티소 조회로 확장한다."""
+    limit = max(1, min(int(limit or 10), 30))
+    collected: dict[str, dict] = {}
+    categories: list[dict] = []
+    meta: dict = {}
+
+    def add_item(it: dict, accept: tuple[str, ...] | None = None) -> None:
+        if not isinstance(it, dict) or not it.get("name"):
+            return
+        name = _compact_name(it.get("name"))
+        if accept is not None:
+            if not any(k in name for k in accept):
+                return
+        elif not _is_liver_supplement_item(it):
+            return
+        key = str(it.get("id") or "") or name
+        if key and key not in collected:
+            collected[key] = it
+
+    for cat_name in (HEALTH_SUPPLEMENT_CATEGORY_NAME, HANGOVER_CATEGORY_NAME):
+        res = client.get_category_items(cat_name)
+        if res.get("error"):
+            continue
+        if not meta:
+            meta = res
+        cat = res.get("category") or {}
+        categories.append({"id": cat.get("id") or "", "name": cat.get("name") or cat_name})
+        for it in res.get("items") or []:
+            add_item(it)
+
+    for kw, accept in _LIVER_SUPPLEMENT_ACCEPT.items():
+        res = client.search_products(kw, limit=limit)
+        if not meta:
+            meta = res
+        for it in res.get("items") or []:
+            add_item(it, accept)
+
+    if not collected:
+        return None
+    ranked = _rank_items(list(collected.values()), _liver_supplement_item_tier)
+    first_cat = categories[0] if categories else {"id": "", "name": HEALTH_SUPPLEMENT_CATEGORY_NAME}
+    return {
+        "shop_id": meta.get("shop_id"),
+        "query": query,
+        "expanded_from": query,
+        "matched_category": first_cat,
+        "matched_categories": categories,
+        "priority_keywords": ["밀크씨슬", "우루사", "아티소"],
+        "total_matches": len(ranked),
+        "returned": len(ranked[:limit]),
+        "currency": "VND",
+        "shop_open_now": meta.get("shop_open_now"),
+        "shop_status_summary": meta.get("shop_status_summary"),
+        "note": (
+            "간영양제 검색어를 '건강기능식품/마시는수액'·'숙취해소제/아티소' 카테고리와 "
+            "밀크씨슬·우루사·아티소 검색으로 확장했습니다. 재고 있는(in_stock: true) "
+            "밀크씨슬, 우루사, 아티소를 함께 우선 추천하세요. 품절·판매중지 상품은 추천하지 않습니다. "
+            + _STATUS_NOTE
+        ),
+        "items": ranked[:limit],
+        "fetched_at": meta.get("fetched_at"),
+        "from_cache": meta.get("from_cache"),
+    }
+
+
+def _hangover_item_tier(item: dict) -> int:
+    """숙취 정렬: 숙취해소제 → 아티소 → 컨디션 → 기타."""
+    name = _compact_name(item.get("name"))
+    if "숙취해소제" in name:
+        return 0
+    if "아티소" in name or "actiso" in name or "아티초크" in name:
+        return 1
+    if "컨디션" in name:
+        return 2
+    return 3
+
+
+def _hangover_search(query: str, limit: int = 10) -> dict | None:
+    """숙취해소제·숙취 검색어를 '숙취해소제/아티소' 카테고리 조회로 확장한다(아티소 포함)."""
+    limit = max(1, min(int(limit or 10), 30))
+    res = client.get_category_items(HANGOVER_CATEGORY_NAME)
+    if res.get("error"):
+        return None
+    collected: dict[str, dict] = {}
+    for it in res.get("items") or []:
+        if not isinstance(it, dict) or not it.get("name"):
+            continue
+        key = str(it.get("id") or "") or _compact_name(it.get("name"))
+        if key and key not in collected:
+            collected[key] = it
+    try:
+        arti = client.search_products("아티소", limit=limit)
+    except DeliveryKError:
+        arti = {}
+    for it in arti.get("items") or []:
+        if not isinstance(it, dict) or not it.get("name"):
+            continue
+        name = _compact_name(it.get("name"))
+        if not any(k in name for k in ("아티소", "actiso", "아티초크")):
+            continue
+        key = str(it.get("id") or "") or name
+        if key and key not in collected:
+            collected[key] = it
+    if not collected:
+        return None
+    ranked = _rank_items(list(collected.values()), _hangover_item_tier)
+    cat = res.get("category") or {}
+    return {
+        "shop_id": res.get("shop_id"),
+        "query": query,
+        "expanded_from": query,
+        "matched_category": {"id": cat.get("id") or "", "name": cat.get("name") or HANGOVER_CATEGORY_NAME},
+        "priority_keywords": ["숙취해소제", "아티소"],
+        "total_matches": len(ranked),
+        "returned": len(ranked[:limit]),
+        "currency": "VND",
+        "shop_open_now": res.get("shop_open_now"),
+        "shop_status_summary": res.get("shop_status_summary"),
+        "note": (
+            "숙취해소제·숙취 검색어를 배달K '숙취해소제/아티소' 카테고리 조회로 확장했습니다. "
+            "재고 있는(in_stock: true) 숙취해소제와 아티소(아티소 DHG·아티소 BMT PREMIUM)를 함께 우선 "
+            "추천하세요. 품절·판매중지 상품은 추천하지 않습니다. "
+            + _STATUS_NOTE
+        ),
+        "items": ranked[:limit],
+        "fetched_at": res.get("fetched_at"),
+        "from_cache": res.get("from_cache"),
+    }
+
+
+def _ingredient_expanded_search(query: str, base: str, limit: int = 10) -> dict | None:
+    """'철분제'→'철분'처럼 ~제·~약 성분·효능 명사 검색어를 기본 성분명으로도 함께 검색한다."""
+    limit = max(1, min(int(limit or 10), 30))
+    base_res = client.search_products(base, limit=limit)
+    full_res = client.search_products(query, limit=limit)
+    merged: list[dict] = []
+    seen: set[str] = set()
+
+    def add(item: dict) -> None:
+        if not isinstance(item, dict) or not item.get("name"):
+            return
+        key = str(item.get("id") or "") or _compact_name(item.get("name"))
+        if not key or key in seen:
+            return
+        name = _compact_name(item.get("name"))
+        tags = _compact_name(item.get("tags"))
+        if base not in name and base not in tags:
+            return
+        seen.add(key)
+        merged.append(item)
+
+    for item in base_res.get("items") or []:
+        add(item)
+    for item in full_res.get("items") or []:
+        add(item)
+    if not merged:
+        return None
+    # 재고 있는 상품을 먼저, 같은 재고 상태끼리는 성분 검색 결과 순서를 그대로 둔다.
+    ranked = sorted(merged, key=lambda it: 0 if ai_chat._is_in_stock(it) else 1)
+    return {
+        "shop_id": full_res.get("shop_id"),
+        "query": query,
+        "expanded_from": query,
+        "ingredient_query": base,
+        "total_matches": len(ranked),
+        "returned": len(ranked[:limit]),
+        "currency": "VND",
+        "shop_open_now": full_res.get("shop_open_now"),
+        "shop_status_summary": full_res.get("shop_status_summary"),
+        "note": (
+            f"'{query}'에서 성분·효능·종류 명사를 나타내는 접미사('제'/'약')를 뗀 '{base}'로도 함께 검색했습니다. "
+            "재고 있는(in_stock: true) 상품만 정확한 상품명 그대로 추천하세요. "
+            + _STATUS_NOTE
+        ),
+        "items": ranked[:limit],
+        "fetched_at": full_res.get("fetched_at"),
+        "from_cache": full_res.get("from_cache"),
+    }
+
+
 def _expand_symptom_search(query: str, limit: int = 10) -> dict | None:
-    """증상 검색어면 해당 카테고리로 확장한 결과를, 아니면 None을 돌려준다."""
+    """증상·성분명·영양제 검색어면 해당 카테고리/성분 조회로 확장한 결과를, 아니면 None을 돌려준다."""
     if ai_chat.is_throat_search_term(query):
         return _throat_category_search(query, limit=limit)
     if ai_chat.is_momsal_only_symptom(query):
@@ -420,6 +717,23 @@ def _expand_symptom_search(query: str, limit: int = 10) -> dict | None:
             "재고 있는(in_stock: true) 제산제·소화제가 앞에 오도록 정렬했으니, 재고 있는 약만 추천하세요.",
             limit=limit,
         )
+    if ai_chat.is_anemia_related(query):
+        result = _anemia_search(query, limit=limit)
+        if result is not None:
+            return result
+    if ai_chat.is_liver_supplement_query(query):
+        result = _liver_supplement_search(query, limit=limit)
+        if result is not None:
+            return result
+    if ai_chat.is_hangover_query(query):
+        result = _hangover_search(query, limit=limit)
+        if result is not None:
+            return result
+    base = ai_chat.ingredient_base_query(query)
+    if base:
+        result = _ingredient_expanded_search(query, base, limit=limit)
+        if result is not None:
+            return result
     return None
 
 
@@ -467,6 +781,10 @@ def search_menu(query: str, limit: int = 10) -> str:
     두통·몸살·열 검색어는 '진통해열/소염제'(진통소염제 코너) 조회로 확장되어 타이레놀 500mg·
     타이레놀 이알·탁센 이부프로펜·탁센 덱시가 우선 정렬되고, 단독 몸살('몸살만 있어요', '근육통만 있어요')은
     탁센 나프록센·몸살감기약 combo가 우선 정렬됩니다.
+    '철분제'·'칼슘제'·'비타민제'·'유산균제'·'해열제'·'변비약'처럼 ~제·~약이 붙은 성분·효능 명사는
+    접미사를 뗀 성분명('철분'·'칼슘'·'비타민'·'유산균'·'해열'·'변비')으로도 함께 검색합니다.
+    빈혈 검색어는 철분제(바코민 헤비트 우선), 간영양제 검색어는 밀크씨슬·우루사·아티소,
+    숙취해소제·숙취 검색어는 '숙취해소제/아티소' 카테고리(숙취해소제+아티소) 조회로 확장됩니다.
 
     Args:
         query: 검색 키워드 (예: "타이레놀", "감기약", "비타민", "연고", "목통증", "두통"). 상품명과 태그에서 찾습니다.

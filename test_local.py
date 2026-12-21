@@ -486,6 +486,52 @@ def main() -> int:
         check(t_search["returned"] == 3, "search_menu 도구 JSON 응답")
         t_empty = json.loads(server.search_menu(""))
         check("error" in t_empty, "search_menu 빈 검색어 → error JSON")
+        # ~제 성분명 확장 검색: '철분제' → '철분'으로도 찾아 바코민 헤비트를 돌려준다.
+        original_client = server.client
+
+        class _IronSearchStub:
+            shop_id = SHOP_ID
+
+            def search_products(self, query, limit=10, *, with_description=True):
+                items = []
+                if query == "철분":
+                    items = [{
+                        "id": "823836",
+                        "name": "바코민 헤비트 (엽산, 철분, 멀티비타민 60정) (유통기한 2030-09-30)",
+                        "price_vnd": 200000,
+                        "price_text": "200,000동",
+                        "status": "판매중",
+                        "in_stock": True,
+                        "is_sold_out": False,
+                        "orderable_now": True,
+                        "stock": 12,
+                        "stock_tracked": True,
+                        "category_id": "52604",
+                        "category_name": "건강기능식품/마시는수액",
+                    }]
+                return {
+                    "shop_id": SHOP_ID,
+                    "query": query,
+                    "total_matches": len(items),
+                    "returned": len(items[:limit]),
+                    "currency": "VND",
+                    "shop_open_now": True,
+                    "shop_status_summary": "영업 중",
+                    "items": items[:limit],
+                    "fetched_at": "2026-12-21T08:00:00+07:00",
+                    "from_cache": False,
+                }
+
+        server.client = _IronSearchStub()
+        try:
+            t_iron = json.loads(server.search_menu("철분제"))
+        finally:
+            server.client = original_client
+        check(
+            t_iron.get("ingredient_query") == "철분"
+            and t_iron["items"] and "바코민 헤비트" in t_iron["items"][0]["name"],
+            "search_menu('철분제') → '철분' 확장 검색으로 바코민 헤비트",
+        )
         t_cats = json.loads(server.list_categories())
         check(t_cats["category_count"] == 3, "list_categories 도구 JSON 응답")
         t_cat = json.loads(server.get_category_items("진통해열/소염제"))

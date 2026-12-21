@@ -392,6 +392,11 @@ _GENERIC_AVAILABILITY_TERMS = (
     "다이어트주사", "다이어트주사제", "배송비", "배달비", "최소주문금액", "주문", "영업시간",
     "영업", "배달", "배송", "계좌", "결제", "직원", "상담", "병원", "진료", "처방", "품절",
     "매진", "재고",
+    # 성분·효능·종류 명사 (~제 / ~약 / ~균) — 특정 브랜드명이 아니다
+    "철분", "철분제", "칼슘", "칼슘제", "마그네슘", "마그네슘제", "비타민제", "아연", "아연제",
+    "엽산", "엽산제", "유산균", "유산균제", "빈혈", "빈혈약", "철결핍", "간영양", "간영양제",
+    "간보호제", "간보호", "간약", "간장약", "숙취", "숙취해소", "숙취해소제", "숙취제",
+    "피로회복제", "영양",
 )
 _AVAILABILITY_FILLER_WORDS = (
     "혹시", "혹시나", "저기", "저기요", "여기", "거기", "근데", "그런데", "그거", "이거", "저거",
@@ -402,6 +407,21 @@ _AVAILABILITY_FILLER_WORDS = (
 _PRODUCT_QUERY_MODIFIERS = (
     "아이", "어린이", "어린이용", "소아", "유아", "키즈", "성인",
 )
+# 성분·효능·종류 명사 접미사 — '철분제'·'숙취해소제'·'해열제'·'변비약'처럼 특정 브랜드명이 아니다.
+_GENERIC_NOUN_SUFFIXES = ("제", "약")
+
+
+def is_generic_medicine_noun(term: Any) -> bool:
+    """'철분제'·'칼슘제'·'영양제'·'유산균'·'소화제'·'숙취해소제'·'간영양제'처럼
+    성분·효능·종류를 말하는 일반 명사(~제, ~약)인지. 특정 브랜드명 가드 대상에서 제외한다."""
+    compact = re.sub(r"\s+", "", str(term or "")).lower()
+    if not compact:
+        return False
+    if compact in _GENERIC_AVAILABILITY_TERMS:
+        return True
+    if len(compact) >= 2 and compact.endswith(_GENERIC_NOUN_SUFFIXES):
+        return True
+    return False
 
 
 def _requested_product_parts(text: Any) -> list[str]:
@@ -458,7 +478,7 @@ def is_unavailable_specific_product_request(
         return False
     parts = _requested_product_parts(text)
     term = "".join(parts)
-    if len(term) < 2 or term in _GENERIC_AVAILABILITY_TERMS:
+    if len(term) < 2 or is_generic_medicine_noun(term):
         return False
     if has_symptom_context(text) or respiratory_focus(text):
         return False
@@ -1034,6 +1054,9 @@ def symptom_turn_hint(user_message: Any, symptom_context: str = "") -> str:
         + pain_fever_turn_hint(user_message)
         + momsal_only_turn_hint(user_message)
         + diarrhea_only_turn_hint(user_message)
+        + anemia_turn_hint(user_message)
+        + liver_supplement_turn_hint(user_message)
+        + hangover_turn_hint(user_message)
         + hospital_turn_hint(user_message, symptom_context)
     )
 
@@ -1119,6 +1142,116 @@ def compounded_symptom_turn_hint(user_message: Any, symptom_context: str = "") -
     return ""
 
 
+# ---------------------------------------------------------------------------
+# 성분명(~제·~약) · 빈혈(철분제) · 간영양제 · 숙취해소제 검색 확장
+# ---------------------------------------------------------------------------
+_INGREDIENT_QUERY_RE = re.compile(r"^([가-힣a-zA-Z0-9\s]+?)\s*(제|약)$")
+ANEMIA_KEYWORDS = ("빈혈", "철결핍", "anemia", "thiếu máu", "thieu mau")
+LIVER_SUPPLEMENT_KEYWORDS = (
+    "간영양", "간영양제", "간보호", "간보호제", "간에좋은", "간에 좋은", "간건강", "간 건강",
+    "간기능", "간피로", "간해독", "간약", "간장약", "liver supplement",
+)
+HANGOVER_KEYWORDS = (
+    "숙취", "숙취해소", "숙취해소제", "과음", "음주", "술마신", "술 마신", "술자리", "해장",
+    "hangover",
+)
+HEALTH_SUPPLEMENT_CATEGORY_NAME = "건강기능식품/마시는수액"
+HANGOVER_CATEGORY_NAME = "숙취해소제/아티소"
+
+
+def ingredient_base_query(query: Any) -> str:
+    """'철분제'→'철분', '칼슘제'→'칼슘', '유산균제'→'유산균', '해열제'→'해열', '변비약'→'변비'처럼
+    성분·효능·종류 명사(~제, ~약)에서 접미사를 뗀 기본 검색어를 돌려준다. 해당 없으면 ''."""
+    raw = str(query or "").strip()
+    if not raw:
+        return ""
+    match = _INGREDIENT_QUERY_RE.fullmatch(raw)
+    if not match:
+        return ""
+    stem = re.sub(r"\s+", "", match.group(1))
+    if len(stem) < 2:
+        return ""
+    return stem
+
+
+def is_anemia_related(text: Any) -> bool:
+    """빈혈(빈혈 증상·어지럽고 빈혈·철결핍 등) 문의인지."""
+    compact = _compact_text(text)
+    if not compact:
+        return False
+    return any(k.replace(" ", "").lower() in compact for k in ANEMIA_KEYWORDS)
+
+
+def is_liver_supplement_query(text: Any) -> bool:
+    """간영양제(간 영양제·간 보호제·간에 좋은 약·숙취·피로 간약 등) 문의인지."""
+    compact = _compact_text(text)
+    if not compact:
+        return False
+    return any(k.replace(" ", "").lower() in compact for k in LIVER_SUPPLEMENT_KEYWORDS)
+
+
+def is_hangover_query(text: Any) -> bool:
+    """숙취해소제·숙취·아티소 문의인지."""
+    compact = _compact_text(text)
+    if not compact:
+        return False
+    return any(k.replace(" ", "").lower() in compact for k in HANGOVER_KEYWORDS)
+
+
+ANEMIA_TURN_HINT = (
+    "\n\n## 이번 손님 메시지 — 빈혈 증상 감지 (철분제 · 바코민 헤비트 우선)\n"
+    "- 이번 손님 메시지는 빈혈(빈혈 증상·어지럽고 빈혈 등) 문의입니다.\n"
+    "- search_menu(query=\"빈혈\") 로 철분 제품을 확인하고, 지금 재고 있는(in_stock: true) 철분제 중 "
+    "바코민 헤비트 (엽산, 철분, 멀티비타민 60정)를 최우선으로 추천하세요.\n"
+    "- 재고 있는 다른 철분제(예: Feroglobin B12)를 함께 안내해도 되고, 정확한 상품명은 도구 결과 그대로 적으세요. "
+    "품절·판매중지 상품은 추천하지 마세요.\n"
+    "- 빈혈은 원인이 다양하므로 \"약사 확인 후 구매하시는 게 안전해요\"를 함께 안내하세요."
+)
+LIVER_SUPPLEMENT_TURN_HINT = (
+    "\n\n## 이번 손님 메시지 — 간영양제 문의 (밀크씨슬 · 우루사 · 아티소 우선)\n"
+    "- 이번 손님은 간영양제(간 영양제·간 보호제·간에 좋은 영양제 등)를 묻고 있습니다.\n"
+    "- search_menu(query=\"간영양제\") 로 조회해 지금 재고 있는(in_stock: true) 밀크씨슬, 우루사, 아티소를 "
+    "함께 우선 추천하세요.\n"
+    "- 정확한 상품명은 도구 결과 그대로 적으세요. 품절·판매중지 상품은 추천하지 마세요."
+)
+HANGOVER_TURN_HINT = (
+    "\n\n## 이번 손님 메시지 — 숙취해소제 문의 (숙취해소제 · 아티소 함께)\n"
+    "- 이번 손님은 숙취해소제·숙취 해소를 묻고 있습니다.\n"
+    "- search_menu(query=\"숙취해소제\") 로 조회해 지금 재고 있는(in_stock: true) 숙취해소제와 "
+    "아티소(아티소 DHG·아티소 BMT PREMIUM)를 함께 우선 추천하세요.\n"
+    "- 정확한 상품명은 도구 결과 그대로 적으세요. 품절·판매중지 상품은 추천하지 마세요."
+)
+
+
+def _supplement_turn_hint_allowed(text: str) -> bool:
+    if is_compounded_request(text) or is_sold_out_question(text) or is_pharmacist_connect_request(text):
+        return False
+    return True
+
+
+def anemia_turn_hint(user_message: Any) -> str:
+    text = str(user_message or "")
+    if not _supplement_turn_hint_allowed(text) or not is_anemia_related(text):
+        return ""
+    return ANEMIA_TURN_HINT
+
+
+def liver_supplement_turn_hint(user_message: Any) -> str:
+    text = str(user_message or "")
+    if not _supplement_turn_hint_allowed(text) or not is_liver_supplement_query(text):
+        return ""
+    return LIVER_SUPPLEMENT_TURN_HINT
+
+
+def hangover_turn_hint(user_message: Any) -> str:
+    text = str(user_message or "")
+    if not _supplement_turn_hint_allowed(text) or not is_hangover_query(text):
+        return ""
+    if is_liver_supplement_query(text):
+        return ""
+    return HANGOVER_TURN_HINT
+
+
 def recovery_categories_for_turn(user_message: Any, symptom_context: str = "", reply_text: str = "", is_compounded: bool = False) -> list[str]:
     """도구 결과가 비어 카드가 누락될 때 보강 조회할 카테고리 목록을 돌려준다."""
     text = str(user_message or "")
@@ -1168,13 +1301,68 @@ def conversation_symptom_context(messages: list[dict[str, str]] | None, last_use
 
 
 def has_symptom_context(text: Any) -> bool:
-    """메시지가 증상 상담(목·두통·열·몸살·설사·소화기 등)인지."""
+    """메시지가 증상 상담(목·두통·열·몸살·설사·소화기·빈혈 등)인지."""
     if is_throat_pain_symptom(text) or is_pain_fever_symptom(text) or is_momsal_only_symptom(text):
         return True
     if is_diarrhea_symptom(text) or is_stomach_symptom(text) or is_momsal_symptom(text):
         return True
+    if is_anemia_related(text):
+        return True
     compact = _compact_text(text)
     return any(k in compact for k in ("증상", "아파", "아프", "통증", "알레르기", "두드러기", "감기"))
+
+
+# ---------------------------------------------------------------------------
+# 영양제·건강기능식품·음료·생활용품 — 조제약 추천 버튼(증상이 심한 경우) 제외
+# ---------------------------------------------------------------------------
+_NON_MEDICINE_CATEGORY_KEYWORDS = (
+    "건강기능식품", "마시는수액", "어린이영양제", "영양제",
+    "숙취해소제", "아티소",
+    "선크림", "로션", "립밤", "피부미용", "생활용품",
+    "통증보호대", "체온계", "혈압기", "혈당기", "네블라이저", "네블라이져", "바늘",
+)
+_NON_MEDICINE_NAME_KEYWORDS = (
+    "아티소", "밀크씨슬", "밀크시슬", "우루사", "바코민", "헤비트", "철분", "철결핍",
+    "칼슘", "마그네슘", "비타민", "아연", "유산균", "숙취해소제", "영양제", "멀티비타민",
+    "오메가", "루테인", "콜라겐", "글루코사민", "코엔자임", "피쉬오일", "feroglobin", "iron",
+    "징코", "비오틴", "센트륨", "centrum", "컨디션", "milk thistle",
+)
+_SUPPLEMENT_QUERY_KEYWORDS = (
+    "아티소", "밀크씨슬", "밀크시슬", "우루사", "바코민", "헤비트", "철분", "철분제", "빈혈",
+    "칼슘", "마그네슘", "비타민", "아연", "유산균", "숙취", "영양제", "영양",
+    "건강기능식품", "마시는수액", "간영양", "간영양제", "간보호", "간보호제", "간에좋은",
+    "간에 좋은", "간건강", "간 건강", "간기능", "간피로", "간해독", "간약", "간장약",
+    "멀티비타민", "오메가", "루테인", "콜라겐", "글루코사민", "비오틴", "징코", "센트륨",
+)
+
+
+def is_supplement_product(item: Any) -> bool:
+    """영양제·건강기능식품·음료·생활용품 등 조제약 대상이 아닌 상품인지."""
+    if not isinstance(item, dict):
+        return False
+    text = _compact_text(f"{item.get('category_name') or ''} {item.get('name') or ''}")
+    if not text:
+        return False
+    if any(k.replace(" ", "") in text for k in _NON_MEDICINE_CATEGORY_KEYWORDS):
+        return True
+    return any(k.lower() in text for k in _NON_MEDICINE_NAME_KEYWORDS)
+
+
+def is_supplement_question(text: Any) -> bool:
+    """손님 메시지가 영양제·건강기능식품·성분(철분제·아티소·밀크씨슬 등) 문의인지."""
+    compact = _compact_text(text)
+    if not compact:
+        return False
+    return any(k.replace(" ", "").lower() in compact for k in _SUPPLEMENT_QUERY_KEYWORDS)
+
+
+def has_compounded_symptom_context(text: Any) -> bool:
+    """조제약 추천 버튼을 붙일 만큼 감기·몸살·목통증·설사·소화기 등 증상 문맥이 있는지."""
+    return bool(
+        is_throat_pain_symptom(text) or is_throat_raw_symptom(text) or is_cough_symptom(text)
+        or is_pain_fever_symptom(text) or is_momsal_symptom(text)
+        or is_diarrhea_symptom(text) or is_stomach_symptom(text)
+    )
 
 
 def should_show_severe_symptom_button(
@@ -1185,11 +1373,12 @@ def should_show_severe_symptom_button(
 ) -> bool:
     """이번 턴에 일반의약품 추천 카드가 나왔고, 답변 아래 '증상이 심한 경우' 버튼을 붙여야 하는지.
 
-    - 상품 카드가 1개 이상 있고 그중 일반의약품(조제약이 아닌) 카드가 있으면 버튼을 붙인다.
+    - 상품 카드가 1개 이상 있고 그중 일반의약품(조제약·영양제·건강기능식품·음료·생활용품이 아닌) 카드가 있으면 버튼을 붙인다.
     - 카드가 0개여도 증상 상담 답변이 "증상이 심한 경우"/조제약 추천 버튼을 직접 안내했으면 버튼을 붙인다.
     - 조제약 추천 턴('조제약'/'증상이 심한 경우' 요청), 1단계 증상 질문, 품절 질문,
       배달비 질문(check_delivery_fee 포함), 직원 연결 요청에는 버튼을 붙이지 않는다.
     - 만 3세 미만 영유아 문의 안내에는 버튼을 붙이지 않는다.
+    - 영양제·건강기능식품·철분제·아티소·밀크씨슬·우루사·숙취해소제 등 영양제/성분 문의에는 절대 붙이지 않는다.
     """
     cards = [p for p in (products or []) if isinstance(p, dict)]
     if is_compounded_request(user_message):
@@ -1204,8 +1393,14 @@ def should_show_severe_symptom_button(
         return False
     if _is_symptom_question(reply_text):
         return False
+    # 영양제·건강기능식품·성분 문의는 조제약 증상 문맥이 없는 한 버튼을 띄우지 않는다.
+    if is_supplement_question(user_message) and not has_compounded_symptom_context(user_message):
+        return False
     if cards:
-        return any(not is_compounded_product(p) for p in cards)
+        return any(
+            not is_compounded_product(p) and not is_supplement_product(p)
+            for p in cards
+        )
     # 카드가 누락되더라도 답변 문구가 조제약 추천 버튼을 직접 안내했고 증상 상담이면 버튼을 보여준다.
     reply = str(reply_text or "")
     mentions_button = (
@@ -1395,6 +1590,13 @@ def build_system_prompt(
 - 손님이 "설사" 한 가지만 말하면(예: "설사만 있어요", "설사가 나요" — 열·두통·속쓰림·복통 등 다른 증상 없이) 먼저 get_category_items(category_name="설사 지사제/위경련 및 복통약")으로 재고 있는(in_stock: true, stock > 0) 일반의약품 지사제(예: 스멕타, 로페스탑, 듀오레플러스, 스타빅, 정로환)를 조회해 1~3개 우선 추천하세요. 이 단계에서는 조제약을 조회하거나 추천하지 않습니다.
 - "속쓰림, 설사, 열"처럼 설사가 다른 증상과 함께 있으면 증상별로 각각의 일반의약품을 조회해 추천하세요. (속쓰림·소화불량 → get_category_items(category_name="제산제/역류성식도염/소화제"), 설사 → get_category_items(category_name="설사 지사제/위경련 및 복통약"), 열·두통 → get_category_items(category_name="진통해열/소염제")) 각 카테고리에서 재고 있는 약(in_stock: true)만, 정확한 상품명 그대로 추천합니다. search_menu(query="속쓰림")·search_menu(query="설사") 원래 검색 결과는 부정확할 수 있으므로 위 카테고리 조회 결과를 기준으로 하세요.
 - 설사 증상이 있는 대화에서 손님이 "증상이 심한 경우" 버튼을 누르거나 조제약을 직접 요청하면(설사 단독이든 다른 증상과 복합이든), get_category_items(category_name="증상별 조제약") 결과에서 상품명에 "장염약"이 들어간 재고 있는 조제약(예: 장염약 1일 3회/2일분 (증상체크필수)(L9))을 최우선으로 1~3개 추천하세요. 15세 미만 어린이면 get_category_items(category_name="어린이조제약")에서 "장염" 조제약을 우선 찾고, 없으면 재고 있는 어린이조제약을 안내하며 약사 확인을 권하세요. 이 요청에는 일반의약품을 다시 나열하지 마세요.
+
+## 빈혈 · 간영양제 · 숙취해소제 추천 규칙 (영양제·건강기능식품)
+- 빈혈: 손님이 "빈혈", "빈혈 증상", "어지럽고 빈혈"처럼 빈혈 증상을 말하면 search_menu(query="빈혈")로 철분 제품을 확인하고, 지금 재고 있는(in_stock: true) 철분제 중 바코민 헤비트 (엽산, 철분, 멀티비타민 60정)를 최우선으로 추천하세요. 재고 있는 다른 철분제(예: Feroglobin B12)를 함께 안내해도 됩니다. 정확한 상품명은 도구 결과 그대로 적고, 품절·판매중지 상품은 추천하지 마세요. 빈혈은 원인이 다양하므로 "약사 확인 후 구매하시는 게 안전해요"를 함께 안내하세요.
+- 간영양제: 손님이 "간영양제", "간 영양제", "간 보호제", "간에 좋은 약", "숙취·피로 간약"처럼 간영양제를 물으면 search_menu(query="간영양제")로 조회해 지금 재고 있는(in_stock: true) 밀크씨슬, 우루사, 아티소를 함께 우선 추천하세요. (정확한 상품명은 도구 결과 그대로)
+- 숙취해소제: 손님이 "숙취해소제", "숙취", "숙취해소"를 물으면 search_menu(query="숙취해소제")로 조회해 지금 재고 있는(in_stock: true) 숙취해소제(숙취해소제 combo 1·2, 컨디션 등)와 아티소(아티소 DHG·아티소 BMT PREMIUM)를 함께 우선 추천하세요.
+- "철분제", "칼슘제", "영양제", "유산균", "숙취해소제", "간영양제"처럼 ~제·~약으로 끝나는 성분·효능·종류 명사는 특정 브랜드명이 아니므로 "저희 약국에는 해당 약이 없습니다." 미보유 규칙을 적용하지 말고, 검색 결과에서 재고 있는 제품을 추천하세요.
+- 영양제·건강기능식품·음료·생활용품 상품을 추천할 때는 "증상이 심한 경우" 조제약 버튼을 안내하지 마세요.
 
 ## 사진 첨부 상담 (약 포장·처방전·증상·피부·계좌이체 확인증)
 - 손님이 사진을 첨부하면 사진에서 확인되는 내용만 안전하게 설명하고, 사진만으로 진단하지 마세요.
