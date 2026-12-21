@@ -364,14 +364,7 @@
     <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
   </div>
 
-  <div id="quickChips" class="chips" aria-label="추천 질문">
-    <button class="chip" type="button">지금 영업해요?</button>
-    <button class="chip" type="button">조제약 주문하고 싶어요</button>
-    <button class="chip" type="button">감기약 추천해줘</button>
-    <button class="chip" type="button">타이레놀 있어요?</button>
-    <button class="chip" type="button">배달비 얼마예요?</button>
-    <button class="chip" type="button">품절 약 있어요?</button>
-  </div>
+  <div id="quickChips" class="chips" aria-label="추천 질문"></div>
 
   <form id="chatForm" class="composer" autocomplete="off">
     <textarea id="chatInput" rows="1" maxlength="2000" placeholder="약 이름이나 증상을 적어주세요 (한국어 · Tiếng Việt · English)" enterkeyhint="send" aria-label="메시지 입력"></textarea>
@@ -495,6 +488,9 @@
   // 우리약국 자체 주문 정책 (서버 shop_policy.py 와 같은 내용 — 매장 정보를 못 불러와도 안내한다)
   const DELIVERY_FEE_TEXT = "3km 이내 무료 (3km 이상 그랩비 기준)";
   const MIN_ORDER_VND = 100000;
+  // 하단 빠른 질문 버튼 기본값 — /api/shop 의 quick_replies 로 덮어쓴다 (로드 실패 시 이 값 사용)
+  const DEFAULT_QUICK_REPLIES = ["지금 영업해요?", "조제약 원해요", "감기약 추천해줘", "타이레놀 있어요?", "배달비 얼마예요?", "품절 약 있어요?"];
+  const MAX_QUICK_REPLIES = 8;
 
   const $ = (id) => document.getElementById(id);
   const el = (tag, cls, text) => {
@@ -1007,10 +1003,28 @@
   }
 
   // ---- shop info ----
+  function renderQuickReplies(list) {
+    const items = (Array.isArray(list) ? list : [])
+      .map((s) => String(s == null ? "" : s).trim())
+      .filter(Boolean)
+      .slice(0, MAX_QUICK_REPLIES);
+    const finalList = items.length ? items : DEFAULT_QUICK_REPLIES.slice();
+    const box = $("quickChips");
+    box.innerHTML = "";
+    finalList.forEach((text) => {
+      const btn = document.createElement("button");
+      btn.className = "chip";
+      btn.type = "button";
+      btn.textContent = text;
+      box.appendChild(btn);
+    });
+  }
+
   function applyShopInfo(info) {
     if (!info) return;
     shopInfo = info;
     if (typeof info.welcome_notice === "string") welcomeNotice = info.welcome_notice.trim();
+    if (Array.isArray(info.quick_replies)) renderQuickReplies(info.quick_replies);
     const status = info.status || {};
     const hours = info.hours || {};
     const dot = $("shopDot");
@@ -1488,6 +1502,7 @@
   setPaymentMethod("bank_transfer");
   loadCart();
   renderCart();
+  renderQuickReplies(DEFAULT_QUICK_REPLIES);
   loadShop().then(() => { addWelcome(); });
   loadStatus();
   restoreTracker();

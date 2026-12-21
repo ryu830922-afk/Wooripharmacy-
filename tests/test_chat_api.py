@@ -547,3 +547,80 @@ def test_select_product_cards_token_match_and_fallback():
     cards = ai_chat.select_product_cards(products, "이런 약들을 준비해 두었어요.")
     assert len(cards) == 3
     assert ai_chat.select_product_cards([], "안녕") == []
+
+
+# ---------------------------------------------------------------------------
+# 조제약 2단계 증상 맞춤 추천
+# ---------------------------------------------------------------------------
+
+STEP1_SYMPTOM_QUESTION = (
+    "어떤 증상인지 알려주세요! 증상을 적어주시면 딱 맞는 조제약으로 추천해 드릴게요. "
+    "(예: 기침·목통증·콧물 / 속쓰림·소화불량 / 피부 두드러기·가려움 / 어린이 감기 등)"
+)
+
+
+def test_system_prompt_has_two_step_pharmacy_consultation_rules():
+    prompt = ai_chat.build_system_prompt()
+    assert "## 증상별 조제약 · 옵션 안내 (2단계 상담)" in prompt
+    # 1단계: 증상 없이 조제약만 말하면 상품명을 나열하지 말고 증상을 묻는다
+    assert '"조제약 원해요", "조제약"' in prompt
+    assert "수십 개 조제약 카드를 한꺼번에 띄우지 말고" in prompt
+    assert "어떤 증상인지 알려주세요! 증상을 적어주시면 딱 맞는 조제약으로 추천해 드릴게요." in prompt
+    assert "(예: 기침·목통증·콧물 / 속쓰림·소화불량 / 피부 두드러기·가려움 / 어린이 감기 등)" in prompt
+    assert "이 단계에서는 조제약 상품명을 답변에 적지 마세요" in prompt
+    # 2단계: 증상을 입력하면 실제 목록을 조회해 1~3개만 추천
+    assert "기침, 목통증, 콧물" in prompt and "배탈 났어요" in prompt
+    assert 'get_category_items(category_name="증상별 조제약")' in prompt
+    assert "가장 잘 맞는 조제약 1~3개만 골라 추천하세요" in prompt
+    assert "기침·목통증·콧물 → 감기약 조제약 위주" in prompt
+    assert "추천한 상품명만 도구 결과에 나온 이름 그대로 답변에 적어 해당 상품 카드만 뜨게" in prompt
+    assert "추천하지 않는 조제약 이름은 답변에 쓰지 마세요" in prompt
+    # 옵션 선택 안내
+    assert "[담기 · 옵션 선택]" in prompt
+    assert "세부 증상·추가 약을 체크" in prompt
+
+
+def test_select_product_cards_no_fallback_for_symptom_question():
+    products = [
+        {"id": "201", "name": "감기 조제약 (성인)", "price_vnd": 90000, "status": "판매중", "orderable_now": True},
+        {"id": "202", "name": "소화불량 조제약 (성인)", "price_vnd": 80000, "status": "판매중", "orderable_now": True},
+        {"id": "203", "name": "두드러기 조제약 (성인)", "price_vnd": 70000, "status": "판매중", "orderable_now": True},
+    ]
+    # 1단계(증상 질문) 답변에는 도구로 찾은 상품이 있어도 카드를 띄우지 않는다
+    assert ai_chat.select_product_cards(products, STEP1_SYMPTOM_QUESTION) == []
+    # 2단계: 추천한 상품명만 답변에 적으면 그 카드만 붙는다
+    reply = "기침·목통증·콧물에는 감기 조제약 (성인)을 추천해요. 상품 카드의 [담기 · 옵션 선택]을 누르면 세부 증상·추가 약을 체크하실 수 있어요."
+    assert [c["id"] for c in ai_chat.select_product_cards(products, reply)] == ["201"]
+
+
+def test_chat_symptom_only_request_shows_no_cards(client, install_fake, stub_dk):
+    fake = install_fake([
+        FakeResponse([ToolUseBlock("tu_1", "get_category_items", {"category_name": "증상별 조제약"})], stop_reason="tool_use"),
+        FakeResponse([TextBlock(STEP1_SYMPTOM_QUESTION)]),
+    ])
+    data = client.post("/api/chat", json=_user_msg("조제약 원해요")).json()
+    assert data["ok"] is True
+    assert data["reply"] == STEP1_SYMPTOM_QUESTION
+    assert data["products"] == []  # 수십 개 조제약 카드를 한꺼번에 띄우지 않는다
+    # 시스템 프롬프트에 2단계 규칙이 실려 있다
+    system = fake.messages.calls[0]["system"]
+    assert "수십 개 조제약 카드를 한꺼번에 띄우지 말고" in system
+    assert "이 단계에서는 조제약 상품명을 답변에 적지 마세요" in system
+
+
+def test_chat_with_symptom_queries_category_and_recommends_one(client, install_fake, stub_dk):
+    fake = install_fake([
+        FakeResponse([ToolUseBlock("tu_1", "get_category_items", {"category_name": "증상별 조제약"})], stop_reason="tool_use"),
+        FakeResponse([TextBlock("기침·목통증·콧물에는 감기 조제약 (성인)을 추천해요. 상품 카드의 [담기 · 옵션 선택]을 누르면 세부 증상·추가 약을 체크하실 수 있어요.")]),
+    ])
+    data = client.post("/api/chat", json=_user_msg("기침, 목통증, 콧물")).json()
+    assert data["ok"] is True
+    assert data["tools_used"] == ["get_category_items"]
+    assert stub_dk.calls[0][0] == "get_category_items"
+    assert stub_dk.calls[0][1] == ("증상별 조제약",)
+    assert [c["id"] for c in data["products"]] == ["201"]
+    card = data["products"][0]
+    assert card["name"] == "감기 조제약 (성인)"
+    assert card["has_options"] is True
+    assert "담기 · 옵션 선택" in data["reply"]
+    assert "2단계 상담" in fake.messages.calls[0]["system"]

@@ -361,10 +361,13 @@ async def api_shop(request: Request) -> Response:
         return JSONResponse({"ok": False, "code": "deliveryk_error", "error": f"매장 정보를 불러오지 못했습니다: {exc}"}, status_code=502)
     info = shop_policy.apply_shop_policy(info)
     try:
-        welcome_notice = ai_settings_store.get().get("welcome_notice", ai_settings.DEFAULT_WELCOME_NOTICE)
+        settings = ai_settings_store.get()
+        welcome_notice = settings.get("welcome_notice", ai_settings.DEFAULT_WELCOME_NOTICE)
+        quick_replies = settings.get("quick_replies") or list(ai_settings.DEFAULT_QUICK_REPLIES)
     except Exception:  # noqa: BLE001 - 설정을 못 읽어도 매장 정보는 돌려준다
-        log.exception("AI 설정(welcome_notice)을 읽지 못했습니다")
+        log.exception("AI 설정(welcome_notice·quick_replies)을 읽지 못했습니다")
         welcome_notice = ai_settings.DEFAULT_WELCOME_NOTICE
+        quick_replies = list(ai_settings.DEFAULT_QUICK_REPLIES)
     return JSONResponse({
         "ok": True,
         "shop": info.get("shop") or {},
@@ -373,6 +376,7 @@ async def api_shop(request: Request) -> Response:
         "delivery": info.get("delivery") or {},
         "order_policy": info.get("order_policy") or {},
         "welcome_notice": welcome_notice,
+        "quick_replies": quick_replies,
         "fetched_at": info.get("fetched_at"),
     })
 

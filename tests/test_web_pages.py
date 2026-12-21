@@ -43,6 +43,13 @@ def test_chat_page_served_as_mobile_html(client):
     assert "574401-01-310736" in html and "류연욱" in html
     assert "payInfoBank" in html and "payInfoCash" in html
     assert "복사" in html
+    # 하단 빠른 질문 버튼 — 하드코딩 대신 /api/shop 의 quick_replies 로 동적 렌더링 (로드 실패 시 기본값)
+    assert 'id="quickChips"' in html
+    assert '<div id="quickChips" class="chips" aria-label="추천 질문"></div>' in html
+    assert "quick_replies" in html
+    assert "DEFAULT_QUICK_REPLIES" in html and "renderQuickReplies" in html
+    assert "조제약 원해요" in html
+    assert "조제약 주문하고 싶어요" not in html
 
 
 def test_admin_page_served_as_html(client):
@@ -66,6 +73,12 @@ def test_admin_page_served_as_html(client):
     assert "첫 인사 공지" in html
     assert "비우기" in html
     assert "오늘 오후 2~4시 임시 휴무입니다" in html  # placeholder 예시
+    # 빠른 질문 버튼 편집 (한 줄에 하나씩, 최대 8개)
+    assert "빠른 질문 버튼 (한 줄에 하나씩, 최대 8개)" in html
+    assert '<textarea id="quickReplies"' in html
+    assert "quick_replies" in html
+    assert "기본 버튼으로 돌아가요" in html
+    assert "빠른 질문 버튼은 기본값으로 되돌렸어요" in html
     # 주문 카드 주소 클릭 → 구글지도 검색 · 약국 출발 거리·경로 버튼
     assert "https://www.google.com/maps/search/?api=1&query=" in html
     assert "https://www.google.com/maps/dir/?api=1&origin=" in html

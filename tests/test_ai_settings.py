@@ -36,10 +36,24 @@ def test_store_defaults_when_nothing_saved(tmp_path):
         assert store.get() == {
             "custom_instructions": "",
             "welcome_notice": ai_settings.DEFAULT_WELCOME_NOTICE,
+            "quick_replies": ai_settings.DEFAULT_QUICK_REPLIES,
             "updated_at": "",
         }
     finally:
         store.close()
+
+
+def test_default_quick_replies_values():
+    assert ai_settings.MAX_QUICK_REPLIES == 8
+    assert ai_settings.DEFAULT_QUICK_REPLIES == [
+        "지금 영업해요?",
+        "조제약 원해요",
+        "감기약 추천해줘",
+        "타이레놀 있어요?",
+        "배달비 얼마예요?",
+        "품절 약 있어요?",
+    ]
+    assert "조제약 주문하고 싶어요" not in ai_settings.DEFAULT_QUICK_REPLIES
 
 
 def test_default_welcome_notice_has_owner_text_and_accounts():
@@ -132,6 +146,7 @@ def test_store_update_validation(tmp_path):
         assert store.get() == {
             "custom_instructions": "",
             "welcome_notice": ai_settings.DEFAULT_WELCOME_NOTICE,
+            "quick_replies": ai_settings.DEFAULT_QUICK_REPLIES,
             "updated_at": "",
         }
         # 경계값(최대 길이)은 저장된다
@@ -187,6 +202,7 @@ def test_ai_settings_get_defaults_after_login(client, tmp_settings, logged_in):
     assert data["settings"] == {
         "custom_instructions": "",
         "welcome_notice": ai_settings.DEFAULT_WELCOME_NOTICE,
+        "quick_replies": ai_settings.DEFAULT_QUICK_REPLIES,
         "updated_at": "",
     }
     assert data["server_time"].endswith("+07:00")
@@ -256,6 +272,7 @@ def test_ai_settings_put_validation_errors(client, tmp_settings, logged_in):
     assert tmp_settings.get() == {
         "custom_instructions": "",
         "welcome_notice": ai_settings.DEFAULT_WELCOME_NOTICE,
+        "quick_replies": ai_settings.DEFAULT_QUICK_REPLIES,
         "updated_at": "",
     }
 
@@ -402,3 +419,146 @@ def test_api_chat_still_works_when_settings_read_fails(client, fake_anthropic, m
     assert resp.status_code == 200
     assert resp.json()["ok"] is True
     assert ai_chat.OWNER_INSTRUCTIONS_HEADER not in fake_anthropic.messages.calls[0]["system"]
+
+
+# ---------------------------------------------------------------------------
+# 빠른 질문 버튼 (quick_replies) — 저장·검증·/api/shop 반환
+# ---------------------------------------------------------------------------
+
+def test_store_quick_replies_defaults_when_nothing_saved(tmp_path):
+    store = ai_settings.AISettingsStore(str(tmp_path / "orders.db"))
+    try:
+        assert store.get()["quick_replies"] == ai_settings.DEFAULT_QUICK_REPLIES
+        assert store.get()["quick_replies"] is not ai_settings.DEFAULT_QUICK_REPLIES  # 복사본
+    finally:
+        store.close()
+
+
+def test_store_quick_replies_accepts_list_and_newline_text(tmp_path):
+    db = str(tmp_path / "orders.db")
+    store = ai_settings.AISettingsStore(db)
+    try:
+        saved = store.update({"quick_replies": ["  지금 영업해요?  ", "", "조제약 원해요", "지금  영업해요?"]})
+        # 공백 정리 · 빈 항목 제거 · 중복 제거
+        assert saved["quick_replies"] == ["지금 영업해요?", "조제약 원해요"]
+        assert saved["updated_at"].endswith("+07:00")
+
+        # 줄바꿈 구분 텍스트도 받는다
+        text = "  오늘 뭐가 인기예요?\r\n\n배달비 얼마예요?  \n  감기약 추천해줘 "
+        saved2 = store.update({"quick_replies": text})
+        assert saved2["quick_replies"] == ["오늘 뭐가 인기예요?", "배달비 얼마예요?", "감기약 추천해줘"]
+    finally:
+        store.close()
+
+    reopened = ai_settings.AISettingsStore(db)
+    try:
+        assert reopened.get()["quick_replies"] == ["오늘 뭐가 인기예요?", "배달비 얼마예요?", "감기약 추천해줘"]
+    finally:
+        reopened.close()
+
+
+def test_store_quick_replies_clear_restores_defaults(tmp_path):
+    store = ai_settings.AISettingsStore(str(tmp_path / "orders.db"))
+    try:
+        store.update({"quick_replies": ["버튼 하나"]})
+        assert store.get()["quick_replies"] == ["버튼 하나"]
+        # 빈 값을 저장하면(비우기) 기본 버튼으로 복원된다
+        cleared = store.update({"quick_replies": ""})
+        assert cleared["quick_replies"] == ai_settings.DEFAULT_QUICK_REPLIES
+        assert store.get()["quick_replies"] == ai_settings.DEFAULT_QUICK_REPLIES
+        # 빈 리스트도 기본값 복원
+        assert store.update({"quick_replies": []})["quick_replies"] == ai_settings.DEFAULT_QUICK_REPLIES
+    finally:
+        store.close()
+
+
+def test_store_quick_replies_validation(tmp_path):
+    store = ai_settings.AISettingsStore(str(tmp_path / "orders.db"))
+    try:
+        # 최대 8개
+        eight = [f"질문 {i}" for i in range(8)]
+        assert store.update({"quick_replies": eight})["quick_replies"] == eight
+        with pytest.raises(ai_settings.AISettingsError) as exc:
+            store.update({"quick_replies": [f"질문 {i}" for i in range(9)]})
+        assert exc.value.code == "too_many"
+        assert "최대 8개" in exc.value.message
+        # 줄바꿈 텍스트로 9개도 거절
+        with pytest.raises(ai_settings.AISettingsError) as exc:
+            store.update({"quick_replies": "\n".join(f"질문 {i}" for i in range(9))})
+        assert exc.value.code == "too_many"
+        # 항목당 길이 제한
+        with pytest.raises(ai_settings.AISettingsError) as exc:
+            store.update({"quick_replies": ["가" * (ai_settings.MAX_QUICK_REPLY_LEN + 1)]})
+        assert exc.value.code == "too_long"
+        assert store.update({"quick_replies": ["나" * ai_settings.MAX_QUICK_REPLY_LEN]})["quick_replies"] == [
+            "나" * ai_settings.MAX_QUICK_REPLY_LEN
+        ]
+        # 형식 오류
+        for bad in (123, {"a": "b"}, ["ok", 5]):
+            with pytest.raises(ai_settings.AISettingsError) as exc:
+                store.update({"quick_replies": bad})
+            assert exc.value.code == "invalid"
+        # 실패한 저장은 기존 값을 건드리지 않는다
+        assert store.get()["quick_replies"] == ["나" * ai_settings.MAX_QUICK_REPLY_LEN]
+    finally:
+        store.close()
+
+
+def test_store_quick_replies_partial_update_keeps_others(tmp_path):
+    store = ai_settings.AISettingsStore(str(tmp_path / "orders.db"))
+    try:
+        store.update({"custom_instructions": "지침", "quick_replies": ["질문 A"]})
+        saved = store.update({"welcome_notice": "공지"})
+        assert saved["quick_replies"] == ["질문 A"]
+        assert saved["custom_instructions"] == "지침"
+        assert saved["welcome_notice"] == "공지"
+        # quick_replies 만 바꿔도 다른 항목 유지
+        saved2 = store.update({"quick_replies": ["질문 B", "질문 C"]})
+        assert saved2["quick_replies"] == ["질문 B", "질문 C"]
+        assert saved2["custom_instructions"] == "지침"
+        assert saved2["welcome_notice"] == "공지"
+    finally:
+        store.close()
+
+
+def test_ai_settings_api_saves_and_returns_quick_replies(client, tmp_settings, logged_in):
+    default = client.get("/api/admin/ai-settings").json()["settings"]
+    assert default["quick_replies"] == ai_settings.DEFAULT_QUICK_REPLIES
+    resp = client.put("/api/admin/ai-settings", json={"quick_replies": "영업시간 알려줘\n조제약 원해요\n주차 돼요?"})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["settings"]["quick_replies"] == ["영업시간 알려줘", "조제약 원해요", "주차 돼요?"]
+    assert client.get("/api/admin/ai-settings").json()["settings"]["quick_replies"] == [
+        "영업시간 알려줘", "조제약 원해요", "주차 돼요?"
+    ]
+    # 9개는 400
+    too_many = client.put("/api/admin/ai-settings", json={"quick_replies": [f"질문 {i}" for i in range(9)]})
+    assert too_many.status_code == 400 and too_many.json()["code"] == "too_many"
+    # 비우면 기본값 복원
+    cleared = client.put("/api/admin/ai-settings", json={"quick_replies": ""}).json()["settings"]
+    assert cleared["quick_replies"] == ai_settings.DEFAULT_QUICK_REPLIES
+
+
+def test_api_shop_includes_default_and_saved_quick_replies(client, stub_dk, logged_in):
+    data = client.get("/api/shop").json()
+    assert data["ok"] is True
+    assert data["quick_replies"] == ai_settings.DEFAULT_QUICK_REPLIES
+
+    client.put("/api/admin/ai-settings", json={"quick_replies": ["첫 번째 질문", "두 번째 질문"]})
+    data = client.get("/api/shop").json()
+    assert data["quick_replies"] == ["첫 번째 질문", "두 번째 질문"]
+
+    # 비우기 → 기본값 복원
+    client.put("/api/admin/ai-settings", json={"quick_replies": ""})
+    assert client.get("/api/shop").json()["quick_replies"] == ai_settings.DEFAULT_QUICK_REPLIES
+
+
+def test_api_shop_quick_replies_fallback_when_settings_read_fails(client, stub_dk, monkeypatch):
+    class BrokenSettings:
+        def get(self):
+            raise RuntimeError("settings db broken")
+
+    monkeypatch.setattr(server, "ai_settings_store", BrokenSettings())
+    data = client.get("/api/shop").json()
+    assert data["ok"] is True
+    assert data["welcome_notice"] == ai_settings.DEFAULT_WELCOME_NOTICE
+    assert data["quick_replies"] == ai_settings.DEFAULT_QUICK_REPLIES

@@ -140,6 +140,8 @@ def main() -> int:
         check('<textarea id="welcomeNotice"' in admin_html.text and 'maxlength="1000"' in admin_html.text, "/admin 첫 인사 공지 여러 줄 입력칸(최대 1,000자)")
         check("google.com/maps/search/?api=1&query=" in admin_html.text and "google.com/maps/dir/?api=1&origin=" in admin_html.text and "약국에서 거리·경로" in admin_html.text, "/admin 주문 주소 → 구글지도 링크·경로 버튼")
         check("selected_options" in admin_html.text and "opt-line" in admin_html.text and "options_text" in admin_html.text, "/admin HTML 에 조제약 옵션 표시 코드")
+        check("quick_replies" in chat_html.text and "renderQuickReplies" in chat_html.text and "조제약 원해요" in chat_html.text and "조제약 주문하고 싶어요" not in chat_html.text, "/chat HTML 빠른 질문 버튼 동적 렌더링(기본값 조제약 원해요)")
+        check('id="quickReplies"' in admin_html.text and "빠른 질문 버튼 (한 줄에 하나씩, 최대 8개)" in admin_html.text and "quick_replies" in admin_html.text, "/admin HTML 빠른 질문 버튼 입력칸")
         status = client.get("/api/status").json()
         check(status.get("ai_configured") is False and status.get("chat_model") == "claude-sonnet-5-5", "/api/status: AI 미설정·기본 모델")
 
@@ -160,6 +162,7 @@ def main() -> int:
         pay_policy = shop.get("order_policy", {}).get("payment_policy", "")
         check("만나서 현금결제" in pay_policy and "배달 시 결제" not in pay_policy, "order_policy 결제수단 계좌이체·만나서 현금결제 2종")
         check(shop.get("welcome_notice") == ai_settings.DEFAULT_WELCOME_NOTICE, "/api/shop 기본 첫 인사 공지 = 기본 공지")
+        check(shop.get("quick_replies") == ai_settings.DEFAULT_QUICK_REPLIES, "/api/shop 기본 빠른 질문 버튼 = 기본값")
 
         section("4. /api/chat (키 없음 → 친절 안내)")
         chat_resp = client.post("/api/chat", json={"messages": [{"role": "user", "content": "지금 영업해요?"}]})
@@ -225,21 +228,26 @@ def main() -> int:
         check(client.get("/api/admin/ai-settings").status_code == 401, "로그인 없이 AI 설정 조회 → 401")
         check(client.put("/api/admin/ai-settings", json={"custom_instructions": "x"}).status_code == 401, "로그인 없이 AI 설정 저장 → 401")
         settings0 = admin.get("/api/admin/ai-settings").json()
-        check(settings0.get("ok") is True and settings0["settings"] == {"custom_instructions": "", "welcome_notice": ai_settings.DEFAULT_WELCOME_NOTICE, "updated_at": ""}, "기본 AI 설정: 지침은 빈 값, 첫 인사 공지는 기본 공지")
+        check(settings0.get("ok") is True and settings0["settings"] == {"custom_instructions": "", "welcome_notice": ai_settings.DEFAULT_WELCOME_NOTICE, "quick_replies": ai_settings.DEFAULT_QUICK_REPLIES, "updated_at": ""}, "기본 AI 설정: 지침은 빈 값, 첫 인사 공지는 기본 공지, 빠른 질문은 기본 버튼")
         check(client.get("/api/shop").json().get("welcome_notice") == ai_settings.DEFAULT_WELCOME_NOTICE, "/api/shop 기본 welcome_notice = 기본 공지")
         notice_text = "오늘은 저녁 8시에 조기 마감합니다\n- (베트남계좌) SHINHAN BANK 700-027-731495 Ryu yeon wook"
         instruction_text = "오늘 오후 2~4시 임시 휴무입니다\n계좌이체 시 5% 할인"
-        put = admin.put("/api/admin/ai-settings", json={"custom_instructions": instruction_text, "welcome_notice": notice_text})
+        quick_text = "오늘 뭐가 인기예요?\n조제약 원해요"
+        put = admin.put("/api/admin/ai-settings", json={"custom_instructions": instruction_text, "welcome_notice": notice_text, "quick_replies": quick_text})
         put_data = put.json()
         check(put.status_code == 200 and put_data.get("ok") is True, "AI 설정 저장 200")
         check(put_data.get("settings", {}).get("custom_instructions") == instruction_text, "custom_instructions 저장")
         check(put_data.get("settings", {}).get("welcome_notice") == notice_text, "welcome_notice 저장")
+        check(put_data.get("settings", {}).get("quick_replies") == ["오늘 뭐가 인기예요?", "조제약 원해요"], "quick_replies 줄바꿈 텍스트 저장")
         check(str(put_data.get("settings", {}).get("updated_at", "")).endswith("+07:00"), "updated_at 기록(+07:00)")
         check(admin.get("/api/admin/ai-settings").json().get("settings") == put_data.get("settings"), "저장된 AI 설정 다시 조회")
         check(client.get("/api/shop").json().get("welcome_notice") == notice_text, "/api/shop 에 welcome_notice 반영")
+        check(client.get("/api/shop").json().get("quick_replies") == ["오늘 뭐가 인기예요?", "조제약 원해요"], "/api/shop 에 quick_replies 반영")
         check(admin.put("/api/admin/ai-settings", json={"custom_instructions": "가" * 2001}).status_code == 400, "너무 긴 지침 → 400")
+        check(admin.put("/api/admin/ai-settings", json={"quick_replies": [f"질문 {i}" for i in range(9)]}).status_code == 400, "빠른 질문 9개 → 400")
         check(admin.put("/api/admin/ai-settings", json={}).status_code == 400, "빈 요청 → 400")
         check(admin.get("/api/admin/ai-settings").json()["settings"]["welcome_notice"] == notice_text, "실패한 저장은 기존 값을 유지")
+        check(admin.get("/api/admin/ai-settings").json()["settings"]["quick_replies"] == ["오늘 뭐가 인기예요?", "조제약 원해요"], "실패한 저장은 quick_replies 도 유지")
 
         section("7. 상태 변경 → 고객 폴링 반영")
         r = admin.post(f"/api/admin/orders/{order_id}/status", json={"status": "preparing"})
@@ -366,7 +374,9 @@ def main() -> int:
         check(any(o["order_id"] == order_id for o in admin.get("/api/admin/orders").json()["orders"]), "재시작 후 주문 목록 유지")
         persisted = admin.get("/api/admin/ai-settings").json().get("settings", {})
         check(persisted.get("custom_instructions") == instruction_text and persisted.get("welcome_notice") == notice_text, "재시작 후에도 AI 답변 설정 유지 (같은 SQLite)")
+        check(persisted.get("quick_replies") == ["오늘 뭐가 인기예요?", "조제약 원해요"], "재시작 후에도 빠른 질문 버튼 유지")
         check(client.get("/api/shop").json().get("welcome_notice") == notice_text, "재시작 후에도 /api/shop 공지 유지")
+        check(client.get("/api/shop").json().get("quick_replies") == ["오늘 뭐가 인기예요?", "조제약 원해요"], "재시작 후에도 /api/shop 빠른 질문 유지")
 
         check(not (ROOT / "orders.db").exists(), "저장소 폴더에 orders.db 가 생기지 않음 (ORDERS_DB_PATH 사용)")
     except Exception as exc:  # noqa: BLE001

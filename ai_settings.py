@@ -7,12 +7,16 @@
     welcome_notice      : /chat 첫 인사 말풍선에 표시할 추가 공지 (여러 줄 가능, 최대 1,000자).
                           DB에 저장된 적이 없으면 DEFAULT_WELCOME_NOTICE(사장님이 주신 첫 인사 공지)를 쓰고,
                           사장님이 /admin [비우기]로 빈 값을 저장한 경우에만 빈 값으로 표시된다.
+    quick_replies       : /chat 하단 빠른 질문 버튼 문구 목록 (문자열 리스트, 최대 8개·항목당 40자).
+                          DB에는 JSON 문자열로 저장하고, 읽을 때는 리스트로 돌려준다.
+                          저장된 적이 없거나 빈 값이면 DEFAULT_QUICK_REPLIES(기본 버튼)를 쓴다.
     updated_at          : 마지막 저장 시각 (호치민 시간 ISO, 한 번도 저장하지 않았으면 "")
 - 저장하면 다음 /api/chat 호출부터 곧바로 반영된다. (서버 재시작·재배포 불필요)
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import sqlite3
@@ -24,6 +28,18 @@ from orders import now_vn
 
 MAX_CUSTOM_INSTRUCTIONS = 2000
 MAX_WELCOME_NOTICE = 1000
+MAX_QUICK_REPLIES = 8
+MAX_QUICK_REPLY_LEN = 40
+
+# /chat 하단 빠른 질문 버튼 기본값
+DEFAULT_QUICK_REPLIES: list[str] = [
+    "지금 영업해요?",
+    "조제약 원해요",
+    "감기약 추천해줘",
+    "타이레놀 있어요?",
+    "배달비 얼마예요?",
+    "품절 약 있어요?",
+]
 
 # 사장님이 주신 첫 인사 공지 기본값 (원문 그대로, 줄바꿈 유지)
 DEFAULT_WELCOME_NOTICE = (
@@ -96,6 +112,69 @@ def _clean_welcome_notice(value: Any) -> str:
     return text
 
 
+def _clean_quick_replies(value: Any) -> list[str]:
+    """빠른 질문 버튼 목록 정리 — 문자열 리스트 또는 줄바꿈 구분 텍스트를 받는다.
+
+    - 빈 줄·빈 항목은 버리고, 한 항목 안의 연속 공백은 하나로 정리한다.
+    - 같은 문구가 두 번 있으면 한 번만 남긴다.
+    - 비어 있으면 기본값(DEFAULT_QUICK_REPLIES)으로 복원한다.
+    - 최대 MAX_QUICK_REPLIES(8)개, 항목당 MAX_QUICK_REPLY_LEN(40)자.
+    """
+    if value is None:
+        value = ""
+    if isinstance(value, str):
+        raw_items: list[Any] = value.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    elif isinstance(value, list):
+        raw_items = value
+    else:
+        raise AISettingsError("빠른 질문 버튼 형식이 올바르지 않습니다.")
+    items: list[str] = []
+    seen: set[str] = set()
+    for raw in raw_items:
+        if not isinstance(raw, str):
+            raise AISettingsError("빠른 질문 버튼 형식이 올바르지 않습니다.")
+        text = re.sub(r"\s+", " ", raw).strip()
+        if not text:
+            continue
+        if len(text) > MAX_QUICK_REPLY_LEN:
+            raise AISettingsError(
+                f"빠른 질문 버튼은 항목당 {MAX_QUICK_REPLY_LEN}자까지 입력할 수 있습니다. (현재 {len(text)}자)",
+                code="too_long",
+            )
+        if text in seen:
+            continue
+        seen.add(text)
+        items.append(text)
+    if len(items) > MAX_QUICK_REPLIES:
+        raise AISettingsError(
+            f"빠른 질문 버튼은 최대 {MAX_QUICK_REPLIES}개까지 입력할 수 있습니다. (현재 {len(items)}개)",
+            code="too_many",
+        )
+    return items or list(DEFAULT_QUICK_REPLIES)
+
+
+def _parse_quick_replies(raw: str | None) -> list[str]:
+    """settings 테이블에 JSON 으로 저장된 빠른 질문 목록을 읽는다. 없거나 비었으면 기본값."""
+    if not raw:
+        return list(DEFAULT_QUICK_REPLIES)
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        return list(DEFAULT_QUICK_REPLIES)
+    if not isinstance(parsed, list):
+        return list(DEFAULT_QUICK_REPLIES)
+    items: list[str] = []
+    for value in parsed:
+        if not isinstance(value, str):
+            continue
+        text = re.sub(r"\s+", " ", value).strip()[:MAX_QUICK_REPLY_LEN]
+        if text:
+            items.append(text)
+        if len(items) >= MAX_QUICK_REPLIES:
+            break
+    return items or list(DEFAULT_QUICK_REPLIES)
+
+
 class AISettingsStore:
     """settings 테이블(key/value)에 AI 답변 설정을 저장한다."""
 
@@ -152,32 +231,34 @@ class AISettingsStore:
         return {
             "custom_instructions": data.get("custom_instructions", ""),
             "welcome_notice": welcome_notice,
+            "quick_replies": _parse_quick_replies(data.get("quick_replies")),
             "updated_at": data.get("updated_at", ""),
         }
 
-    def get(self) -> dict[str, str]:
-        """현재 저장된 설정(dict)을 돌려준다."""
+    def get(self) -> dict[str, Any]:
+        """현재 저장된 설정(dict)을 돌려준다. (quick_replies 는 문자열 리스트)"""
         with self._lock:
             return self._read(self._db())
 
     # -- 저장 ---------------------------------------------------------------
 
-    def update(self, payload: Any) -> dict[str, str]:
+    def update(self, payload: Any) -> dict[str, Any]:
         """관리자 요청 본문(dict)을 검증해 저장하고, 저장 후 설정을 돌려준다.
 
-        - custom_instructions / welcome_notice 중 넘어온 항목만 바꾼다(부분 수정 가능).
-        - 두 항목이 모두 없으면 AISettingsError(empty_update).
+        - custom_instructions / welcome_notice / quick_replies 중 넘어온 항목만 바꾼다(부분 수정 가능).
+        - 아무 항목도 없으면 AISettingsError(empty_update).
         """
         if not isinstance(payload, dict):
             raise AISettingsError("설정 형식이 올바르지 않습니다.")
-        if "custom_instructions" not in payload and "welcome_notice" not in payload:
+        if not any(key in payload for key in ("custom_instructions", "welcome_notice", "quick_replies")):
             raise AISettingsError(
-                "저장할 설정 항목이 없습니다. (custom_instructions / welcome_notice)",
+                "저장할 설정 항목이 없습니다. (custom_instructions / welcome_notice / quick_replies)",
                 code="empty_update",
             )
 
         custom = _UNSET
         notice = _UNSET
+        quick = _UNSET
         if "custom_instructions" in payload:
             custom = _clean_text(
                 payload.get("custom_instructions"),
@@ -187,12 +268,16 @@ class AISettingsStore:
             )
         if "welcome_notice" in payload:
             notice = _clean_welcome_notice(payload.get("welcome_notice"))
+        if "quick_replies" in payload:
+            quick = _clean_quick_replies(payload.get("quick_replies"))
 
         updates: dict[str, str] = {}
         if custom is not _UNSET:
             updates["custom_instructions"] = str(custom)
         if notice is not _UNSET:
             updates["welcome_notice"] = str(notice)
+        if quick is not _UNSET:
+            updates["quick_replies"] = json.dumps(quick, ensure_ascii=False)
         updates["updated_at"] = now_vn()
 
         with self._lock:

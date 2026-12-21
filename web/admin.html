@@ -255,6 +255,12 @@
       <div class="settings-help">손님 채팅창 첫 인사 말풍선 안에 공지 박스로 표시돼요. 여러 줄로 적으면 줄바꿈이 그대로 보여요. 비워 두면 표시되지 않아요. (최대 1,000자)</div>
     </div>
 
+    <div class="settings-field">
+      <label for="quickReplies">빠른 질문 버튼 (한 줄에 하나씩, 최대 8개)</label>
+      <textarea id="quickReplies" rows="7" maxlength="400" placeholder="예: 지금 영업해요?&#10;조제약 원해요&#10;감기약 추천해줘"></textarea>
+      <div class="settings-help">손님 채팅창 아래 버튼으로 표시돼요. 한 줄에 하나씩 최대 8개(항목당 40자)까지 적을 수 있어요. 비워 두고 저장하거나 [비우기]를 누르면 기본 버튼으로 돌아가요.</div>
+    </div>
+
     <div class="settings-actions">
       <button id="saveSettingsBtn" class="act primary" type="button">저장</button>
       <button id="clearSettingsBtn" class="act danger" type="button">비우기</button>
@@ -403,6 +409,7 @@
     // 로그아웃 후에는 AI 설정 입력값도 비워 둔다
     $("customInstructions").value = "";
     $("welcomeNotice").value = "";
+    $("quickReplies").value = "";
     $("settingsFeedback").classList.add("hidden");
     state.settingsDirty = false;
     document.title = "우리약국(호치민) 주문판";
@@ -492,6 +499,7 @@
     const s = settings || {};
     $("customInstructions").value = s.custom_instructions || "";
     $("welcomeNotice").value = s.welcome_notice || "";
+    $("quickReplies").value = Array.isArray(s.quick_replies) ? s.quick_replies.join("\n") : "";
     const updated = String(s.updated_at || "");
     $("settingsUpdated").textContent = updated
       ? "마지막 저장: " + updated.replace("T", " ").slice(0, 16)
@@ -535,17 +543,22 @@
   });
   $("customInstructions").addEventListener("input", () => { state.settingsDirty = true; });
   $("welcomeNotice").addEventListener("input", () => { state.settingsDirty = true; });
+  $("quickReplies").addEventListener("input", () => { state.settingsDirty = true; });
   $("saveSettingsBtn").addEventListener("click", () => {
     saveAISettings(
-      { custom_instructions: $("customInstructions").value, welcome_notice: $("welcomeNotice").value },
-      "✅ 저장했어요. 지금부터 /chat AI 답변과 첫 인사 공지에 바로 반영됩니다."
+      {
+        custom_instructions: $("customInstructions").value,
+        welcome_notice: $("welcomeNotice").value,
+        quick_replies: $("quickReplies").value
+      },
+      "✅ 저장했어요. 지금부터 /chat AI 답변·첫 인사 공지·빠른 질문 버튼에 바로 반영됩니다."
     );
   });
   $("clearSettingsBtn").addEventListener("click", () => {
-    if (!confirm("사장님 추가 안내 지침과 첫 인사 공지를 모두 비울까요?\n비우면 손님 화면의 공지도 바로 사라집니다.")) return;
+    if (!confirm("사장님 추가 안내 지침과 첫 인사 공지를 비우고, 빠른 질문 버튼을 기본값으로 되돌릴까요?\n비우면 손님 화면의 공지도 바로 사라집니다.")) return;
     saveAISettings(
-      { custom_instructions: "", welcome_notice: "" },
-      "🧹 사장님 추가 안내 지침과 첫 인사 공지를 비웠어요."
+      { custom_instructions: "", welcome_notice: "", quick_replies: "" },
+      "🧹 사장님 추가 안내 지침과 첫 인사 공지를 비웠고, 빠른 질문 버튼은 기본값으로 되돌렸어요."
     );
   });
 
