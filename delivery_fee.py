@@ -31,10 +31,17 @@
     · 원    : {"id": "...", "name": "7군 반경 4km", "type": "circle", "center": [lat, lng], "radius_m": 4000, "min_order_vnd": 500000}
     min_order_vnd 를 생략하면 500,000동이다.
 
-지오코딩
-- Nominatim OpenStreetMap 검색 API (https://nominatim.openstreetmap.org/search)
-  · 호치민시 viewbox 바이어스, countrycodes=vn, 타임아웃 4초, 실패(네트워크 오류·결과 없음) 시 예외 대신 None.
-  · 같은 주소는 10분 캐시하고, 외부 요청 간격은 Nominatim 이용 정책에 맞춰 최소 1.1초로 제한한다.
+지오코딩 (다단계 체인)
+1) 내장 호치민 아파트·건물 사전 HCMC_LANDMARK_COORDS — 'sunrise city view', 'Happy Valley', '해피밸리' 같은
+   아파트·건물명을 부분 문자열 매칭(가장 긴 키 우선)으로 바로 찾는다. 네트워크 요청 없음.
+   · 라틴 문자 키는 단어 경계로만 매칭해 'sala' 가 'salad' 같은 단어에 걸리지 않게 한다.
+   · 'phu my hung' / '푸미흥' 은 단독 검색(호치민·7군 같은 광역 한정어만 붙은 경우)일 때만 사용한다.
+2) Nominatim OpenStreetMap 검색 API (https://nominatim.openstreetmap.org/search)
+   · 호치민시 viewbox 바이어스, countrycodes=vn, 타임아웃 4초, 실패(네트워크 오류·결과 없음) 시 예외 대신 None.
+   · 같은 주소는 10분 캐시하고, 외부 요청 간격은 Nominatim 이용 정책에 맞춰 최소 1.1초로 제한한다.
+3) Photon (https://photon.komoot.io/api/) 폴백 — 'Ho Chi Minh' 을 붙이지 않고 q=원문, 약국 좌표 바이어스(lat/lon), limit=5.
+   · 결과가 호치민 범위(lat 10.35~11.15, lng 106.35~107.05) 안에 있어야 하고,
+     'Thành phố Hồ Chí Minh' 같은 도시명 자체(중심점)는 건너뛰며, 실제 장소/도로/건물을 우선 채택한다.
 """
 
 from __future__ import annotations
@@ -48,6 +55,7 @@ import secrets
 import sqlite3
 import threading
 import time
+import unicodedata
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -100,6 +108,90 @@ NOMINATIM_TIMEOUT = 4.0
 NOMINATIM_USER_AGENT = "woori-pharmacy-order/1.0 (our pharmacy Ho Chi Minh delivery fee lookup)"
 NOMINATIM_MIN_INTERVAL = 1.1
 GEOCODE_CACHE_TTL = 600.0
+
+# Photon (komoot) 지오코딩 폴백 — Nominatim 이 못 찾았을 때만
+PHOTON_URL = "https://photon.komoot.io/api/"
+PHOTON_TIMEOUT = NOMINATIM_TIMEOUT
+PHOTON_USER_AGENT = NOMINATIM_USER_AGENT
+PHOTON_LIMIT = 5
+# Photon 결과는 호치민시 범위 안의 좌표만 채택
+HCMC_LAT_RANGE = (10.35, 11.15)
+HCMC_LNG_RANGE = (106.35, 107.05)
+# 도시명 자체를 가리키는 결과(중심점)는 채택하지 않는다 — 예: 'Thành phố Hồ Chí Minh' (place=city)
+PHOTON_CITY_SKIP_NAMES = {
+    "thanh pho ho chi minh",
+    "ho chi minh",
+    "ho chi minh city",
+    "tp hcm",
+    "tphcm",
+    "hcm",
+    "sai gon",
+    "saigon",
+}
+# 광역 지명(place=city/state/country 등)은 실제 장소·도로·건물보다 뒤로
+PHOTON_BROAD_PLACE_VALUES = {"city", "state", "country", "county", "region", "province"}
+
+# 내장 호치민 주요 아파트·건물 사전 (키: 소문자·악센트 제거 기준 지명 → (lat, lng, 표시 주소))
+# 부분 문자열 매칭은 가장 긴 키 우선 — 'sunrise city view' 가 'sunrise city' 보다 먼저 잡힌다.
+HCMC_LANDMARK_COORDS: dict[str, tuple[float, float, str]] = {
+    "sunrise cityview": (10.7457, 106.7014, "Sunrise Cityview, Nguyễn Hữu Thọ, Tân Hưng, Quận 7"),
+    "sunrise city view": (10.7457, 106.7014, "Sunrise Cityview, Nguyễn Hữu Thọ, Tân Hưng, Quận 7"),
+    "선라이즈 시티뷰": (10.7457, 106.7014, "Sunrise Cityview, Nguyễn Hữu Thọ, Tân Hưng, Quận 7"),
+    "sunrise city": (10.7393, 106.7001, "Sunrise City, Nguyễn Hữu Thọ, Tân Hưng, Quận 7"),
+    "선라이즈 시티": (10.7393, 106.7001, "Sunrise City, Nguyễn Hữu Thọ, Tân Hưng, Quận 7"),
+    "happy valley": (10.7289, 106.7131, "Happy Valley, Phú Mỹ Hưng, Tân Phong, Quận 7"),
+    "해피밸리": (10.7289, 106.7131, "Happy Valley, Phú Mỹ Hưng, Tân Phong, Quận 7"),
+    "scenic valley": (10.7271, 106.7165, "Scenic Valley, Phú Mỹ Hưng, Tân Phong, Quận 7"),
+    "시닉밸리": (10.7271, 106.7165, "Scenic Valley, Phú Mỹ Hưng, Tân Phong, Quận 7"),
+    "sky garden": (10.7312, 106.7076, "Sky Garden, Phú Mỹ Hưng, Tân Phong, Quận 7"),
+    "스카이가든": (10.7312, 106.7076, "Sky Garden, Phú Mỹ Hưng, Tân Phong, Quận 7"),
+    "midtown": (10.7248, 106.7285, "Midtown, Phú Mỹ Hưng, Tân Phong, Quận 7"),
+    "미드타운": (10.7248, 106.7285, "Midtown, Phú Mỹ Hưng, Tân Phong, Quận 7"),
+    "crescent mall": (10.7291, 106.7191, "Crescent Mall, Tôn Dật Tiên, Tân Phú, Quận 7"),
+    "크레센트몰": (10.7291, 106.7191, "Crescent Mall, Tôn Dật Tiên, Tân Phú, Quận 7"),
+    "sc vivocity": (10.7302, 106.7037, "SC VivoCity, Nguyễn Văn Linh, Tân Phong, Quận 7"),
+    "비보시티": (10.7302, 106.7037, "SC VivoCity, Nguyễn Văn Linh, Tân Phong, Quận 7"),
+    "lotte mart": (10.7412, 106.7019, "Lotte Mart Nguyễn Thị Thập, Tân Phú, Quận 7"),
+    "롯데마트": (10.7412, 106.7019, "Lotte Mart Nguyễn Thị Thập, Tân Phú, Quận 7"),
+    "landmark 81": (10.7951, 106.7219, "Vinpearl Landmark 81, Vinhomes Central Park, Bình Thạnh"),
+    "랜드마크81": (10.7951, 106.7219, "Vinpearl Landmark 81, Vinhomes Central Park, Bình Thạnh"),
+    "vinhomes central park": (10.7951, 106.7219, "Vinhomes Central Park, Bình Thạnh"),
+    "masteri thao dien": (10.8023, 106.7412, "Masteri Thảo Điền, Xa Lộ Hà Nội, Thảo Điền, Quận 2"),
+    "마스테리 타오디엔": (10.8023, 106.7412, "Masteri Thảo Điền, Xa Lộ Hà Nội, Thảo Điền, Quận 2"),
+    "estella": (10.8012, 106.7469, "Estella Heights, Xa Lộ Hà Nội, An Phú, Quận 2"),
+    "에스텔라": (10.8012, 106.7469, "Estella Heights, Xa Lộ Hà Nội, An Phú, Quận 2"),
+    "the vista": (10.8026, 106.7524, "The Vista, Xa Lộ Hà Nội, An Phú, Quận 2"),
+    "더 비스타": (10.8026, 106.7524, "The Vista, Xa Lộ Hà Nội, An Phú, Quận 2"),
+    "diamond island": (10.7810, 106.7453, "Diamond Island, Bình Trưng Tây, Quận 2"),
+    "다이아몬드 아일랜드": (10.7810, 106.7453, "Diamond Island, Bình Trưng Tây, Quận 2"),
+    "sala": (10.7720, 106.7240, "Sala Urban Area, An Lợi Đông, Quận 2"),
+    "살라": (10.7720, 106.7240, "Sala Urban Area, An Lợi Đông, Quận 2"),
+    "saigon pearl": (10.7905, 106.7186, "Saigon Pearl, Nguyễn Hữu Cảnh, Bình Thạnh"),
+    "사이공펄": (10.7905, 106.7186, "Saigon Pearl, Nguyễn Hữu Cảnh, Bình Thạnh"),
+    "phu my hung": (10.7293, 106.7070, "Phú Mỹ Hưng, Tân Phong, Quận 7"),
+    "푸미흥": (10.7293, 106.7070, "Phú Mỹ Hưng, Tân Phong, Quận 7"),
+}
+# 단독 검색일 때만 쓰는 광역 지명 키 (예: '푸미흥', 'Phú Mỹ Hưng')
+LANDMARK_STANDALONE_ONLY_KEYS = {"phu my hung", "푸미흥"}
+# 단독 검색 판정에서 함께 지워 볼 광역 한정어 (도시·군·나라 이름)
+LANDMARK_GENERIC_WORDS = (
+    "thanh pho ho chi minh",
+    "ho chi minh city",
+    "ho chi minh",
+    "tp hcm",
+    "tphcm",
+    "hcm",
+    "viet nam",
+    "vietnam",
+    "district 7",
+    "quan 7",
+    "q7",
+    "호치민시",
+    "호치민",
+    "베트남",
+    "7군",
+    "7구",
+)
 
 SETTINGS_KEY = "delivery_free_zones"
 SETTINGS_UPDATED_KEY = "delivery_free_zones_updated_at"
@@ -825,7 +917,7 @@ class DeliveryZonesStore:
 
 
 # ---------------------------------------------------------------------------
-# Nominatim OpenStreetMap 지오코딩 (호치민시 바이어스 · 타임아웃 4초 · 실패 시 None)
+# 지오코딩 — 내장 아파트·건물 사전 → Nominatim → Photon (실패 시 None)
 # ---------------------------------------------------------------------------
 
 _GEO_LOCK = threading.Lock()
@@ -892,13 +984,160 @@ def _nominatim_search(query: str, timeout: float) -> dict | None:
     }
 
 
-def geocode_address(address: str, timeout: float = NOMINATIM_TIMEOUT) -> dict | None:
-    """주소 문자열 → {"lat", "lng", "display_name"} 또는 None (실패 시 안전 폴백).
+def _normalize_landmark_text(text: Any) -> str:
+    """지명 비교용 정규화 — 소문자, 베트남어 악센트(đ 포함) 제거, 구두점·기호를 공백으로."""
+    decomposed = unicodedata.normalize("NFD", str(text or "").lower())
+    without_marks = "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
+    # NFD 는 한글 음절도 자모로 풀어 놓으므로 다시 NFC 로 합친다.
+    recomposed = unicodedata.normalize("NFC", without_marks).replace("đ", "d")
+    cleaned = re.sub(r"[^0-9a-z가-힣ㄱ-ㅎㅏ-ㅣ]+", " ", recomposed)
+    return re.sub(r"\s+", " ", cleaned).strip()
 
-    원문 주소로 먼저 찾고, 못 찾으면 단순화 주소(_simplify_address)로 한 번 더 찾는다.
+
+_LANDMARK_KEYS_SORTED: list[str] = sorted(
+    HCMC_LANDMARK_COORDS, key=lambda k: len(_normalize_landmark_text(k)), reverse=True
+)
+_LANDMARK_NORM_KEYS: dict[str, str] = {k: _normalize_landmark_text(k) for k in HCMC_LANDMARK_COORDS}
+_ASCII_KEY_RE = re.compile(r"[a-z0-9 ]+")
+
+
+def _landmark_key_matches(norm_query: str, compact_query: str, norm_key: str) -> bool:
+    if not norm_key:
+        return False
+    if _ASCII_KEY_RE.fullmatch(norm_key):
+        # 라틴 문자 키는 단어 경계로만 매칭 ('sala' 가 'salad' 등에 걸리지 않게)
+        if re.search(r"(?<![a-z0-9])" + re.escape(norm_key) + r"(?![a-z0-9])", norm_query):
+            return True
+        compact_key = norm_key.replace(" ", "")
+        if compact_key and compact_key != norm_key:
+            return re.search(r"(?<![a-z0-9])" + re.escape(compact_key) + r"(?![a-z0-9])", compact_query) is not None
+        return False
+    # 한글 키는 부분 문자열로 매칭 (예: '해피밸리 I동')
+    return norm_key in norm_query
+
+
+def _strip_words(norm_text: str, words: tuple[str, ...] | list[str]) -> str:
+    text = norm_text
+    for word in sorted(words, key=len, reverse=True):
+        if not word:
+            continue
+        if _ASCII_KEY_RE.fullmatch(word):
+            text = re.sub(r"(?<![a-z0-9])" + re.escape(word) + r"(?![a-z0-9])", " ", text)
+        else:
+            text = text.replace(word, " ")
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _landmark_is_standalone(norm_query: str, norm_key: str) -> bool:
+    """'푸미흥' 처럼 광역 지명이 단독으로(또는 호치민·7군 같은 한정어와만) 검색됐는지."""
+    rest = _strip_words(norm_query, [norm_key])
+    rest = _strip_words(rest, list(LANDMARK_GENERIC_WORDS))
+    return rest == ""
+
+
+def match_landmark(address: str) -> dict | None:
+    """내장 호치민 아파트·건물 사전 매칭 → {"lat", "lng", "display_name", "source": "landmark"} 또는 None."""
+    norm = _normalize_landmark_text(address)
+    if not norm:
+        return None
+    compact = norm.replace(" ", "")
+    for key in _LANDMARK_KEYS_SORTED:
+        norm_key = _LANDMARK_NORM_KEYS[key]
+        if not _landmark_key_matches(norm, compact, norm_key):
+            continue
+        if key in LANDMARK_STANDALONE_ONLY_KEYS and not _landmark_is_standalone(norm, norm_key):
+            continue
+        lat, lng, display_name = HCMC_LANDMARK_COORDS[key]
+        return {"lat": lat, "lng": lng, "display_name": display_name, "source": "landmark"}
+    return None
+
+
+def _photon_display_name(props: dict) -> str:
+    street = " ".join(
+        part for part in (str(props.get("housenumber") or "").strip(), str(props.get("street") or "").strip()) if part
+    )
+    parts = [
+        str(props.get("name") or "").strip(),
+        street,
+        str(props.get("district") or "").strip(),
+        str(props.get("city") or "").strip(),
+        str(props.get("country") or "").strip(),
+    ]
+    out: list[str] = []
+    for part in parts:
+        if part and part not in out:
+            out.append(part)
+    return ", ".join(out)[:300]
+
+
+def _photon_search(query: str, timeout: float) -> dict | None:
+    """Photon 검색 — 호치민 범위 안의 '실제 장소'만 채택. 도시명 중심점(Thành phố Hồ Chí Minh)은 건너뛴다."""
+    params = {
+        "q": query,
+        "lat": str(SHOP_LAT),
+        "lon": str(SHOP_LNG),
+        "limit": str(PHOTON_LIMIT),
+    }
+    url = PHOTON_URL + "?" + urllib.parse.urlencode(params)
+    request = urllib.request.Request(
+        url,
+        headers={"User-Agent": PHOTON_USER_AGENT, "Accept": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - 고정 https 주소
+            body = response.read().decode("utf-8", "ignore")
+        payload = json.loads(body)
+    except Exception:  # noqa: BLE001 - 지오코딩 실패는 예외 대신 None
+        return None
+    if not isinstance(payload, dict):
+        return None
+    features = payload.get("features")
+    if not isinstance(features, list) or not features:
+        return None
+    broad_candidate: dict | None = None
+    for feature in features:
+        if not isinstance(feature, dict):
+            continue
+        geometry = feature.get("geometry")
+        coords = geometry.get("coordinates") if isinstance(geometry, dict) else None
+        if not isinstance(coords, (list, tuple)) or len(coords) < 2:
+            continue
+        # GeoJSON 좌표는 [경도(lon), 위도(lat)]
+        pair = parse_coords(coords[1], coords[0])
+        if pair is None:
+            continue
+        lat, lng = pair
+        if not (HCMC_LAT_RANGE[0] <= lat <= HCMC_LAT_RANGE[1] and HCMC_LNG_RANGE[0] <= lng <= HCMC_LNG_RANGE[1]):
+            continue
+        props = feature.get("properties") if isinstance(feature.get("properties"), dict) else {}
+        osm_key = str(props.get("osm_key") or "")
+        osm_value = str(props.get("osm_value") or "")
+        norm_name = _normalize_landmark_text(props.get("name"))
+        # 'Thành phố Hồ Chí Minh' 같은 도시명 자체(중심점) 결과는 건너뛴다
+        if norm_name in PHOTON_CITY_SKIP_NAMES and (osm_key == "place" or not osm_key):
+            continue
+        candidate = {
+            "lat": round(lat, 6),
+            "lng": round(lng, 6),
+            "display_name": _photon_display_name(props),
+            "source": "photon",
+        }
+        if not (osm_key == "place" and osm_value in PHOTON_BROAD_PLACE_VALUES):
+            return candidate
+        if broad_candidate is None:
+            broad_candidate = candidate
+    return broad_candidate
+
+
+def geocode_address(address: str, timeout: float = NOMINATIM_TIMEOUT) -> dict | None:
+    """주소 문자열 → {"lat", "lng", "display_name", "source"} 또는 None (실패 시 안전 폴백).
+
+    1) 내장 호치민 아파트·건물 사전(match_landmark) — 가장 긴 키 우선, 네트워크 없음
+    2) Nominatim — 원문 주소로 먼저, 못 찾으면 단순화 주소(_simplify_address)로 한 번 더
+    3) Photon — Nominatim 이 못 찾았을 때만, 같은 후보 주소들로 검색
     """
     query = re.sub(r"\s+", " ", str(address or "")).strip()
-    if len(query) < 3:
+    if not query:
         return None
     key = _address_key(query)
     now = time.time()
@@ -906,12 +1145,21 @@ def geocode_address(address: str, timeout: float = NOMINATIM_TIMEOUT) -> dict | 
         hit = _GEO_CACHE.get(key)
         if hit and now - hit[0] < GEOCODE_CACHE_TTL:
             return dict(hit[1])
+    # 1단계: 내장 호치민 아파트·건물 사전
+    landmark = match_landmark(query)
+    if landmark is not None:
+        with _GEO_LOCK:
+            _GEO_CACHE[key] = (time.time(), landmark)
+        return dict(landmark)
+    if len(query) < 3:
+        return None
     candidates = [query]
     simplified = _simplify_address(query)
     if simplified and simplified != query and len(simplified) >= 3:
         candidates.append(simplified)
 
     result: dict | None = None
+    # 2단계: Nominatim OpenStreetMap 검색
     for candidate in candidates:
         with _GEO_LOCK:
             # Nominatim 이용 정책: 초당 1회 이하
@@ -921,7 +1169,14 @@ def geocode_address(address: str, timeout: float = NOMINATIM_TIMEOUT) -> dict | 
             _GEO_LAST_REQUEST[0] = time.time()
         result = _nominatim_search(candidate, timeout)
         if result is not None:
+            result["source"] = "nominatim"
             break
+    # 3단계: Photon 폴백
+    if result is None:
+        for candidate in candidates:
+            result = _photon_search(candidate, timeout)
+            if result is not None:
+                break
     if result is None:
         return None
     with _GEO_LOCK:

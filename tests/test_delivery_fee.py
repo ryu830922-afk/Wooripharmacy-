@@ -795,23 +795,34 @@ def test_delivery_fee_api_bad_json(client, tmp_zones):
 
 
 def test_geocode_address_handles_network_error_and_uses_timeout(monkeypatch):
-    seen = {}
+    seen = []
 
     def fake_urlopen(request, timeout=None):
-        seen["url"] = request.full_url
-        seen["timeout"] = timeout
-        seen["ua"] = request.get_header("User-agent")
+        seen.append({
+            "url": request.full_url,
+            "timeout": timeout,
+            "ua": request.get_header("User-agent"),
+        })
         raise OSError("network down")
 
     monkeypatch.setattr(delivery_fee.urllib.request, "urlopen", fake_urlopen)
     delivery_fee.clear_geocode_cache()
-    assert delivery_fee.geocode_address("Happy Valley Block I, Tan Phong") is None
-    assert seen["timeout"] == 4.0
-    assert "nominatim.openstreetmap.org/search" in seen["url"]
-    assert "viewbox=" in seen["url"] and "countrycodes=vn" in seen["url"]
-    assert seen["ua"] and "woori" in seen["ua"].lower()
+    # 내장 사전에 없는 주소 — Nominatim(원문 1회) → Photon(폴백 1회) 순서로 시도하고 둘 다 실패하면 None
+    assert delivery_fee.geocode_address("123 Lê Lợi, Quận 1") is None
+    assert len(seen) == 2
+    assert seen[0]["timeout"] == 4.0
+    assert "nominatim.openstreetmap.org/search" in seen[0]["url"]
+    assert "viewbox=" in seen[0]["url"] and "countrycodes=vn" in seen[0]["url"]
+    assert seen[0]["ua"] and "woori" in seen[0]["ua"].lower()
+    # 3단계 Photon 폴백: q=원문 그대로, 약국 좌표 바이어스, limit=5
+    assert "photon.komoot.io/api" in seen[1]["url"]
+    photon_qs = urllib.parse.parse_qs(urllib.parse.urlsplit(seen[1]["url"]).query)
+    assert photon_qs["q"] == ["123 Lê Lợi, Quận 1"] and "Ho Chi Minh" not in photon_qs["q"][0]
+    assert photon_qs["lat"] == [str(delivery_fee.SHOP_LAT)] and photon_qs["lon"] == [str(delivery_fee.SHOP_LNG)]
+    assert photon_qs["limit"] == ["5"] and seen[1]["timeout"] == 4.0
     # 너무 짧은 주소는 외부 요청 없이 None
     assert delivery_fee.geocode_address("ab") is None
+    assert len(seen) == 2
 
 
 def test_geocode_address_simplifies_and_parses_nominatim_response(monkeypatch):
@@ -834,6 +845,7 @@ def test_geocode_address_simplifies_and_parses_nominatim_response(monkeypatch):
         url = request.full_url
         q = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["q"][0]
         queries.append(q)
+        assert "nominatim.openstreetmap.org" in url  # Nominatim 이 찾으면 Photon 폴백은 안 탄다
         if len(queries) == 1:
             return FakeResp([])  # 원문 주소로는 못 찾음
         return FakeResp([{"lat": "10.7293345", "lon": "106.7070283", "display_name": "996, Nguyễn Văn Linh, Tân Hưng"}])
@@ -841,7 +853,7 @@ def test_geocode_address_simplifies_and_parses_nominatim_response(monkeypatch):
     monkeypatch.setattr(delivery_fee.urllib.request, "urlopen", fake_urlopen)
     delivery_fee.clear_geocode_cache()
     result = delivery_fee.geocode_address("996 Đường Nguyễn Văn Linh, Khu đô thị Phú Mỹ Hưng, Tân Hưng, Hồ Chí Minh 729000")
-    assert result == {"lat": 10.729335, "lng": 106.707028, "display_name": "996, Nguyễn Văn Linh, Tân Hưng"}
+    assert result == {"lat": 10.729335, "lng": 106.707028, "display_name": "996, Nguyễn Văn Linh, Tân Hưng", "source": "nominatim"}
     assert len(queries) == 2
     assert queries[0] == "996 Đường Nguyễn Văn Linh, Khu đô thị Phú Mỹ Hưng, Tân Hưng, Hồ Chí Minh 729000"
     assert queries[1] == "996 Nguyễn Văn Linh, Phú Mỹ Hưng, Tân Hưng, Hồ Chí Minh"
@@ -849,6 +861,191 @@ def test_geocode_address_simplifies_and_parses_nominatim_response(monkeypatch):
     # 같은 주소는 캐시에서 바로 (외부 요청 없음)
     assert delivery_fee.geocode_address("996 Đường Nguyễn Văn Linh, Khu đô thị Phú Mỹ Hưng, Tân Hưng, Hồ Chí Minh 729000") == result
     assert len(queries) == 2
+
+
+def _no_network(monkeypatch):
+    def boom(request, timeout=None):
+        raise AssertionError("내장 사전에서 찾으면 외부 요청을 하지 않는다")
+
+    monkeypatch.setattr(delivery_fee.urllib.request, "urlopen", boom)
+    delivery_fee.clear_geocode_cache()
+
+
+@pytest.mark.parametrize(
+    "query, expected_lat, expected_lng, expected_text",
+    [
+        ("sunrise city view", 10.7457, 106.7014, "Sunrise Cityview"),
+        ("Sunrise City View", 10.7457, 106.7014, "Sunrise Cityview"),
+        ("sunrise cityview", 10.7457, 106.7014, "Sunrise Cityview"),
+        ("선라이즈 시티뷰", 10.7457, 106.7014, "Sunrise Cityview"),
+        ("sunrise city", 10.7393, 106.7001, "Sunrise City,"),
+        ("선라이즈 시티", 10.7393, 106.7001, "Sunrise City,"),
+        ("Happy Valley", 10.7289, 106.7131, "Happy Valley"),
+        ("Happy Valley Block I", 10.7289, 106.7131, "Happy Valley"),
+        ("푸미흥 Happy Valley Block I, B-12-05, Quận 7", 10.7289, 106.7131, "Happy Valley"),
+        ("해피밸리 I동", 10.7289, 106.7131, "Happy Valley"),
+        ("Scenic Valley", 10.7271, 106.7165, "Scenic Valley"),
+        ("시닉밸리", 10.7271, 106.7165, "Scenic Valley"),
+        ("Sky Garden", 10.7312, 106.7076, "Sky Garden"),
+        ("Midtown", 10.7248, 106.7285, "Midtown"),
+        ("Crescent Mall", 10.7291, 106.7191, "Crescent Mall"),
+        ("SC VivoCity", 10.7302, 106.7037, "SC VivoCity"),
+        ("비보시티", 10.7302, 106.7037, "SC VivoCity"),
+        ("Lotte Mart Quận 7", 10.7412, 106.7019, "Lotte Mart"),
+        ("롯데마트", 10.7412, 106.7019, "Lotte Mart"),
+        ("Landmark 81", 10.7951, 106.7219, "Landmark 81"),
+        ("랜드마크81", 10.7951, 106.7219, "Landmark 81"),
+        ("Vinhomes Central Park", 10.7951, 106.7219, "Central Park"),
+        ("Masteri Thao Dien", 10.8023, 106.7412, "Masteri"),
+        ("Estella", 10.8012, 106.7469, "Estella"),
+        ("에스텔라", 10.8012, 106.7469, "Estella"),
+        ("The Vista", 10.8026, 106.7524, "The Vista"),
+        ("Diamond Island", 10.7810, 106.7453, "Diamond Island"),
+        ("Sala", 10.7720, 106.7240, "Sala"),
+        ("Saigon Pearl", 10.7905, 106.7186, "Saigon Pearl"),
+        # 광역 지명 '푸미흥' 은 단독(호치민·7군 같은 한정어 포함) 검색일 때만
+        ("Phú Mỹ Hưng", 10.7293, 106.7070, "Phú Mỹ Hưng"),
+        ("푸미흥", 10.7293, 106.7070, "Phú Mỹ Hưng"),
+        ("푸미흥 7군", 10.7293, 106.7070, "Phú Mỹ Hưng"),
+        ("Phu My Hung, Quận 7, Hồ Chí Minh", 10.7293, 106.7070, "Phú Mỹ Hưng"),
+    ],
+)
+def test_geocode_address_matches_built_in_hcmc_landmarks_without_network(
+    monkeypatch, query, expected_lat, expected_lng, expected_text
+):
+    _no_network(monkeypatch)
+    result = delivery_fee.geocode_address(query)
+    assert result is not None, query
+    assert result["source"] == "landmark"
+    assert result["lat"] == expected_lat and result["lng"] == expected_lng
+    assert expected_text in result["display_name"]
+    # 같은 지명은 캐시에서 바로
+    assert delivery_fee.geocode_address(query) == result
+
+
+def test_landmark_longest_key_first_and_standalone_rules():
+    # 'sunrise city view' 가 'sunrise city' 보다 먼저 잡힌다
+    assert delivery_fee.match_landmark("Sunrise City View, Quận 7")["lat"] == 10.7457
+    assert delivery_fee.match_landmark("Sunrise City, Quận 7")["lat"] == 10.7393
+    # 구체 주소가 붙은 '푸미흥' 은 광역 지명으로 먹지 않고 Nominatim/Photon 에 맡긴다
+    assert delivery_fee.match_landmark("Phu My Hung, Tân Phong") is None
+    assert delivery_fee.match_landmark("푸미흥 996 Nguyễn Văn Linh") is None
+    # '호치민 7군' 같은 광역어만으로는 사전에 걸리지 않는다
+    assert delivery_fee.match_landmark("호치민 7군") is None
+    assert delivery_fee.match_landmark("Ho Chi Minh, Quận 7") is None
+    # 라틴 키는 단어 경계로만 ('sala' 가 'salad' 에 걸리지 않게)
+    assert delivery_fee.match_landmark("salad shop") is None
+    assert delivery_fee.match_landmark("Sala Urban Area")["source"] == "landmark"
+    # 베트남어 악센트·대소문자·구두점은 무시하고 비교
+    assert delivery_fee.match_landmark("HAPPY-VALLEY!")["lat"] == 10.7289
+    assert delivery_fee.match_landmark("Phú Mỹ Hưng, Tân Hưng") is None
+
+
+def test_geocode_address_photon_fallback_picks_hcmc_place_and_skips_city_center(monkeypatch):
+    seen = []
+
+    class FakeResp:
+        def __init__(self, payload):
+            self._body = json.dumps(payload).encode("utf-8")
+
+        def read(self):
+            return self._body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    photon_payload = {
+        "type": "FeatureCollection",
+        "features": [
+            {   # 도시명 자체(중심점) — 건너뛴다
+                "geometry": {"type": "Point", "coordinates": [106.7166, 10.7737]},
+                "properties": {"name": "Thành phố Hồ Chí Minh", "osm_key": "place", "osm_value": "city"},
+            },
+            {   # 호치민 범위 밖 — 건너뛴다
+                "geometry": {"type": "Point", "coordinates": [-122.497174, 45.428679]},
+                "properties": {"name": "Happy Valley", "osm_key": "place", "osm_value": "town"},
+            },
+            {   # 실제 장소 — 채택
+                "geometry": {"type": "Point", "coordinates": [106.7129902, 10.7306392]},
+                "properties": {
+                    "name": "Happy Valley Residence", "district": "Tân Hưng",
+                    "city": "Thành phố Hồ Chí Minh", "country": "Việt Nam",
+                    "osm_key": "landuse", "osm_value": "residential",
+                },
+            },
+        ],
+    }
+
+    def fake_urlopen(request, timeout=None):
+        url = request.full_url
+        seen.append(url)
+        if "nominatim.openstreetmap.org" in url:
+            return FakeResp([])  # Nominatim 은 못 찾음 → Photon 폴백
+        assert "photon.komoot.io/api" in url
+        return FakeResp(photon_payload)
+
+    monkeypatch.setattr(delivery_fee.urllib.request, "urlopen", fake_urlopen)
+    delivery_fee.clear_geocode_cache()
+    result = delivery_fee.geocode_address("Happy Tower B, Quận 7")
+    assert result is not None
+    assert result["source"] == "photon"
+    assert result["lat"] == 10.730639 and result["lng"] == 106.71299  # GeoJSON [lon, lat] 순서 변환
+    assert result["display_name"] == "Happy Valley Residence, Tân Hưng, Thành phố Hồ Chí Minh, Việt Nam"
+    # Nominatim 시도 뒤에 Photon 폴백이 호출됐고, Photon q 에 'Ho Chi Minh' 을 붙이지 않았다
+    assert "nominatim.openstreetmap.org" in seen[0] and "photon.komoot.io" in seen[-1]
+    photon_qs = urllib.parse.parse_qs(urllib.parse.urlsplit(seen[-1]).query)
+    assert photon_qs["q"] == ["Happy Tower B, Quận 7"]
+    assert photon_qs["lat"] == [str(delivery_fee.SHOP_LAT)] and photon_qs["lon"] == [str(delivery_fee.SHOP_LNG)]
+    assert photon_qs["limit"] == ["5"]
+    # 결과는 캐시에 저장된다
+    count = len(seen)
+    assert delivery_fee.geocode_address("Happy Tower B, Quận 7") == result
+    assert len(seen) == count
+
+
+def test_geocode_address_photon_returns_none_when_only_city_center_or_out_of_range(monkeypatch):
+    class FakeResp:
+        def __init__(self, payload):
+            self._body = json.dumps(payload).encode("utf-8")
+
+        def read(self):
+            return self._body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    city_only = {
+        "features": [
+            {
+                "geometry": {"type": "Point", "coordinates": [106.7166, 10.7737]},
+                "properties": {"name": "Thành phố Hồ Chí Minh", "osm_key": "place", "osm_value": "city"},
+            },
+            {
+                "geometry": {"type": "Point", "coordinates": [-122.497174, 45.428679]},
+                "properties": {"name": "Happy Valley", "osm_key": "place", "osm_value": "town"},
+            },
+        ]
+    }
+
+    def fake_urlopen(request, timeout=None):
+        if "nominatim.openstreetmap.org" in request.full_url:
+            return FakeResp([])
+        return FakeResp(city_only)
+
+    monkeypatch.setattr(delivery_fee.urllib.request, "urlopen", fake_urlopen)
+    delivery_fee.clear_geocode_cache()
+    # 도시 중심점·호치민 범위 밖 결과만 있으면 채택하지 않고 None
+    assert delivery_fee.geocode_address("Happy Tower C, Quận 7") is None
+    # Photon 응답이 깨져도 예외 없이 None
+    monkeypatch.setattr(delivery_fee.urllib.request, "urlopen", lambda request, timeout=None: (_ for _ in ()).throw(ValueError("bad json")))
+    delivery_fee.clear_geocode_cache()
+    assert delivery_fee.geocode_address("Happy Tower D, Quận 7") is None
 
 
 # ---------------------------------------------------------------------------
