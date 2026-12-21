@@ -157,6 +157,17 @@ def main() -> int:
         check('data-payment="bank_transfer"' in chat_html.text and 'data-payment="cash"' in chat_html.text, "/chat HTML 에 결제수단 버튼(계좌이체/현금결제)")
         check("700-027-731495" in chat_html.text and "574401-01-310736" in chat_html.text, "/chat HTML 에 입금 계좌 안내")
         check("optionModal" in chat_html.text and "openOptionPicker" in chat_html.text and "/api/product/" in chat_html.text and "selected_options" in chat_html.text and "unit_price_vnd" in chat_html.text, "/chat HTML 에 조제약 옵션 선택 시트(증상·추가 약·추가 금액)")
+        check(
+            'id="productGuideModal"' in chat_html.text and 'id="pgGuide"' in chat_html.text and 'id="pgAdd"' in chat_html.text
+            and "openProductGuide" in chat_html.text and 'encodeURIComponent(p.id) + "/guide"' in chat_html.text
+            and "복용법 및 약 설명" in chat_html.text and "로딩 중..." in chat_html.text
+            and "ℹ️ 복용법 보기" in chat_html.text and "🛒 장바구니 담기" in chat_html.text
+            and ".pcard .thumb, .pcard .pname { cursor: pointer; }" in chat_html.text
+            and 'el("div", "name pname"' in chat_html.text
+            and 'if (ev.target === $("productGuideModal")) closeProductGuide();' in chat_html.text
+            and "else if (productGuide) closeProductGuide();" in chat_html.text,
+            "/chat HTML 에 상품 카드 클릭 → 복용법·약 설명 모달(#productGuideModal · /guide · Esc/배경 닫기)",
+        )
         check("만나서 현금결제" in chat_html.text and "배달 시 결제" not in chat_html.text, "/chat HTML 결제수단은 계좌이체·만나서 현금결제 2종만 안내")
         qr_resp = client.get("/shinhan-qr.jpg")
         check(qr_resp.status_code == 200 and qr_resp.headers.get("content-type", "").startswith("image/jpeg") and len(qr_resp.content) > 1000, "GET /shinhan-qr.jpg 200 JPEG 이미지")
@@ -530,6 +541,21 @@ def main() -> int:
         print("  옵션 그룹:", [(g.get("name"), g.get("type"), len(g.get("options") or [])) for g in groups])
         check(client.get("/api/product/abc").status_code == 400, "잘못된 상품 ID → 400")
         check(client.get("/api/product/999999999").status_code == 404, "없는 상품 ID → 404")
+        # 상품 카드 클릭 모달 — 복용법·약 설명 (API 키 없음 → 배달K 설명·카테고리 기반 기본 안내 폴백)
+        guide_resp = client.get(f"/api/product/{pid}/guide")
+        guide_data = guide_resp.json()
+        guide_text = str(guide_data.get("guide") or "")
+        check(
+            guide_resp.status_code == 200 and guide_data.get("ok") is True
+            and str((guide_data.get("product") or {}).get("id")) == pid
+            and "description" in guide_data and bool(guide_text)
+            and "• 복용법" in guide_text and "• 주의사항" in guide_text and "약사" in guide_text,
+            f"GET /api/product/{pid}/guide 200 · 복용법·약 설명 기본 안내(폴백) {len(guide_text)}자",
+        )
+        guide_again = client.get(f"/api/product/{pid}/guide").json()
+        check(guide_again.get("ok") is True and guide_again.get("cached") is True and guide_again.get("guide") == guide_text, "두 번째 /guide 요청은 서버 메모리 캐시에서 즉시 반환")
+        check(client.get("/api/product/abc/guide").status_code == 400, "잘못된 상품 ID /guide → 400")
+        check(client.get("/api/product/999999999/guide").status_code == 404, "없는 상품 ID /guide → 404")
 
         # 각 그룹에서 옵션 선택 (추가 금액 옵션이 있으면 하나 포함)
         selected_groups = []

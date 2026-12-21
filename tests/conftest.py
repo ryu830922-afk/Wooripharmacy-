@@ -934,6 +934,7 @@ def _clean_state(client):
     server.ai_settings_store.reset()
     server.delivery_zones_store.reset()
     server.chat_session_store.reset()
+    server._PRODUCT_GUIDE_CACHE.clear()
     delivery_fee.clear_geocode_cache()
     delivery_fee.clear_road_distance_cache()
     yield

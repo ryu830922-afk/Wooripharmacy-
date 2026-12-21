@@ -158,6 +158,41 @@
   .pcard .add-btn:active { transform: scale(.97); }
   .pcard .add-btn:disabled { background: #e2e8f0; color: #64748b; cursor: default; }
   .pcard.is-out .thumb img { filter: grayscale(.8) opacity(.65); }
+  /* 상품 카드 사진·이름 클릭 → 복용법·약 설명 모달 */
+  .pcard .thumb, .pcard .pname { cursor: pointer; }
+  .pcard .guide-hint {
+    align-self: flex-start; border: none; background: none; padding: 0; margin: 0;
+    font-size: 11px; font-weight: 700; color: var(--teal-dark); line-height: 1.3; cursor: pointer;
+  }
+  .pcard .guide-hint:active { opacity: .65; }
+
+  /* ---- 상품 복용법 · 약 설명 모달 ---- */
+  .guide-modal { position: fixed; inset: 0; z-index: 72; background: rgba(15,23,42,.5); display: flex; align-items: flex-end; justify-content: center; }
+  .guide-sheet {
+    width: min(560px, 100%); max-height: 90dvh; background: var(--card);
+    border-radius: 20px 20px 0 0; box-shadow: 0 -10px 40px rgba(15,23,42,.3);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .guide-head { padding: 14px 16px 10px; border-bottom: 1px solid var(--line); display: flex; gap: 12px; align-items: flex-start; }
+  .guide-thumb {
+    width: 66px; height: 66px; flex: 0 0 auto; border-radius: 12px; background: #eef2f1;
+    overflow: hidden; display: flex; align-items: center; justify-content: center; color: #94a3b8; font-size: 24px;
+  }
+  .guide-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .guide-head-main { flex: 1 1 auto; min-width: 0; }
+  .guide-cat { font-size: 11px; color: var(--muted); }
+  .guide-title { margin: 1px 0 2px; font-size: 16px; font-weight: 800; line-height: 1.35; word-break: break-word; overflow-wrap: anywhere; }
+  .guide-price { font-size: 15px; font-weight: 800; color: var(--teal-dark); }
+  .guide-body { padding: 12px 16px 6px; overflow-y: auto; flex: 1 1 auto; }
+  .guide-desc { margin-bottom: 10px; padding: 10px 12px; background: var(--bg); border-radius: 12px; }
+  .guide-desc-head, .guide-section-head { font-size: 12px; font-weight: 800; color: var(--muted); margin-bottom: 4px; }
+  .guide-desc-text { font-size: 13px; line-height: 1.5; color: #334155; white-space: pre-line; word-break: break-word; overflow-wrap: anywhere; }
+  .guide-section { padding: 10px 12px; background: var(--teal-soft); border: 1px solid #99d5cc; border-radius: 12px; }
+  .guide-section-head { color: var(--teal-dark); }
+  .guide-text { font-size: 13.5px; line-height: 1.55; color: #0f172a; white-space: pre-line; word-break: break-word; overflow-wrap: anywhere; }
+  .guide-text.loading { color: var(--muted); }
+  .guide-note { font-size: 11.5px; color: var(--muted); line-height: 1.45; margin: 8px 2px 4px; }
+  .guide-foot { padding: 10px 16px calc(14px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--line); display: flex; gap: 8px; }
 
   .typing { display: flex; gap: 8px; align-items: center; padding: 0 14px 6px; color: var(--muted); font-size: 12px; }
   .typing .dots { display: inline-flex; gap: 4px; }
@@ -610,6 +645,36 @@
     <div class="opt-foot">
       <button id="optCancel" class="ghost-btn" type="button">취소</button>
       <button id="optAdd" class="primary-btn slim" type="button">장바구니에 담기</button>
+    </div>
+  </div>
+</div>
+
+<!-- 💊 상품 복용법 · 약 설명 모달 (상품 카드 사진·이름 클릭) -->
+<div id="productGuideModal" class="guide-modal hidden" role="dialog" aria-modal="true" aria-labelledby="pgTitle">
+  <div class="guide-sheet">
+    <div class="guide-head">
+      <div id="pgThumb" class="guide-thumb">💊</div>
+      <div class="guide-head-main">
+        <div id="pgCat" class="guide-cat"></div>
+        <h2 id="pgTitle" class="guide-title"></h2>
+        <div id="pgPrice" class="guide-price"></div>
+      </div>
+      <button id="pgClose" class="icon-btn" type="button" aria-label="약 설명 닫기">✕</button>
+    </div>
+    <div class="guide-body">
+      <div id="pgDescWrap" class="guide-desc hidden">
+        <div class="guide-desc-head">📋 매장 안내 (배달K)</div>
+        <div id="pgDesc" class="guide-desc-text"></div>
+      </div>
+      <div class="guide-section">
+        <div class="guide-section-head">💊 복용법 및 약 설명</div>
+        <div id="pgGuide" class="guide-text loading">로딩 중...</div>
+      </div>
+      <div class="guide-note">※ 이 안내는 참고용이며, 실제 복용 전 약사에게 확인해 주세요.</div>
+    </div>
+    <div class="guide-foot">
+      <button id="pgCloseBtn" class="ghost-btn" type="button">닫기</button>
+      <button id="pgAdd" class="primary-btn slim" type="button">🛒 장바구니 담기</button>
     </div>
   </div>
 </div>
@@ -1159,11 +1224,26 @@
     } else if (p.paused) {
       thumb.appendChild(el("span", "badge-sold badge-paused", "판매중지"));
     }
+    // 사진(.thumb)을 누르면 복용법·약 설명 모달이 뜬다 ([담기] 버튼 클릭은 제외)
+    thumb.setAttribute("role", "button");
+    thumb.setAttribute("tabindex", "0");
+    thumb.setAttribute("aria-label", (p.name || "상품") + " 복용법 보기");
+    thumb.addEventListener("click", () => openProductGuide(p));
+    thumb.addEventListener("keydown", (ev) => {
+      if ((ev.key === "Enter" || ev.key === " ") && !ev.isComposing) { ev.preventDefault(); openProductGuide(p); }
+    });
     card.appendChild(thumb);
 
     const info = el("div", "info");
     if (p.category_name) info.appendChild(el("span", "cat", p.category_name));
-    info.appendChild(el("div", "name", p.name || "상품"));
+    const nameEl = el("div", "name pname", p.name || "상품");
+    nameEl.addEventListener("click", () => openProductGuide(p));
+    info.appendChild(nameEl);
+    const guideHint = el("button", "guide-hint", "ℹ️ 복용법 보기");
+    guideHint.type = "button";
+    guideHint.setAttribute("aria-label", (p.name || "상품") + " 복용법 보기");
+    guideHint.addEventListener("click", () => openProductGuide(p));
+    info.appendChild(guideHint);
     info.appendChild(el("div", "price", fmtVnd(p.price_vnd)));
     if (p.description) info.appendChild(el("div", "desc", p.description));
 
@@ -1476,6 +1556,104 @@
     addToCart(item);
     closeOptionPicker();
     toast("장바구니에 담았어요 · " + item.name + (extra > 0 ? " (+" + fmtVnd(extra) + ")" : ""));
+  }
+
+  // ---- 💊 상품 복용법 · 약 설명 모달 (상품 카드 사진·이름 클릭) ----
+  let productGuide = null;      // { product, token }
+  let productGuideToken = 0;
+
+  function renderGuideAddButton(p) {
+    const btn = $("pgAdd");
+    if (!btn) return;
+    const hasOptions = !!(p.has_options && p.available);
+    btn.disabled = false;
+    if (!p.available) {
+      btn.disabled = true;
+      btn.textContent = p.sold_out ? "품절" : (p.paused ? "판매중지" : "주문 불가");
+    } else if (hasOptions) {
+      btn.textContent = "옵션 선택 · 장바구니 담기";
+    } else {
+      btn.textContent = "🛒 장바구니 담기";
+    }
+  }
+
+  function renderProductGuide(p) {
+    const thumb = $("pgThumb");
+    thumb.innerHTML = "";
+    const imgUrl = safeUrl(p.image_url);
+    if (imgUrl) {
+      const img = document.createElement("img");
+      img.src = imgUrl;
+      img.alt = p.name || "상품 사진";
+      img.referrerPolicy = "no-referrer";
+      img.onerror = () => { img.remove(); thumb.textContent = "💊"; };
+      thumb.appendChild(img);
+    } else {
+      thumb.textContent = "💊";
+    }
+    $("pgCat").textContent = p.category_name || "";
+    $("pgTitle").textContent = p.name || "상품";
+    $("pgPrice").textContent = fmtVnd(p.price_vnd);
+    const desc = String(p.description || "").trim();
+    $("pgDesc").textContent = desc;
+    $("pgDescWrap").classList.toggle("hidden", !desc);
+    renderGuideAddButton(p);
+  }
+
+  function openProductGuide(p) {
+    if (!p || !p.id) return;
+    const token = ++productGuideToken;
+    productGuide = { product: Object.assign({}, p), token: token };
+    renderProductGuide(productGuide.product);
+    const guideEl = $("pgGuide");
+    guideEl.textContent = "로딩 중...";
+    guideEl.classList.add("loading");
+    $("productGuideModal").classList.remove("hidden");
+    document.body.style.overflow = "hidden";
+    fetch("/api/product/" + encodeURIComponent(p.id) + "/guide")
+      .then(async (resp) => {
+        const data = await resp.json().catch(() => null);
+        if (!resp.ok || !data || !data.ok) {
+          throw new Error((data && data.error) || "약 설명을 불러오지 못했어요.");
+        }
+        return data;
+      })
+      .then((data) => {
+        if (!productGuide || productGuide.token !== token) return;
+        const detail = Object.assign({}, productGuide.product, data.product || {});
+        if (data.description) detail.description = data.description;
+        detail.available = detail.status ? detail.status === "판매중" : detail.available;
+        detail.sold_out = detail.status === "품절";
+        detail.paused = detail.status === "판매중지";
+        productGuide.product = detail;
+        renderProductGuide(detail);
+        guideEl.textContent = String(data.guide || "").trim() || "약 설명이 아직 준비되지 않았어요. 약사에게 문의해 주세요.";
+        guideEl.classList.remove("loading");
+      })
+      .catch((err) => {
+        if (!productGuide || productGuide.token !== token) return;
+        guideEl.textContent = ((err && err.message) || "약 설명을 불러오지 못했어요.") + "\n잠시 후 다시 시도하시거나 약사에게 문의해 주세요.";
+        guideEl.classList.remove("loading");
+      });
+  }
+
+  function closeProductGuide() {
+    productGuide = null;
+    productGuideToken++;
+    $("productGuideModal").classList.add("hidden");
+    document.body.style.overflow = "";
+  }
+
+  function addFromProductGuide() {
+    const p = productGuide && productGuide.product;
+    if (!p || !p.available) return;
+    const hasOptions = !!(p.has_options && p.available);
+    closeProductGuide();
+    if (hasOptions) {
+      openOptionPicker(p, null);
+    } else {
+      addProductDirect(p);
+    }
   }
 
   // ---- chat send ----
@@ -2844,6 +3022,11 @@
   $("optCancel").addEventListener("click", closeOptionPicker);
   $("optAdd").addEventListener("click", confirmOptionPicker);
   $("optionModal").addEventListener("click", (ev) => { if (ev.target === $("optionModal")) closeOptionPicker(); });
+  // 💊 상품 복용법·약 설명 모달 (X · 배경 클릭 · Esc 닫기)
+  $("pgClose").addEventListener("click", closeProductGuide);
+  $("pgCloseBtn").addEventListener("click", closeProductGuide);
+  $("pgAdd").addEventListener("click", addFromProductGuide);
+  $("productGuideModal").addEventListener("click", (ev) => { if (ev.target === $("productGuideModal")) closeProductGuide(); });
   // 👶 어린이 조제약 나이·몸무게 입력 모달
   $("childClose").addEventListener("click", closeChildInfoModal);
   $("childCancel").addEventListener("click", closeChildInfoModal);
@@ -2858,6 +3041,7 @@
   document.addEventListener("keydown", (ev) => {
     if (ev.key !== "Escape") return;
     if (!$("photoModal").classList.contains("hidden")) closePhotoModal();
+    else if (productGuide) closeProductGuide();
     else if (optionPicker) closeOptionPicker();
     else if (!$("childModal").classList.contains("hidden")) closeChildInfoModal();
     else if (!$("pinModal").classList.contains("hidden")) closePinMap();

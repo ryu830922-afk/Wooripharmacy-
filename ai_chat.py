@@ -1673,6 +1673,107 @@ def _collect_products(tool_name: str, result_text: str, found: dict[str, dict], 
 
 
 # ---------------------------------------------------------------------------
+# 상품 카드 클릭 → 복용법 · 약 설명 모달
+# ---------------------------------------------------------------------------
+
+PRODUCT_GUIDE_MAX_TOKENS = 500
+
+PRODUCT_GUIDE_SYSTEM_PROMPT = (
+    "당신은 호치민의 한국 약국 '우리약국'의 약사 보조입니다. "
+    "손님이 매장 상품 카드를 눌러 '복용법 및 약 설명'을 보고 있습니다. "
+    "아래 상품 정보(배달K 매장에 등록된 이름·카테고리·옵션·매장 안내)만 근거로, 한국어로 친절하고 정확하게 4~6줄로 답하세요.\n"
+    "반드시 다음 세 가지를 넣으세요.\n"
+    "1. 어떤 약인지 (효능·효과) — 첫 줄은 '• 효능·효과: '로 시작\n"
+    "2. 복용법·사용법 — 성인·연령 안내 포함, '• 복용법: '으로 시작\n"
+    "3. 주의사항 — 마지막 줄은 '• 주의사항: '으로 시작\n"
+    "규칙:\n"
+    "- 매장 안내(상품 설명)에 적힌 효능·용법·용량·주의사항은 그대로 반영하고, 그 내용과 어긋나게 말하지 마세요.\n"
+    "- 매장 안내에 없는 용량·횟수는 지어내지 마세요. 모르면 '약사에게 확인해 주세요'라고 쓰세요.\n"
+    "- 조제약이면 약사가 증상·나이·복용 중인 약을 확인해 조제하며, 주문 옵션에서 증상과 추가 약을 체크해야 한다는 안내를 꼭 넣으세요.\n"
+    "- 진단은 하지 말고, 증상이 심하거나 지속되면 병원·약사 상담을 권하세요.\n"
+    "- 이모지, 마크다운(**), 번호 매기기 목록은 쓰지 말고 줄바꿈으로만 구분하세요."
+)
+
+
+def _category_guide_hint(category: Any) -> str:
+    """Claude 없이(또는 설명이 없을 때) 쓰는 카테고리 기반 기본 약 설명."""
+    cat = str(category or "")
+    if not cat:
+        return ""
+    if "조제약" in cat:
+        return "증상에 맞춰 약사가 직접 조제하는 조제약입니다."
+    if "진통" in cat or "해열" in cat:
+        return "통증·열(해열·진통·소염) 완화에 쓰는 약입니다."
+    if "감기" in cat or "기침" in cat or "호흡" in cat or "코감기" in cat or "목" in cat:
+        return "감기·기침·가래·콧물 등 호흡기 증상 완화에 쓰는 약입니다."
+    if "제산" in cat or "소화" in cat or "역류" in cat:
+        return "속쓰림·소화불량·위산 과다 등 소화기 증상 완화에 쓰는 약입니다."
+    if "설사" in cat or "복통" in cat:
+        return "설사·복통 등 장 불편 증상 완화에 쓰는 약입니다."
+    if "안약" in cat or "눈" in cat:
+        return "눈에 넣는 안약·안연고 제품입니다."
+    if "연고" in cat or "크림" in cat or "무좀" in cat or "상처" in cat or "피부" in cat or "벌레" in cat:
+        return "피부에 바르는 외용제(연고·크림·상처 치료제)입니다."
+    if "건강기능식품" in cat:
+        return "건강기능식품·영양 보충 제품입니다. 치료 목적의 의약품은 아닙니다."
+    return f"'{cat}' 카테고리 상품입니다."
+
+
+def build_product_guide_prompt(product: dict) -> str:
+    """약 설명 생성에 넘길 상품 정보 프롬프트."""
+    product = product if isinstance(product, dict) else {}
+    name = str(product.get("name") or "").strip()
+    category = str(product.get("category_name") or "").strip()
+    description = str(product.get("description") or "").strip()
+    options_summary = str(product.get("options_summary") or "").strip()
+    status = str(product.get("status") or "").strip()
+    lines = [
+        "상품 정보:",
+        f"- 이름: {name}",
+        f"- 카테고리: {category or '(미분류)'}",
+    ]
+    if status:
+        lines.append(f"- 판매상태: {status}")
+    if is_compounded_product(product):
+        lines.append("- 구분: 조제약 (약사가 증상을 확인해 조제)")
+    if options_summary:
+        lines.append(f"- 주문 옵션: {options_summary[:1200]}")
+    lines.append("- 매장 안내(배달K 상품 설명): " + (description[:2500] if description else "(등록된 설명 없음)"))
+    lines.append("")
+    lines.append("위 상품의 복용법 및 약 설명을 4~6줄로 안내해 주세요.")
+    return "\n".join(lines)
+
+
+def fallback_product_guide(product: dict) -> str:
+    """API 키가 없거나 호출 실패 시: 배달K 상품 설명 + 카테고리 기반 기본 안내."""
+    product = product if isinstance(product, dict) else {}
+    category = str(product.get("category_name") or "").strip()
+    description = str(product.get("description") or "").strip()
+    hint = _category_guide_hint(category)
+    lines: list[str] = []
+    if is_compounded_product(product):
+        lines.append(
+            "• 효능·효과: " + (hint or "증상에 맞춰 약사가 직접 조제하는 조제약입니다.") + " "
+            "상품 카드의 [담기 · 옵션 선택]에서 증상과 추가 약을 체크하면 약사가 확인 후 조제합니다."
+        )
+    elif description:
+        first = description.splitlines()[0].strip()[:140]
+        lines.append("• 효능·효과: " + ((hint + " " + first).strip() if hint else first))
+    elif hint:
+        lines.append("• 효능·효과: " + hint)
+    else:
+        lines.append("• 효능·효과: 정확한 효능은 약사에게 문의해 주세요.")
+    if description:
+        lines.append("• 매장 안내 (배달K 상품 설명)\n" + description)
+    lines.append("• 복용법: 포장·설명서에 적힌 용법·용량을 따르고, 용량이나 연령 제한은 복용 전 약사에게 확인해 주세요.")
+    lines.append(
+        "• 주의사항: 임신·수유 중이거나 지병이 있거나 다른 약을 복용 중이면 복용 전 반드시 약사와 상담하세요. "
+        "증상이 심해지거나 지속되면 병원에서 진료를 받으세요."
+    )
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
 # 채팅 서비스
 # ---------------------------------------------------------------------------
 
@@ -1703,6 +1804,36 @@ class PharmacyChat:
     def reset_client(self) -> None:
         self._client = None
         self._client_key = ""
+
+    # -- 상품 복용법 · 약 설명 -------------------------------------------------
+
+    def product_guide(self, product: dict) -> str:
+        """상품 카드 클릭 모달용 약 설명·복용법을 Claude로 생성한다.
+
+        ANTHROPIC_API_KEY 가 없거나 호출이 실패하면 배달K 설명·카테고리 기반
+        기본 안내(fallback_product_guide)를 돌려주어 모달이 오류 없이 뜬다.
+        """
+        fallback = fallback_product_guide(product)
+        client = self._get_client()
+        if client is None:
+            return fallback
+        try:
+            response = client.messages.create(
+                model=self.model,
+                max_tokens=PRODUCT_GUIDE_MAX_TOKENS,
+                system=PRODUCT_GUIDE_SYSTEM_PROMPT,
+                # 채팅과 같은 모델 설정: thinking 을 between_tools 로 끈다.
+                thinking={"type": "between_tools"},
+                messages=[{"role": "user", "content": build_product_guide_prompt(product)}],
+            )
+            text = _extract_text(list(getattr(response, "content", None) or [])).strip()
+            if text:
+                return text
+            log.warning("상품 설명 생성 결과가 비어 있어 기본 안내로 대체합니다: %s", (product or {}).get("id"))
+            return fallback
+        except Exception as exc:  # noqa: BLE001 - 실패해도 기본 안내로 모달이 뜬다
+            log.warning("상품 설명 생성 실패(%s): %s", (product or {}).get("id"), exc)
+            return fallback
 
     # -- 도구 실행 ----------------------------------------------------------
 

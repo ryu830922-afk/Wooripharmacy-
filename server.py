@@ -979,6 +979,61 @@ async def api_product(request: Request) -> Response:
     return JSONResponse({"ok": True, "product": product})
 
 
+# 상품 카드 클릭 → 복용법·약 설명 모달 캐시 (상품 ID별, 최대 500개)
+_PRODUCT_GUIDE_CACHE: dict[str, dict[str, Any]] = {}
+_PRODUCT_GUIDE_CACHE_MAX = 500
+
+
+@mcp.custom_route("/api/product/{product_id}/guide", methods=["GET"])
+async def api_product_guide(request: Request) -> Response:
+    """상품 상세·복용법 약 설명 — /chat 상품 카드(.pcard) 클릭 모달용.
+
+    배달K 상세(이름·카테고리·가격·사진·재고·설명)를 읽고, Claude 로
+    ① 효능·효과 ② 복용법 ③ 주의사항을 짧게 생성한다. 키가 없거나 실패하면
+    배달K 설명 + 카테고리 기반 기본 안내를 돌려준다. 상품별 결과는 메모리 캐시.
+    """
+    product_id = str(request.path_params.get("product_id") or "").strip()
+    if not product_id.isdigit() or len(product_id) > 20:
+        return JSONResponse(
+            {"ok": False, "code": "bad_product_id", "error": "상품 ID가 올바르지 않습니다."},
+            status_code=400,
+        )
+    cached = _PRODUCT_GUIDE_CACHE.get(product_id)
+    if cached is not None:
+        return JSONResponse({
+            "ok": True,
+            "product": cached["product"],
+            "guide": cached["guide"],
+            "description": cached["description"],
+            "cached": True,
+        })
+    try:
+        product = await run_in_threadpool(client.get_product_detail, product_id)
+    except DeliveryKError as exc:
+        return JSONResponse(
+            {"ok": False, "code": "deliveryk_error", "error": f"상품 정보를 불러오지 못했습니다: {exc}"},
+            status_code=502,
+        )
+    except Exception as exc:  # noqa: BLE001
+        log.exception("api_product_guide 실패")
+        return JSONResponse(
+            {"ok": False, "code": "deliveryk_error", "error": f"상품 정보를 불러오지 못했습니다: {exc}"},
+            status_code=502,
+        )
+    if product is None:
+        return JSONResponse(
+            {"ok": False, "code": "not_found", "error": "상품을 찾을 수 없습니다."},
+            status_code=404,
+        )
+    description = str(product.get("description") or "").strip()
+    guide = await run_in_threadpool(chat_service.product_guide, product)
+    payload = {"product": product, "guide": guide, "description": description}
+    if len(_PRODUCT_GUIDE_CACHE) >= _PRODUCT_GUIDE_CACHE_MAX:
+        _PRODUCT_GUIDE_CACHE.pop(next(iter(_PRODUCT_GUIDE_CACHE)))
+    _PRODUCT_GUIDE_CACHE[product_id] = payload
+    return JSONResponse({"ok": True, **payload, "cached": False})
+
+
 _MAP_TILE_CACHE: dict[tuple[int, int, int], tuple[bytes, str]] = {}
 _MAP_TILE_CACHE_MAX = 512
 
