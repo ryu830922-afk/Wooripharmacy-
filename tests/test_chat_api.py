@@ -762,6 +762,104 @@ def test_chat_sold_out_question_may_show_sold_out_card(client, install_fake, stu
     assert data["products"][0]["sold_out"] is True and data["products"][0]["available"] is False
 
 
+def test_system_prompt_has_child_symptom_and_single_symptom_recommendation_rules():
+    prompt = ai_chat.build_system_prompt()
+    # 어린이 증상 → 어린이 일반의약품(실제 카테고리명 "어린이 일반의약품/어린이 제품")에서 재고 있는 약만
+    assert "## 단일 증상 · 어린이 증상 추천 규칙 (반드시 지킬 것)" in prompt
+    assert '"어린이 열", "아이가 열이 나요", "어린이 기침"' in prompt
+    assert 'get_category_items(category_name="어린이 일반의약품")' in prompt
+    assert "list_categories" in prompt
+    assert "어린이 일반의약품/어린이 제품" in prompt
+    assert "어린이·아이·아기·소아" in prompt
+    # 15세 미만 어린이·소아·유아는 무조건 어린이 일반의약품 먼저, 조제약은 2가지 이상·심할 때만
+    assert "어린이·아이·아기·소아·유아(15세 미만)" in prompt
+    assert "어린이 증상 상담은 무조건 list_categories 또는 get_category_items(category_name=\"어린이 일반의약품\")" in prompt
+    assert "어린이 일반의약품 1~3개를 먼저 추천하세요" in prompt
+    assert "단일·경미한 증상" in prompt
+    assert "어린이 일반의약품만 추천하고 어린이조제약은 추천하지 마세요" in prompt
+    assert "증상이 2가지 이상 겹치거나" in prompt and "심하다고 할 때만" in prompt
+    assert 'get_category_items(category_name="어린이조제약")' in prompt
+    # 단일 증상만으로는 조제약을 추천하지 말고 재고 있는 일반의약품만
+    for example in ('"열나요"', '"두통만 있어요"', '"기침만 해요"', '"소화가 안 돼요"'):
+        assert example in prompt
+    assert "증상별 조제약·어린이조제약을 추천하지 마세요" in prompt
+    assert "지금 재고 있는(in_stock: true) 일반의약품 중에서만 추천하세요" in prompt
+    assert "여러 증상이 겹치거나" in prompt and '손님이 직접 "조제약 원해요"라고 먼저 요구하면' in prompt
+    assert "어린이 증상에 맞는 일반의약품이 품절·재고 없음이면 추천하지 말고" in prompt
+    # 최우선 규칙: 성인이든 15세 미만 어린이든 일반의약품부터 먼저 (프롬프트 맨 앞쪽)
+    assert "## 최우선 규칙 — 약 추천은 항상 일반의약품부터 (조제약은 나중)" in prompt
+    assert prompt.index("최우선 규칙 — 약 추천은 항상 일반의약품부터") < prompt.index("## 절대 규칙 — 실시간 데이터")
+    assert "성인이든 15세 미만 어린이·소아·유아든" in prompt
+    assert "항상 지금 재고 있는 일반의약품부터 먼저 추천하세요" in prompt
+    assert "2가지 이상 복합 증상이거나 심하다고 할 때만" in prompt
+    assert "단일·경미한 증상이면 조제약을 추천하지 마세요" in prompt
+
+
+def test_chat_child_fever_recommends_in_stock_child_otc_only(client, install_fake, stub_dk):
+    fake = install_fake([
+        FakeResponse([ToolUseBlock("tu_1", "get_category_items", {"category_name": "어린이 일반의약품"})], stop_reason="tool_use"),
+        FakeResponse([TextBlock(
+            "어린이 열에는 누로펜 시럽(이부프로펜) 100MG/5ML 1병 60ml을 추천해요. "
+            "바이바이 피버 어린이용(만 2세 이상) 16매입/1박스는 지금 품절이에요."
+        )]),
+    ])
+    data = client.post("/api/chat", json=_user_msg("어린이 열이 나요")).json()
+    assert data["ok"] is True
+    assert data["tools_used"] == ["get_category_items"]
+    assert stub_dk.calls[0][0] == "get_category_items"
+    assert stub_dk.calls[0][1] == ("어린이 일반의약품",)
+    # 재고 있는 어린이 일반의약품만 카드로 ([담기]), 품절·판매중지 상품은 제외
+    assert [c["id"] for c in data["products"]] == ["301"]
+    assert data["products"][0]["available"] is True
+    assert data["products"][0]["name"] == "누로펜 시럽(이부프로펜) 100MG/5ML 1병 60ml"
+    assert data["products"][0]["category_name"] == "어린이 일반의약품/어린이 제품"
+    # 시스템 프롬프트에 어린이/단일 증상 규칙이 실려 있다
+    system = fake.messages.calls[0]["system"]
+    assert 'get_category_items(category_name="어린이 일반의약품")' in system
+    assert "증상별 조제약·어린이조제약을 추천하지 마세요" in system
+
+
+def test_chat_child_multiple_or_severe_symptoms_offer_child_compounded_after_otc(client, install_fake, stub_dk):
+    install_fake([
+        FakeResponse([
+            ToolUseBlock("tu_1", "get_category_items", {"category_name": "어린이 일반의약품"}),
+            ToolUseBlock("tu_2", "get_category_items", {"category_name": "어린이조제약"}),
+        ], stop_reason="tool_use"),
+        FakeResponse([TextBlock(
+            "아이 열과 기침에는 먼저 누로펜 시럽(이부프로펜) 100MG/5ML 1병 60ml을 추천해요. "
+            "증상이 두 가지 이상이라면 감기약 1일 2회 아침/저녁 3일분 (L25) 조제약도 선택할 수 있어요. "
+            "장염 조제약 (어린이)는 지금 품절이에요."
+        )]),
+    ])
+    data = client.post("/api/chat", json=_user_msg("아이가 열이 나고 기침도 해요")).json()
+    assert data["ok"] is True
+    assert data["tools_used"] == ["get_category_items", "get_category_items"]
+    assert stub_dk.calls[0][1] == ("어린이 일반의약품",)
+    assert stub_dk.calls[1][1] == ("어린이조제약",)
+    # 어린이 일반의약품을 먼저, 조제약은 재고 있는 것만 함께 카드로 붙는다 (품절·판매중지 제외)
+    ids = [c["id"] for c in data["products"]]
+    assert ids[0] == "301"  # 어린이 일반의약품 먼저
+    assert "401" in ids  # 재고 있는 어린이조제약
+    assert "302" not in ids and "303" not in ids and "402" not in ids
+    assert all(c["available"] is True for c in data["products"])
+    assert data["products"][1]["has_options"] is True and data["products"][1]["category_name"].startswith("어린이조제약")
+
+
+def test_chat_single_symptom_uses_general_otc_not_compounded(client, install_fake, stub_dk):
+    fake = install_fake([
+        FakeResponse([ToolUseBlock("tu_1", "search_menu", {"query": "타이레놀"})], stop_reason="tool_use"),
+        FakeResponse([TextBlock("두통에는 타이레놀 500mg을 추천해요. 수분을 충분히 드세요.")]),
+    ])
+    data = client.post("/api/chat", json=_user_msg("두통만 있어요")).json()
+    assert data["ok"] is True
+    assert stub_dk.calls[0][0] == "search_products"
+    assert [c["id"] for c in data["products"]] == ["101"]
+    assert data["products"][0]["category_name"] == "진통해열/소염제"
+    # 단일 증상 시 조제약 카테고리 상품은 붙지 않고, 프롬프트가 조제약 추천을 금지한다
+    assert all(c["category_name"] != "증상별 조제약" for c in data["products"])
+    assert "단일 증상만 말한 경우" in fake.messages.calls[0]["system"]
+
+
 # ---------------------------------------------------------------------------
 # 배달비·배달료 확인 버튼 표시 + check_delivery_fee 도구
 # ---------------------------------------------------------------------------

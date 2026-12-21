@@ -119,6 +119,88 @@ class StubDeliveryK:
                 "image_url": "",
             },
         ]
+        # 어린이 일반의약품 카테고리 상품 (재고 있음·품절·판매중지)
+        self.child_products = [
+            {
+                "id": "301",
+                "name": "누로펜 시럽(이부프로펜) 100MG/5ML 1병 60ml",
+                "price_vnd": 60000,
+                "price_text": "60,000동",
+                "status": "판매중",
+                "in_stock": True,
+                "is_sold_out": False,
+                "orderable_now": True,
+                "stock": 12,
+                "stock_tracked": True,
+                "category_id": "52605",
+                "category_name": "어린이 일반의약품/어린이 제품",
+                "has_options": False,
+            },
+            {
+                "id": "302",
+                "name": "바이바이 피버 어린이용(만 2세 이상) 16매입/1박스",
+                "price_vnd": 127000,
+                "price_text": "127,000동",
+                "status": "품절",
+                "in_stock": False,
+                "is_sold_out": True,
+                "orderable_now": False,
+                "stock": 0,
+                "stock_tracked": True,
+                "category_id": "52605",
+                "category_name": "어린이 일반의약품/어린이 제품",
+                "has_options": False,
+            },
+            {
+                "id": "303",
+                "name": "어린이 타이레놀 시럽",
+                "price_vnd": 75000,
+                "price_text": "75,000동",
+                "status": "판매중지",
+                "in_stock": False,
+                "is_sold_out": False,
+                "orderable_now": False,
+                "stock": 5,
+                "stock_tracked": True,
+                "category_id": "52605",
+                "category_name": "어린이 일반의약품/어린이 제품",
+                "has_options": False,
+            },
+        ]
+        # 어린이조제약 카테고리 상품 (재고 있음·품절)
+        self.child_compounded_products = [
+            {
+                "id": "401",
+                "name": "감기약 1일 2회 아침/저녁 3일분 (L25)",
+                "price_vnd": 250000,
+                "price_text": "250,000동",
+                "status": "판매중",
+                "in_stock": True,
+                "is_sold_out": False,
+                "orderable_now": True,
+                "stock": None,
+                "stock_tracked": False,
+                "category_id": "52909",
+                "category_name": "어린이조제약(만3세이상~만15세미만)",
+                "has_options": True,
+                "options_summary": "약물 알러지 유무 체크(택1): 약물 알러지 없음, 약물 알러지 있음",
+            },
+            {
+                "id": "402",
+                "name": "장염 조제약 (어린이)",
+                "price_vnd": 180000,
+                "price_text": "180,000동",
+                "status": "품절",
+                "in_stock": False,
+                "is_sold_out": True,
+                "orderable_now": False,
+                "stock": 0,
+                "stock_tracked": True,
+                "category_id": "52909",
+                "category_name": "어린이조제약(만3세이상~만15세미만)",
+                "has_options": True,
+            },
+        ]
 
     def _record(self, name, *args, **kwargs):
         self.calls.append((name, args, kwargs))
@@ -200,11 +282,13 @@ class StubDeliveryK:
         self._record("get_categories")
         return {
             "shop_id": "7537",
-            "category_count": 2,
-            "total_products": 3,
+            "category_count": 3,
+            "total_products": 6,
             "categories": [
                 {"id": "1", "name": "증상별15세이상성인조제약(전문의약품)", "grid_name": "증상별 조제약", "products_count": 1},
                 {"id": "2", "name": "진통해열/소염제", "grid_name": "", "products_count": 2},
+                {"id": "52605", "name": "어린이 일반의약품/어린이 제품", "grid_name": "", "products_count": 3},
+                {"id": "52909", "name": "어린이조제약(만3세이상~만15세미만)", "grid_name": "", "products_count": 2},
             ],
         }
 
@@ -228,7 +312,29 @@ class StubDeliveryK:
                 "returned": 1,
                 "items": items,
             }
-        return {"error": f"'{category_name}' 카테고리를 찾지 못했습니다.", "available_categories": ["진통해열/소염제", "증상별 조제약"]}
+        if category_name in ("어린이 일반의약품", "어린이 일반의약품/어린이 제품"):
+            items = list(self.child_products)
+            if on_sale_only:
+                items = [it for it in items if it.get("in_stock")]
+            return {
+                "shop_id": "7537",
+                "category": {"id": "52605", "name": "어린이 일반의약품/어린이 제품", "grid_name": "", "products_count": len(self.child_products)},
+                "total_in_category": len(self.child_products),
+                "returned": len(items),
+                "items": items,
+            }
+        if category_name in ("어린이조제약", "어린이조제약(만3세이상~만15세미만)"):
+            items = list(self.child_compounded_products)
+            if on_sale_only:
+                items = [it for it in items if it.get("in_stock")]
+            return {
+                "shop_id": "7537",
+                "category": {"id": "52909", "name": "어린이조제약(만3세이상~만15세미만)", "grid_name": "", "products_count": len(self.child_compounded_products)},
+                "total_in_category": len(self.child_compounded_products),
+                "returned": len(items),
+                "items": items,
+            }
+        return {"error": f"'{category_name}' 카테고리를 찾지 못했습니다.", "available_categories": ["진통해열/소염제", "증상별 조제약", "어린이 일반의약품"]}
 
     def get_sold_out_items(self):
         self._record("get_sold_out_items")

@@ -169,7 +169,7 @@ def get_category_items(category_name: str, on_sale_only: bool = False) -> str:
 
     Args:
         category_name: 카테고리 이름(정확한 이름, 짧은 표시명, 일부 키워드 모두 가능).
-            예: "진통해열/소염제", "증상별 조제약", "감기", "다이어트주사제"
+            예: "진통해열/소염제", "증상별 조제약", "어린이 일반의약품", "감기", "다이어트주사제"
         on_sale_only: true 이면 현재 판매중인 상품만 돌려줍니다 (기본 false: 판매중지·품절 포함).
 
     여러 카테고리가 일치하면 candidates 목록을, 없으면 available_categories(전체 이름)를 돌려줍니다.
