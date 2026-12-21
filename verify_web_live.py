@@ -302,6 +302,26 @@ def main() -> int:
             "/api/chat 미보유 약품은 '저희 약국에는 해당 약이 없습니다.' 한 문장만 안내 · 삭제된 버튼 언급 제거",
         )
         check(
+            ai_chat._requested_product_term("목앤스프레이 있나요?") == "목앤스프레이"
+            and ai_chat.is_unavailable_specific_product_request(
+                "목앤스프레이 있나요?",
+                [
+                    {"name": "베타딘 목 스프레이", "category_name": "기침,가래 목 감기약"},
+                    {"name": "유지카 목 스프레이", "category_name": "기침,가래 목 감기약"},
+                ],
+                ["search_menu"],
+            ) is True
+            and ai_chat.is_unavailable_specific_product_request(
+                "목앤스프레이 있나요?",
+                [{"name": "목앤스프레이", "category_name": "기침,가래 목 감기약"}],
+                ["search_menu"],
+            ) is False
+            and '손님이 "목앤스프레이 있나요?"처럼 특정 브랜드·제품명을 콕 집어 물으면 그 제품명을 그대로 search_menu(query="목앤스프레이")로 검색하세요' in ai_chat.build_system_prompt()
+            and '"목 스프레이"처럼 띄어 쓰거나 일반 명사로 바꿔 검색하지 마세요' in ai_chat.build_system_prompt()
+            and "베타딘 목 스프레이·유지카 목 스프레이·프로폴리스 스프레이 등" in ai_chat.build_system_prompt(),
+            "특정 브랜드(목앤스프레이) 유무 문의 — 다른 브랜드 제품만 검색되면 '저희 약국에는 해당 약이 없습니다.' 한 문장 · 다른 브랜드 대체 나열 금지",
+        )
+        check(
             "show_severe_symptom_button" in chat_html.text and ".severe-symptom-btn" in chat_html.text
             and 'const SEVERE_SYMPTOM_BUTTON_LABEL = "💊 증상이 심한 경우 (조제약 추천)";' in chat_html.text
             and 'const SEVERE_SYMPTOM_BUTTON_MESSAGE = "증상이 심한 경우예요. 말씀드린 증상에 맞는 조제약으로 추천해 주세요.";' in chat_html.text

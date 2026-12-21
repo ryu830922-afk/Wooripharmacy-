@@ -230,6 +230,82 @@ def test_normalize_chat_reply_replaces_removed_button_with_current_staff_button(
         assert "[약국 직원상담] 버튼으로 직원 상담을 요청하실 수 있어요." in normalized
 
 
+def test_chat_specific_brand_missing_when_only_other_brands_returned(
+    client, install_fake, stub_dk, monkeypatch
+):
+    # 손님은 '목앤스프레이'를 콕 집어 물었는데 검색 결과에 베타딘·유지카·프로폴리스 스프레이 같은
+    # 다른 브랜드 제품만 돌아오고 AI가 '네, 있어요'라고 잘못 답해도,
+    # 정확히 '저희 약국에는 해당 약이 없습니다.' 한 문장만 반환하고 상품 카드는 0개다.
+    other_brand_sprays = [
+        {
+            "id": "901", "name": "베타딘 목 스프레이 1병", "price_vnd": 120000, "status": "판매중",
+            "in_stock": True, "orderable_now": True, "stock": 10,
+            "category_id": "75755", "category_name": "기침,가래 목 감기약",
+        },
+        {
+            "id": "902", "name": "유지카 목 스프레이 30ml", "price_vnd": 110000, "status": "판매중",
+            "in_stock": True, "orderable_now": True, "stock": 8,
+            "category_id": "75755", "category_name": "기침,가래 목 감기약",
+        },
+        {
+            "id": "903", "name": "프로폴리스 스프레이 Propolis spray 30ml", "price_vnd": 150000, "status": "판매중",
+            "in_stock": True, "orderable_now": True, "stock": 5,
+            "category_id": "75755", "category_name": "기침,가래 목 감기약",
+        },
+    ]
+
+    def fuzzy_search(query, limit=10, *, with_description=True):
+        # '목앤스프레이'든 '목 스프레이'든 단어 일부만 겹치는 다른 브랜드 제품만 돌려준다.
+        items = list(other_brand_sprays[:limit])
+        return {
+            "shop_id": "7537", "query": query, "total_matches": len(items),
+            "returned": len(items), "currency": "VND",
+            "items": items,
+        }
+
+    monkeypatch.setattr(stub_dk, "search_products", fuzzy_search)
+    fake = install_fake([
+        # AI가 제품명을 '목 스프레이'로 바꿔 검색하고
+        FakeResponse([ToolUseBlock("tu_1", "search_menu", {"query": "목 스프레이"})], stop_reason="tool_use"),
+        # 다른 브랜드 제품이 있다고 잘못 답하는 상황
+        FakeResponse([TextBlock(
+            "네, 있어요. 베타딘 목 스프레이, 유지카 목 스프레이, 프로폴리스 스프레이가 있어요."
+        )]),
+    ])
+    data = client.post("/api/chat", json={"messages": [{"role": "user", "content": "목앤스프레이 있나요?"}]}).json()
+    assert data["ok"] is True
+    assert data["reply"] == ai_chat.NOT_AVAILABLE_MESSAGE == "저희 약국에는 해당 약이 없습니다."
+    assert data["products"] == []  # 다른 브랜드 제품의 [담기] 카드도 붙지 않는다
+    assert data["show_severe_symptom_button"] is False
+    system = fake.messages.calls[0]["system"]
+    assert '손님이 "목앤스프레이 있나요?"처럼 특정 브랜드·제품명을 콕 집어 물으면 그 제품명을 그대로 search_menu(query="목앤스프레이")로 검색하세요' in system
+    assert '"목 스프레이"처럼 띄어 쓰거나 일반 명사로 바꿔 검색하지 마세요' in system
+    assert '베타딘 목 스프레이·유지카 목 스프레이·프로폴리스 스프레이 등' in system
+    assert '반드시 정확히 "저희 약국에는 해당 약이 없습니다." 한 문장만 답하세요' in system
+
+
+def test_specific_brand_availability_guard_unit_cases():
+    # 요청 제품명 추출
+    assert ai_chat._requested_product_term("목앤스프레이 있나요?") == "목앤스프레이"
+    assert ai_chat._requested_product_term("목앤 스프레이 재고 있나요?") == "목앤스프레이"
+    assert ai_chat._requested_product_term("혹시 졸피뎀 있어요?") == "졸피뎀"
+
+    other = [
+        {"name": "베타딘 목 스프레이", "category_name": "기침,가래 목 감기약"},
+        {"name": "유지카 목 스프레이", "category_name": "기침,가래 목 감기약"},
+    ]
+    exact = [{"name": "목앤스프레이 (목앤 스프레이)", "category_name": "기침,가래 목 감기약"}]
+    assert ai_chat.is_unavailable_specific_product_request("목앤스프레이 있나요?", other, ["search_menu"]) is True
+    assert ai_chat.is_unavailable_specific_product_request("목앤스프레이 있나요?", exact, ["search_menu"]) is False
+    assert ai_chat.is_unavailable_specific_product_request("목앤스프레이 있나요?", [], ["search_menu"]) is True
+    # 보유 중인 제품명·일반 명사·증상·카테고리 질문은 가드 대상이 아니다
+    assert ai_chat.is_unavailable_specific_product_request("타이레놀 있나요?", [{"name": "타이레놀 500mg", "category_name": "진통해열/소염제"}], ["search_menu"]) is False
+    assert ai_chat.is_unavailable_specific_product_request("비타민 있어요?", [{"name": "비타민C", "category_name": "건강기능식품"}], ["search_menu"]) is False
+    assert ai_chat.is_unavailable_specific_product_request("두통약 있나요?", other, ["search_menu"]) is False
+    assert ai_chat.is_unavailable_specific_product_request("진통해열/소염제 뭐 있어요?", other, ["get_category_items"]) is False
+    assert ai_chat.is_unavailable_specific_product_request("배송비 있나요?", other, ["get_shop_info"]) is False
+
+
 def test_chat_missing_medicine_replies_only_not_available_message(
     client, install_fake, stub_dk, monkeypatch
 ):

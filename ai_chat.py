@@ -373,6 +373,117 @@ def normalize_chat_reply(reply_text: Any) -> str:
 
 
 # ---------------------------------------------------------------------------
+# 특정 제품(브랜드) 유무 질문 — 정확한 제품명이 검색 결과에 없으면 미보유로 확정
+#   예: "목앤스프레이 있나요?" → 검색 결과에 '베타딘 목 스프레이' 같은 다른 브랜드만 있으면
+#       그 브랜드를 대신 안내하지 않고 "저희 약국에는 해당 약이 없습니다." 한 문장만 답한다.
+# ---------------------------------------------------------------------------
+_PRODUCT_AVAILABILITY_MARKERS = (
+    "있나요", "있어요", "있습니까", "있나", "있냐", "재고", "파나요", "팔아요", "파세요",
+    "판매하나요", "판매해요", "판매중", "구비", "취급", "구할수있", "구할 수 있", "구해요",
+    "주문가능", "주문 가능", "얼마예요", "얼마에요", "얼마인가요", "얼마죠", "가격",
+)
+# 특정 제품명이 아니라 일반 명사·증상·서비스 질문에 붙는 말 (정확 제품명 가드에서 제외)
+_GENERIC_AVAILABILITY_TERMS = (
+    "약", "약국", "조제약", "어린이조제약", "일반의약품", "전문의약품", "처방약", "약추천",
+    "감기약", "두통약", "진통제", "해열제", "소염제", "진통소염제", "진통해열소염제",
+    "소화제", "제산제", "지사제", "설사약", "변비약", "안약", "연고", "크림", "파스",
+    "비타민", "영양제", "마스크", "밴드", "상처약", "멀미약", "수면제", "수면유도제",
+    "항생제", "근육이완제", "가글", "트로키", "스프레이", "시럽", "캡슐", "물약", "주사",
+    "다이어트주사", "다이어트주사제", "배송비", "배달비", "최소주문금액", "주문", "영업시간",
+    "영업", "배달", "배송", "계좌", "결제", "직원", "상담", "병원", "진료", "처방", "품절",
+    "매진", "재고",
+)
+_AVAILABILITY_FILLER_WORDS = (
+    "혹시", "혹시나", "저기", "저기요", "여기", "거기", "근데", "그런데", "그거", "이거", "저거",
+    "그", "이", "저", "우리", "약국에", "약국", "지금", "빨리", "좀", "하나", "제가",
+    "재고", "재고가", "재고좀", "판매중", "판매", "유무", "여부", "제품명", "제품", "약",
+    "구비되어", "구비된", "구비", "취급하는", "취급", "있는지", "있음",
+)
+_PRODUCT_QUERY_MODIFIERS = (
+    "아이", "어린이", "어린이용", "소아", "유아", "키즈", "성인",
+)
+
+
+def _requested_product_parts(text: Any) -> list[str]:
+    """'목앤스프레이 있나요?'에서 콕 집어 물은 제품명 토막(['목앤스프레이'])을 뽑는다."""
+    raw = str(text or "").lower()
+    if not raw:
+        return []
+    idx = -1
+    for marker in _PRODUCT_AVAILABILITY_MARKERS:
+        pos = raw.find(marker)
+        if pos >= 0 and (idx < 0 or pos < idx):
+            idx = pos
+    if idx <= 0:
+        return []
+    prefix = raw[:idx]
+    parts = [p for p in re.split(r"[\s,./?!~·\"'()\[\]]+", prefix) if p]
+    while parts and parts[0] in _AVAILABILITY_FILLER_WORDS:
+        parts.pop(0)
+    while parts and parts[-1] in _AVAILABILITY_FILLER_WORDS:
+        parts.pop()
+    cleaned: list[str] = []
+    for part in parts:
+        norm = re.sub(r"[^0-9a-z가-힣]+", "", part)
+        for suffix in ("를", "을", "은", "는"):
+            if len(norm) > len(suffix) + 1 and norm.endswith(suffix):
+                norm = norm[: -len(suffix)]
+                break
+        if norm:
+            cleaned.append(norm)
+    return cleaned
+
+
+def _requested_product_term(text: Any) -> str:
+    return "".join(_requested_product_parts(text))
+
+
+def is_unavailable_specific_product_request(
+    user_message: Any,
+    found_products: list[dict] | None,
+    tools_used: list[str] | None = None,
+) -> bool:
+    """특정 브랜드·제품명을 콕 집어 물었는데 도구 검색 결과에 그 제품이 없으면 True.
+
+    '목앤스프레이 있나요?'에서 '베타딘 목 스프레이'·'유지카 목 스프레이'처럼 단어 일부만
+    겹치는 다른 제품만 나온 경우, 다른 제품을 대신 안내하지 않고 미보유로 확정한다.
+    """
+    text = str(user_message or "")
+    if not text or is_sold_out_question(text) or is_compounded_request(text) or is_pharmacist_connect_request(text):
+        return False
+    if is_under3_child_inquiry(text):
+        return False
+    compact_msg = _compact_text(text)
+    if any(q in compact_msg for q in ("뭐", "무엇", "어떤", "무슨", "어디", "몇", "추천", "증상")):
+        return False
+    parts = _requested_product_parts(text)
+    term = "".join(parts)
+    if len(term) < 2 or term in _GENERIC_AVAILABILITY_TERMS:
+        return False
+    if has_symptom_context(text) or respiratory_focus(text):
+        return False
+    essential = [p for p in parts if p not in _PRODUCT_QUERY_MODIFIERS] or parts
+    if not essential:
+        return False
+
+    items = [p for p in (found_products or []) if isinstance(p, dict) and p.get("name")]
+    used = set(tools_used or [])
+    if not items:
+        return bool(used & {"search_menu", "get_category_items"})
+    # 카테고리 이름·일반 명사를 물은 질문(예: '진통해열/소염제 뭐 있어요?')은 제외
+    for item in items:
+        cat = _norm(item.get("category_name") or "")
+        if cat and len(cat) >= 2 and cat in compact_msg:
+            return False
+    # 검색 결과 상품명 중 하나에 요청 제품명의 핵심 토막이 모두 들어 있으면 보유 중
+    for item in items:
+        name_norm = _norm(item.get("name") or "")
+        if all(p in name_norm for p in essential):
+            return False
+    return True
+
+
+# ---------------------------------------------------------------------------
 # 병원 추천 안내 — 내과·일반·소아 / 피부과·비뇨기과
 # ---------------------------------------------------------------------------
 HOSPITAL_KEYWORDS = ("병원", "의원", "클리닉", "hospital", "clinic", "bệnh viện", "phòng khám")
@@ -1176,7 +1287,7 @@ def build_system_prompt(
 - 가격·재고·품절·영업시간·배달비·최소주문금액·공지사항은 절대 추측하지 말고 반드시 도구로 확인한 값만 말하세요.
 - 영업·배달·휴무·공지 질문 → get_shop_info
 - 배달비 계산(고객이 채팅에 배달 주소나 좌표를 직접 적은 경우) → check_delivery_fee
-- 특정 약/증상으로 상품 찾기 → search_menu (예: query="타이레놀", query="감기", query="비타민")
+- 특정 약/증상으로 상품 찾기 → search_menu (예: query="타이레놀", query="감기", query="비타민"). 손님이 "목앤스프레이"처럼 특정 브랜드·제품명을 말하면 그 제품명 그대로 검색하고("목 스프레이"처럼 띄어 쓰거나 일반 명사로 바꾸지 마세요), 검색 결과 상품명에 그 제품명이 실제로 들어 있는지 확인하세요.
 - 카테고리 둘러보기 → list_categories 로 이름을 확인한 뒤 get_category_items
 - 품절·판매중지 확인 → get_sold_out_items
 - 도구 결과에 없는 상품·가격을 지어내지 마세요.
@@ -1191,6 +1302,8 @@ def build_system_prompt(
   - "증상을 말씀해 주세요" 같은 추가 질문, 같은 성분·유사한 약 추천, 병원 안내, 직원 상담·직원상담 버튼 안내 등 어떤 문장도 덧붙이지 마세요. 상품명도 적지 마세요.
   - "졸피뎀 있나요?"·"스틸녹스 있어요?"·"수면제 있나요?"처럼 약의 유무·재고만 묻는 질문에서는 병원 추천·불면증 진료 안내를 하지 마세요. 먼저 search_menu로 매장을 조회한 뒤, 없으면 정확히 "저희 약국에는 해당 약이 없습니다." 한 문장만 답하세요.
   - "심한 불면증은 신경과나 정신과 진료 보시고 약 처방 받으세요" 안내는 손님이 병원·의원·진료·처방·어느 과를 직접 물을 때만 하며, 단순 약 유무·재고 질문에는 절대 덧붙이지 마세요.
+  - 손님이 "목앤스프레이 있나요?"처럼 특정 브랜드·제품명을 콕 집어 물으면 그 제품명을 그대로 search_menu(query="목앤스프레이")로 검색하세요. "목 스프레이"처럼 띄어 쓰거나 일반 명사로 바꿔 검색하지 마세요.
+  - 검색 결과에 그 정확한 브랜드·제품명(예: "목앤")이 포함된 상품이 없으면, "목"·"스프레이" 같은 단어 일부만 겹치는 다른 브랜드 제품(베타딘 목 스프레이·유지카 목 스프레이·프로폴리스 스프레이 등)이 나오더라도 "네, 있어요"라고 하거나 다른 브랜드 제품을 대신 나열하지 마세요. 반드시 정확히 "저희 약국에는 해당 약이 없습니다." 한 문장만 답하세요.
 
 ## 절대 규칙 — 약 추천은 재고 있는 약만 · [담기] 버튼 카드 보장
 - 일반약이든 조제약이든 약을 추천할 때는 반드시 in_stock: true이고 품절(is_sold_out: true 또는 stock == 0, status: 품절/판매중지)이 아닌 약만 추천하세요. 재고가 없는 약은 절대 추천하지 마세요.
@@ -2261,12 +2374,24 @@ class PharmacyChat:
             user_message = str(messages[-1].get("content") or "")
         if has_image and not user_message.strip():
             user_message = IMAGE_PLACEHOLDER_TEXT
+        # 특정 브랜드·제품명을 콕 집어 물었는데 검색 결과에 그 제품이 없으면
+        # 다른 브랜드 제품이 섞여 나와도 정확히 미보유 한 문장만 답하고 카드를 붙이지 않는다.
+        missing_specific_product = is_unavailable_specific_product_request(
+            user_message, list(found.values()), tools_used
+        )
+        if missing_specific_product:
+            reply_text = normalize_chat_reply(NOT_AVAILABLE_MESSAGE)
         compounded_turn = is_compounded_request(user_message) or is_compounded_follow_up(messages)
-        cards = select_product_cards(list(found.values()), reply_text, user_message=user_message, is_compounded=compounded_turn)
+        cards = (
+            []
+            if missing_specific_product
+            else select_product_cards(list(found.values()), reply_text, user_message=user_message, is_compounded=compounded_turn)
+        )
         # 도구 호출이 없었거나 도구 결과가 비어 카드가 0개면, 증상·조제약 카테고리를 한 번 더 조회해
         # 답변에 이름이 언급된 재고 있는 상품 카드가 빠지지 않게 보강한다.
         if (
-            not cards
+            not missing_specific_product
+            and not cards
             and not _is_symptom_question(reply_text)
             and "get_category_items" in self.tools
         ):
@@ -2275,7 +2400,8 @@ class PharmacyChat:
                 _collect_products("get_category_items", raw, found, shop_box)
             cards = select_product_cards(list(found.values()), reply_text, user_message=user_message, is_compounded=compounded_turn)
         if (
-            not cards
+            not missing_specific_product
+            and not cards
             and not _is_symptom_question(reply_text)
             and "search_menu" in self.tools
             and any(k in reply_text for k in ("상품 카드", "[담기", "추천드려요", "추천해 드려요"))
