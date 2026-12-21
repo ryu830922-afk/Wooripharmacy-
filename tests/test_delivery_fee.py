@@ -882,6 +882,15 @@ def _no_network(monkeypatch):
         ("선라이즈 시티", 10.7393, 106.7001, "Sunrise City,"),
         ("Happy Valley", 10.7289, 106.7131, "Happy Valley"),
         ("Happy Valley Block I", 10.7289, 106.7131, "Happy Valley"),
+        ("Happy Valley Block I, B-12-05", 10.7289, 106.7131, "Happy Valley"),
+        ("Sunrise Cityview Block A 1205", 10.7457, 106.7014, "Sunrise Cityview"),
+        ("Sunrise Cityview Block B 1205호", 10.7457, 106.7014, "Sunrise Cityview"),
+        ("Sunrise Cityview B1205", 10.7457, 106.7014, "Sunrise Cityview"),
+        ("sunrise city view B동 1002호", 10.7457, 106.7014, "Sunrise Cityview"),
+        ("Sky Garden 3 R1-502", 10.7312, 106.7076, "Sky Garden"),
+        ("해피밸리 B동 1205호", 10.7289, 106.7131, "Happy Valley"),
+        ("해피밸리B동1205호", 10.7289, 106.7131, "Happy Valley"),
+        ("Căn hộ Sunrise City View Tầng 12", 10.7457, 106.7014, "Sunrise Cityview"),
         ("푸미흥 Happy Valley Block I, B-12-05, Quận 7", 10.7289, 106.7131, "Happy Valley"),
         ("해피밸리 I동", 10.7289, 106.7131, "Happy Valley"),
         ("Scenic Valley", 10.7271, 106.7165, "Scenic Valley"),
@@ -939,6 +948,103 @@ def test_landmark_longest_key_first_and_standalone_rules():
     # 베트남어 악센트·대소문자·구두점은 무시하고 비교
     assert delivery_fee.match_landmark("HAPPY-VALLEY!")["lat"] == 10.7289
     assert delivery_fee.match_landmark("Phú Mỹ Hưng, Tân Hưng") is None
+
+
+@pytest.mark.parametrize(
+    "query, expected_core",
+    [
+        ("Sunrise Cityview Block A 1205", "Sunrise Cityview"),
+        ("Sunrise Cityview Block B 1205호", "Sunrise Cityview"),
+        ("Happy Valley Block I, B-12-05", "Happy Valley"),
+        ("Sky Garden 3 R1-502", "Sky Garden 3"),
+        ("sunrise city view B동 1002호", "sunrise city view"),
+        ("Căn hộ Sunrise City View Tầng 12, Lầu 3", "Sunrise City View"),
+        ("Chung cư Q7 Boulevard Block B 1205호", "Chung cư Q7 Boulevard"),
+    ],
+)
+def test_strip_building_tokens_keeps_core_apartment_name(query, expected_core):
+    assert delivery_fee.strip_building_tokens(query) == expected_core
+
+
+def test_geocode_address_retries_with_core_name_after_stripping_unit_tokens(monkeypatch):
+    """사전에 없는 아파트도 동·호수·블럭 토큰을 걷어낸 핵심 이름으로 Nominatim/Photon 재검색."""
+    seen = []
+
+    class FakeResp:
+        def __init__(self, payload):
+            self._body = json.dumps(payload).encode("utf-8")
+
+        def read(self):
+            return self._body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    feature = {
+        "geometry": {"type": "Point", "coordinates": [106.733364, 10.708186]},
+        "properties": {
+            "name": "Chung cư Q7 Boulevard", "district": "Tân Mỹ",
+            "city": "Thành phố Hồ Chí Minh", "country": "Việt Nam",
+            "osm_key": "landuse", "osm_value": "residential",
+        },
+    }
+
+    def fake_urlopen(request, timeout=None):
+        url = request.full_url
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["q"][0]
+        seen.append(("nominatim" if "nominatim" in url else "photon", q))
+        if "nominatim" in url:
+            return FakeResp([])  # Nominatim 은 원문·핵심 이름 모두 못 찾음
+        if "Block" in q or "1205" in q:
+            return FakeResp([])  # Photon 도 원문(동·호수 포함)으로는 못 찾음
+        return FakeResp({"features": [feature]})
+
+    monkeypatch.setattr(delivery_fee.urllib.request, "urlopen", fake_urlopen)
+    delivery_fee.clear_geocode_cache()
+    result = delivery_fee.geocode_address("Chung cư Q7 Boulevard Block B 1205호")
+    assert result is not None and result["source"] == "photon"
+    assert result["lat"] == 10.708186 and result["lng"] == 106.733364
+    # Nominatim: 원문 → 핵심 이름 순으로 시도, Photon: 원문은 실패하고 핵심 이름에서 찾음
+    nominatim_qs = [q for kind, q in seen if kind == "nominatim"]
+    photon_qs = [q for kind, q in seen if kind == "photon"]
+    assert nominatim_qs == ["Chung cư Q7 Boulevard Block B 1205호", "Chung cư Q7 Boulevard"]
+    assert photon_qs == ["Chung cư Q7 Boulevard Block B 1205호", "Chung cư Q7 Boulevard"]
+
+
+def test_geocode_address_core_name_retry_hits_nominatim_first_when_available(monkeypatch):
+    class FakeResp:
+        def __init__(self, payload):
+            self._body = json.dumps(payload).encode("utf-8")
+
+        def read(self):
+            return self._body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    queries = []
+
+    def fake_urlopen(request, timeout=None):
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(request.full_url).query)["q"][0]
+        queries.append(q)
+        if "Block" in q or "1205" in q:
+            return FakeResp([])
+        return FakeResp([{"lat": "10.7082", "lon": "106.7334", "display_name": "Chung cư Q7 Boulevard, Tân Mỹ, Quận 7"}])
+
+    monkeypatch.setattr(delivery_fee.urllib.request, "urlopen", fake_urlopen)
+    delivery_fee.clear_geocode_cache()
+    result = delivery_fee.geocode_address("Chung cư Q7 Boulevard Block B 1205호")
+    assert result == {
+        "lat": 10.7082, "lng": 106.7334,
+        "display_name": "Chung cư Q7 Boulevard, Tân Mỹ, Quận 7", "source": "nominatim",
+    }
+    assert queries == ["Chung cư Q7 Boulevard Block B 1205호", "Chung cư Q7 Boulevard"]
 
 
 def test_geocode_address_photon_fallback_picks_hcmc_place_and_skips_city_center(monkeypatch):

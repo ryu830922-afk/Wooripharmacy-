@@ -38,6 +38,9 @@
    · 'phu my hung' / '푸미흥' 은 단독 검색(호치민·7군 같은 광역 한정어만 붙은 경우)일 때만 사용한다.
 2) Nominatim OpenStreetMap 검색 API (https://nominatim.openstreetmap.org/search)
    · 호치민시 viewbox 바이어스, countrycodes=vn, 타임아웃 4초, 실패(네트워크 오류·결과 없음) 시 예외 대신 None.
+   · 원문 → 단순화 주소(_simplify_address) → 동·호수·블럭 토큰을 걷어낸 핵심 이름(strip_building_tokens) 순으로 재검색.
+     예) 'Happy Valley Block I, B-12-05' → 'Happy Valley', 'Sunrise Cityview Block A 1205' → 'Sunrise Cityview'
+     (손님이 입력한 원문 주소는 그대로 두고 지오코딩 검색어로만 토큰을 걷어낸다.)
    · 같은 주소는 10분 캐시하고, 외부 요청 간격은 Nominatim 이용 정책에 맞춰 최소 1.1초로 제한한다.
 3) Photon (https://photon.komoot.io/api/) 폴백 — 'Ho Chi Minh' 을 붙이지 않고 q=원문, 약국 좌표 바이어스(lat/lon), limit=5.
    · 결과가 호치민 범위(lat 10.35~11.15, lng 106.35~107.05) 안에 있어야 하고,
@@ -948,6 +951,30 @@ def _simplify_address(query: str) -> str:
     return text
 
 
+# 동·호수·블럭·층 토큰 — 지오코딩 재검색용으로만 걷어낸다 (손님이 입력한 원문 주소는 그대로 둔다)
+_BUILDING_TOKEN_RES = (
+    re.compile(r"\bblock\s*[a-z0-9]+\b", re.IGNORECASE),                         # Block A / Block I / Block 3
+    re.compile(r"\b[a-z0-9]{1,4}\s*동\b", re.IGNORECASE),                         # B동 / A동 / 12동
+    re.compile(r"\b\d{1,4}\s*호\b", re.IGNORECASE),                              # 1205호
+    re.compile(r"\b(?:tầng|tang|lầu|lau|floor)\s*\d{1,3}[a-z]?\b", re.IGNORECASE),  # Tầng 12 / Lầu 3 / Floor 5
+    re.compile(r"\bcăn\s*hộ\b|\bcan\s*ho\b", re.IGNORECASE),                     # Căn hộ ...
+    re.compile(r"\b[a-z]{1,2}\d{0,3}-\d{1,4}(?:-\d{1,4})?\b", re.IGNORECASE),   # B-12-05 / R1-502 / B-12
+    re.compile(r"\b[a-z]\d{3,4}\b", re.IGNORECASE),                             # B1205
+    re.compile(r"(?<=\S)\s+\d{3,4}\s*$", re.IGNORECASE),                        # 끝에 붙은 3~4자리 호수 (예: '... 1205')
+)
+
+
+def strip_building_tokens(query: str) -> str:
+    """동·호수·블럭·층 토큰을 걷어낸 핵심 아파트·도로명 (예: 'Happy Valley Block I, B-12-05' → 'Happy Valley')."""
+    text = re.sub(r"\s+", " ", str(query or "")).strip()
+    for pattern in _BUILDING_TOKEN_RES:
+        text = pattern.sub(" ", text)
+    text = re.sub(r"\s+", " ", text)
+    text = re.sub(r"\s+([,/])", r"\1", text)
+    text = re.sub(r"([,/])(?:\s*[,/])+", r"\1", text)
+    return text.strip(" ,/-")
+
+
 def _nominatim_search(query: str, timeout: float) -> dict | None:
     left, top, right, bottom = HCMC_VIEWBOX
     params = {
@@ -1001,19 +1028,45 @@ _LANDMARK_NORM_KEYS: dict[str, str] = {k: _normalize_landmark_text(k) for k in H
 _ASCII_KEY_RE = re.compile(r"[a-z0-9 ]+")
 
 
+def _compact_key_matches(compact_query: str, compact_key: str) -> bool:
+    """공백을 뗀 소문자 문자열에서 키를 찾는다 (예: 'sunrisecityviewb동1002호').
+
+    라틴 문자로만 된 단어의 일부에 우연히 걸리는 것은 막는다:
+    - 'saladshop' 안의 'sala' 는 탈락
+    - 'happyvalleyb동1002호'(블럭 문자 B 가 동 앞에 붙은 경우)나 'sunrisecityview1205' 는 허용
+    """
+    if not compact_key:
+        return False
+    start = 0
+    while True:
+        idx = compact_query.find(compact_key, start)
+        if idx < 0:
+            return False
+        before = compact_query[idx - 1] if idx > 0 else ""
+        tail = compact_query[idx + len(compact_key):]
+        ok_before = not (before.isascii() and before.isalpha())
+        if not tail or not (tail[0].isascii() and tail[0].isalpha()):
+            ok_after = True
+        else:
+            # 뒤에 영문 한 글자(블럭 B 등)가 붙고 그 뒤가 영문이 아니면 허용
+            ok_after = len(tail) < 2 or not (tail[1].isascii() and tail[1].isalpha())
+        if ok_before and ok_after:
+            return True
+        start = idx + 1
+
+
 def _landmark_key_matches(norm_query: str, compact_query: str, norm_key: str) -> bool:
     if not norm_key:
         return False
     if _ASCII_KEY_RE.fullmatch(norm_key):
-        # 라틴 문자 키는 단어 경계로만 매칭 ('sala' 가 'salad' 등에 걸리지 않게)
+        # 라틴 문자 키는 단어 경계로 먼저 매칭 ('sala' 가 'salad' 등에 걸리지 않게)
         if re.search(r"(?<![a-z0-9])" + re.escape(norm_key) + r"(?![a-z0-9])", norm_query):
             return True
+        # 공백을 뗀 문자열에서도 매칭 ('sunrise city view B동 1002호', 'Sunrise CityviewB1205' 등)
         compact_key = norm_key.replace(" ", "")
-        if compact_key and compact_key != norm_key:
-            return re.search(r"(?<![a-z0-9])" + re.escape(compact_key) + r"(?![a-z0-9])", compact_query) is not None
-        return False
-    # 한글 키는 부분 문자열로 매칭 (예: '해피밸리 I동')
-    return norm_key in norm_query
+        return compact_key != norm_key and _compact_key_matches(compact_query, compact_key)
+    # 한글 키는 부분 문자열로 매칭 (예: '해피밸리 I동', '해피밸리B동1205호')
+    return norm_key in norm_query or norm_key.replace(" ", "") in compact_query
 
 
 def _strip_words(norm_text: str, words: tuple[str, ...] | list[str]) -> str:
@@ -1157,6 +1210,11 @@ def geocode_address(address: str, timeout: float = NOMINATIM_TIMEOUT) -> dict | 
     simplified = _simplify_address(query)
     if simplified and simplified != query and len(simplified) >= 3:
         candidates.append(simplified)
+    # 동·호수·블럭 토큰을 걷어낸 핵심 아파트·도로명으로도 재검색
+    for base in list(candidates):
+        core = strip_building_tokens(base)
+        if core and core != base and len(core) >= 3 and core not in candidates:
+            candidates.append(core)
 
     result: dict | None = None
     # 2단계: Nominatim OpenStreetMap 검색
