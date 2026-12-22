@@ -483,7 +483,10 @@ _SYMPTOM_EXTRA_KEYWORDS = (
     # 안과
     "안구건조", "눈건조", "충혈", "다래끼", "결막염", "눈아프", "눈이아프", "눈가려", "눈병",
     # 여성·비뇨기
-    "질염", "방광염", "요도염", "생리",
+    "질염", "방광염", "요도염", "요도", "생리",
+    # 피부 손상·따가움·연고 표현 (포피·표피 벗겨짐·따가움·진물 등 — 미보유 특정 제품 오인 차단)
+    "포피", "표피", "벗겨지", "벗겨져", "벗겨짐", "까짐", "까져", "따갑", "따가", "따끔",
+    "바를만한", "바를", "연고", "진물",
     # 구강·인후
     "구내염", "잇몸", "입안", "입병", "구강", "인후통", "인후염", "편도", "위염", "장염",
     # 귀·코·기타 질환
@@ -523,7 +526,9 @@ def is_symptom_or_condition_query(text: Any) -> bool:
         or has_adult_compounded_indication(raw)
     ):
         return True
-    if any(_compact_text(k) in compact for k in _SYMPTOM_EXTRA_KEYWORDS):
+    # '필요도'처럼 다른 낱말 안에 우연히 들어간 '요도'는 제외한다.
+    compact_for_keywords = compact.replace("필요도", "")
+    if any(_compact_text(k) in compact_for_keywords for k in _SYMPTOM_EXTRA_KEYWORDS):
         return True
     term = _requested_product_term(raw)
     if term:
@@ -555,6 +560,9 @@ def is_unavailable_specific_product_request(
         return False
     # 증상·질환·통증·신체 상태 문의('어깨결림 있어요' 등)는 특정 제품명 유무 질문이 아니다.
     if is_symptom_or_condition_query(text):
+        return False
+    # 피부·포피·표피·요도 피부의 벗겨짐·따가움·진물·염증에 바를 연고를 묻는 증상 문의도 특정 제품명 질문이 아니다.
+    if is_skin_damage_ointment_query(text):
         return False
     parts = _requested_product_parts(text)
     term = "".join(parts)
@@ -1326,6 +1334,9 @@ def compounded_symptom_turn_hint(user_message: Any, symptom_context: str = "") -
     # 모기·벌레 물림 문맥에서는 조제약 안내를 붙이지 않는다.
     if is_mosquito_query(context):
         return ""
+    # 피부 벗겨짐·따가움 연고(에스로반) 및 요도 단독(L22만) 문의는 전용 동적 안내를 쓴다.
+    if _skin_ointment_context(text, symptom_context) or _urethritis_only_context(text, symptom_context):
+        return ""
     if is_diarrhea_symptom(context):
         return DIARRHEA_COMPOUNDED_TURN_HINT
     if is_dam_shoulder_symptom(context):
@@ -2004,6 +2015,192 @@ def has_adult_compounded_indication(text: Any) -> bool:
     return bool(matched_adult_compounded_indications(text))
 
 
+# ---------------------------------------------------------------------------
+# 요도 관련 증상·문의 → 요도염 조제약(L22)만 추천 · 방광염약(L14) 금지
+#   배달K 실제 등록명: "요도염 1일 2회 5일분(항생제포함) (L22)" (id 1575874)
+#                     "방광염약 1일 2회 5일분 (L14)" (id 818909)
+#   · '요도가 따가워요'·'요도염 약'처럼 요도만 묻고 방광염·방광을 직접 말하지 않으면 L22만
+#   · '방광염'만 묻거나 '요도염이랑 방광염'처럼 둘 다 직접 말하면 기존 동작 유지
+# ---------------------------------------------------------------------------
+URETHRITIS_PRODUCT_CODE = "L22"
+CYSTITIS_PRODUCT_CODE = "L14"
+URETHRITIS_PRODUCT_NAME = "요도염 1일 2회 5일분(항생제포함) (L22)"
+CYSTITIS_PRODUCT_NAME = "방광염약 1일 2회 5일분 (L14)"
+URETHRITIS_ONLY_PROMPT_RULE = (
+    "요도 관련 증상·문의는 반드시 요도염 1일 2회 5일분(항생제포함) (L22)만 추천하고, "
+    "방광염약 (L14)은 함께 추천하거나 언급하지 말 것"
+)
+
+
+# ---------------------------------------------------------------------------
+# 피부·포피·표피·요도 피부 벗겨짐·따가움·진물·염증 → 에스로반 연고 우선
+#   배달K 실제 등록명: "에스로반 연고 10g" (id 2149163, 90,000동,
+#   카테고리 "약성분연고및크림/무좀약/비판텐제품")
+#   · 이 문의에서는 '요도'가 들어가도 방광염약(L14)·요도염 조제약(L22)은 추천하지 않는다.
+# ---------------------------------------------------------------------------
+ESROBAN_PRODUCT_KEYWORD = "에스로반"
+ESROBAN_PRODUCT_NAME = "에스로반 연고 10g"
+SKIN_OINTMENT_CATEGORY_NAME = "약성분연고및크림/무좀약/비판텐제품"
+SKIN_SITE_KEYWORDS = ("피부", "포피", "표피")
+SKIN_DAMAGE_KEYWORDS = (
+    "벗겨", "까지", "까져", "까짐", "까진", "긁혀", "긁힌", "짓무르", "헐",
+)
+SKIN_IRRITATION_KEYWORDS = ("따갑", "따가", "따끔")
+SKIN_EXUDATE_INFLAMMATION_KEYWORDS = ("진물", "염증", "곪", "고름", "감염")
+SKIN_OINTMENT_REQUEST_KEYWORDS = ("연고", "바를", "바르", "발라", "크림")
+
+
+def is_skin_damage_ointment_query(text: Any) -> bool:
+    """피부·포피·표피·요도(피부)가 벗겨지고/까지고/따갑고/따가워 따가움·진물·염증이 있는 데
+    바를 연고를 묻는 문의인지 (에스로반 연고 우선).
+
+    - '포피 벗겨지고 따가워요 바를만한 연고 있나요?', '표피 벗겨지고 따가워요',
+      '요도 피부 벗겨지고 따가워요', '피부에 진물 나요', '피부 염증에 바를 연고 있나요?' → True
+    - '요도가 따가워요'·'요도염 약'처럼 '요도'만 있고 피부·벗겨짐 표현이 없으면 False
+      (일반 요도·요도염 문의 → 요도염 조제약 L22)
+    """
+    compact = _compact_text(text)
+    if not compact:
+        return False
+    # '피부염'(피부 질환명)은 피부 손상 문의로 보지 않는다. ('피부 염증'은 그대로 둔다)
+    compact = re.sub(r"피부염(?!증)", "", compact)
+    if not compact:
+        return False
+    has_site = any(k in compact for k in SKIN_SITE_KEYWORDS)
+    has_damage = any(k in compact for k in SKIN_DAMAGE_KEYWORDS)
+    if has_site:
+        if has_damage:
+            return True
+        if any(k in compact for k in SKIN_IRRITATION_KEYWORDS):
+            return True
+        if any(k in compact for k in SKIN_EXUDATE_INFLAMMATION_KEYWORDS):
+            return True
+        if any(k in compact for k in SKIN_OINTMENT_REQUEST_KEYWORDS):
+            return True
+    # '요도가 벗겨지고'처럼 '요도'(또는 '요도 피부') 자체의 벗겨짐·까짐 손상 표현
+    if "요도" in compact and has_damage:
+        return True
+    return False
+
+
+def is_esroban_product(item: Any) -> bool:
+    """상품이 에스로반 연고('에스로반 연고 10g')인지."""
+    if not isinstance(item, dict):
+        return False
+    return ESROBAN_PRODUCT_KEYWORD in _compact_text(item.get("name"))
+
+
+def is_urethritis_compounded_product(item: Any) -> bool:
+    """상품이 요도염 조제약(L22)인지."""
+    if not isinstance(item, dict):
+        return False
+    name = _compact_text(item.get("name")).replace(" ", "")
+    return "(l22)" in name or "요도염" in name
+
+
+def is_cystitis_compounded_product(item: Any) -> bool:
+    """상품이 방광염약 조제약(L14)인지."""
+    if not isinstance(item, dict):
+        return False
+    name = _compact_text(item.get("name")).replace(" ", "")
+    return "(l14)" in name or "방광염약" in name
+
+
+def is_urethra_related_query(text: Any) -> bool:
+    """'요도'·'요도염'·'요도 통증'·'요도가 따가워요' 등 요도 관련 증상·문의인지."""
+    compact = _compact_text(text).replace("필요도", "")
+    if not compact:
+        return False
+    return "요도" in compact or "urethr" in compact
+
+
+def mentions_cystitis(text: Any) -> bool:
+    """손님이 '방광염'·'방광'을 직접 언급했는지."""
+    compact = _compact_text(text)
+    if not compact:
+        return False
+    return "방광" in compact or "cystitis" in compact
+
+
+def is_urethritis_only_query(text: Any) -> bool:
+    """요도 관련 문의이면서 방광염·방광은 함께 묻지 않은 경우."""
+    return is_urethra_related_query(text) and not mentions_cystitis(text)
+
+
+def _urethritis_only_context(user_message: Any, symptom_context: str = "") -> bool:
+    """이번 턴(+앞선 증상 문맥)이 요도 단독 문의인지."""
+    current = str(user_message or "")
+    if is_urethra_related_query(current) or mentions_cystitis(current):
+        return is_urethritis_only_query(current)
+    if is_compounded_request(current) and is_urethritis_only_query(symptom_context):
+        return True
+    return False
+
+
+def _skin_ointment_context(user_message: Any, symptom_context: str = "") -> bool:
+    """이번 턴(+앞선 증상 문맥)이 피부 벗겨짐·따가움·진물·염증 연고 문의인지."""
+    current = str(user_message or "")
+    if is_skin_damage_ointment_query(current):
+        return True
+    if is_compounded_request(current) and is_skin_damage_ointment_query(symptom_context):
+        return True
+    return False
+
+
+URETHRITIS_COMPOUNDED_TURN_HINT = (
+    "\n\n## 이번 손님 메시지 — 요도 관련 조제약 추천 (요도염 L22만 · 방광염약 L14 금지)\n"
+    "- 앞선 대화의 증상은 요도 관련 증상(요도·요도염·요도 통증·요도가 따가워요·요도 가려움·요도 분비물 등)입니다.\n"
+    "- " + URETHRITIS_ONLY_PROMPT_RULE + ".\n"
+    "- get_category_items(category_name=\"증상별 조제약\") 결과에서 재고 있는(in_stock: true) "
+    "'요도염 1일 2회 5일분(항생제포함) (L22)'만 정확한 상품명 그대로 답변에 적어 [담기 · 옵션 선택] 카드가 뜨게 하세요.\n"
+    "- 방광염약 (L14)은 상품명을 적거나 '정정' 문구로도 언급하지 말고, 다른 조제약도 함께 나열하지 마세요.\n"
+    "- 손님이 '방광염'·'방광'을 직접 함께 말한 경우에만 이 제한을 적용하지 않습니다."
+)
+URETHRITIS_TURN_HINT = (
+    "\n\n## 이번 손님 메시지 — 요도 관련 증상 감지 (요도염 조제약 L22만 · 방광염약 L14 금지)\n"
+    "- 이번 손님 메시지는 요도 관련 증상·문의(요도·요도염·요도 통증·요도가 따가워요·요도 가려움·요도 분비물 등)입니다.\n"
+    "- " + URETHRITIS_ONLY_PROMPT_RULE + ".\n"
+    "- get_category_items(category_name=\"증상별 조제약\") 결과에서 재고 있는(in_stock: true) "
+    "'요도염 1일 2회 5일분(항생제포함) (L22)'만 정확한 상품명 그대로 답변에 적어 [담기 · 옵션 선택] 카드가 뜨게 하세요.\n"
+    "- 방광염약 (L14)은 상품명을 적거나 '정정' 문구로도 언급하지 말고, 다른 조제약도 함께 나열하지 마세요.\n"
+    "- 손님이 '방광염'·'방광'을 직접 말하지 않았다면 일반의약품으로 대신하지 말고 L22 조제약만 추천하세요."
+)
+SKIN_OINTMENT_TURN_HINT = (
+    "\n\n## 이번 손님 메시지 — 피부 벗겨짐·따가움·진물·염증 연고 문의 (에스로반 연고 우선)\n"
+    "- 이번 손님 메시지는 피부·포피·표피·요도 피부가 벗겨지고/까지고/따갑고/따가워 따가움·진물·염증이 있는 데 바를 연고를 묻는 문의입니다.\n"
+    "- 먼저 search_menu(query=\"에스로반\") 또는 get_category_items(category_name=\"약성분연고및크림/무좀약/비판텐제품\")로 "
+    "재고 있는(in_stock: true) '에스로반 연고 10g'을 확인해 가장 먼저 추천하고, 정확한 상품명 그대로 답변에 적어 [담기] 카드가 뜨게 하세요.\n"
+    "- 이번 문의에서는 '요도'라는 단어가 들어가도 방광염약 (L14)과 요도염 조제약 (L22)은 추천하거나 언급하지 말고, 에스로반 연고만 추천하세요.\n"
+    "- 에스로반 연고가 품절·판매중지면 그렇다고 안내하고 재고 있는 다른 피부 연고를 대신 안내하세요. 조제약은 조회하거나 안내하지 마세요."
+)
+
+
+def urethritis_turn_hint(user_message: Any, symptom_context: str = "") -> str:
+    """요도 관련(방광염·방광 미언급) 문의 턴에 붙이는 동적 시스템 안내."""
+    text = str(user_message or "")
+    if is_sold_out_question(text) or is_pharmacist_connect_request(text):
+        return ""
+    if _skin_ointment_context(text, symptom_context):
+        return ""
+    if not _urethritis_only_context(text, symptom_context):
+        return ""
+    if _mentions_child(f"{symptom_context} {text}"):
+        return ""
+    if is_compounded_request(text) or is_compounded_request(symptom_context):
+        return URETHRITIS_COMPOUNDED_TURN_HINT
+    return URETHRITIS_TURN_HINT
+
+
+def skin_ointment_turn_hint(user_message: Any, symptom_context: str = "") -> str:
+    """피부·포피·표피·요도 피부 벗겨짐·따가움·진물·염증 연고 문의 턴에 붙이는 동적 시스템 안내."""
+    text = str(user_message or "")
+    if is_sold_out_question(text) or is_pharmacist_connect_request(text):
+        return ""
+    if not _skin_ointment_context(text, symptom_context):
+        return ""
+    return SKIN_OINTMENT_TURN_HINT
+
+
 def recovery_categories_for_turn(user_message: Any, symptom_context: str = "", reply_text: str = "", is_compounded: bool = False) -> list[str]:
     """도구 결과가 비어 카드가 누락될 때 보강 조회할 카테고리 목록을 돌려준다."""
     text = str(user_message or "")
@@ -2017,6 +2214,11 @@ def recovery_categories_for_turn(user_message: Any, symptom_context: str = "", r
     mosquito_ctx = is_mosquito_query(context)
     if mosquito_now or (mosquito_ctx and (is_compounded or is_compounded_request(text))):
         return [MOSQUITO_CATEGORY_NAME]
+    # 피부·포피·표피·요도 피부 벗겨짐·따가움·진물·염증 연고 문의 → 연고 카테고리에서 에스로반을 찾는다.
+    if is_skin_damage_ointment_query(text) or (
+        is_compounded_request(text) and is_skin_damage_ointment_query(context)
+    ):
+        return [SKIN_OINTMENT_CATEGORY_NAME]
     if is_age_sex_profile_question(reply):
         return []
     # 어린이 영양제 문의(직접 문의 또는 나이·성별 답변에 어린이 포함)
@@ -2181,6 +2383,9 @@ def should_show_severe_symptom_button(
         return False
     # 모기 기피제·벌레 물림 문의·상품에는 조제약 버튼을 절대 붙이지 않는다.
     if is_mosquito_query(user_message):
+        return False
+    # 피부·포피·표피·요도 피부 벗겨짐·따가움·진물·염증 연고 문의에는 조제약 버튼을 붙이지 않는다.
+    if is_skin_damage_ointment_query(user_message):
         return False
     # 영양제·건강기능식품·성분 문의는 조제약 증상 문맥이 없는 한 버튼을 띄우지 않는다.
     if is_supplement_question(user_message) and not has_compounded_symptom_context(user_message):
@@ -2413,6 +2618,18 @@ def build_system_prompt(
 - 모기·벌레 물림 문의에는 조제약(증상별 조제약·어린이조제약)을 절대 추천하거나 이름·상품명을 언급하지 말고, 조제약 카테고리를 조회하지도 마세요. 이 문의에는 "증상이 심한 경우" 조제약 버튼을 안내하지 마세요.
 - 정확한 상품명은 도구 결과 그대로 적고, 품절·판매중지 상품은 추천하지 마세요.
 
+## 요도 관련 증상 추천 규칙 (요도염 조제약 L22만 · 방광염약 L14 금지)
+- 요도 관련 증상·문의는 반드시 요도염 1일 2회 5일분(항생제포함) (L22)만 추천하고, 방광염약 (L14)은 함께 추천하거나 언급하지 말 것. (예: "요도", "요도염", "요도가 따가워요", "요도 통증", "요도염 약", "요도 가려움", "요도 분비물")
+- 손님이 "방광염"이나 "방광"을 직접 함께 말하지 않았다면 get_category_items(category_name="증상별 조제약") 결과에서 재고 있는(in_stock: true) '요도염 1일 2회 5일분(항생제포함) (L22)'만 정확한 상품명 그대로 답변에 적어 [담기 · 옵션 선택] 카드가 뜨게 하세요. 방광염약 1일 2회 5일분 (L14)은 상품명을 적지도, "정정" 문구로도 언급하지 마세요.
+- 손님이 "방광염"만 묻거나 "요도염이랑 방광염"처럼 둘 다 직접 말한 경우에는 기존 방광염약(L14)·요도염 L22 안내를 그대로 따르세요.
+- 단, 피부·포피·표피·요도 피부가 벗겨지고/따갑고/따가워 연고를 묻는 문의(아래 "피부 벗겨짐·따가움·진물·염증 연고" 규칙)에서는 요도염 조제약 L22도 추천하지 않고 에스로반 연고만 추천하세요.
+
+## 피부 벗겨짐 · 따가움 · 진물 · 염증 · 포피/표피/요도 피부 연고 규칙 (에스로반 연고 우선)
+- 손님이 "포피 벗겨지고 따가워요 바를만한 연고 있나요?", "표피 벗겨지고 따가워요", "피부 벗겨지고 따가워요", "요도 피부 벗겨지고 따가워요", "피부에 진물 나요", "피부 염증에 바를 연고 있나요?", "까져서 따가워요", "피부가 벗겨지고 따끔해요"처럼 피부·포피·표피·요도 피부의 벗겨짐·까짐·따가움·진물·염증으로 바를 만한 연고를 물으면, search_menu(query="에스로반") 또는 get_category_items(category_name="약성분연고및크림/무좀약/비판텐제품")로 재고 있는(in_stock: true) '에스로반 연고 10g'을 확인해 가장 먼저 추천하세요. 정확한 상품명 그대로 답변에 적어 [담기] 카드가 뜨게 하세요.
+- 이 증상 문의에서는 "요도"라는 단어가 들어가더라도 방광염약 (L14)과 요도염 조제약 (L22)은 추천하거나 언급하지 말고, 에스로반 연고만 추천하세요. (피부 벗겨짐·따가움·포피·표피·요도 피부 단독 문의는 에스로반 연고만)
+- 에스로반 연고가 품절·판매중지면 그렇다고 안내하고 재고 있는 다른 피부 연고를 대신 안내하세요. "증상이 심한 경우" 조제약 버튼도 안내하지 마세요.
+- "피부염"처럼 피부 질환명만 묻는 문의에는 이 규칙을 적용하지 말고 기존 알러지약(L17) 규칙을 따르세요.
+
 ## "증상이 심한 경우" 조제약 버튼 표시 기준
 - 버튼은 손님이 말한 증상이 배달K "증상별15세이상성인조제약(전문의약품)" 24종에 실제로 있는 증상일 때만 자동으로 붙습니다(예: 감기·몸살·기침·가래·콧물·코막힘·목통증·인후통·열·두통·편두통·장염·설사·복통·위경련·소화불량·속쓰림·구내염·눈다래끼·결막염·방광염·질염·피부염·두드러기·대상포진·여드름·치질·관절염좌·근육통·담·디스크·통풍 등).
 - 모기 기피제·벌레 물림·영양제·비타민·아티소·상처연고·단순 제품 구매 등 24종 조제약에 없는 문의에는 버튼이 붙지 않으므로 버튼을 안내하지 마세요.
@@ -2447,6 +2664,12 @@ def build_system_prompt(
     compounded_hint = compounded_symptom_turn_hint(user_message, symptom_context)
     if compounded_hint:
         prompt += compounded_hint
+    skin_hint = skin_ointment_turn_hint(user_message, symptom_context)
+    if skin_hint:
+        prompt += skin_hint
+    urethritis_hint = urethritis_turn_hint(user_message, symptom_context)
+    if urethritis_hint:
+        prompt += urethritis_hint
     multivitamin_hint = multivitamin_turn_hint(user_message, symptom_context)
     if multivitamin_hint:
         prompt += multivitamin_hint
@@ -2779,6 +3002,7 @@ def select_product_cards(
     limit: int = MAX_CARD_PRODUCTS,
     user_message: str = "",
     is_compounded: bool | None = None,
+    symptom_context: str = "",
 ) -> list[dict]:
     """도구가 찾아 둔 상품 중 답변에 이름이 언급된 상품을 카드로 고른다.
 
@@ -2798,13 +3022,19 @@ def select_product_cards(
     if _is_symptom_question(reply_text) or is_age_sex_profile_question(reply_text):
         return []
 
+    # 피부·포피·표피·요도 피부 벗겨짐·따가움·진물·염증 연고 문의 → 에스로반 연고만 카드로 남긴다.
+    skin_ointment = _skin_ointment_context(user_message, symptom_context)
+    # 요도 단독 문의(방광염·방광 미언급) → 요도염 조제약(L22)만 카드로 남기고 방광염약(L14)은 뺀다.
+    urethritis_only = _urethritis_only_context(user_message, symptom_context) and not skin_ointment
+
     # 손님이 조제약을 요청하기 전에는 일반의약품만 먼저 추천한다 (조제약은 함께 띄우지 않는다).
+    # 단, 요도 단독 문의는 예외적으로 요도염 조제약(L22)만 바로 추천한다.
     compounded_allowed = is_compounded if is_compounded is not None else is_compounded_request(user_message)
-    if user_message and not compounded_allowed:
+    if user_message and not compounded_allowed and not urethritis_only:
         products = [p for p in products if not is_compounded_product(p)]
         if not products:
             return []
-    elif compounded_allowed:
+    elif compounded_allowed and not skin_ointment:
         compounded_only = [p for p in products if is_compounded_product(p)]
         if compounded_only and ("조제약" in reply_text or "장염약" in reply_text or "디스크약" in reply_text):
             products = compounded_only
@@ -2822,6 +3052,26 @@ def select_product_cards(
     candidates = list(products) if allow_out_of_stock else [p for p in products if _is_in_stock(p)]
     if not candidates:
         return []
+
+    esroban_products: list[dict] = []
+    urethritis_products: list[dict] = []
+    if skin_ointment:
+        # 에스로반 연고만 카드로 남긴다 (방광염약 L14·요도염 L22·다른 조제약·다른 연고 제외).
+        esroban_products = [p for p in candidates if is_esroban_product(p)]
+        if esroban_products:
+            candidates = esroban_products
+        else:
+            candidates = [p for p in candidates if not is_compounded_product(p)]
+            if not candidates:
+                return []
+    elif urethritis_only:
+        # 방광염약(L14)을 후보에서 빼고 요도염 조제약(L22)만 남긴다.
+        without_cystitis = [p for p in candidates if not is_cystitis_compounded_product(p)]
+        if len(without_cystitis) != len(candidates):
+            candidates = without_cystitis
+            if not candidates:
+                return []
+        urethritis_products = [p for p in candidates if is_urethritis_compounded_product(p)]
 
     norm_reply = _norm(reply_text)
     reply_digits = set(re.findall(r"\d+", norm_reply))
@@ -2932,6 +3182,18 @@ def select_product_cards(
         best = [info for info in allowed if info["ratio"] == best_ratio]
         for info in best[:2]:
             _add(info["item"])
+
+    if skin_ointment and esroban_products:
+        # 답변에 에스로반 상품명이 빠져도 재고 있는 에스로반 연고 카드를 반드시 붙인다.
+        matched = [p for p in matched if is_esroban_product(p)]
+        if not matched:
+            for item in esroban_products[:2]:
+                _add(item)
+    elif urethritis_only and urethritis_products:
+        # 요도 단독 문의에서는 요도염 조제약(L22)만 카드로 붙인다.
+        matched = [p for p in matched if is_urethritis_compounded_product(p)]
+        for item in urethritis_products[:2]:
+            _add(item)
 
     if not matched:
         # 이름 매칭이 하나도 안 잡혔을 때, 답변이 "없다·품절"이라고 안내하는 경우가 아니면
@@ -3418,7 +3680,10 @@ class PharmacyChat:
         cards = (
             []
             if missing_specific_product
-            else select_product_cards(list(found.values()), reply_text, user_message=user_message, is_compounded=compounded_turn)
+            else select_product_cards(
+                list(found.values()), reply_text, user_message=user_message, is_compounded=compounded_turn,
+                symptom_context=symptom_context,
+            )
         )
         # 도구 호출이 없었거나 도구 결과가 비어 카드가 0개면, 증상·조제약 카테고리를 한 번 더 조회해
         # 답변에 이름이 언급된 재고 있는 상품 카드가 빠지지 않게 보강한다.
@@ -3432,7 +3697,10 @@ class PharmacyChat:
             for cat in recovery_categories_for_turn(user_message, symptom_context, reply_text=reply_text, is_compounded=compounded_turn)[:4]:
                 _rt, _err, raw = self._run_tool("get_category_items", {"category_name": cat})
                 _collect_products("get_category_items", raw, found, shop_box)
-            cards = select_product_cards(list(found.values()), reply_text, user_message=user_message, is_compounded=compounded_turn)
+            cards = select_product_cards(
+                list(found.values()), reply_text, user_message=user_message, is_compounded=compounded_turn,
+                symptom_context=symptom_context,
+            )
         if (
             not missing_specific_product
             and not cards
@@ -3448,7 +3716,9 @@ class PharmacyChat:
                 if len(q_clean) >= 2:
                     _rt, _err, raw = self._run_tool("search_menu", {"query": q_clean})
                     _collect_products("search_menu", raw, found, shop_box)
-            cards = select_product_cards(list(found.values()), reply_text, user_message=user_message)
+            cards = select_product_cards(
+                list(found.values()), reply_text, user_message=user_message, symptom_context=symptom_context,
+            )
         return {
             "ok": True,
             "code": "ok",

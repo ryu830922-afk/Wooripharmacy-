@@ -781,6 +781,73 @@ class StubDeliveryK:
                 "has_options": True,
                 "options_summary": "약물 알러지 유무 체크(택1): 약물 알러지 없음, 약물 알러지 있음",
             },
+            # 실제 배달K 등록명 그대로의 요도염(L22)·방광염(L14) 조제약
+            {
+                "id": "1575874",
+                "name": "요도염 1일 2회 5일분(항생제포함) (L22)",
+                "price_vnd": 600000,
+                "price_text": "600,000동",
+                "status": "판매중",
+                "in_stock": True,
+                "is_sold_out": False,
+                "orderable_now": True,
+                "stock": None,
+                "stock_tracked": False,
+                "category_id": "52616",
+                "category_name": "증상별15세이상성인조제약(전문의약품)",
+                "has_options": True,
+                "options_summary": "약물 알러지 유무(택1): 약물 알러지 없음, 약물 알러지 있음",
+            },
+            {
+                "id": "818909",
+                "name": "방광염약 1일 2회 5일분 (L14)",
+                "price_vnd": 520000,
+                "price_text": "520,000동",
+                "status": "판매중",
+                "in_stock": True,
+                "is_sold_out": False,
+                "orderable_now": True,
+                "stock": None,
+                "stock_tracked": False,
+                "category_id": "52616",
+                "category_name": "증상별15세이상성인조제약(전문의약품)",
+                "has_options": True,
+                "options_summary": "약물 알러지 유무(택1): 약물 알러지 없음, 약물 알러지 있음",
+            },
+        ]
+        # 약성분 연고·크림 (피부 벗겨짐·따가움·진물·염증 → 에스로반 연고 우선)
+        self.ointment_products = [
+            {
+                "id": "2149163",
+                "name": "에스로반 연고 10g",
+                "price_vnd": 90000,
+                "price_text": "90,000동",
+                "status": "판매중",
+                "in_stock": True,
+                "is_sold_out": False,
+                "orderable_now": True,
+                "stock": 10,
+                "stock_tracked": True,
+                "category_id": "52598",
+                "category_name": "약성분연고및크림/무좀약/비판텐제품",
+                "tags": "에스로반,연고,10g",
+                "has_options": False,
+            },
+            {
+                "id": "2149173",
+                "name": "마데카솔연고 10g(항생제포함)",
+                "price_vnd": 180000,
+                "price_text": "180,000동",
+                "status": "판매중",
+                "in_stock": True,
+                "is_sold_out": False,
+                "orderable_now": True,
+                "stock": 8,
+                "stock_tracked": True,
+                "category_id": "52598",
+                "category_name": "약성분연고및크림/무좀약/비판텐제품",
+                "has_options": False,
+            },
         ]
         # 건강기능식품/마시는수액 (철분제·간영양제·비타민 등)
         self.health_products = [
@@ -1371,6 +1438,8 @@ class StubDeliveryK:
         items = [p for p in self.products if q in p["name"].lower() or q in "감기약 타이레놀"]
         # 영양제·건강기능식품·숙취해소제는 이름에 검색어가 실제로 들어간 상품만 돌려준다.
         items += [p for p in self.supplement_products if q and q in p["name"].lower()]
+        # 연고 상품도 이름에 검색어가 들어간 것만 돌려준다 (예: '에스로반' → '에스로반 연고 10g').
+        items += [p for p in self.ointment_products if q and q in p["name"].lower()]
         return {
             "shop_id": "7537",
             "query": query,
@@ -1508,6 +1577,21 @@ class StubDeliveryK:
                 "total_in_category": len(items),
                 "returned": len(items),
                 "items": items,
+            }
+        if category_name in ("약성분연고및크림/무좀약/비판텐제품", "약성분연고 및 크림/무좀약/비판텐제품", "연고"):
+            items = list(self.ointment_products)
+            if on_sale_only:
+                items = [it for it in items if it.get("in_stock")]
+            return {
+                "shop_id": "7537",
+                "category": {"id": "52598", "name": "약성분연고및크림/무좀약/비판텐제품", "grid_name": "", "products_count": len(self.ointment_products)},
+                "total_in_category": len(self.ointment_products),
+                "returned": len(items),
+                "items": items,
+                "shop_open_now": True,
+                "shop_status_summary": "지금 영업 중이고 배달 주문을 받고 있습니다",
+                "fetched_at": "2026-12-21T08:00:00+07:00",
+                "from_cache": False,
             }
         if category_name in ("어린이 일반의약품", "어린이 일반의약품/어린이 제품"):
             items = list(self.child_products)
