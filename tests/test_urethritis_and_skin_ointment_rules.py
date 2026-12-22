@@ -1114,7 +1114,51 @@ def test_select_cards_cold_nose_returns_nose_products_and_contac_cold():
     reply = "콧물·재채기·코막힘에는 캐롤비B 노즈 한박스 10캡슐과 콘택 콜드 1박스 10캡슐을 함께 추천해요."
     for msg in ("콧물 나고 재채기해요", "코막힘 심해요", "콧물, 재채기, 코막힘"):
         cards = ai_chat.select_product_cards(products, reply, user_message=msg)
-        assert [c["id"] for c in cards] == ["3625873", "2149110"], (msg, cards)
+        # 콘택 콜드가 앞순위, 그다음 노즈약
+        assert [c["id"] for c in cards] == ["2149110", "3625873"], (msg, cards)
+
+
+def test_select_cards_cold_nose_includes_all_five_nose_products_and_contac_cold():
+    """실제 판매중 노즈약 5종 + 콘택 콜드 1종 = 6종이 카드 상한에 밀리지 않고 모두 포함된다."""
+    def _rhinitis_product(pid: str, name: str, price: int, stock: int) -> dict:
+        return {
+            "id": pid,
+            "name": name,
+            "price_vnd": price,
+            "status": "판매중",
+            "in_stock": True,
+            "is_sold_out": False,
+            "orderable_now": True,
+            "stock": stock,
+            "stock_tracked": True,
+            "category_id": "52593",
+            "category_name": "코감기약/알러지비염/알러지약/코세척제",
+            "has_options": False,
+        }
+
+    nose_five = [
+        _rhinitis_product("4615369", "판피린타임 이부 노즈시럽(1박스*6포)", 150000, 10),
+        _rhinitis_product("3625873", "캐롤비B 노즈 한박스 10캡슐", 90000, 13),
+        _rhinitis_product("2149111", "콜대원 노즈큐 시럽 20ml 1박스 5포", 130000, 4),
+        _rhinitis_product("2257683", "판텍큐 노즈연질캡슐 1박스 10캡슐 (유통기한 2027-06-19)", 100000, 8),
+        _rhinitis_product("2257848", "화이투벤 노즈연질캡슐 1박스 10캡슐", 80000, 9),
+    ]
+    contac = _rhinitis_product("2149110", "콘택 콜드 1박스 10캡슐", 120000, 2)
+    products = [NOSE_SOLD_OUT_PRODUCT, *nose_five, contac, COANCOOL_PRODUCT, ESROBAN_PRODUCT]
+    reply = (
+        "콧물·재채기·코막힘에는 판피린타임 이부 노즈시럽(1박스*6포), 캐롤비B 노즈 한박스 10캡슐, "
+        "콘택 콜드 1박스 10캡슐을 함께 추천해요."
+    )
+    expected_ids = ["2149110", "4615369", "3625873", "2149111", "2257683", "2257848"]
+    for msg in ("콧물 나고 재채기해요", "코막힘 심해요", "콧물, 재채기, 코막힘"):
+        cards = ai_chat.select_product_cards(products, reply, user_message=msg)
+        ids = [c["id"] for c in cards]
+        assert len(cards) == 6, (msg, ids)
+        assert ids[0] == "2149110", (msg, ids)  # 콘택 콜드가 1번째
+        assert set(ids) == set(expected_ids), (msg, ids)
+        # 기본 상한(limit)을 5로 낮춰 호출해도 코감기 6종은 6개 이상 상한으로 모두 나온다.
+        cards_limited = ai_chat.select_product_cards(products, reply, limit=5, user_message=msg)
+        assert [c["id"] for c in cards_limited] == expected_ids, (msg, cards_limited)
 
 
 def test_cold_nose_rule_not_applied_to_composite_cold_with_throat_pain():

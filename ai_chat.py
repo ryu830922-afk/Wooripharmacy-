@@ -3750,6 +3750,9 @@ def select_product_cards(
         for info in best[:2]:
             _add(info["item"])
 
+    # 규칙별 보장 카드의 최종 상한. 코감기(노즈약+콘택콜드)처럼 보장 대상이 기본 상한보다 많을 수 있는
+    # 규칙은 아래 분기에서 이 값을 늘려 6종이 모두 카드로 나오게 한다.
+    effective_limit = limit
     if skin_mode == SKIN_DAMAGE_MODE_OINTMENT and (esroban_products or fucidin_products):
         # 연고 문의: 답변에 상품명이 빠져도 재고 있는 에스로반 연고(+항생제 연고 문의면 후시딘) 카드를 반드시 붙인다.
         matched = []
@@ -3808,10 +3811,13 @@ def select_product_cards(
         for item in (coancool_products[:2] + otrivin_products[:4])[:limit]:
             _add(item)
     elif cold_nose and cold_targets:
-        # 콧물·재채기·코막힘 문의: 코감기 코너 노즈 관련 약 + 콘택콜드 카드를 모두 보장한다.
+        # 콧물·재채기·코막힘 문의: 콘택콜드를 앞순위로 두고 코감기 코너 노즈 관련 약과 함께 모두 보장한다.
+        # (노즈약 5종 + 콘택콜드 1종 = 6종이 기본 상한에 밀려 잘리지 않도록 상한을 6개 이상 허용)
         matched = []
         seen_ids.clear()
-        for item in (nose_products + contac_products[:1])[:limit]:
+        ordered_cold = contac_products[:1] + nose_products
+        effective_limit = max(limit, len(ordered_cold))
+        for item in ordered_cold[:effective_limit]:
             _add(item)
     elif urethritis_only and urethritis_products:
         # 요도 단독 문의에서는 요도염 조제약(L22)만 카드로 붙인다.
@@ -3835,7 +3841,7 @@ def select_product_cards(
             for item in candidates[:4]:
                 _add(item)
 
-    return [to_card(item) for item in matched[:limit]]
+    return [to_card(item) for item in matched[:effective_limit]]
 
 
 def _collect_products(tool_name: str, result_text: str, found: dict[str, dict], shop_box: dict) -> None:
