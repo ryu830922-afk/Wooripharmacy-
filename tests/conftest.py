@@ -418,6 +418,7 @@ class StubDeliveryK:
                 "category_id": "75755",
                 "category_name": "기침,가래 목 감기약",
                 "tags": "화이투벤,코프연질캡슐,1박스",
+                "description": "만 15세 이상 및 성인: 1일 3회, 1회 2캡슐 식후 30분에 복용\n만 8세 이상~ 만 15세 미만: 1일 3회, 1회 1캡슐 식후 30분에 복용",
             },
             {
                 "id": "502",
@@ -446,6 +447,7 @@ class StubDeliveryK:
                 "stock_tracked": True,
                 "category_id": "75755",
                 "category_name": "기침,가래 목 감기약",
+                "description": "효과 빠른 비타민 B2 함유 감기약\n성인 및 15세 이상: 1일 3회, 1회 2캡슐, 식후 복용",
             },
             {
                 "id": "504",
@@ -460,6 +462,7 @@ class StubDeliveryK:
                 "stock_tracked": True,
                 "category_id": "75755",
                 "category_name": "기침,가래 목 감기약",
+                "description": "캔디\n인후염, 목 불편할때 빨아드세요 (향균작용)\n2~3시간 간격 1회 1알 하루에 5개까지 복용가능",
             },
             {
                 "id": "505",
@@ -517,6 +520,7 @@ class StubDeliveryK:
                 "stock_tracked": True,
                 "category_id": "75755",
                 "category_name": "기침,가래 목 감기약",
+                "description": "거담제는 누런 콧물 및 가래를 묽게 하여 배출 할 수 있도록 합니다\n묽어진 점액 상태는 기침반사 및 코를 푸는 과정을 통해 제거되고 배출하기 쉽게 도와주는 약입니다",
             },
             {
                 "id": "509",
@@ -531,6 +535,7 @@ class StubDeliveryK:
                 "stock_tracked": True,
                 "category_id": "75755",
                 "category_name": "기침,가래 목 감기약",
+                "description": "기침, 가래치료제\n1일 3~4회 식후 및 취침시에 복용합니다\n만 2세이상부터 복용가능",
             },
             {
                 "id": "510",
@@ -545,6 +550,7 @@ class StubDeliveryK:
                 "stock_tracked": True,
                 "category_id": "75755",
                 "category_name": "기침,가래 목 감기약",
+                "description": "성인 1일 3회, 1회 2캡슐\n7~14세 1일 3회, 1회 1캡슐 식전 또는 식간에 복용합니다",
             },
             {
                 "id": "511",
@@ -559,6 +565,7 @@ class StubDeliveryK:
                 "stock_tracked": True,
                 "category_id": "75755",
                 "category_name": "기침,가래 목 감기약",
+                "description": "성인, 12세 이상 어린이 및 청소년 :1회 1알을 입안에서 서서히 녹여서 복용합니다\n필요시 3 ~ 6시간 간격으로 1일 최대 5개 복용합니다. 되도록이면 3개까지만 드시는 것을 권장",
             },
             {
                 "id": "512",
@@ -573,6 +580,7 @@ class StubDeliveryK:
                 "stock_tracked": True,
                 "category_id": "75755",
                 "category_name": "기침,가래 목 감기약",
+                "description": "기침, 가래 효과\n12세 이상 : 1일 3회, 1회 5ml 복용",
             },
             {
                 "id": "513",
@@ -587,6 +595,7 @@ class StubDeliveryK:
                 "stock_tracked": True,
                 "category_id": "75755",
                 "category_name": "기침,가래 목 감기약",
+                "description": "기침, 가래 빨아먹는 캔디약",
             },
         ]
         # 제산제/역류성식도염/소화제 카테고리 (속쓰림)

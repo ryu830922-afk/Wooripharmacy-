@@ -131,6 +131,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "증상별 조제약은 이 도구로 category_name=\"증상별 조제약\" 을 조회하면 된다(어린이 조제약은 \"어린이조제약\", 어린이 일반의약품은 \"어린이 일반의약품\"). "
             "증상별 조제약·어린이조제약 조회는 손님이 \"증상이 심한 경우\" 버튼을 누르거나 조제약을 직접 요청한 턴에서만 한다. "
             "목 통증·목감기·인후통 손님에게는 category_name=\"기침,가래 목 감기약\"(목감기 코너)을 조회해 재고 있는 코프 계열 일반의약품(화이투벤 코프연질캡슐 등)을 우선 추천한다. "
+            "목감기 문맥에서 알약(정제·캡슐) 요청 시에는 이 목감기 코너의 판매중 알약만 고르고, 후보마다 get_product_detail로 메뉴 설명(description)의 복용 가능 나이를 확인해 손님(아이) 나이에 맞는 알약만 추천한다(시럽·액상·스틱포·스프레이·가글·캔디·트로키와 조제약 제외). "
             "두통·몸살·열 손님에게는 category_name=\"진통해열/소염제\"(진통소염제 코너)을 조회해 타이레놀 500mg·타이레놀 이알·탁센 이부프로펜·탁센 덱시를 우선 추천하고, 단독 몸살에는 탁센 나프록센 또는 몸살감기약 combo를 우선 추천한다. "
             "편두통·편두통약 손님에게는 같은 코너에서 재고 있는 탁센 나프록센을 타이레놀 500mg·타이레놀 이알과 함께 우선 추천한다. "
             "여러 카테고리가 일치하면 candidates 를, 없으면 available_categories(전체 이름)를 돌려준다."
@@ -194,6 +195,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "옵션(options), 옵션 요약(options_summary), 가격·재고 상태)를 조회한다. "
             "get_category_items 결과에는 상품 설명이 없으므로, 약을 추천하기 전에 반드시 이 도구로 실제 메뉴 설명을 확인해 "
             "손님 증상과 맞는 약인지 확인한 뒤 추천한다. search_menu 결과에 설명이 없거나 증상에 맞는지 애매할 때도 사용한다. "
+            "목감기 알약(정제·캡슐) 추천 시에는 메뉴 설명(description)에 적힌 복용 가능 나이(예: 만 8세 이상, 7~14세)를 확인하는 데 쓴다. "
             "product_id 에는 search_menu·get_category_items 결과의 상품 id 를 그대로 넣는다."
         ),
         "input_schema": {
@@ -1116,12 +1118,28 @@ def is_severe_symptom_request(text: Any) -> bool:
     return "증상이심한경우" in compact or "심한경우" in compact
 
 
+_NEGATED_COMPOUNDED_PHRASES = (
+    "조제약말고", "조제약빼고", "조제약제외", "조제약없이", "조제약아닌",
+    "조제약은말고", "조제약은빼고", "조제약은제외",
+)
+
+
+def _has_negated_compounded(compact: str) -> bool:
+    """'조제약 말고/빼고/제외'처럼 조제약을 부정하는 표현이 있는지 (공백 제거된 문자열 기준)."""
+    return any(p in compact for p in _NEGATED_COMPOUNDED_PHRASES)
+
+
 def is_compounded_request(text: Any) -> bool:
     """손님이 조제약 추천을 직접 요청했는지 ('조제약' 요청 또는 '증상이 심한 경우' 버튼)."""
     compact = re.sub(r"\s+", "", str(text or "")).lower()
     if not compact:
         return False
-    return "조제약" in compact or is_severe_symptom_request(text)
+    if is_severe_symptom_request(text):
+        return True
+    if "조제약" not in compact:
+        return False
+    # '조제약 말고 알약'처럼 조제약을 부정하는 말은 조제약 요청이 아니다.
+    return not _has_negated_compounded(compact)
 
 
 # '먹는약' 계열 후속 질문 키워드 (띄어쓰기 제거 후 비교)
@@ -1405,6 +1423,327 @@ def throat_pain_turn_hint(user_message: Any) -> str:
     if focus == "throat_cof" or is_throat_pain_symptom(text):
         return THROAT_PAIN_TURN_HINT
     return ""
+
+
+# ---------------------------------------------------------------------------
+# 목감기 알약(정제·캡슐) 요청 — 메뉴 설명(description)의 복용 가능 나이 확인
+#   · "알약으로 된 약 없나요?" 같은 알약 제형 요청은 목감기 코너(기침,가래 목 감기약)의
+#     판매중 알약(정제·캡슐·연질캡슐)만 조회하고, get_product_detail 메뉴 설명의 나이 제한을
+#     확인해 손님(아이) 나이에 맞는 알약만 추천한다.
+#   · 알약 요청 턴에서는 조제약(증상별 조제약·어린이조제약)을 추천하지 않고 카드에서도
+#     결정론적으로 제외한다. (손님이 "조제약"을 직접 함께 말한 경우는 예외)
+# ---------------------------------------------------------------------------
+PILL_FORM_KEYWORDS = (
+    "알약", "정제", "캡슐", "연질캡슐", "경질캡슐", "필름코팅정", "츄정", "츄어블정", "타블렛", "tablet", "capsule",
+)
+# 목감기·감기·호흡기 문맥 키워드 (알약 요청이 목감기약 관련인지 판단)
+THROAT_COLD_CONTEXT_KEYWORDS = (
+    "목감기", "감기", "목통증", "목통증", "목이아프", "목아프", "목이따", "목따", "목이칼", "목칼",
+    "목이붓", "목붓", "목이부어", "목부어", "인후통", "인후염", "편도", "침삼킬", "침을삼킬", "침넘길",
+    "쉰목소리", "기침", "가래", "콧물", "코막힘", "재채기", "코감기", "호흡기",
+)
+# 알약 후보로 보지 않는 비경구·액상·알약 아닌 제형 (시럽·액상·스틱포·스프레이·가글·캔디·트로키 등)
+_NON_PILL_FORM_KEYWORDS = (
+    "시럽", "현탁", "스틱", "물약", "스프레이", "가글", "세정", "연고", "크림", "패치", "점안", "주사",
+    "트로키", "캔디",
+)
+_KOREAN_AGE_WORDS = {
+    "한": 1, "두": 2, "세": 3, "네": 4, "다섯": 5, "여섯": 6, "일곱": 7, "여덟": 8, "아홉": 9, "열": 10,
+    "열한": 11, "열두": 12, "열세": 13, "열네": 14, "열다섯": 15,
+}
+
+
+def is_pill_form_request(text: Any) -> bool:
+    """손님 메시지가 알약(정제·캡슐) 제형을 요청하는지.
+
+    - '알약으로된약 없나요?', '알약으로 주세요', '정제 있어요?', '캡슐로 추천' → True
+    - '알약 추천했는데 조제약 추천하지마'·'조제약 원해요'처럼 '조제약'을 직접 함께 말하면 False(예외)
+    - '먹는약 있나요?', '감기약 추천', '' → False
+    """
+    compact = _compact_text(text)
+    if not compact:
+        return False
+    if "조제약" in compact and not _has_negated_compounded(compact):
+        # 손님이 '조제약'을 직접 함께 말하면 조제약 요청을 우선한다(알약 제형 제한 예외).
+        # ('조제약 말고/빼고 알약'처럼 부정하는 말은 알약 요청으로 본다)
+        return False
+    return any(_compact_text(k) in compact for k in PILL_FORM_KEYWORDS)
+
+
+def has_throat_cold_context(text: Any) -> bool:
+    """문맥(현재 턴 + 이전 대화)이 목감기·감기·기침·가래·인후통·콧물 등 목감기약 문맥인지."""
+    raw = str(text or "")
+    compact = _compact_text(raw)
+    if not compact:
+        return False
+    if any(_compact_text(k) in compact for k in THROAT_COLD_CONTEXT_KEYWORDS):
+        return True
+    return bool(
+        is_throat_pain_symptom(raw) or is_throat_raw_symptom(raw)
+        or is_cough_symptom(raw) or is_phlegm_symptom(raw)
+    )
+
+
+def is_throat_cold_pill_turn(user_message: Any, symptom_context: str = "") -> bool:
+    """이번 턴이 '목감기 문맥에서 알약(정제·캡슐) 요청'인지.
+
+    - 아이 문의인데 나이가 아직 없어 나이를 먼저 묻는 턴이면 False(기존 나이 질문 규칙 유지).
+    - '조제약'을 직접 함께 말한 턴이면 False.
+    """
+    text = str(user_message or "")
+    if not is_pill_form_request(text):
+        return False
+    context = str(symptom_context or "")
+    if needs_child_age_question(text, context) and not is_specific_child_product_query(text):
+        return False
+    return has_throat_cold_context(f"{context} {text}")
+
+
+def extract_customer_age(text: Any) -> int | None:
+    """대화 문맥에서 손님(또는 아이)의 나이를 마지막에 언급된 순서대로 뽑아 돌려준다(정수 세). 없으면 None."""
+    raw = str(text or "")
+    if not raw.strip():
+        return None
+    found: list[tuple[int, int]] = []
+    for m in re.finditer(r"(?:만\s*)?(?<!\d)(\d{1,2})\s*(?:세|살)", raw):
+        n = int(m.group(1))
+        if 1 <= n <= 99:
+            found.append((m.end(), n))
+    for m in re.finditer(r"(?<!\d)(\d{1,3})\s*개월", raw):
+        months = int(m.group(1))
+        if 1 <= months <= 216:
+            found.append((m.end(), months // 12))
+    for m in re.finditer(r"(열한|열두|열세|열네|열다섯|다섯|여섯|일곱|여덟|아홉|한|두|세|네|열)\s*살", raw):
+        found.append((m.end(), _KOREAN_AGE_WORDS[m.group(1)]))
+    # 초등학생·초N·중학생·중N·고등학생·고N 같은 학년 표기
+    for m in re.finditer(r"초\s*([1-6])\s*(?:학년)?", raw):
+        found.append((m.end(), 6 + int(m.group(1))))
+    for m in re.finditer(r"중\s*([1-3])\s*(?:학년)?", raw):
+        found.append((m.end(), 12 + int(m.group(1))))
+    for m in re.finditer(r"고\s*([1-3])\s*(?:학년)?", raw):
+        found.append((m.end(), 15 + int(m.group(1))))
+    if re.search(r"초등학생|초등학교|초딩", raw):
+        found.append((len(raw) - 1, 9))
+    if re.search(r"중학생|중학교", raw):
+        found.append((len(raw) - 1, 14))
+    if re.search(r"고등학생|고등학교", raw):
+        found.append((len(raw) - 1, 17))
+    if not found:
+        return None
+    found.sort(key=lambda item: item[0])
+    return found[-1][1]
+
+
+# 메뉴 설명의 나이 제한 — "만 8세 이상", "만 7세 초과~만 15세 미만", "7~14세", "성인 및 15세 이상" 등
+_AGE_RANGE_RE = re.compile(r"(?:만\s*)?(?<!\d)(\d{1,2})\s*세?\s*[~∼\-–]\s*(?:만\s*)?(\d{1,2})\s*세")
+_AGE_MIN_RE = re.compile(r"(?:만\s*)?(?<!\d)(\d{1,2})\s*세\s*(이상|부터|초과)")
+_AGE_MAX_RE = re.compile(r"(?:만\s*)?(?<!\d)(\d{1,2})\s*세\s*(미만|이하|까지)")
+_AGE_MONTHS_MIN_RE = re.compile(r"(?:만\s*)?(?<!\d)(\d{1,3})\s*개월\s*(?:이상|부터)")
+
+
+def parse_description_age_limits(text: Any) -> dict[str, int | None]:
+    """메뉴 설명(description)에서 복용 가능 나이 범위를 파싱한다.
+
+    돌려주는 값: {"min_age": 복용 가능 최소 나이(정수 세) | None,
+                 "max_age": 복용 불가 시작 나이(정수 세, exclusive) | None}
+    - "만 15세 이상" → min 15 / "만 7세 초과" → min 8(정수 나이 기준)
+    - "7~14세" → min 7, max 15 / "만 15세 미만" → max 15
+    - '성인'이 복용 대상에 포함되거나 나이 상한보다 높은 하한 구간이 있으면 max_age=None(상한 없음)
+    - 나이 표기가 없으면 min_age·max_age 모두 None.
+    """
+    desc = str(text or "")
+    if not desc.strip():
+        return {"min_age": None, "max_age": None}
+    mins: list[int] = []
+    maxs: list[int] = []
+    for m in _AGE_RANGE_RE.finditer(desc):
+        lo, hi = int(m.group(1)), int(m.group(2))
+        if 0 <= lo <= hi <= 99:
+            mins.append(lo)
+            maxs.append(hi + 1)
+    for m in _AGE_MIN_RE.finditer(desc):
+        n = int(m.group(1))
+        mins.append(n + 1 if m.group(2) == "초과" else n)
+    for m in _AGE_MAX_RE.finditer(desc):
+        n = int(m.group(1))
+        maxs.append(n if m.group(2) == "미만" else n + 1)
+    for m in _AGE_MONTHS_MIN_RE.finditer(desc):
+        mins.append(int(m.group(1)) // 12)
+    if not mins and not maxs:
+        return {"min_age": None, "max_age": None}
+    min_age = min(mins) if mins else None
+    max_age = max(maxs) if maxs else None
+    if max_age is not None:
+        if "성인" in desc or "어른" in desc:
+            max_age = None
+        elif mins and max(mins) >= max_age:
+            max_age = None
+    return {"min_age": min_age, "max_age": max_age}
+
+
+def product_age_limits(item: Any) -> dict[str, int | None]:
+    """상품의 메뉴 설명(description)과 상품명에 적힌 복용 가능 나이 범위."""
+    if not isinstance(item, dict):
+        return {"min_age": None, "max_age": None}
+    text = f"{item.get('name') or ''}\n{item.get('description') or ''}"
+    return parse_description_age_limits(text)
+
+
+def has_age_limit_info(item: Any) -> bool:
+    """상품명·메뉴 설명에서 복용 가능 나이(나이 제한)를 확인할 수 있는 상품인지."""
+    limits = product_age_limits(item)
+    return limits.get("min_age") is not None or limits.get("max_age") is not None
+
+
+def product_allows_age(item: Any, age: int | None) -> bool:
+    """확인된 나이(age)가 이 상품의 복용 가능 나이 제한에 맞는지. 나이 제한이 없으면 True."""
+    if age is None:
+        return True
+    limits = product_age_limits(item)
+    min_age = limits.get("min_age")
+    max_age = limits.get("max_age")
+    if min_age is not None and age < min_age:
+        return False
+    if max_age is not None and age >= max_age:
+        return False
+    return True
+
+
+def is_pill_form_product(item: Any) -> bool:
+    """상품이 먹는 알약(정제·캡슐·연질캡슐)인지. 시럽·액상·스틱포·스프레이·가글·캔디·트로키는 제외."""
+    if not isinstance(item, dict):
+        return False
+    name = str(item.get("name") or "")
+    compact = _compact_text(name)
+    if not compact:
+        return False
+    if any(_compact_text(k) in compact for k in _NON_PILL_FORM_KEYWORDS):
+        return False
+    if "캡슐" in compact:
+        return True
+    if any(_compact_text(k) in compact for k in ("정제", "츄정", "츄어블", "서방정", "필름코팅정")):
+        return True
+    # '12정', '10정 (' 처럼 수량+정 표기 (예: '모가프텐 한박스 12정 ( 레몬맛)')
+    return bool(re.search(r"\d+\s*정(?:제)?(?:\s|\(|$|,)", name))
+
+
+def is_throat_category_item(item: Any) -> bool:
+    """상품이 목감기 코너(기침,가래 목 감기약) 상품인지."""
+    return isinstance(item, dict) and is_throat_category_name(item.get("category_name"))
+
+
+# 목감기 코너 알약 정렬 순서 (메뉴 설명에 나이 제한이 있는 알약 우선 → 코프 계열 → 기존 순서)
+_THROAT_PILL_BRAND_ORDER = ("화이투벤", "판텍큐", "모드코프", "캐롤비", "쎄파렉신", "모가프텐", "뮤코다인")
+
+
+def order_throat_pills_for_age(items: list[dict]) -> list[dict]:
+    """목감기 알약 후보를 (나이 제한 확인 가능한 약 우선, 코프 계열 우선) 순으로 정렬한다(원래 순서 유지)."""
+    def _key(item: dict) -> tuple[int, int]:
+        name = _compact_text(item.get("name") if isinstance(item, dict) else "")
+        brand_rank = next(
+            (i for i, k in enumerate(_THROAT_PILL_BRAND_ORDER) if _compact_text(k) in name),
+            len(_THROAT_PILL_BRAND_ORDER),
+        )
+        return (0 if has_age_limit_info(item) else 1, brand_rank)
+    return sorted([p for p in (items or []) if isinstance(p, dict)], key=_key)
+
+
+def describe_age_limit(description: Any, name: Any = "") -> str:
+    """메뉴 설명의 나이 제한을 '만 8세 이상'·'만 7~14세'처럼 짧게 표시한다. 나이 표기가 없으면 ''."""
+    limits = parse_description_age_limits(f"{name or ''}\n{description or ''}")
+    min_age = limits.get("min_age")
+    max_age = limits.get("max_age")
+    if min_age is not None and max_age is not None:
+        return f"만 {min_age}~{max_age - 1}세"
+    if min_age is not None:
+        return f"만 {min_age}세 이상"
+    if max_age is not None:
+        return f"만 {max_age - 1}세 이하"
+    return ""
+
+
+THROAT_COLD_PILL_TURN_HINT = (
+    "\n\n## 이번 손님 메시지 — 목감기 알약(정제·캡슐) 요청 (메뉴 설명 나이 확인 필수)\n"
+    "- 이번 손님 메시지는 목감기약을 '알약(정제·캡슐·연질캡슐)'으로 달라는 요청입니다. 시럽·액상·스틱포·스프레이·가글·캔디·트로키는 추천하지 마세요.\n"
+    "- 첫 도구로 get_category_items(category_name=\"기침,가래 목 감기약\") 을 호출해 지금 판매중인 알약(정제·캡슐·연질캡슐) 후보를 확인하고, "
+    "후보마다 반드시 get_product_detail(product_id=상품 id)로 메뉴 설명(description)을 조회해 "
+    "적힌 복용 가능 나이(\"만 N세 이상\", \"만 N세 초과\", \"N~M세\" 등)를 확인하세요.\n"
+    "- 확인된 손님(또는 아이) 나이에 맞는 알약만 추천하세요. 메뉴 설명의 나이 제한보다 어린 나이에는 추천하지 말고, "
+    "나이를 확인할 수 없으면 \"약사 확인 후 구매하시는 게 안전해요\"라고 안내하세요.\n"
+    "- 추천한 알약은 정확한 상품명 그대로 답변에 적고, 각 약의 복용 가능 나이(메뉴 설명에 적힌 그대로)와 가격을 함께 안내하세요.\n"
+    f"- 이번 턴에는 조제약(증상별 조제약·어린이조제약)을 조회하거나 추천하지 말고, \"{SEVERE_SYMPTOM_BUTTON_LABEL}\" 버튼도 안내하지 마세요.\n"
+    "- \"확인해 볼게요\" 같은 진행 문구만으로 답을 끝내지 마세요. 반드시 추천 알약의 상품명·가격·복용 가능 나이를 적으세요."
+)
+
+
+def throat_cold_pill_turn_hint(user_message: Any, symptom_context: str = "") -> str:
+    """목감기 문맥의 알약 요청 턴에만 덧붙이는 동적 시스템 안내."""
+    if not is_throat_cold_pill_turn(user_message, symptom_context):
+        return ""
+    hint = THROAT_COLD_PILL_TURN_HINT
+    age = extract_customer_age(f"{symptom_context} {user_message}")
+    if age is not None:
+        hint += (
+            f"\n- 대화에서 확인된 손님(또는 아이) 나이: 만 {age}세. "
+            f"메뉴 설명의 복용 가능 나이를 확인해 만 {age}세에 맞는 알약만 추천하세요."
+        )
+    return hint
+
+
+def build_throat_pill_fallback_reply(cards: list[dict] | None, age: int | None = None) -> str:
+    """목감기 알약 요청에서 '확인해 볼게요' 같은 진행 문구만 남았을 때 쓰는 결정론적 추천 안내문."""
+    items = [c for c in (cards or []) if isinstance(c, dict)]
+    if not items:
+        return ""
+    if age is not None and age < 15:
+        lines = [f"{age}세 아이가 복용할 수 있는 목감기 알약이에요."]
+    elif age is not None:
+        lines = ["목감기 코너에서 복용하실 수 있는 알약(정제·캡슐)이에요."]
+    else:
+        lines = ["목감기 코너의 알약(정제·캡슐)이에요."]
+    for card in items[:3]:
+        name = str(card.get("name") or "").strip()
+        price = str(card.get("price_text") or "").strip()
+        limit_text = describe_age_limit(card.get("description") or "", name)
+        age_part = f" · 복용 가능 나이: {limit_text}" if limit_text else " · 복용 가능 나이는 약사 확인이 필요해요"
+        price_part = f" ({price})" if price else ""
+        lines.append(f"- {name}{price_part}{age_part}")
+    lines.append("복용법·용량은 메뉴 설명과 약 상자 뒷면을 확인하시고, 복용 전 약사 확인 후 구매하시는 게 안전해요.")
+    return "\n".join(lines)
+
+
+_PILL_PROGRESS_ONLY_PHRASES = (
+    "확인해볼게요", "확인해보겠습니다", "확인해볼께요", "찾아볼게요", "찾아보겠습니다",
+    "조회해볼게요", "조회해보겠습니다", "검색해볼게요", "알아볼게요", "확인중",
+)
+
+
+def should_replace_with_throat_pill_summary(reply_text: Any, cards: list[dict] | None) -> bool:
+    """추천 카드가 있는데 답변이 진행 문구뿐이거나 상품명 안내가 빠졌으면 결정론적 요약으로 보강할지."""
+    items = [c for c in (cards or []) if isinstance(c, dict)]
+    if not items:
+        return False
+    text = str(reply_text or "")
+    compact = _compact_text(text).replace(_compact_text(MORE_MENU_FOOTER_TEXT), "")
+    if not compact:
+        return True
+    norm_text = _norm(text)
+    mentioned = False
+    for card in items:
+        name = str(card.get("name") or "")
+        core = _norm(_strip_parenthetical(name))
+        if core and core in norm_text:
+            mentioned = True
+            break
+        tokens = [t for t in _name_tokens(name) if not _is_dosage_token(t)]
+        if tokens and tokens[0] in norm_text:
+            mentioned = True
+            break
+    if not mentioned:
+        return True
+    if len(compact) <= 30 and any(p in compact for p in _PILL_PROGRESS_ONLY_PHRASES):
+        return True
+    return False
 
 
 # ---------------------------------------------------------------------------
@@ -3439,6 +3778,12 @@ def recovery_categories_for_turn(user_message: Any, symptom_context: str = "", r
     # 아이 문의인데 나이가 아직 없으면 나이를 먼저 묻는 턴 — 카테고리 보강 조회를 하지 않는다.
     if needs_child_age_question(text, context) and not is_specific_child_product_query(text):
         return []
+    # 알약(정제·캡슐) 요청 턴 — 목감기 문맥이면 목감기 코너를 보강 조회하고,
+    # 알약 요청 턴에서는 조제약(증상별·어린이조제약) 보강 조회를 하지 않는다.
+    if is_pill_form_request(text):
+        if is_throat_cold_pill_turn(text, context):
+            return [THROAT_CATEGORY_NAME]
+        is_compounded = False
     # 모기 기피제·벌레 물림 문의 — 조제약 대신 모기/벌레 카테고리만 보강한다.
     mosquito_now = is_mosquito_query(text)
     mosquito_ctx = is_mosquito_query(context)
@@ -3627,6 +3972,10 @@ def should_show_severe_symptom_button(
     """
     cards = [p for p in (products or []) if isinstance(p, dict)]
     if is_compounded_request(user_message):
+        return False
+    # 알약(정제·캡슐) 요청 턴에는 '증상이 심한 경우' 조제약 버튼을 띄우지 않는다.
+    # ('조제약'을 직접 함께 말한 경우는 위 is_compounded_request 에서 이미 처리)
+    if is_pill_form_request(user_message):
         return False
     if is_under3_child_inquiry(user_message):
         return False
@@ -3857,6 +4206,13 @@ def build_system_prompt(
 - 목 통증·목감기 1차 추천에서는 파스·근육이완제·종합감기약·조제약을 추천하지 말고, 재고 있는 약(in_stock: true)만 정확한 상품명 그대로 답변에 적으세요. 조제약은 기존 규칙대로 손님이 "증상이 심한 경우" 버튼을 누르거나 조제약을 직접 요청할 때만 추천합니다.
 - 15세 미만 어린이의 목 통증·목감기는 위 "단일 증상 · 어린이 증상 추천 규칙"의 어린이 일반의약품 절차를 먼저 따르세요.
 
+## 목감기 알약(정제·캡슐) 요청 규칙 (메뉴 설명 나이 확인 · 조제약 금지)
+- 손님이 목감기·기침·인후통·어린이 감기 문맥에서 "알약", "알약으로", "정제", "캡슐"처럼 알약 제형을 요청하면(예: "알약으로된약 없나요?", "알약으로 주세요"), get_category_items(category_name="기침,가래 목 감기약")의 판매중 알약(정제·캡슐·연질캡슐)만 후보로 잡고 시럽·액상·스틱포·스프레이·가글·캔디(트로키)는 추천하지 마세요.
+- 알약 후보마다 반드시 get_product_detail(product_id=상품 id)로 메뉴 설명(description)을 조회해 복용 가능 나이를 확인하고, 손님(또는 아이)의 나이에 맞는 알약만 추천하세요. (메뉴 설명 예: "만 15세 이상 및 성인", "만 8세 이상~ 만 15세 미만", "만 7세 초과~만 15세 미만", "7~14세", "성인 및 15세 이상", "성인, 12세 이상")
+- 확인된 나이보다 복용 가능 나이가 높은 알약은 추천하지 말고, 나이를 확인할 수 없으면 추천하지 말고 "약사 확인 후 구매하시는 게 안전해요"라고 안내하세요. 아이 나이를 아직 모르면 먼저 "아이 나이가 어떻게 되나요?"를 물어봅니다.
+- 알약 요청 턴에서는 조제약(증상별 조제약·어린이조제약)을 조회하거나 추천하지 말고, "{SEVERE_SYMPTOM_BUTTON_LABEL}" 조제약 버튼도 안내하지 마세요. 단, 손님이 "조제약"을 직접 함께 말한 경우는 예외입니다.
+- "확인해 볼게요" 같은 진행 문구만 남기지 말고, 추천 알약의 정확한 상품명·가격·복용 가능 나이를 반드시 함께 적으세요.
+
 ## 두통 · 몸살 · 열 증상 추천 규칙 (최우선 — '진통소염제 코너' = "진통해열/소염제")
 - 성인(15세 이상)이 "두통", "머리가 아파요", "몸살", "몸살에 열도 나요", "열이 나요", "발열", "오한"처럼 두통·몸살·열 증상을 말하면 먼저 get_category_items(category_name="진통해열/소염제")로 진통소염제 코너를 조회하고, 지금 재고 있는(in_stock: true, stock > 0) 성인용 진통소염제 중 타이레놀 500mg, 타이레놀 이알(8시간 이알), 탁센 이부프로펜, 탁센 덱시(탁센 덱시연질캡슐)를 우선으로 2~4개 추천하세요. (정확한 상품명은 도구 결과에 나온 그대로)
 - 편두통: 손님이 "편두통", "편두통약"을 물으면 같은 진통소염제 코너에서 지금 재고 있는(in_stock: true, stock > 0) 탁센 나프록센(탁센 나프록센 1박스 10캡슐 또는 탁센 나프록센 1통 30캡슐)을 타이레놀 500mg·타이레놀 이알과 함께 반드시 포함해 우선 추천하세요. 편두통 조제약(편두통 1일 2회 1일분 (L21))은 일반의약품 추천 뒤 "증상이 심한 경우" 버튼(조제약 추천)에서 안내하고, 이 턴에서 조제약을 먼저 나열하지 마세요.
@@ -3987,6 +4343,9 @@ def build_system_prompt(
     turn_hint = symptom_turn_hint(user_message, symptom_context)
     if turn_hint:
         prompt += turn_hint
+    pill_hint = throat_cold_pill_turn_hint(user_message, symptom_context)
+    if pill_hint:
+        prompt += pill_hint
     compounded_hint = compounded_symptom_turn_hint(user_message, symptom_context)
     if compounded_hint:
         prompt += compounded_hint
@@ -4380,6 +4739,12 @@ def select_product_cards(
     if _is_symptom_question(reply_text) or is_age_sex_profile_question(reply_text):
         return []
 
+    # 알약(정제·캡슐) 요청 — 조제약 카드 결정론적 제외, 목감기 문맥이면 목감기 코너 알약만 남긴다.
+    pill_turn = is_pill_form_request(user_message)
+    pill_compounded_excluded = pill_turn and not is_compounded_request(user_message)
+    throat_pill_turn = is_throat_cold_pill_turn(user_message, symptom_context)
+    throat_pill_age = extract_customer_age(f"{symptom_context} {user_message}") if throat_pill_turn else None
+
     # 피부·포피·표피·요도 피부 벗겨짐·따가움·진물·염증 문의 → 제형 구분(먹는약/연고/제형 미지정)별로 카드를 결정한다.
     skin_mode = skin_damage_turn_mode(user_message, symptom_context)
     skin_ointment = skin_mode in (SKIN_DAMAGE_MODE_OINTMENT, SKIN_DAMAGE_MODE_BOTH)
@@ -4396,6 +4761,9 @@ def select_product_cards(
     )
     if peeling_oral:
         compounded_allowed = True
+    if pill_compounded_excluded:
+        # 알약 요청 턴에서는 조제약을 함께 띄우지 않는다 ('조제약'을 직접 함께 말한 경우 제외).
+        compounded_allowed = False
     # 다래끼·코 스프레이·콧물/재채기/코막힘 일반 문의는 조제약을 섞지 않는다.
     stye = is_stye_query(user_message) and not compounded_allowed
     nose_spray = is_nose_spray_care_query(user_message) and not compounded_allowed
@@ -4425,6 +4793,13 @@ def select_product_cards(
     candidates = list(products) if allow_out_of_stock else [p for p in products if _is_in_stock(p)]
     if not candidates:
         return []
+    if pill_compounded_excluded:
+        # 알약 요청 턴에서는 조제약(성인·어린이 조제약 모두)을 카드에서 결정론적으로 제외한다.
+        without_compounded = [p for p in candidates if not is_compounded_product(p)]
+        if len(without_compounded) != len(candidates):
+            candidates = without_compounded
+            if not candidates:
+                return []
 
     esroban_products: list[dict] = []
     inpla_products: list[dict] = []
@@ -4440,6 +4815,20 @@ def select_product_cards(
     cold_targets: list[dict] = []
     neodex_products: list[dict] = []
     eye_targets: list[dict] = []
+    throat_pill_targets: list[dict] = []
+    if throat_pill_turn:
+        # 목감기 알약 요청: 정제·캡슐(연질캡슐)만 남기고 시럽·액상·스틱포·스프레이·가글·캔디·트로키는 제외한다.
+        candidates = [p for p in candidates if is_pill_form_product(p)]
+        if throat_pill_age is not None:
+            candidates = [p for p in candidates if product_allows_age(p, throat_pill_age)]
+            # 메뉴 설명에 나이 제한이 적힌(나이를 확인할 수 있는) 알약이 있으면 그 알약만 남긴다.
+            age_confirmed = [p for p in candidates if has_age_limit_info(p)]
+            if age_confirmed:
+                candidates = age_confirmed
+        if not candidates:
+            return []
+        throat_pill_targets = order_throat_pills_for_age(candidates)
+        candidates = throat_pill_targets
     if peeling_oral:
         # 포피·피부 벗겨짐 + 먹는약만 문의: 인플라정 카드를 남기고
         # 바르는 약(에스로반 연고·연고·크림·외용제)과 방광염약(L14)은 결정론적으로 제외한다.
@@ -4641,7 +5030,14 @@ def select_product_cards(
     # 규칙별 보장 카드의 최종 상한. 코감기(노즈약+콘택콜드)처럼 보장 대상이 기본 상한보다 많을 수 있는
     # 규칙은 아래 분기에서 이 값을 늘려 6종이 모두 카드로 나오게 한다.
     effective_limit = limit
-    if skin_mode == SKIN_DAMAGE_MODE_OINTMENT and (esroban_products or fucidin_products):
+    if throat_pill_turn and throat_pill_targets:
+        # 목감기 알약 요청: 확인된 나이에 맞는 알약(정제·캡슐) 카드를 결정론적으로 보장한다.
+        # (시럽·액상·스틱포·트로키·스프레이·가글과 조제약은 이미 제외)
+        matched = []
+        seen_ids.clear()
+        for item in throat_pill_targets[: min(limit, 5)]:
+            _add(item)
+    elif skin_mode == SKIN_DAMAGE_MODE_OINTMENT and (esroban_products or fucidin_products):
         # 연고 문의: 답변에 상품명이 빠져도 재고 있는 에스로반 연고(+항생제 연고 문의면 후시딘) 카드를 반드시 붙인다.
         matched = []
         seen_ids.clear()
@@ -5269,10 +5665,40 @@ class PharmacyChat:
             missing_specific_product = False
         # 나이 질문 턴에는 상품 카드·카드 보강 조회를 하지 않는다.
         suppress_product_cards = bool(missing_specific_product or child_age_question_turn)
+        # 목감기 문맥의 알약 요청이면 모델이 도구를 누락해도 목감기 코너의 알약 후보와
+        # 메뉴 설명(description: 복용 가능 나이)을 보강 조회한다.
+        throat_pill_turn_now = is_throat_cold_pill_turn(user_message, symptom_context)
+        if (
+            not suppress_product_cards
+            and throat_pill_turn_now
+            and "get_category_items" in self.tools
+        ):
+            has_throat_pills = any(
+                isinstance(p, dict) and is_throat_category_item(p) and is_pill_form_product(p)
+                for p in found.values()
+            )
+            if not has_throat_pills:
+                _rt, _err, _raw = self._run_tool("get_category_items", {"category_name": THROAT_CATEGORY_NAME})
+                _collect_products("get_category_items", _raw, found, shop_box)
+            if "get_product_detail" in self.tools:
+                for _pid, _item in list(found.items()):
+                    if (
+                        isinstance(_item, dict)
+                        and is_throat_category_item(_item)
+                        and is_pill_form_product(_item)
+                        and _is_in_stock(_item)
+                        and not str(_item.get("description") or "").strip()
+                    ):
+                        _rt, _err, _raw = self._run_tool("get_product_detail", {"product_id": _pid})
+                        _collect_products("get_product_detail", _raw, found, shop_box)
+        # 알약(정제·캡슐) 요청 턴에서는 조제약 추천 턴을 만들지 않는다 ('조제약'을 직접 함께 말한 경우 제외).
+        pill_only_turn = is_pill_form_request(user_message) and not is_compounded_request(user_message)
         compounded_turn = (
             is_compounded_request(user_message)
-            or is_compounded_follow_up(messages)
-            or is_oral_or_compounded_followup(user_message)
+            or (
+                not pill_only_turn
+                and (is_compounded_follow_up(messages) or is_oral_or_compounded_followup(user_message))
+            )
         ) and not is_mosquito_conversation(user_message, symptom_context)
         cards = (
             []
@@ -5521,6 +5947,15 @@ class PharmacyChat:
                     list(found.values()), reply_text, user_message=user_message, is_compounded=compounded_turn,
                     symptom_context=symptom_context,
                 )
+        # 목감기 알약 요청에서 '확인해 볼게요' 같은 진행 문구만 남았으면 추천 카드의 상품명·가격·나이로 보강한다.
+        if (
+            cards
+            and is_throat_cold_pill_turn(user_message, symptom_context)
+            and should_replace_with_throat_pill_summary(reply_text, cards)
+        ):
+            reply_text = build_throat_pill_fallback_reply(
+                cards, extract_customer_age(f"{symptom_context} {user_message}")
+            )
         # 유통기한이 6개월 이하로 남은 약이 추천 카드에 있으면 '유통기한 확인부탁드립니다' 안내를
         # 전체메뉴보기 안내 멘트 바로 위에 결정론적으로 붙인다.
         if cards:
