@@ -213,7 +213,7 @@ def test_chat_tool_use_loop_calls_deliveryk_and_returns_cards(client, install_fa
     assert len(fake.messages.calls) == 2
     first = fake.messages.calls[0]
     assert first["model"] == "claude-sonnet-5-5"
-    assert [t["name"] for t in first["tools"]] == TOOL_NAMES + ["check_delivery_fee"]
+    assert [t["name"] for t in first["tools"]] == TOOL_NAMES + ["check_delivery_fee", "get_product_detail"]
     assert first["thinking"] == {"type": "between_tools"}
     assert "실시간" in first["system"] and "우리약국" in first["system"]
     assert first["messages"] == [{"role": "user", "content": "타이레놀 얼마예요?"}]
@@ -1264,7 +1264,7 @@ def test_system_prompt_has_delivery_fee_button_and_check_tool_guidance():
     assert "summary_message" in prompt
     assert "500,000동 이상" in prompt and "500,000동 미만" in prompt
     tool_names = [t["name"] for t in ai_chat.TOOL_SPECS]
-    assert tool_names == TOOL_NAMES + ["check_delivery_fee"]
+    assert tool_names == TOOL_NAMES + ["check_delivery_fee", "get_product_detail"]
     spec = next(t for t in ai_chat.TOOL_SPECS if t["name"] == "check_delivery_fee")
     assert set(spec["input_schema"]["properties"]) == {"address", "lat", "lng", "subtotal_vnd"}
     assert "summary_message" in spec["description"]

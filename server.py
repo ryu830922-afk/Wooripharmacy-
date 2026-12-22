@@ -1461,6 +1461,28 @@ def get_sold_out_items() -> str:
         return _error(f"품절·판매중지 목록을 불러오는 중 오류가 발생했습니다: {exc}")
 
 
+def get_product_detail(product_id: str = "") -> str:
+    """채팅 상담용 상품 상세 도구 — 상품 id 의 실제 배달K 메뉴 설명(description)·옵션을 조회한다.
+
+    get_category_items 결과에는 상품 설명(description)이 없으므로, 약을 추천하기 전에 이 도구로
+    실제 메뉴 설명(효능·적응증·복용법·주의사항)을 확인해 손님 증상과 맞는 약인지 확인한다.
+    (MCP 도구 목록이 아니라 /api/chat AI 상담 도구로만 등록된다 — check_delivery_fee 와 같다)
+    """
+    pid = str(product_id if isinstance(product_id, str) else (product_id or "")).strip()
+    if not pid:
+        return _error("상품 ID(product_id)를 입력해 주세요. search_menu·get_category_items 결과의 id 를 넣어 주세요.")
+    try:
+        item = client.get_product_detail(pid)
+    except DeliveryKError as exc:
+        return _error(f"배달K 상품 상세를 불러오지 못했습니다: {exc}")
+    except Exception as exc:  # noqa: BLE001 - 도구 오류는 메시지로 돌려준다
+        log.exception("get_product_detail 실패")
+        return _error(f"상품 상세를 불러오는 중 오류가 발생했습니다: {exc}")
+    if not item:
+        return _error(f"'{pid}' 상품을 찾지 못했습니다.")
+    return _dumps({"product": item, "product_id": pid})
+
+
 # ---------------------------------------------------------------------------
 # 상태 확인용 HTTP 라우트
 # ---------------------------------------------------------------------------
@@ -1675,6 +1697,7 @@ chat_service = PharmacyChat({
     "get_category_items": get_category_items,
     "get_sold_out_items": get_sold_out_items,
     "check_delivery_fee": check_delivery_fee,
+    "get_product_detail": get_product_detail,
 })
 
 

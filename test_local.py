@@ -575,6 +575,25 @@ def main() -> int:
               "search_menu 스키마에 query 필수")
         cat_schema = tools["get_category_items"].inputSchema
         check("category_name" in cat_schema.get("properties", {}), "get_category_items 스키마에 category_name")
+        # /api/chat 전용 상품 상세 도구 — get_category_items 에 없는 description 을 조회한다
+        t_detail = json.loads(server.get_product_detail("104"))
+        check(
+            t_detail["product"]["id"] == "104" and "기본 3일분" in t_detail["product"].get("description", ""),
+            "get_product_detail 도구 JSON 응답(description 포함)",
+        )
+        t_detail_err = json.loads(server.get_product_detail(""))
+        check("error" in t_detail_err, "get_product_detail 빈 ID → error JSON")
+        from datetime import date as _date  # noqa: E402
+        check(
+            ai_chat.is_expiry_within_months("네오덱스 안연고 5g (유통기한 2027-04-22)", _date(2026, 12, 22))
+            and ai_chat.is_expiry_within_months("판텍큐 노즈연질캡슐 1박스 10캡슐 (유통기한 2027-06-19)", _date(2026, 12, 22))
+            and not ai_chat.is_expiry_within_months("옵티마이 점안액(토브라마이신) (유통기한 2027-06-26)", _date(2026, 12, 22))
+            and not ai_chat.is_expiry_within_months("V.Rohto Lycee V. 론토 리세 (유통기한 2027-11-25)", _date(2026, 12, 22))
+            and ai_chat.EXPIRY_CHECK_NOTICE_TEXT in ai_chat.append_expiry_check_notice(
+                "추천해요.", [{"name": "네오덱스 안연고 5g (유통기한 2027-04-22)"}], today=_date(2026, 12, 22)
+            ),
+            "유통기한 6개월 이하 확인 안내(오프라인)",
+        )
         check(all(r["method"] == "GET" for r in fake.requests), "도구 실행 후에도 모든 요청 GET")
 
         # ------------------------------------------------------------------
