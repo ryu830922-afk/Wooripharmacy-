@@ -2398,13 +2398,32 @@ _ARTIFICIAL_TEAR_NAME_KEYWORDS = (
     "인공눈물", "큐티스", "아이엔젤", "산레인", "sanlein", "시스테인", "하이드레이션", "systane",
 )
 _ROHTO_NAME_KEYWORDS = ("rohto", "로토", "론토")
+# 판매중지된 Rohto 상품(추천 금지)
+_ROHTO_STOPPED_NAME_KEYWORDS = (
+    "mineral tear", "미네랄 티어", "antibacterial", "항균", "rohto new", "로토 뉴", "로토뉴",
+)
+# 눈 증상 표현 — 이번 메시지에 '눈'이 없어도 앞선 대화가 눈 문의면 이어받는다.
+_EYE_FATIGUE_SYMPTOM_KEYWORDS = ("피로", "피곤", "뻐근", "침침")
+_EYE_DRY_SYMPTOM_KEYWORDS = ("건조", "뻑뻑", "마른눈", "눈이마르", "눈이말라", "불편감")
+_EYE_REDNESS_SYMPTOM_KEYWORDS = ("충혈", "가렵", "가려움", "가려워", "가려운", "가려우")
+_EYE_IRRITATION_SYMPTOM_KEYWORDS = ("이물감", "이물질")
 # 카드 보장 시 우선순위 (앞에 있을수록 먼저)
 _EYE_FATIGUE_PRIORITY = (
     "산코바", "로토 비타민", "rohto vitamin", "lycee", "리세", "dryeye", "큐티스",
     "비줄라이즈", "드라이 에이드", "산레인", "sanlein", "시스테인", "아이엔젤",
 )
+# 눈 건조·뻑뻑·불편감 → 인공눈물 종류를 항상 앞순위로, 건조용 Rohto·비줄라이즈는 그다음
 _EYE_DRY_PRIORITY = (
-    "큐티스", "산레인", "sanlein", "아이엔젤", "시스테인", "dryeye", "드라이 에이드", "비줄라이즈",
+    "큐티스", "산레인", "sanlein", "아이엔젤", "시스테인",
+    "dryeye", "v.로토 드라이", "드라이 에이드", "비줄라이즈",
+)
+# 눈 충혈·가려움 → 로토(Rohto) 계열, 특히 V.Rohto Lycee(론토 리세)를 최우선 1순위로
+_EYE_REDNESS_PRIORITY = (
+    "lycee", "리세", "로토 비타민", "rohto vitamin", "dryeye", "v.로토 드라이", "드라이 에이드",
+)
+# 눈 이물감 → 로토(Rohto) 계열, 수분·보습 계열을 앞순위로
+_EYE_IRRITATION_PRIORITY = (
+    "dryeye", "v.로토 드라이", "드라이 에이드", "lycee", "리세", "로토 비타민", "rohto vitamin",
 )
 
 
@@ -2437,6 +2456,16 @@ def is_rohto_product(item: Any) -> bool:
         return False
     name = _compact_text(item.get("name"))
     return any(k in name for k in _ROHTO_NAME_KEYWORDS)
+
+
+def is_eye_rohto_product(item: Any) -> bool:
+    """상품이 판매중인 로토(Rohto) 계열 안약인지 (판매중지 로토·렌즈 보존액·안대·항생제 점안액 제외)."""
+    if not is_eye_drop_product(item) or not is_rohto_product(item):
+        return False
+    name = _compact_text(item.get("name"))
+    if any(_compact_text(k) in name for k in _ROHTO_STOPPED_NAME_KEYWORDS):
+        return False
+    return True
 
 
 def is_artificial_tear_product(item: Any) -> bool:
@@ -2477,26 +2506,72 @@ def _eye_priority_rank(item: dict, keywords: tuple[str, ...]) -> int:
     return len(keywords)
 
 
+_EYE_CARD_KINDS = ("fatigue", "dry", "redness", "irritation")
+_EYE_KIND_PRODUCT_PREDICATES = {
+    "fatigue": is_eye_fatigue_product,
+    "dry": is_eye_dry_product,
+    "redness": is_eye_rohto_product,
+    "irritation": is_eye_rohto_product,
+}
+_EYE_KIND_PRIORITIES = {
+    "fatigue": _EYE_FATIGUE_PRIORITY,
+    "dry": _EYE_DRY_PRIORITY,
+    "redness": _EYE_REDNESS_PRIORITY,
+    "irritation": _EYE_IRRITATION_PRIORITY,
+}
+_EYE_KIND_SEARCH_QUERIES = {
+    "fatigue": ("산코바", "로토", "인공눈물"),
+    "dry": ("인공눈물", "산레인", "로토 드라이"),
+    "redness": ("리세", "론토", "로토"),
+    "irritation": ("로토", "드라이", "리세"),
+}
+
+
+def _has_eye_query_context(text: Any) -> bool:
+    compact = _compact_text(text)
+    return bool(compact) and any(k in compact for k in _EYE_QUERY_CONTEXT_KEYWORDS)
+
+
 def is_eye_fatigue_query(text: Any) -> bool:
     """'눈이 피로해요'·'눈피로 안약 있나요?'처럼 눈 피로(피곤·뻐근·침침) 증상으로 안약을 찾는 문의인지."""
     compact = _compact_text(text)
     if not compact or is_stye_query(text):
         return False
-    if not any(k in compact for k in _EYE_QUERY_CONTEXT_KEYWORDS):
+    if not _has_eye_query_context(text):
         return False
-    return any(k in compact for k in ("피로", "피곤", "뻐근", "침침"))
+    return any(k in compact for k in _EYE_FATIGUE_SYMPTOM_KEYWORDS)
 
 
 def is_eye_dry_query(text: Any) -> bool:
-    """'눈이 건조해요'·'눈이 뻑뻑해요'처럼 눈 건조·뻑뻑 증상으로 안약을 찾는 문의인지."""
+    """'눈이 건조해요'·'눈이 뻑뻑해요'·'눈에 불편감이 있어요'처럼 눈 건조·뻑뻑·불편감 증상 문의인지."""
     compact = _compact_text(text)
     if not compact or is_stye_query(text):
         return False
-    if not any(k in compact for k in _EYE_QUERY_CONTEXT_KEYWORDS):
+    if not _has_eye_query_context(text):
         return False
     if is_eye_fatigue_query(text):
         return False
-    return any(k in compact for k in ("건조", "뻑뻑", "마른눈", "눈이마르", "눈이말라"))
+    return any(k in compact for k in _EYE_DRY_SYMPTOM_KEYWORDS)
+
+
+def is_eye_redness_query(text: Any) -> bool:
+    """'눈이 충혈됐어요'·'눈이 가려워요'처럼 눈 충혈·가려움 증상으로 안약을 찾는 문의인지 (로토(Rohto) 우선)."""
+    compact = _compact_text(text)
+    if not compact or is_stye_query(text) or is_eye_area_wound_query(text):
+        return False
+    if not _has_eye_query_context(text):
+        return False
+    return any(k in compact for k in _EYE_REDNESS_SYMPTOM_KEYWORDS)
+
+
+def is_eye_irritation_query(text: Any) -> bool:
+    """'눈에 이물감 있어요'처럼 눈 이물감 증상으로 안약을 찾는 문의인지 (로토(Rohto) 우선)."""
+    compact = _compact_text(text)
+    if not compact or is_stye_query(text) or is_eye_area_wound_query(text):
+        return False
+    if not _has_eye_query_context(text):
+        return False
+    return any(k in compact for k in _EYE_IRRITATION_SYMPTOM_KEYWORDS)
 
 
 def is_eye_family_query(text: Any) -> bool:
@@ -2524,29 +2599,51 @@ def is_broad_eye_discomfort_query(text: Any) -> bool:
 
 
 def eye_symptom_kind(user_message: Any, symptom_context: str = "") -> str:
-    """이번 턴(+앞선 대화 문맥)의 눈 안약 증상 종류: 'fatigue' | 'dry' | ''."""
+    """이번 턴(+앞선 대화 문맥)의 눈 안약 증상 종류: 'fatigue' | 'dry' | 'redness' | 'irritation' | ''."""
     text = str(user_message or "")
-    if is_stye_query(text):
+    if is_stye_query(text) or is_eye_area_wound_query(text):
         return ""
     if is_eye_fatigue_query(text):
         return "fatigue"
     if is_eye_dry_query(text):
         return "dry"
+    if is_eye_redness_query(text):
+        return "redness"
+    if is_eye_irritation_query(text):
+        return "irritation"
+    context = str(symptom_context or "")
     # '인공눈물 종류랑 Rohto 종류 중에…'처럼 제품군만 말하면 앞선 대화의 증상을 이어받는다.
     if is_eye_family_query(text):
-        context = str(symptom_context or "")
-        if is_eye_fatigue_query(context):
+        for kind, checker in (
+            ("fatigue", is_eye_fatigue_query),
+            ("dry", is_eye_dry_query),
+            ("redness", is_eye_redness_query),
+            ("irritation", is_eye_irritation_query),
+        ):
+            if checker(context):
+                return kind
+    # 눈 포괄 질문 뒤 후속 응답('충혈', '이물감', '건조해요' 등)처럼 이번 메시지에 '눈'이 없어도
+    # 앞선 대화가 눈 문의면 증상 답변을 이어받는다.
+    if not _has_eye_query_context(text) and _has_eye_query_context(context):
+        compact = _compact_text(text)
+        if any(k in compact for k in _EYE_FATIGUE_SYMPTOM_KEYWORDS):
             return "fatigue"
-        if is_eye_dry_query(context):
+        if any(k in compact for k in _EYE_DRY_SYMPTOM_KEYWORDS):
             return "dry"
+        if any(k in compact for k in _EYE_REDNESS_SYMPTOM_KEYWORDS):
+            return "redness"
+        if any(k in compact for k in _EYE_IRRITATION_SYMPTOM_KEYWORDS):
+            return "irritation"
     return ""
 
 
 def is_eye_symptom_query(text: Any) -> bool:
-    """눈 피로·건조·포괄 불편·인공눈물/로토 제품군 문의(특정 제품명 미보유 가드 제외용)."""
+    """눈 피로·건조·불편감·충혈·가려움·이물감·포괄 불편·인공눈물/로토 제품군 문의(특정 제품명 미보유 가드 제외용)."""
     return bool(
         is_eye_fatigue_query(text)
         or is_eye_dry_query(text)
+        or is_eye_redness_query(text)
+        or is_eye_irritation_query(text)
         or is_broad_eye_discomfort_query(text)
         or is_eye_family_query(text)
     )
@@ -2584,9 +2681,11 @@ def is_eye_symptom_unspecified_query(text: Any) -> bool:
     """구체 증상 없이 눈 불편함만 말했거나 인공눈물·로토 제품군만 말하고 증상을 말하지 않은 문의(먼저 되묻기)."""
     if is_eye_area_wound_query(text):
         return False
+    if eye_symptom_kind(text):
+        return False
     if is_broad_eye_discomfort_query(text):
         return True
-    return is_eye_family_query(text) and not eye_symptom_kind(text)
+    return is_eye_family_query(text)
 
 
 def is_nose_cold_symptom_query(text: Any) -> bool:
@@ -2841,14 +2940,36 @@ EYE_FATIGUE_TURN_HINT = (
     "- 다래끼 규칙(배노신·옵티마이·시크린원)과 섞지 말고, 옵티마이 점안액·시크린원 점안액은 눈 피로 추천에 넣지 마세요."
 )
 EYE_DRY_TURN_HINT = (
-    "\n\n## 이번 손님 메시지 — 눈 건조·뻑뻑 증상 안약 문의 (인공눈물 종류 + 건조용 로토)\n"
-    "- 이번 손님은 눈이 건조하거나 뻑뻑한 증상에 쓸 안약을 찾고 있습니다.\n"
+    "\n\n## 이번 손님 메시지 — 눈 건조·뻑뻑·불편감 증상 안약 문의 (인공눈물 종류 최우선)\n"
+    "- 이번 손님은 눈이 건조하거나 뻑뻑하거나 불편감이 있는 증상에 쓸 안약을 찾고 있습니다.\n"
     "- 먼저 get_category_items(category_name=\"안약/안연고/안대(렌즈세척제포함)\")로 매장의 안약 전체를 조회하세요.\n"
-    "- 재고 있는(in_stock: true) 인공눈물 종류를 우선 추천하세요: 인공눈물 큐티스 1병 15ml, "
+    "- 재고 있는(in_stock: true) 인공눈물 종류를 최우선(1순위)으로 추천하세요: 인공눈물 큐티스 1병 15ml, "
     "Sanlein 산레인 0,1% (나트리 히알루로네이트 0,1%), Sanlein 0.1% santen 점안액 일회용 (0.4ml*30개), "
     "프렌즈 아이엔젤 1박스 30개입, 시스테인 하이드레이션 SYSTANE HYDRATION 10ml.\n"
     "- 건조용 Rohto 제품(V.Rohto Dryeye V.로토 드라이, 로토 드라이 에이드 ROHTO 10ml)과 "
-    "비줄라이즈 쿨링 &수딩 점안액도 함께 추천할 수 있습니다.\n"
+    "비줄라이즈 쿨링 &수딩 점안액은 인공눈물 다음에 함께 안내할 수 있습니다. (인공눈물보다 먼저 추천하지 마세요)\n"
+    "- 정확한 상품명 그대로 답변에 적어 [담기] 카드가 뜨게 하세요.\n"
+    "- 판매중지 상품(V.Rohto New·V.Rohto Mineral Tear·V.Rohto antibacterial)과 렌즈 보존액·안대·"
+    "옵티마이/시크린원(다래끼·결막염 점안액)은 추천하지 마세요."
+)
+EYE_REDNESS_TURN_HINT = (
+    "\n\n## 이번 손님 메시지 — 눈 충혈·가려움 증상 안약 문의 (로토(Rohto) 계열 · V.Rohto Lycee 최우선)\n"
+    "- 이번 손님은 눈이 충혈되거나 가려운 증상에 쓸 안약을 찾고 있습니다.\n"
+    "- 먼저 get_category_items(category_name=\"안약/안연고/안대(렌즈세척제포함)\")로 매장의 안약 전체를 조회하세요.\n"
+    "- 재고 있는(in_stock: true) 로토(Rohto) 계열 안약을 추천하세요. 충혈·가려움에는 "
+    "V.Rohto Lycee V. 론토 리세(충혈·가려움·눈의 피로)를 최우선 1순위로 안내하고, "
+    "V.ROHTO vitamin V.로토 비타민, V.Rohto Dryeye V.로토 드라이, 로토 드라이 에이드 ROHTO 10ml도 함께 추천할 수 있습니다.\n"
+    "- 정확한 상품명 그대로 답변에 적어 [담기] 카드가 뜨게 하세요.\n"
+    "- 판매중지 상품(V.Rohto New·V.Rohto Mineral Tear·V.Rohto antibacterial)과 렌즈 보존액·안대·"
+    "옵티마이/시크린원(다래끼·결막염 점안액)은 추천하지 마세요."
+)
+EYE_IRRITATION_TURN_HINT = (
+    "\n\n## 이번 손님 메시지 — 눈 이물감 증상 안약 문의 (로토(Rohto) 계열)\n"
+    "- 이번 손님은 눈에 이물감이 느껴지는 증상에 쓸 안약을 찾고 있습니다.\n"
+    "- 먼저 get_category_items(category_name=\"안약/안연고/안대(렌즈세척제포함)\")로 매장의 안약 전체를 조회하세요.\n"
+    "- 재고 있는(in_stock: true) 로토(Rohto) 계열 안약을 추천하세요: V.Rohto Dryeye V.로토 드라이"
+    "(건조하고 피곤한 눈에 수분 공급), 로토 드라이 에이드 ROHTO 10ml, V.Rohto Lycee V. 론토 리세, "
+    "V.ROHTO vitamin V.로토 비타민.\n"
     "- 정확한 상품명 그대로 답변에 적어 [담기] 카드가 뜨게 하세요.\n"
     "- 판매중지 상품(V.Rohto New·V.Rohto Mineral Tear·V.Rohto antibacterial)과 렌즈 보존액·안대·"
     "옵티마이/시크린원(다래끼·결막염 점안액)은 추천하지 마세요."
@@ -2856,10 +2977,10 @@ EYE_DRY_TURN_HINT = (
 EYE_EMPTY_SYMPTOM_TURN_HINT = (
     "\n\n## 이번 손님 메시지 — 눈 불편 포괄 문의 (구체 증상 먼저 되묻기 · 미보유 안내 금지)\n"
     "- 손님이 눈의 구체적인 증상을 말하지 않고 \"눈 안이 불편하다\"처럼 포괄적으로만 말했거나, "
-    "\"인공눈물·로토(Rohto) 종류 중 증상에 맞는 약\"을 묻고 있습니다.\n"
+    "눈 안약 종류만 말하고 어떤 증상인지 말하지 않았습니다.\n"
     "- 절대 \"저희 약국에는 해당 약이 없습니다.\"라고 답하지 마세요. 도구를 호출하거나 상품을 바로 추천하지 말고, 먼저 구체적인 증상을 되물으세요.\n"
-    "- 예: \"눈 안이 어떤 식으로 불편하신가요? (피로·건조·충혈·가려움·눈곱·이물감 등) 어떤 증상인지 알려주시면 인공눈물·로토 제품 중 맞는 안약을 추천해 드릴게요.\"\n"
-    "- 증상을 답해 주시면 피로에는 로토(비타민·리세·드라이)와 큐티스, 건조·뻑뻑에는 인공눈물(큐티스·산레인·아이엔젤·시스테인 하이드레이션)과 로토 드라이 계열을 추천하세요.\n"
+    "- 되묻는 문구에는 제품명·브랜드명을 절대 넣지 말고 증상만 물어보세요.\n"
+    "- 예: \"눈 안이 어떤 식으로 불편하신가요? 피로·건조·충혈·가려움·눈곱·이물감·통증 중 어떤 증상인지 알려주세요.\"\n"
     "- 이 되묻기 턴에는 상품 카드 0개·조제약 버튼 0개로 답하세요."
 )
 NEODEX_TURN_HINT = (
@@ -2887,6 +3008,10 @@ def eye_symptom_turn_hint(user_message: Any, symptom_context: str = "") -> str:
         return EYE_FATIGUE_TURN_HINT
     if kind == "dry":
         return EYE_DRY_TURN_HINT
+    if kind == "redness":
+        return EYE_REDNESS_TURN_HINT
+    if kind == "irritation":
+        return EYE_IRRITATION_TURN_HINT
     if is_eye_symptom_unspecified_query(text):
         return EYE_EMPTY_SYMPTOM_TURN_HINT
     return ""
@@ -3470,11 +3595,13 @@ def build_system_prompt(
 - 일반 다래끼 문의에서는 조제약(눈 다래끼 1일 2회 3일분 (L12))을 조회하거나 추천하지 말고, 손님이 직접 조제약을 요청하거나 "증상이 심한 경우" 버튼을 누를 때만 조제약을 안내하세요. (일반 추천 카드가 있을 때 "증상이 심한 경우" 버튼은 기존 규칙대로 자동으로 붙습니다)
 - 품절·판매중지 상품은 추천하지 마세요.
 
-## 눈 안약 규칙 — 눈 피로·건조 (로토(Rohto) · 인공눈물 종류) · 눈 옆·눈가 상처 (네오덱스 안연고)
+## 눈 안약 규칙 — 눈 피로·건조·불편감·충혈·가려움·이물감 (로토(Rohto) · 인공눈물 종류) · 눈 옆·눈가 상처 (네오덱스 안연고)
 - 눈 안약은 반드시 get_category_items(category_name="안약/안연고/안대(렌즈세척제포함)")로 조회한 재고 있는(in_stock: true) 상품만 추천하고, 정확한 상품명 그대로 답변에 적어 [담기] 카드가 뜨게 하세요.
 - 눈 피로·눈이 피곤·뻐근·침침: 로토(Rohto) 계열 눈피로용(산코바 5ml(비타민 B12·눈의 피로 완화), V.ROHTO vitamin V.로토 비타민, V.Rohto Lycee V. 론토 리세, V.Rohto Dryeye V.로토 드라이)과 인공눈물 중 눈의 피로에 쓰는 인공눈물 큐티스 1병 15ml, 비줄라이즈 쿨링 &수딩 점안액을 추천하세요.
-- 눈 건조·뻑뻑: 인공눈물 종류(인공눈물 큐티스 1병 15ml, Sanlein 산레인 0,1% (나트리 히알루로네이트 0,1%), Sanlein 0.1% santen 점안액 일회용 (0.4ml*30개), 프렌즈 아이엔젤 1박스 30개입, 시스테인 하이드레이션 SYSTANE HYDRATION 10ml)를 우선 추천하고, 건조용 Rohto(V.Rohto Dryeye V.로토 드라이, 로토 드라이 에이드 ROHTO 10ml)를 함께 추천하세요.
-- 인공눈물 종류랑 Rohto 종류 중 증상에 맞는 약을 물으면 증상을 먼저 확인해 위 기준으로 추천하세요. 판매중지 상품(V.Rohto New, V.Rohto Mineral Tear, V.Rohto antibacterial)과 렌즈 보존액·안대는 추천하지 마세요. 다래끼 규칙(배노신·옵티마이·시크린원)과 섞지 말고, 옵티마이 점안액(항생제)·시크린원 점안액은 눈 피로·건조 추천에 넣지 마세요.
+- 눈 건조·뻑뻑·불편감: 인공눈물 종류(인공눈물 큐티스 1병 15ml, Sanlein 산레인 0,1% (나트리 히알루로네이트 0,1%), Sanlein 0.1% santen 점안액 일회용 (0.4ml*30개), 프렌즈 아이엔젤 1박스 30개입, 시스테인 하이드레이션 SYSTANE HYDRATION 10ml)를 항상 최우선(1순위)으로 먼저 추천하고, 건조용 Rohto(V.Rohto Dryeye V.로토 드라이, 로토 드라이 에이드 ROHTO 10ml)와 비줄라이즈 쿨링 &수딩 점안액은 그다음에 함께 안내하세요.
+- 눈 충혈·가려움: 로토(Rohto) 계열 안약 중 증상에 맞는 약을 추천하세요. V.Rohto Lycee V. 론토 리세(충혈·가려움·눈의 피로)를 최우선 1순위로 안내하고, V.ROHTO vitamin V.로토 비타민, V.Rohto Dryeye V.로토 드라이, 로토 드라이 에이드 ROHTO 10ml도 함께 추천할 수 있습니다.
+- 눈 이물감: 인공눈물이 아니라 로토(Rohto) 계열 안약 중 증상에 맞는 약을 추천하세요. V.Rohto Dryeye V.로토 드라이, 로토 드라이 에이드 ROHTO 10ml, V.Rohto Lycee V. 론토 리세, V.ROHTO vitamin V.로토 비타민 순으로 안내하세요.
+- 인공눈물 종류랑 Rohto 종류 중 증상에 맞는 약을 물으면 증상을 먼저 확인해 위 기준으로 추천하세요. 판매중지 상품(V.Rohto New, V.Rohto Mineral Tear, V.Rohto antibacterial)과 렌즈 보존액·안대는 추천하지 마세요. 다래끼 규칙(배노신·옵티마이·시크린원)과 섞지 말고, 옵티마이 점안액(항생제)·시크린원 점안액은 눈 피로·건조·충혈 추천에 넣지 마세요.
 - 눈 옆·눈가·눈꺼풀 근처의 상처·찢어짐·긁힘·까짐·벗겨짐·따가움: 일반 피부 연고 규칙(에스로반 연고 10g·인플라정)보다 이 규칙을 먼저 적용해, 재고 있는 '네오덱스 안연고 5g (유통기한 2027-04-22)'(눈 주변 상처용 안연고)을 가장 먼저 추천하세요. 이 문의에서는 에스로반 연고 10g·인플라정·방광염약 (L14)·요도염 조제약 (L22)을 추천하거나 언급하지 마세요.
 
 ## 콧물 · 재채기 · 코막힘 규칙 (코감기 코너 노즈약 + 콘택콜드 + 코감기 콤보) · 코 스프레이 규칙 (코앤쿨 · 오트리빈)
@@ -3499,9 +3626,9 @@ def build_system_prompt(
 
 ## 포괄적 증상 문의 — 먼저 구체 증상 되묻기 (미보유 안내 금지)
 - 손님이 "눈 안이 불편하다", "눈안이 불편한데 넣을수 있는 안약이 있나요?", "속이 불편하다", "귀가 먹먹하다", "피부가 이상하다"처럼 구체적인 양상 없이 포괄적으로만 증상을 말하면 절대 "저희 약국에는 해당 약이 없습니다."라고 끊지 마세요. 미보유 규칙은 "졸피뎀 있나요?"·"목앤스프레이 있나요?"처럼 특정 브랜드·제품명을 콕 집어 물었는데 매장에 없을 때만 적용합니다.
-- 먼저 구체적인 증상을 되물으세요. 예: "눈 안이 어떤 식으로 불편하신가요? 충혈·가려움·건조함·눈곱·이물감·통증 중 어떤 증상인지 알려주시면 맞는 안약을 추천해 드릴게요."
-- 손님이 증상을 답하면 그 증상에 맞는 재고 있는 일반의약품을 추천하세요. 예: 눈 피로 → 로토(Rohto) 눈피로용·인공눈물 큐티스, 눈 건조·뻑뻑 → 인공눈물 종류 + 건조용 로토, 눈 충혈·가려움 → 안약/안연고/안대 카테고리에서 재고 있는 안약.
-- "인공눈물 종류랑 Rohto(로토) 종류 중에 증상에 맞는 약 추천해줘"처럼 제품군만 말하고 증상을 말하지 않았으면 상품을 나열하지 말고 먼저 어떤 증상인지 되물으세요.
+- 먼저 구체적인 증상을 되물으세요. 예: "눈 안이 어떤 식으로 불편하신가요? 피로·건조·충혈·가려움·눈곱·이물감·통증 중 어떤 증상인지 알려주세요." 되묻는 문구에는 특정 제품명·브랜드명을 미리 넣지 말고 증상만 물어보세요.
+- 손님이 증상을 답하면 그 증상에 맞는 재고 있는 일반의약품을 추천하세요. 예: 눈 피로 → 로토(Rohto) 눈피로용·인공눈물 큐티스, 눈 건조·뻑뻑·불편감 → 인공눈물 종류 최우선(+건조용 로토), 눈 충혈·가려움 → 로토(Rohto) 계열(V.Rohto Lycee 최우선 1순위), 눈 이물감 → 로토(Rohto) 계열 안약.
+- "인공눈물 종류랑 Rohto(로토) 종류 중에 증상에 맞는 약 추천해줘"처럼 제품군만 말하고 증상을 말하지 않았으면 상품을 나열하지 말고 먼저 어떤 증상인지 되물으세요. (이때도 제품명·브랜드명 없이 증상만 물어보세요)
 
 ## 약사 상담 원칙
 - 의학적 진단을 하지 않습니다. 증상에 맞는 일반약 후보와 복약 정보를 안내하는 역할입니다.
@@ -4020,9 +4147,10 @@ def select_product_cards(
         neodex_products = [p for p in candidates if is_neodex_product(p)]
         if neodex_products:
             candidates = neodex_products
-    elif eye_kind in ("fatigue", "dry"):
-        # 눈 피로 → 눈 피로용 안약(로토 계열·큐티스 등), 눈 건조·뻑뻑 → 인공눈물 종류·건조용 로토
-        eye_pred = is_eye_fatigue_product if eye_kind == "fatigue" else is_eye_dry_product
+    elif eye_kind in _EYE_CARD_KINDS:
+        # 눈 피로 → 눈 피로용 안약(로토 계열·큐티스 등), 눈 건조·뻑뻑·불편감 → 인공눈물 종류·건조용 로토,
+        # 눈 충혈·가려움·이물감 → 로토(Rohto) 계열 안약
+        eye_pred = _EYE_KIND_PRODUCT_PREDICATES[eye_kind]
         eye_targets = [p for p in candidates if eye_pred(p)]
         if eye_targets:
             candidates = eye_targets
@@ -4250,14 +4378,28 @@ def select_product_cards(
             if len(matched) >= limit:
                 break
             _add(item)
-    elif eye_kind in ("fatigue", "dry") and eye_targets:
-        # 눈 피로·건조 문의: 답변에 이름이 언급된 대상 안약을 앞에 두고, 부족하면 우선순위 순으로
-        # 채워 재고 있는 눈 피로용/건조용 안약 카드가 반드시 뜨게 한다. (최대 6종)
-        priority = _EYE_FATIGUE_PRIORITY if eye_kind == "fatigue" else _EYE_DRY_PRIORITY
+    elif eye_kind in _EYE_CARD_KINDS and eye_targets:
+        # 눈 피로·건조·불편감·충혈·가려움·이물감 문의: 우선순위 순으로 채워 대상 안약 카드가 반드시 뜨게 한다. (최대 6종)
+        priority = _EYE_KIND_PRIORITIES[eye_kind]
         ordered_eye = sorted(eye_targets, key=lambda p: _eye_priority_rank(p, priority))
-        mentioned_eye = [p for p in matched if any(p is t for t in ordered_eye)]
-        mentioned_ids = {id(p) for p in mentioned_eye}
-        combined_eye = mentioned_eye + [t for t in ordered_eye if id(t) not in mentioned_ids]
+        mentioned_ids = {id(p) for p in matched}
+        if eye_kind == "dry":
+            # 눈 건조·뻑뻑·불편감 → 인공눈물 종류를 항상 앞순위로 (답변에 건조용 로토가 먼저 언급돼도 인공눈물이 먼저).
+            tear_items = [p for p in ordered_eye if is_artificial_tear_product(p)]
+            other_items = [p for p in ordered_eye if not is_artificial_tear_product(p)]
+            combined_eye = (
+                [p for p in tear_items if id(p) in mentioned_ids]
+                + [p for p in tear_items if id(p) not in mentioned_ids]
+                + [p for p in other_items if id(p) in mentioned_ids]
+                + [p for p in other_items if id(p) not in mentioned_ids]
+            )
+        elif eye_kind in ("redness", "irritation"):
+            # 충혈·가려움·이물감 → 로토(Rohto) 계열을 우선순위 순 그대로 배치(Lycee/Dryeye가 항상 맨 앞).
+            combined_eye = ordered_eye
+        else:
+            # 눈 피로 → 답변에 이름이 언급된 대상 안약을 앞에 두고, 부족하면 우선순위 순으로 채운다.
+            mentioned_eye = [p for p in ordered_eye if id(p) in mentioned_ids]
+            combined_eye = mentioned_eye + [p for p in ordered_eye if id(p) not in mentioned_ids]
         matched = []
         seen_ids.clear()
         eye_cap = min(limit, 6)
@@ -4891,22 +5033,16 @@ class PharmacyChat:
             not missing_specific_product
             and not _is_symptom_question(reply_text)
             and not is_age_sex_profile_question(reply_text)
-            and eye_kind_now
+            and eye_kind_now in _EYE_CARD_KINDS
             and not compounded_turn
-            and not any(
-                (is_eye_fatigue_product(c) if eye_kind_now == "fatigue" else is_eye_dry_product(c))
-                for c in cards
-            )
+            and not any(_EYE_KIND_PRODUCT_PREDICATES[eye_kind_now](c) for c in cards)
         ):
-            eye_pred_now = is_eye_fatigue_product if eye_kind_now == "fatigue" else is_eye_dry_product
+            eye_pred_now = _EYE_KIND_PRODUCT_PREDICATES[eye_kind_now]
             if "get_category_items" in self.tools:
                 _rt, _err, raw = self._run_tool("get_category_items", {"category_name": EYE_CATEGORY_NAME})
                 _collect_products("get_category_items", raw, found, shop_box)
             if "search_menu" in self.tools and not any(eye_pred_now(p) for p in found.values()):
-                eye_queries = (
-                    ("산코바", "로토", "인공눈물") if eye_kind_now == "fatigue" else ("인공눈물", "산레인", "로토 드라이")
-                )
-                for _q in eye_queries:
+                for _q in _EYE_KIND_SEARCH_QUERIES[eye_kind_now]:
                     _rt, _err, raw = self._run_tool("search_menu", {"query": _q})
                     _collect_products("search_menu", raw, found, shop_box)
             cards = select_product_cards(
