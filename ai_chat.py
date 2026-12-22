@@ -1636,6 +1636,77 @@ def is_pill_form_product(item: Any) -> bool:
     return bool(re.search(r"\d+\s*정(?:제)?(?:\s|\(|$|,)", name))
 
 
+# ---------------------------------------------------------------------------
+# 12세 이하 아이 — 시럽제(액상·스틱포) 우선 추천 규칙
+#   · 확인된 아이 나이가 12세 이하이고 이번 턴이 알약(정제·캡슐) 요청이 아니면
+#     시럽제·액상·스틱포 형태 약을 먼저 추천하고, 알약은 미리 추천하지 않는다.
+#   · 보호자가 "알약으로 된 약 없나요?"·"알약 복용하고 싶어요"처럼 알약 복용을
+#     직접 요청한 턴에는 기존 목감기 알약 규칙(is_throat_cold_pill_turn)대로
+#     메뉴 설명(description)의 복용 가능 나이를 확인해 알약만 추천한다.
+#   · 13세 이상·나이 미확인은 이 규칙을 적용하지 않는다.
+# ---------------------------------------------------------------------------
+CHILD_SYRUP_FIRST_MAX_AGE = 12
+# 시럽제·액상·스틱포(먹는 물약) 제형 이름 단서
+_SYRUP_FORM_KEYWORDS = ("시럽", "현탁", "액상", "물약", "스틱")
+
+
+# 시럽·액상·스틱포 제품명으로 보는지 — 예: '챔프 코프 5ML*10포', '콜대원 펜시럽 ... 5ml *10포',
+# '프로스판 포르테 시럽 100ml', '챔프 해열제 아세트아미노펜 1박스 10포'
+def is_syrup_form_product(item: Any) -> bool:
+    """상품이 시럽제·액상·스틱포(먹는 물약·포) 형태인지."""
+    if not isinstance(item, dict):
+        return False
+    name = str(item.get("name") or "")
+    compact = _compact_text(name)
+    if not compact:
+        return False
+    if any(_compact_text(k) in compact for k in _SYRUP_FORM_KEYWORDS):
+        return True
+    # '5ML*10포', '1박스 10포', '1포 10ml' 처럼 수량+포 표기. ('포르테' 같은 글자는 잡지 않는다)
+    return bool(re.search(r"\d+\s*포", name))
+
+
+def is_child_12_or_under(age: Any) -> bool:
+    """확인된 아이 나이가 만 12세 이하인지. (13세 이상·나이 미확인은 False)"""
+    if age is None or isinstance(age, bool):
+        return False
+    try:
+        years = int(age)
+    except (TypeError, ValueError):
+        return False
+    return 0 <= years <= CHILD_SYRUP_FIRST_MAX_AGE
+
+
+def child_syrup_first_turn(user_message: Any, symptom_context: str = "") -> bool:
+    """이번 턴이 '확인된 나이 12세 이하 아이 + 알약 요청이 아닌' 시럽제 우선 추천 턴인지.
+
+    연고·점안액·스프레이·가글/구내염겔·모기약·유산균/영양제·특정 제품 직접 문의처럼
+    기존 전용 규칙이 있는 문의에는 적용하지 않는다.
+    """
+    text = str(user_message or "")
+    context = str(symptom_context or "")
+    if is_pill_form_request(text):
+        return False
+    age = extract_customer_age(f"{context} {text}")
+    if not is_child_12_or_under(age):
+        return False
+    if is_specific_child_product_query(text) or is_supplement_question(text):
+        return False
+    if (
+        eye_symptom_kind(text, context)
+        or skin_damage_turn_mode(text, context)
+        or is_antibiotic_ointment_query(text)
+        or is_eye_area_wound_query(text)
+        or is_stye_query(text)
+        or is_nose_spray_care_query(text)
+        or mouth_ulcer_turn(text, context)
+        or gum_disease_turn(text, context)
+        or is_mosquito_query(text)
+    ):
+        return False
+    return True
+
+
 def is_throat_category_item(item: Any) -> bool:
     """상품이 목감기 코너(기침,가래 목 감기약) 상품인지."""
     return isinstance(item, dict) and is_throat_category_name(item.get("category_name"))
@@ -1697,6 +1768,51 @@ def throat_cold_pill_turn_hint(user_message: Any, symptom_context: str = "") -> 
             f"메뉴 설명의 복용 가능 나이를 확인해 만 {age}세에 맞는 알약만 추천하세요."
         )
     return hint
+
+
+CHILD_SYRUP_FIRST_TURN_HINT = (
+    "\n\n## 이번 손님 메시지 — 12세 이하 아이 시럽제 우선 추천 (알약 미리 추천 금지)\n"
+    "- 대화에서 확인된 아이 나이가 만 12세 이하이고, 이번 메시지는 알약 요청이 아닙니다.\n"
+    "- 12세 이하 아이는 반드시 시럽제·액상·스틱포 형태 약부터 우선 추천하고, 알약(정제·캡슐)은 미리 추천하지 말 것. "
+    "알약 복용 가능 여부는 보호자가 '알약으로 된 약 없나요?'처럼 따로 요청했을 때만 메뉴 설명의 복용 가능 나이를 확인해 추천합니다.\n"
+    "- 기침·가래 문의에는 해열진통제(콜대원 펜시럽·챔프 해열제·챔프 이부프로펜 등)를 섞지 말고 기침·가래 전용 약만 추천할 것. "
+    "(챔프 코프, 콜대원코프시럽, 코푸시럽에스, 프로스판 시럽/프로스판 포르테 시럽 등 — 아이 나이에 맞는 복용 가능 나이를 반드시 확인)\n"
+    "- 이번 턴에는 get_category_items(category_name=\"어린이 일반의약품\")에서 지금 재고 있는(in_stock: true) 시럽제·액상·스틱포"
+    "(예: 챔프 코프, 콜대원코프시럽, 프로스판 시럽 등)를 먼저 확인하고, "
+    "후보마다 get_product_detail(product_id=상품 id)로 메뉴 설명(description)을 확인해 손님 증상과 아이 나이에 맞는 약만 1~3개 추천하세요.\n"
+    "- 시럽제·액상·스틱포가 품절이면 알약으로 대신 추천하지 말고, 재고 있는 다른 시럽제·액상·스틱포를 찾아 추천하세요.\n"
+    "- 추천하는 약은 도구 결과에 나온 정확한 상품명 그대로 답변에 적으세요."
+)
+
+COUGH_PHLEGM_ONLY_TURN_HINT = (
+    "\n\n## 이번 손님 메시지 — 기침·가래 문의 (해열진통제 금지 · 기침·가래 전용 약만)\n"
+    "- 이번 메시지는 기침·가래 증상 문의이고, 열·해열·두통·몸살·통증·인후통은 직접 말하지 않았습니다.\n"
+    "- 기침·가래 문의에는 해열진통제(콜대원 펜시럽·챔프 해열제·챔프 이부프로펜·타이레놀 등)를 섞지 말고 기침·가래 전용 약만 추천할 것.\n"
+    "- get_category_items(category_name=\"기침,가래 목 감기약\")에서 지금 재고 있는(in_stock: true) 기침·가래 약(코푸시럽에스, 프로스판 종류, 코프 계열, 뮤코다인 등)을 확인하고, "
+    "후보마다 get_product_detail(product_id=상품 id)로 메뉴 설명(description)을 확인해 증상에 맞는 약만 1~3개 추천하세요.\n"
+    "- 추천하는 약은 도구 결과에 나온 정확한 상품명 그대로 답변에 적으세요."
+)
+
+
+def child_syrup_first_turn_hint(user_message: Any, symptom_context: str = "") -> str:
+    """12세 이하 아이 + 알약 요청이 아닌 턴에만 덧붙이는 동적 시스템 안내."""
+    if not child_syrup_first_turn(user_message, symptom_context):
+        return ""
+    hint = CHILD_SYRUP_FIRST_TURN_HINT
+    age = extract_customer_age(f"{symptom_context} {user_message}")
+    if age is not None:
+        hint += (
+            f"\n- 대화에서 확인된 아이 나이: 만 {age}세. "
+            "12세 이하이므로 시럽제·액상·스틱포 형태 약을 먼저 추천하고 알약(정제·캡슐)은 미리 추천하지 마세요."
+        )
+    return hint
+
+
+def cough_phlegm_only_turn_hint(user_message: Any, symptom_context: str = "") -> str:
+    """기침·가래만 있는(열·통증 없음) 턴에만 덧붙이는 동적 시스템 안내."""
+    if not is_cough_phlegm_only_turn(user_message, symptom_context):
+        return ""
+    return COUGH_PHLEGM_ONLY_TURN_HINT
 
 
 def build_throat_pill_fallback_reply(cards: list[dict] | None, age: int | None = None) -> str:
@@ -1924,6 +2040,80 @@ def is_pain_fever_symptom(text: Any) -> bool:
         return False
     cleaned = _strip_negated_symptoms(text)
     return is_headache_symptom(cleaned) or is_fever_symptom(cleaned) or is_momsal_symptom(cleaned)
+
+
+# ---------------------------------------------------------------------------
+# 기침·가래 문의(열·해열·두통·몸살·통증·인후통 없음) — 해열진통제 섞지 않기
+#   · "7살 아이 기침 가래 있어요"처럼 기침·가래만 말한 턴에는 해열·진통(소염) 단독
+#     상품(콜대원 펜시럽·챔프 해열제 아세트아미노펜·챔프 이부프로펜·타이레놀 등)을
+#     추천하지 않고 카드에서도 제외한다.
+#   · 기침·가래 관련 약(진해·거담·코프 계열)이 후보에 있으면 그 약들만 추천한다.
+# ---------------------------------------------------------------------------
+_FEVER_PAIN_MENTION_KEYWORDS = (
+    "해열", "열나", "열이", "열은", "열을", "열도", "열과", "열만", "열남", "열납", "열높", "열떨",
+    "열감", "열기운", "두통", "편두통", "몸살", "통증", "아파", "아프", "쑤시", "쑤셔", "오한", "근육통",
+    "인후통", "인후염", "편도", "목통증", "목에통증", "목이아프", "목아프", "목이아파", "목아파",
+    "목이따가", "목따가", "목이따끔", "목따끔", "목이칼칼", "목칼칼", "목이붓", "목붓",
+    "목이부어", "목부어", "침삼킬", "침을삼킬", "침넘길", "쉰목소리",
+    "sore throat", "throat pain", "throat ache", "đau họng", "viêm họng", "đau cổ họng",
+)
+_ANTIPYRETIC_ANALGESIC_KEYWORDS = (
+    "진통해열", "해열진통", "진통/해열", "해열소염", "진통소염", "소염진통", "해열제", "진통제",
+    "아세트아미노펜", "이부프로펜", "파라세타몰", "paracetamol", "ibuprofen", "efferalgan",
+    "타이레놀", "탁센", "게보린", "인플라", "펜시럽", "맥시부",
+)
+_COUGH_PHLEGM_PRODUCT_KEYWORDS = (
+    "기침", "가래", "코프", "진해", "거담", "객담", "뮤코다인", "프로스판", "코푸시럽",
+)
+
+
+def has_fever_or_pain_mention(text: Any) -> bool:
+    """메시지가 열·해열·두통·몸살·통증·인후통을 직접 말했는지. (부정 표현은 빼고 본다)"""
+    raw = str(text or "")
+    if not raw.strip():
+        return False
+    cleaned = _strip_negated_symptoms(raw)
+    if is_fever_symptom(cleaned) or is_headache_symptom(cleaned) or is_momsal_symptom(cleaned):
+        return True
+    compact = _compact_text(cleaned)
+    return any(_compact_text(k) in compact for k in _FEVER_PAIN_MENTION_KEYWORDS)
+
+
+def is_cough_phlegm_only_turn(user_message: Any, symptom_context: str = "") -> bool:
+    """기침·가래 문의인데 열·해열·두통·몸살·통증·인후통은 직접 말하지 않은 턴인지."""
+    combined = f"{symptom_context or ''} {user_message or ''}".strip()
+    if not combined:
+        return False
+    cleaned = _strip_negated_symptoms(combined)
+    if not (is_cough_symptom(cleaned) or is_phlegm_symptom(cleaned)):
+        return False
+    return not has_fever_or_pain_mention(combined)
+
+
+def is_antipyretic_analgesic_product(item: Any) -> bool:
+    """해열·진통(소염) 단독 상품인지 — 기침·가래 문의에서는 추천·카드에서 제외한다.
+
+    예: 콜대원 펜시럽(아세트아미노펜), 챔프 해열제, 챔프 이부프로펜, 누로펜 시럽, 타이레놀,
+    탁센, 게보린, 인플라정, 진통해열/소염제 코너 상품.
+    """
+    if not isinstance(item, dict):
+        return False
+    if is_pain_category_name(item.get("category_name")):
+        return True
+    compact = _compact_text(item.get("name") or "")
+    if not compact:
+        return False
+    return any(_compact_text(k) in compact for k in _ANTIPYRETIC_ANALGESIC_KEYWORDS)
+
+
+def is_cough_phlegm_product(item: Any) -> bool:
+    """상품명·메뉴 설명에 기침·가래(진해·거담·코프 계열) 효능이 적힌 상품인지."""
+    if not isinstance(item, dict):
+        return False
+    text = _compact_text(f"{item.get('name') or ''} {item.get('description') or ''}")
+    if not text:
+        return False
+    return any(_compact_text(k) in text for k in _COUGH_PHLEGM_PRODUCT_KEYWORDS)
 
 
 def is_pain_category_name(name: Any) -> bool:
@@ -4078,6 +4268,14 @@ def recovery_categories_for_turn(user_message: Any, symptom_context: str = "", r
     if not cats and ("조제약을 추천" in reply or "조제약 추천드" in reply or "디스크약" in reply):
         context = f"{symptom_context} {text} {reply}"
         cats.append("어린이조제약" if _mentions_child(context) else "증상별 조제약")
+    if child_syrup_first_turn(text, context):
+        # 12세 이하 아이 시럽제 우선 추천 턴 — 어린이 일반의약품 카테고리를 먼저 보강 조회한다.
+        cats = [CHILD_OTC_CATEGORY_NAME] + [c for c in cats if c != CHILD_OTC_CATEGORY_NAME]
+        if (
+            (is_cough_symptom(f"{context} {text}") or is_phlegm_symptom(f"{context} {text}"))
+            and THROAT_CATEGORY_NAME not in cats
+        ):
+            cats.append(THROAT_CATEGORY_NAME)
     return list(dict.fromkeys(cats))
 
 
@@ -4311,6 +4509,15 @@ def build_system_prompt(
 - 단, "텐텐츄정 있나요?"·"어린이 타이레놀 있어요?"처럼 특정 어린이 제품의 재고·유무를 직접 물으면 나이를 묻지 말고 그 제품의 재고 여부를 안내하세요.
 - 제품명·단어 속 '아이' 글자(예: 프렌즈 아이엔젤, 아이스팩, 아이폰, 아이디, 딸기)는 아이 문의가 아닙니다.
 
+## 최우선 규칙 — 12세 이하 아이는 시럽제 우선 추천 (알약은 알약 요청 때만)
+- 확인된 아이 나이가 12세 이하(예: 4살, 7살, 10살, 12살, 만 12세, 초1~초6)이면, 12세 이하 아이는 반드시 시럽제·액상·스틱포 형태 약부터 우선 추천하고, 알약(정제·캡슐)은 미리 추천하지 말 것. 알약 복용 가능 여부는 보호자가 '알약으로 된 약 없나요?'처럼 따로 요청했을 때만 메뉴 설명의 복용 가능 나이를 확인해 추천한다.
+- 12세 이하 아이의 감기·목감기·열·기침 등에는 get_category_items(category_name="어린이 일반의약품")에서 지금 재고 있는(in_stock: true) 시럽제·액상·스틱포(예: 챔프 코프, 콜대원코프시럽, 프로스판 시럽, 챔프콜드, 콜대원키즈콜드시럽, 챔프 해열제, 누로펜 시럽 등)를 먼저 1~3개 추천하고, 후보마다 get_product_detail로 메뉴 설명(description)을 확인하세요.
+- 기침·가래 문의에는 해열진통제(콜대원 펜시럽·챔프 해열제 아세트아미노펜·챔프 이부프로펜·누로펜 시럽·타이레놀 등)를 섞지 말고 기침·가래 전용 약만 추천할 것. 열·해열·두통·몸살·통증·인후통을 직접 말하지 않은 기침·가래 문의에서는 해열진통제 단독 상품을 추천하지 말고 카드에서도 빠지게 됩니다.
+- 12세 이하 아이가 기침·가래를 말하면(열·두통·몸살·통증·인후통 없음) 챔프 코프(기침,가래), 콜대원코프시럽, 코푸시럽에스, 프로스판 시럽·프로스판 포르테 시럽(아이 나이에 맞는 복용 가능 나이 설명을 반드시 확인) 등 실제 기침·가래 전용 시럽제부터 우선 추천하세요. 성인(13세 이상)이면 기침,가래 목 감기약 코너의 기침·가래 관련 약(코푸시럽에스·프로스판 종류·코프 계열·뮤코다인 등)을 추천하세요.
+- 시럽제·액상·스틱포가 품절·재고 없음이면 알약으로 대신 추천하지 말고, 재고 있는 다른 시럽제·액상·스틱포를 찾아 추천하세요. (연고·점안액·스프레이·유산균·영양제 등은 기존 규칙을 따릅니다.)
+- 보호자가 이번 메시지에서 "알약으로 된 약 없나요?", "알약 복용하고 싶어요", "알약 추천해줘"처럼 알약 복용을 직접 요청한 턴에만 아래 "목감기 알약(정제·캡슐) 요청 규칙"대로 메뉴 설명의 복용 가능 나이를 확인해 알약만 추천하세요. (조제약 제외, "{SEVERE_SYMPTOM_BUTTON_LABEL}" 버튼 숨김 유지)
+- 13세 이상은 이 시럽제 우선 규칙을 적용하지 않습니다.
+
 ## 최우선 규칙 — 약 추천 전 메뉴 설명(description)으로 증상 일치 확인
 - 약을 추천하기 전에는 반드시 메뉴 설명(description: 효능·적응증·증상 안내)을 확인해 손님 증상과 실제로 맞는 약만 추천하세요.
 - search_menu 결과의 description 으로 효능·적응증이 손님 증상과 맞는지 확인하세요. 설명이 없거나 증상에 맞는지 애매하면 get_product_detail(product_id=상품 id)로 실제 메뉴 설명을 조회해 확인한 뒤 추천하세요.
@@ -4414,6 +4621,7 @@ def build_system_prompt(
 - 이 카테고리에서 지금 재고 있는(in_stock: true) 일반의약품 중 상품명에 "코프"가 들어간 코프 계열 일반의약품을 최우선으로 1~3개 추천하세요. (예: 화이투벤 코프연질캡슐, 모드코프S, 캐롤비B 코프, 판텍큐 코프플러스, 콜대원코프큐시럽, 판피린타임 이부 코프시럽 — 정확한 상품명은 도구 결과에 나온 그대로)
 - 편도염·인후통·목 칼칼함: 손님이 "편도염", "인후통", "인후염", "목이 칼칼해요", "목이 부었어요"처럼 말하면 재고 있는(in_stock: true) 코프 계열 일반의약품 + 쎄파렉신(예: 쎄파렉신 한박스 10캡슐) + 모가프텐(예: 모가프텐 한박스 12정)을 함께 우선 추천하세요.
 - 기침+가래+목통증, 기침+가래+두통: 기침과 가래에 목 통증이나 두통이 함께 있으면 목감기 코너의 코프 계열 일반의약품을 우선 추천하세요.
+- 기침·가래만 있는 문의(열·해열·두통·몸살·통증·인후통을 직접 말하지 않음, 예: "기침 가래 있어요"): 해열진통제 단독 상품(콜대원 펜시럽·챔프 해열제·챔프 이부프로펜·타이레놀 등)을 섞지 말고 기침·가래 전용 약만 추천하세요. (성인은 이 코너의 코푸시럽에스·프로스판 종류·코프 계열·뮤코다인 등, 12세 이하 아이는 위 "12세 이하 아이는 시럽제 우선 추천" 규칙대로 챔프 코프·콜대원코프시럽·코푸시럽에스·프로스판 시럽 등)
 - 가래가 많음/가래만: "가래가 많아요", "가래가 껴요", "누런 가래"처럼 가래가 많거나 가래만 있으면 목감기 코너에서 재고 있는 뮤코다인(뮤코다인캡슐)을 최우선으로 추천하세요.
 - 기침만: 열·몸살·가래·목통증 없이 기침만 있으면 목감기 코너에서 재고 있는 코푸시럽에스와 프로스판 종류(프로스판 포르테 시럽·프로스판 캔디약 등)를 함께 우선 추천하세요. (프로스판은 단독 기침일 때 추천)
 - 코프 계열 다음 순서로 필요하면 인후통·목감기 일반의약품(예: 스트렙실 트로키·맥스프로, 베타딘 목 스프레이·가글, 메도랄 인후 세정액, Pulmoll·Hati-tux 인후염 캔디, 프로폴리스 스프레이)을 1~2개까지 덧붙이세요.
@@ -4619,6 +4827,13 @@ def build_system_prompt(
         # 아이 문의인데 나이가 아직 없으면 다른 추천 안내보다 나이 질문 규칙을 최우선으로 붙인다.
         prompt += CHILD_AGE_TURN_HINT
     else:
+        child_syrup_hint = child_syrup_first_turn_hint(user_message, symptom_context)
+        if child_syrup_hint:
+            prompt += child_syrup_hint
+        else:
+            cough_phlegm_hint = cough_phlegm_only_turn_hint(user_message, symptom_context)
+            if cough_phlegm_hint:
+                prompt += cough_phlegm_hint
         multivitamin_hint = multivitamin_turn_hint(user_message, symptom_context)
         if multivitamin_hint:
             prompt += multivitamin_hint
@@ -5040,6 +5255,57 @@ def select_product_cards(
             candidates = without_compounded
             if not candidates:
                 return []
+
+    # 12세 이하 아이 + 알약 요청이 아닌 턴 — 후보에 시럽제·액상·스틱포가 있으면
+    # 알약(정제·캡슐) 카드는 미리 붙이지 않고 시럽제·액상·스틱포 위주로 추천한다.
+    # (연고·점안액·스프레이·유산균/영양제·특정 제품 직접 문의는 child_syrup_first_turn 에서 제외)
+    child_syrup_first = child_syrup_first_turn(user_message, symptom_context)
+    if child_syrup_first:
+        child_syrup_age = extract_customer_age(f"{symptom_context} {user_message}")
+        if child_syrup_age is not None:
+            age_ok = [p for p in candidates if product_allows_age(p, child_syrup_age)]
+            if age_ok:
+                candidates = age_ok
+        syrup_candidates = [
+            p for p in candidates
+            if is_syrup_form_product(p) and not is_supplement_product(p)
+        ]
+        if syrup_candidates:
+            without_pills = [
+                p for p in candidates
+                if (not is_pill_form_product(p)) or is_supplement_product(p)
+            ]
+            if without_pills:
+                # 시럽제·액상·스틱포를 앞순위로 (이름 매칭이 없을 때의 폴백도 시럽제부터)
+                candidates = (
+                    [p for p in without_pills if is_syrup_form_product(p)]
+                    + [p for p in without_pills if not is_syrup_form_product(p)]
+                )
+        # 열·해열·두통·몸살·통증·인후통을 직접 말하지 않은 12세 이하 턴에서는
+        # 해열진통제 단독 상품(콜대원 펜시럽·챔프 해열제·챔프 이부프로펜 등)을 섞지 않는다.
+        if not has_fever_or_pain_mention(f"{symptom_context} {user_message}"):
+            without_analgesics = [p for p in candidates if not is_antipyretic_analgesic_product(p)]
+            if without_analgesics:
+                candidates = without_analgesics
+
+    # 기침·가래 문의(열·해열·두통·몸살·통증·인후통 없음) — 해열진통제 단독 상품은
+    # 추천하지 않고 카드에서도 제외하며, 기침·가래 관련 약이 후보에 있으면 그 약만 남긴다.
+    cough_phlegm_only = is_cough_phlegm_only_turn(user_message, symptom_context)
+    if cough_phlegm_only:
+        without_analgesics = [p for p in candidates if not is_antipyretic_analgesic_product(p)]
+        if len(without_analgesics) != len(candidates):
+            candidates = without_analgesics
+            if not candidates:
+                return []
+        cough_products = [
+            p for p in candidates
+            if is_cough_phlegm_product(p) and not is_supplement_product(p)
+        ]
+        if cough_products:
+            candidates = [
+                p for p in candidates
+                if is_cough_phlegm_product(p) or is_supplement_product(p)
+            ]
 
     esroban_products: list[dict] = []
     inpla_products: list[dict] = []
