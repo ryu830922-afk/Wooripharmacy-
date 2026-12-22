@@ -203,6 +203,20 @@ def main() -> int:
             "/chat HTML 에 상품 카드 클릭 → 복용법·약 설명 모달(#productGuideModal · /guide · Esc/배경 닫기)",
         )
         check("만나서 현금결제" in chat_html.text and "배달 시 결제" not in chat_html.text, "/chat HTML 결제수단은 계좌이체·만나서 현금결제 2종만 안내")
+        check(
+            'id="handoffField"' in chat_html.text and 'id="fHandoffType" name="handoff_type" type="hidden" value="direct"' in chat_html.text
+            and 'data-handoff="direct"' in chat_html.text and "직접 받을게요" in chat_html.text
+            and 'data-handoff="leave_at_door"' in chat_html.text and "맡겨주세요" in chat_html.text
+            and 'id="roomNumberWrap"' in chat_html.text and 'id="fRoomNumber" name="room_number"' in chat_html.text
+            and "예: 101동 1204호 / I동 502호" in chat_html.text and "추가 요청 메모 (선택)" in chat_html.text
+            and "function setHandoffType(value)" in chat_html.text and "if (leaveBtn) leaveBtn.disabled = !canLeave;" in chat_html.text
+            and 'const selected = (value === "leave_at_door" && canLeave) ? "leave_at_door" : "direct";' in chat_html.text
+            and "맡겨주세요는 계좌이체 주문에서만 선택할 수 있습니다." in chat_html.text
+            and "방·호실을 꼭 입력해 주세요." in chat_html.text and '$("fRoomNumber").focus();' in chat_html.text
+            and 'payload.handoff_type = handoffType;' in chat_html.text
+            and '$("handoffField").classList.toggle("hidden", selected === "pickup");' in chat_html.text,
+            "/chat HTML 장바구니 수령 방법(직접 받을게요/맡겨주세요) · 계좌이체 전용 · 맡겨주세요 방·호실 필수",
+        )
         qr_resp = client.get("/shinhan-qr.jpg")
         check(qr_resp.status_code == 200 and qr_resp.headers.get("content-type", "").startswith("image/jpeg") and len(qr_resp.content) > 1000, "GET /shinhan-qr.jpg 200 JPEG 이미지")
         admin_html = client.get("/admin")
@@ -226,6 +240,14 @@ def main() -> int:
             and "navigator.share" in admin_html.text and "navigator.clipboard.writeText" in admin_html.text
             and "주문 내용이 복사되었습니다. Zalo에 붙여넣기 하세요!" in admin_html.text,
             "/admin HTML 에 📤 직원 공유(Zalo) 버튼·공유 텍스트·클립보드 복사 코드",
+        )
+        check(
+            "function handoffLabel(order)" in admin_html.text and "handoff-box" in admin_html.text
+            and 'return "맡겨주세요 (방·호실: " + (order.room_number || "-") + ")";' in admin_html.text
+            and 'if (order.handoff_type === "direct") return "직접 받을게요";' in admin_html.text
+            and "function stripHandoffNotePrefix(note)" in admin_html.text
+            and '? "📦 수령 방법: " : "🏠 수령 방법: "' in admin_html.text,
+            "/admin HTML 주문 카드·Zalo 공유에 수령 방법(직접 받을게요 / 맡겨주세요 + 방·호실) 표시",
         )
         check(
             "✏️ 금액 수정" in admin_html.text and "amount-form" in admin_html.text

@@ -2666,7 +2666,7 @@ async def api_create_order(request: Request) -> Response:
     try:
         clean = orders.validate_order_payload(payload)
     except orders.OrderError as exc:
-        return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
+        return JSONResponse({"ok": False, "code": exc.code, "error": exc.message, "message": exc.message}, status_code=exc.status_code)
 
     allowed, retry_after = order_limiter.allow(_client_ip(request))
     if not allowed:

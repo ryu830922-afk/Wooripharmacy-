@@ -118,6 +118,35 @@ PAYMENT_METHODS: dict[str, str] = {
     "cash": "만나서 현금결제",
     "pay_on_delivery": "배달 시 결제",
 }
+
+# 배달 주문 수령 방법(handoff_type) — 직접 받을게요 / 문 앞(방·호실)에 맡겨주세요.
+# 맡겨주세요는 계좌이체 주문에서만 선택할 수 있고 방·호실 입력이 필수다.
+HANDOFF_TYPE_DIRECT = "direct"
+HANDOFF_TYPE_LEAVE = "leave_at_door"
+HANDOFF_TYPE_LABELS: dict[str, str] = {
+    "direct": "직접 받을게요",
+    "leave_at_door": "맡겨주세요",
+}
+HANDOFF_TYPE_ALIASES = {
+    "direct": "direct",
+    "self": "direct",
+    "수령": "direct",
+    "직접": "direct",
+    "직접 받을게요": "direct",
+    "직접받을게요": "direct",
+    "leave_at_door": "leave_at_door",
+    "leave-at-door": "leave_at_door",
+    "leave": "leave_at_door",
+    "door": "leave_at_door",
+    "맡겨주세요": "leave_at_door",
+    "맡기기": "leave_at_door",
+    "문앞": "leave_at_door",
+    "문 앞": "leave_at_door",
+}
+MAX_ROOM_NUMBER = 100
+HANDOFF_NOTE_PREFIX = "[수령:"
+ROOM_NUMBER_REQUIRED_MESSAGE = "맡겨주세요를 선택하시면 방·호실을 꼭 입력해 주세요. (예: 101동 1204호 / I동 502호)"
+HANDOFF_PAYMENT_REQUIRED_MESSAGE = "맡겨주세요는 계좌이체 주문에서만 선택할 수 있습니다."
 PAYMENT_ALIASES = {
     "bank_transfer": "bank_transfer",
     "bank-transfer": "bank_transfer",
@@ -215,6 +244,48 @@ def normalize_order_type(value: Any) -> str:
             code="invalid_order_type",
         )
     return code
+
+
+def normalize_handoff_type(value: Any) -> str:
+    """수령 방법(handoff_type) — 비어 있으면 빈 문자열(구 주문·미선택 = 검증/표시 없음)."""
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise OrderError(
+            "수령 방법이 올바르지 않습니다. (direct: 직접 받을게요 / leave_at_door: 맡겨주세요)",
+            code="invalid_handoff_type",
+        )
+    key = value.strip()
+    if not key:
+        return ""
+    code = HANDOFF_TYPE_ALIASES.get(key) or HANDOFF_TYPE_ALIASES.get(key.lower())
+    if not code or code not in HANDOFF_TYPE_LABELS:
+        raise OrderError(
+            "수령 방법이 올바르지 않습니다. (direct: 직접 받을게요 / leave_at_door: 맡겨주세요)",
+            code="invalid_handoff_type",
+        )
+    return code
+
+
+def handoff_note_line(handoff_type: str, room_number: str = "") -> str:
+    """memo 맨 앞에 붙일 [수령: ...] 한 줄."""
+    if handoff_type == HANDOFF_TYPE_DIRECT:
+        return "[수령: 직접 받을게요]"
+    if handoff_type == HANDOFF_TYPE_LEAVE:
+        room = str(room_number or "").strip()
+        return f"[수령: 맡겨주세요 / 방·호실: {room}]" if room else "[수령: 맡겨주세요]"
+    return ""
+
+
+def compose_note_with_handoff(note: str, handoff_type: str, room_number: str = "") -> str:
+    """요청 메모에 수령 방법을 반영한다. 이미 [수령: ...]이 들어 있으면 중복 삽입하지 않는다."""
+    line = handoff_note_line(handoff_type, room_number)
+    base = str(note or "").strip()
+    if not line:
+        return base
+    if base.startswith(HANDOFF_NOTE_PREFIX) or HANDOFF_NOTE_PREFIX in base:
+        return base
+    return f"{line}\n{base}" if base else line
 
 
 def clean_visit_time(visit_time: Any, visit_date: Any = None) -> str:
@@ -541,6 +612,23 @@ def validate_order_payload(payload: Any) -> dict:
     payment_method = normalize_payment(payload.get("payment_method"))
     note = _text(payload.get("note"), field="요청 메모", max_len=500, required=False, multiline=True)
 
+    # 수령 방법(직접 받을게요 / 맡겨주세요) + 방·호실 — 배달 주문에만 적용한다.
+    # 포장·방문예약(pickup)은 배달 수령 방법을 숨기고 검증에서 제외한다.
+    handoff_type = normalize_handoff_type(payload.get("handoff_type"))
+    room_number = _text(payload.get("room_number"), field="방·호실", max_len=MAX_ROOM_NUMBER, required=False)
+    if order_type == ORDER_TYPE_PICKUP:
+        handoff_type = ""
+        room_number = ""
+    elif handoff_type == HANDOFF_TYPE_LEAVE:
+        if payment_method != "bank_transfer":
+            raise OrderError(HANDOFF_PAYMENT_REQUIRED_MESSAGE, code="handoff_payment_required")
+        if not room_number:
+            raise OrderError(ROOM_NUMBER_REQUIRED_MESSAGE, code="room_number_required")
+    elif handoff_type == HANDOFF_TYPE_DIRECT:
+        room_number = ""
+    if handoff_type:
+        note = compose_note_with_handoff(note, handoff_type, room_number)
+
     raw_items = payload.get("items")
     if not isinstance(raw_items, list) or not raw_items:
         raise OrderError("장바구니가 비어 있습니다. 상품을 먼저 담아주세요.", code="empty_items")
@@ -616,6 +704,9 @@ def validate_order_payload(payload: Any) -> dict:
         "visit_time": visit_time,
         "address": address,
         "payment_method": payment_method,
+        "handoff_type": handoff_type,
+        "handoff_type_label": HANDOFF_TYPE_LABELS.get(handoff_type, ""),
+        "room_number": room_number,
         "note": note,
         "photo_data_url": _clean_photo_data_url(payload.get("photo_data_url")),
         "session_id": _clean_session_id(payload.get("session_id")),
@@ -639,6 +730,8 @@ CREATE TABLE IF NOT EXISTS orders (
     visit_time TEXT NOT NULL DEFAULT '',
     address TEXT NOT NULL,
     payment_method TEXT NOT NULL,
+    handoff_type TEXT NOT NULL DEFAULT '',
+    room_number TEXT NOT NULL DEFAULT '',
     note TEXT NOT NULL DEFAULT '',
     photo_data_url TEXT NOT NULL DEFAULT '',
     session_id TEXT NOT NULL DEFAULT '',
@@ -690,6 +783,8 @@ _ORDER_EXTRA_COLUMNS: tuple[tuple[str, str], ...] = (
     ("tracking_url", "TEXT NOT NULL DEFAULT ''"),
     ("order_type", "TEXT NOT NULL DEFAULT 'delivery'"),
     ("visit_time", "TEXT NOT NULL DEFAULT ''"),
+    ("handoff_type", "TEXT NOT NULL DEFAULT ''"),
+    ("room_number", "TEXT NOT NULL DEFAULT ''"),
 )
 
 # 기존 order_events 표에도 이력 라벨·메모 열을 더한다 (금액 수정 이력용).
@@ -774,6 +869,10 @@ class OrderStore:
         if order_type not in ORDER_TYPE_LABELS:
             order_type = ORDER_TYPE_DELIVERY
         visit_time = (validated.get("visit_time") or "") if order_type == ORDER_TYPE_PICKUP else ""
+        handoff_type = (validated.get("handoff_type") or "") if order_type != ORDER_TYPE_PICKUP else ""
+        if handoff_type not in HANDOFF_TYPE_LABELS:
+            handoff_type = ""
+        room_number = (validated.get("room_number") or "") if handoff_type == HANDOFF_TYPE_LEAVE else ""
         fee = max(0, int(delivery_fee_vnd or 0))
         # 포장·방문예약 주문은 배달비 0동 · 배달 위치 없음.
         geo = delivery if (isinstance(delivery, dict) and order_type != ORDER_TYPE_PICKUP) else {}
@@ -819,9 +918,10 @@ class OrderStore:
                     INSERT INTO orders (
                         order_id, token, driver_token, customer_name, phone, order_type, visit_time,
                         address, payment_method, note, photo_data_url,
+                        handoff_type, room_number,
                         session_id, items_json, subtotal_vnd, delivery_fee_vnd, delivery_lat, delivery_lng,
                         delivery_distance_km, delivery_fee_reason, total_vnd, status, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
                     """,
                     (
                         order_id,
@@ -835,6 +935,8 @@ class OrderStore:
                         validated["payment_method"],
                         validated.get("note") or "",
                         validated.get("photo_data_url") or "",
+                        handoff_type,
+                        room_number,
                         validated.get("session_id") or "",
                         json.dumps(validated["items"], ensure_ascii=False),
                         subtotal,
@@ -868,6 +970,10 @@ class OrderStore:
         if order_type not in ORDER_TYPE_LABELS:
             order_type = ORDER_TYPE_DELIVERY
         visit_time = (row["visit_time"] or "") if "visit_time" in row.keys() else ""
+        handoff_type = (row["handoff_type"] or "") if "handoff_type" in row.keys() else ""
+        if handoff_type not in HANDOFF_TYPE_LABELS:
+            handoff_type = ""
+        room_number = ((row["room_number"] or "") if "room_number" in row.keys() else "") if handoff_type == HANDOFF_TYPE_LEAVE else ""
         try:
             items = json.loads(row["items_json"] or "[]")
         except json.JSONDecodeError:
@@ -895,6 +1001,9 @@ class OrderStore:
             "address": row["address"],
             "payment_method": row["payment_method"],
             "payment_label": PAYMENT_METHODS.get(row["payment_method"], row["payment_method"]),
+            "handoff_type": handoff_type,
+            "handoff_type_label": HANDOFF_TYPE_LABELS.get(handoff_type, ""),
+            "room_number": room_number,
             "note": row["note"] or "",
             "photo_data_url": row["photo_data_url"] or "",
             "session_id": (row["session_id"] or "") if "session_id" in row.keys() else "",
