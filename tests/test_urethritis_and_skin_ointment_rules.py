@@ -1169,11 +1169,16 @@ def test_cold_nose_rule_not_applied_to_composite_cold_with_throat_pain():
 
 def test_prompt_and_recovery_include_nose_products_and_contac_cold():
     static = ai_chat.build_system_prompt()
-    assert "## 콧물 · 재채기 · 코막힘 규칙 (코감기 코너 노즈약 + 콘택콜드) · 코 스프레이 규칙 (코앤쿨 · 오트리빈)" in static
+    assert "## 콧물 · 재채기 · 코막힘 규칙 (코감기 코너 노즈약 + 콘택콜드 + 코감기 콤보) · 코 스프레이 규칙 (코앤쿨 · 오트리빈)" in static
+    assert "'코감기 콤보'" in static
     prompt = ai_chat.build_system_prompt(user_message="콧물 나고 재채기해요")
-    assert "## 이번 손님 메시지 — 콧물·재채기·코막힘 문의 (코감기 코너 노즈약 + 콘택콜드)" in prompt
-    assert ai_chat.recovery_categories_for_turn("콧물 나고 재채기해요") == [ai_chat.COLD_RHINITIS_CATEGORY_NAME]
-    assert ai_chat.recovery_categories_for_turn("코막힘 심해요") == [ai_chat.COLD_RHINITIS_CATEGORY_NAME]
+    assert "## 이번 손님 메시지 — 콧물·재채기·코막힘 문의 (코감기 코너 노즈약 + 콘택콜드 + 코감기 콤보)" in prompt
+    assert ai_chat.recovery_categories_for_turn("콧물 나고 재채기해요") == [
+        ai_chat.COLD_RHINITIS_CATEGORY_NAME, ai_chat.MOMSAL_COMBO_CATEGORY_NAME,
+    ]
+    assert ai_chat.recovery_categories_for_turn("코막힘 심해요") == [
+        ai_chat.COLD_RHINITIS_CATEGORY_NAME, ai_chat.MOMSAL_COMBO_CATEGORY_NAME,
+    ]
 
 
 @pytest.mark.parametrize("message", ["콧물 나고 재채기해요", "코막힘 심해요"])
@@ -1192,7 +1197,7 @@ def test_chat_cold_nose_query_returns_nose_products_and_contac_cold(client, inst
     assert "3565848" not in ids  # 판매중지 모드코S노즈 제외
     assert data["show_severe_symptom_button"] is True
     system = fake.messages.calls[0]["system"]
-    assert "## 이번 손님 메시지 — 콧물·재채기·코막힘 문의 (코감기 코너 노즈약 + 콘택콜드)" in system
+    assert "## 이번 손님 메시지 — 콧물·재채기·코막힘 문의 (코감기 코너 노즈약 + 콘택콜드 + 코감기 콤보)" in system
 
 
 # ---------------------------------------------------------------------------
