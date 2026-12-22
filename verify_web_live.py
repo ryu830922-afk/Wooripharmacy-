@@ -272,18 +272,20 @@ def main() -> int:
             and "resolveShopOpen" in chat_html.text and "info.is_open" in chat_html.text and "is_delivery_open" in chat_html.text,
             "/chat HTML 영업·배달 가능 시간 상태 배지·영업시간 외 주문 접수 차단 안내",
         )
-        check("약추천 (증상말씀해주세요)" in chat_html.text and "약추천 (증상말씀해주세요)" in ai_settings.DEFAULT_QUICK_REPLIES and "감기약 추천해줘" not in chat_html.text, "/chat HTML 기본 빠른 질문 '약추천 (증상말씀해주세요)'")
+        check("약추천 (증상말씀해주세요)" not in chat_html.text and "약추천 (증상말씀해주세요)" not in ai_settings.DEFAULT_QUICK_REPLIES and "감기약 추천해줘" not in chat_html.text, "/chat HTML 기본 빠른 질문에서 '약추천 (증상말씀해주세요)' 칩 제거")
         check('"약추천 (증상말씀해주세요)", "약 추천 (증상 말씀해주세요)"' in ai_chat.build_system_prompt() and ai_chat.is_delivery_fee_question("배달료 확인") is True and ai_chat.is_delivery_fee_question("배달받을 장소 배달료 확인") is True, "/api/chat 시스템 프롬프트 1단계 '약추천 (증상말씀해주세요)' + '배달받을 장소 배달료 확인' 버튼 트리거")
         check(
             all(label in chat_html.text for label in ("영업 및 배달시간", "조제약 원해요", "배달받을 장소 배달료 확인", "약국 직원상담"))
-            and 'const DEFAULT_QUICK_REPLIES = ["영업 및 배달시간", "약추천 (증상말씀해주세요)", "조제약 원해요", "배달받을 장소 배달료 확인", "약국 직원상담"];' in chat_html.text
+            and 'const DEFAULT_QUICK_REPLIES = ["영업 및 배달시간", "조제약 원해요", "배달받을 장소 배달료 확인", "약국 직원상담"];' in chat_html.text
+            and "약추천 (증상말씀해주세요)" not in chat_html.text
             and "배달가능지역" not in chat_html.text
             and ai_settings.DEFAULT_QUICK_REPLIES == [
-                "영업 및 배달시간", "약추천 (증상말씀해주세요)", "조제약 원해요",
+                "영업 및 배달시간", "조제약 원해요",
                 "배달받을 장소 배달료 확인", "약국 직원상담",
             ]
+            and "약추천 (증상말씀해주세요)" not in ai_settings.DEFAULT_QUICK_REPLIES
             and "찾으시는 약이 없는 경우" not in ai_settings.DEFAULT_QUICK_REPLIES,
-            "/chat HTML 기본 빠른 질문 5개 버튼 = '약국 직원상담' 포함, '찾으시는 약이 없는 경우'·'배달가능지역' 제외",
+            "/chat HTML 기본 빠른 질문 4개 버튼 = '약추천 (증상말씀해주세요)' 제거 · '약국 직원상담' 포함, '찾으시는 약이 없는 경우'·'배달가능지역' 제외",
         )
         check(
             'compact.includes("배달료확인")' in chat_html.text and "const FREE_RADIUS_KM = 2.5;" in chat_html.text
@@ -506,7 +508,7 @@ def main() -> int:
             and ai_chat.should_show_severe_symptom_button("두통이 있어요", [{"id": "1", "name": "타이레놀", "category_name": "진통해열/소염제"}], "타이레놀을 추천해요.") is True,
             "/api/chat 일반의약품 추천 카드 → '증상이 심한 경우' 버튼 플래그 판정",
         )
-        check('id="quickReplies"' in admin_html.text and "빠른 질문 버튼 (한 줄에 하나씩, 최대 8개)" in admin_html.text and "quick_replies" in admin_html.text and "조제약 원해요&#10;배달받을 장소 배달료 확인&#10;약국 직원상담" in admin_html.text and "약국 직원상담" in admin_html.text and "찾으시는 약이 없는 경우" not in admin_html.text, "/admin HTML 빠른 질문 버튼 입력칸(기본 5개 버튼 안내, '찾으시는 약이 없는 경우' 제외)")
+        check('id="quickReplies"' in admin_html.text and "빠른 질문 버튼 (한 줄에 하나씩, 최대 8개)" in admin_html.text and "quick_replies" in admin_html.text and "조제약 원해요&#10;배달받을 장소 배달료 확인&#10;약국 직원상담" in admin_html.text and "약국 직원상담" in admin_html.text and "찾으시는 약이 없는 경우" not in admin_html.text and "약추천 (증상말씀해주세요)" not in admin_html.text, "/admin HTML 빠른 질문 버튼 입력칸(기본 4개 버튼 안내 — '약추천'·'찾으시는 약이 없는 경우' 제외)")
         check(
             ai_chat.is_throat_pain_symptom("목통증") is True
             and ai_chat.is_throat_pain_symptom("목이 아파요") is True
