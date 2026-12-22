@@ -606,7 +606,7 @@ def main() -> int:
             check('id="openMenuBtn"' in chat_html and "📋 전체메뉴보기" in chat_html and 'id="menuModal"' in chat_html, "/chat 전체메뉴보기 버튼·모달")
             check('fetch("/api/menu")' in chat_html and 'fetch("/api/menu?category_id="' in chat_html, "/chat 전체메뉴 API 호출")
             check("addProductDirect(p);" in chat_html and "openOptionPicker(p, btn);" in chat_html and 'thumb.addEventListener("click", () => openProductGuide(p));' in chat_html, "/chat 메뉴 약 [담기]·복용법 모달 연동")
-            check('placeholder="약 이름 및 증상 입력해주세요"' in chat_html and "약 이름이나 증상을 적어주세요" not in chat_html and ".composer textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }" in chat_html, "/chat 입력창 안내 문구 한 줄(약 이름 및 증상 입력해주세요)")
+            check('placeholder="필요한 약 및 증상 입력해주세요"' in chat_html and "약 이름이나 증상을 적어주세요" not in chat_html and ".composer textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }" in chat_html, "/chat 입력창 안내 문구 한 줄(필요한 약 및 증상 입력해주세요)")
 
     finally:
         fake.shutdown()

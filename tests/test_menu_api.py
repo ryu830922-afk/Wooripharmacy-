@@ -93,8 +93,8 @@ def test_api_menu_category_returns_product_cards_with_status_and_price(client, s
     assert data["category"]["name"] == "진통해열/소염제"
     assert data["total_in_category"] == len(data["items"])
     assert data["returned"] == len(data["items"])
-    assert data["status_counts"] == {"판매중": 7, "품절": 1, "판매중지": 1}
-    assert data["orderable_count"] == 7
+    assert data["status_counts"] == {"판매중": 8, "품절": 1, "판매중지": 1}
+    assert data["orderable_count"] == 8
     assert data["currency"] == "VND"
     # 카테고리 ID 로 조회 (이름 아님)
     assert ("get_category_items", ("2",), {}) in stub_dk.calls

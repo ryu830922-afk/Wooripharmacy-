@@ -371,3 +371,225 @@ def test_chat_skin_peeling_recovers_esroban_when_tools_returned_nothing(client, 
     assert data["ok"] is True
     assert [c["id"] for c in data["products"]] == ["2149163"]
     assert any(c[0] == "get_category_items" and "약성분연고및크림/무좀약/비판텐제품" in c[1] for c in stub_dk.calls)
+
+
+# ---------------------------------------------------------------------------
+# 6) 포피·피부 벗겨짐 + 먹는약 → 인플라정 (에스로반 연고·요도염 L22와 구분)
+# ---------------------------------------------------------------------------
+
+INPLA_PRODUCT = {
+    "id": "2147941",
+    "name": "인플라정  1박스 10정 (소염제)",
+    "price_vnd": 100000,
+    "status": "판매중",
+    "in_stock": True,
+    "is_sold_out": False,
+    "orderable_now": True,
+    "stock": 10,
+    "stock_tracked": True,
+    "category_id": "75742",
+    "category_name": "진통해열/소염제",
+    "has_options": False,
+}
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["먹는약도 있나요?", "먹는약 추천해줘", "복용하는 약도 있나요?", "경구약 있어요?", "알약으로 주세요", "조제약 원해요", "내복약 있어요?"],
+)
+def test_is_oral_or_compounded_followup_true(text):
+    assert ai_chat.is_oral_or_compounded_followup(text) is True
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["포피 벗겨지고 따가워요 바를만한 연고 있나요?", "요도가 따가워요", "에스로반 연고 있어요?", "피부에 진물 나요", ""],
+)
+def test_is_oral_or_compounded_followup_false(text):
+    assert ai_chat.is_oral_or_compounded_followup(text) is False
+
+
+@pytest.mark.parametrize(
+    "message,context",
+    [
+        ("포피 벗겨졌는데 먹는약 있나요?", "포피 벗겨졌는데 먹는약 있나요?"),
+        ("먹는약도 있나요?", "요도 가려움 포피 벗겨지고 따가워요 먹는약도 있나요?"),
+        ("먹는약도 있나요?", "포피 벗겨지고 따가워요 먹는약도 있나요?"),
+        ("복용하는 약도 있나요?", "표피 벗겨지고 따가워요 복용하는 약도 있나요?"),
+        ("조제약 원해요", "포피 벗겨지고 따가워요 조제약 원해요"),
+    ],
+)
+def test_skin_peeling_oral_medicine_context_true(message, context):
+    assert ai_chat.is_skin_peeling_oral_medicine_context(message, context) is True
+    assert ai_chat._skin_ointment_context(message, context) is False
+
+
+@pytest.mark.parametrize(
+    "message,context",
+    [
+        ("포피 벗겨지고 따가워요 바를만한 연고 있나요?", "포피 벗겨지고 따가워요 바를만한 연고 있나요?"),
+        ("표피 벗겨지고 따가워요", "표피 벗겨지고 따가워요"),
+        ("요도가 따가워요", "요도가 따가워요"),
+        ("먹는약도 있나요?", "요도 가려움 먹는약도 있나요?"),
+        ("에스로반 연고 있어요?", "포피 벗겨지고 따가워요 에스로반 연고 있어요?"),
+    ],
+)
+def test_skin_peeling_oral_medicine_context_false(message, context):
+    assert ai_chat.is_skin_peeling_oral_medicine_context(message, context) is False
+
+
+def test_select_cards_peeling_oral_medicine_returns_inpla():
+    products = [INPLA_PRODUCT, ESROBAN_PRODUCT, MADECASSOL_PRODUCT, L22_PRODUCT, L14_PRODUCT]
+    reply = (
+        "포피가 벗겨졌을 때는 먹는약으로 **인플라정  1박스 10정 (소염제)** (100,000동)을 추천드려요. "
+        "상품 카드의 [담기] 버튼을 눌러 주세요."
+    )
+    cards = ai_chat.select_product_cards(products, reply, user_message="포피 벗겨졌는데 먹는약 있나요?")
+    assert [c["id"] for c in cards] == ["2147941"]
+    assert cards[0]["name"] == "인플라정  1박스 10정 (소염제)"
+
+
+def test_select_cards_peeling_oral_medicine_attaches_inpla_even_if_reply_omits_name():
+    products = [INPLA_PRODUCT, ESROBAN_PRODUCT, L22_PRODUCT, L14_PRODUCT]
+    reply = "포피가 벗겨졌을 때는 먹는 소염제를 추천해요. 상품 카드의 [담기] 버튼을 눌러 주세요."
+    cards = ai_chat.select_product_cards(products, reply, user_message="포피 벗겨졌는데 먹는약 있나요?")
+    assert "2147941" in [c["id"] for c in cards]
+    assert all("방광염" not in c["name"] for c in cards)
+
+
+def test_select_cards_peeling_followup_medicine_returns_inpla():
+    messages = [
+        {"role": "user", "content": "포피 벗겨지고 따가워요"},
+        {"role": "assistant", "content": "에스로반 연고 10g을 추천해요."},
+        {"role": "user", "content": "먹는약도 있나요?"},
+    ]
+    ctx = ai_chat.conversation_symptom_context(messages, "먹는약도 있나요?")
+    products = [INPLA_PRODUCT, ESROBAN_PRODUCT, L22_PRODUCT, L14_PRODUCT]
+    reply = "먹는약으로 **인플라정  1박스 10정 (소염제)**을 추천드려요. 상품 카드의 [담기]를 눌러 주세요."
+    cards = ai_chat.select_product_cards(products, reply, user_message="먹는약도 있나요?", symptom_context=ctx)
+    assert [c["id"] for c in cards] == ["2147941"]
+
+
+def test_select_cards_urethra_and_peeling_then_oral_keeps_inpla_and_drops_l14():
+    messages = [
+        {"role": "user", "content": "요도 가려움"},
+        {"role": "assistant", "content": "요도염 조제약을 확인해 볼게요."},
+        {"role": "user", "content": "포피 벗겨지고 따가워요"},
+        {"role": "assistant", "content": "에스로반 연고 10g을 추천해요."},
+        {"role": "user", "content": "먹는약도 있나요?"},
+    ]
+    ctx = ai_chat.conversation_symptom_context(messages, "먹는약도 있나요?")
+    products = [INPLA_PRODUCT, ESROBAN_PRODUCT, L22_PRODUCT, L14_PRODUCT]
+    reply = (
+        "먹는약으로 **인플라정  1박스 10정 (소염제)**을 우선 추천드려요. "
+        "앞서 말씀하신 요도 증상에는 **요도염 1일 2회 5일분(항생제포함) (L22)**도 있어요."
+    )
+    cards = ai_chat.select_product_cards(products, reply, user_message="먹는약도 있나요?", symptom_context=ctx)
+    ids = [c["id"] for c in cards]
+    assert "2147941" in ids
+    assert "1575874" in ids
+    assert "818909" not in ids
+    assert ids[0] == "2147941"
+
+    # 본문에 L22·L14만 언급해도 인플라정 카드는 반드시 붙고 L14는 빠진다.
+    cards2 = ai_chat.select_product_cards(
+        products,
+        "먹는약(조제약)도 있어요. **요도염 1일 2회 5일분(항생제포함) (L22)**, **방광염약 1일 2회 5일분 (L14)** 있어요.",
+        user_message="먹는약도 있나요?",
+        symptom_context=ctx,
+    )
+    ids2 = [c["id"] for c in cards2]
+    assert "2147941" in ids2
+    assert "1575874" in ids2
+    assert "818909" not in ids2
+
+
+def test_select_cards_standalone_urethra_unchanged_without_peeling():
+    products = [INPLA_PRODUCT, ESROBAN_PRODUCT, L22_PRODUCT, L14_PRODUCT]
+    cards = ai_chat.select_product_cards(
+        products,
+        "요도염에는 **요도염 1일 2회 5일분(항생제포함) (L22)**을 추천해요.",
+        user_message="요도가 따가워요",
+    )
+    assert [c["id"] for c in cards] == ["1575874"]
+
+
+def test_prompt_and_recovery_include_inpla_for_peeling_oral_medicine():
+    static = ai_chat.build_system_prompt()
+    assert "인플라정  1박스 10정 (소염제)" in static
+    assert "## 포피·피부 벗겨짐 + 먹는약 규칙 (인플라정 우선)" in static
+
+    prompt = ai_chat.build_system_prompt(user_message="포피 벗겨졌는데 먹는약 있나요?")
+    assert "## 이번 손님 메시지 — 포피/피부 벗겨짐 + 먹는약 문의 (인플라정 우선)" in prompt
+    assert "인플라정  1박스 10정 (소염제)" in prompt
+    assert "## 이번 손님 메시지 — 피부 벗겨짐·따가움·진물·염증 연고 문의" not in prompt
+
+    follow = ai_chat.build_system_prompt(
+        user_message="먹는약도 있나요?",
+        symptom_context="요도 가려움 포피 벗겨지고 따가워요 먹는약도 있나요?",
+    )
+    assert "## 이번 손님 메시지 — 포피/피부 벗겨짐 + 먹는약 문의 (인플라정 우선)" in follow
+    assert "인플라정  1박스 10정 (소염제)" in follow
+    assert "## 이번 손님 메시지 — 요도 관련" not in follow
+
+    skin = ai_chat.build_system_prompt(user_message="포피 벗겨지고 따가워요 바를만한 연고 있나요?")
+    assert "인플라정" not in skin.split("## 이번 손님 메시지 — 피부 벗겨짐")[1]
+    urethra = ai_chat.build_system_prompt(user_message="요도가 따가워요")
+    assert "## 이번 손님 메시지 — 요도 관련 증상 감지" in urethra
+    assert "인플라정" not in urethra.split("## 이번 손님 메시지 — 요도 관련 증상 감지")[1]
+
+    assert ai_chat.recovery_categories_for_turn("포피 벗겨졌는데 먹는약 있나요?") == ["진통해열/소염제"]
+    assert ai_chat.recovery_categories_for_turn("먹는약도 있나요?", "포피 벗겨지고 따가워요") == ["진통해열/소염제"]
+    assert ai_chat.recovery_categories_for_turn("먹는약도 있나요?", "요도 가려움 포피 벗겨지고 따가워요") == ["진통해열/소염제", "증상별 조제약"]
+    assert ai_chat.recovery_categories_for_turn("포피 벗겨지고 따가워요 바를만한 연고 있나요?") == ["약성분연고및크림/무좀약/비판텐제품"]
+
+
+def test_chat_peeling_oral_medicine_returns_inpla_card(client, install_fake, stub_dk):
+    fake = install_fake([
+        FakeResponse([ToolUseBlock("tu_1", "get_category_items", {"category_name": "진통해열/소염제"})], stop_reason="tool_use"),
+        FakeResponse([TextBlock(
+            "포피가 벗겨졌을 때는 먹는약으로 **인플라정  1박스 10정 (소염제)**을 추천드려요. "
+            "상품 카드의 [담기] 버튼을 눌러 주세요."
+        )]),
+    ])
+    data = client.post("/api/chat", json=_user_msg("포피 벗겨졌는데 먹는약 있나요?")).json()
+    assert data["ok"] is True
+    assert [c["id"] for c in data["products"]] == ["2147941"]
+    system = fake.messages.calls[0]["system"]
+    assert "## 이번 손님 메시지 — 포피/피부 벗겨짐 + 먹는약 문의 (인플라정 우선)" in system
+    assert "인플라정  1박스 10정 (소염제)" in system
+
+
+def test_chat_peeling_oral_medicine_recovers_inpla_when_model_only_looks_up_compounded(client, install_fake, stub_dk):
+    """모델이 증상별 조제약만 조회하고 L22를 추천해도 포피 벗겨짐 + 먹는약이면 인플라정 카드를 복구해 붙인다."""
+    install_fake([
+        FakeResponse([ToolUseBlock("tu_1", "get_category_items", {"category_name": "증상별 조제약"})], stop_reason="tool_use"),
+        FakeResponse([TextBlock(
+            "먹는약(조제약)도 있어요. **요도염 1일 2회 5일분(항생제포함) (L22)** · 600,000동을 추천드려요. "
+            "상품 카드의 [담기 · 옵션 선택]을 누르세요."
+        )]),
+    ])
+    messages = [
+        {"role": "user", "content": "요도 가려움"},
+        {"role": "assistant", "content": "요도 증상에 맞는 조제약을 확인해 볼게요."},
+        {"role": "user", "content": "포피 벗겨지고 따가워요"},
+        {"role": "assistant", "content": "에스로반 연고 10g을 추천해요."},
+        {"role": "user", "content": "먹는약도 있나요?"},
+    ]
+    data = client.post("/api/chat", json={"messages": messages}).json()
+    assert data["ok"] is True
+    ids = [c["id"] for c in data["products"]]
+    assert "2147941" in ids
+    assert "1575874" in ids
+    assert "818909" not in ids
+    assert any(c[0] == "search_products" and "인플라" in str(c[1]) for c in stub_dk.calls)
+
+
+def test_chat_peeling_oral_medicine_recovers_inpla_when_tools_omitted(client, install_fake, stub_dk):
+    install_fake([
+        FakeResponse([TextBlock("포피가 벗겨졌을 때는 먹는약으로 인플라정을 추천드려요. 상품 카드의 [담기]를 눌러 주세요.")]),
+    ])
+    data = client.post("/api/chat", json=_user_msg("포피 벗겨졌는데 먹는약 있나요?")).json()
+    assert data["ok"] is True
+    assert [c["id"] for c in data["products"]] == ["2147941"]
+    assert any(c[0] == "get_category_items" and "진통해열/소염제" in str(c[1]) for c in stub_dk.calls)

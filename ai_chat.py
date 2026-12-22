@@ -564,6 +564,9 @@ def is_unavailable_specific_product_request(
     # 피부·포피·표피·요도 피부의 벗겨짐·따가움·진물·염증에 바를 연고를 묻는 증상 문의도 특정 제품명 질문이 아니다.
     if is_skin_damage_ointment_query(text):
         return False
+    # '먹는약도 있나요?'·'복용하는 약도 있나요?' 같은 먹는약 후속 질문은 특정 제품명 질문이 아니다.
+    if is_oral_or_compounded_followup(text):
+        return False
     parts = _requested_product_parts(text)
     term = "".join(parts)
     if len(term) < 2 or is_generic_medicine_noun(term):
@@ -746,6 +749,26 @@ def is_compounded_request(text: Any) -> bool:
     if not compact:
         return False
     return "조제약" in compact or is_severe_symptom_request(text)
+
+
+# '먹는약' 계열 후속 질문 키워드 (띄어쓰기 제거 후 비교)
+ORAL_MEDICINE_KEYWORDS = (
+    "먹는약", "먹을약", "먹을수있는약", "먹으면되는약", "먹는항생제",
+    "경구", "복용약", "복용하는약", "복용할약", "알약", "내복", "조제약",
+)
+
+
+def is_oral_or_compounded_followup(text: Any) -> bool:
+    """'먹는약도 있나요?'·'경구약'·'복용하는 약'·'알약'·'조제약'처럼 먹는약을 이어 묻는 질문인지.
+
+    - '먹는약도 있나요?', '먹는약 추천해줘', '복용하는 약도 있나요?', '경구약 있어요?',
+      '알약으로 주세요', '조제약 원해요', '내복약 있어요?' → True
+    - '포피 벗겨지고 따가워요 바를만한 연고 있나요?', '요도가 따가워요' → False
+    """
+    compact = _compact_text(text)
+    if not compact:
+        return False
+    return any(keyword in compact for keyword in ORAL_MEDICINE_KEYWORDS)
 
 
 def is_compounded_follow_up(messages: list[dict[str, str]] | None) -> bool:
@@ -1335,6 +1358,8 @@ def compounded_symptom_turn_hint(user_message: Any, symptom_context: str = "") -
     if is_mosquito_query(context):
         return ""
     # 피부 벗겨짐·따가움 연고(에스로반) 및 요도 단독(L22만) 문의는 전용 동적 안내를 쓴다.
+    if is_skin_peeling_oral_medicine_context(text, symptom_context):
+        return ""
     if _skin_ointment_context(text, symptom_context) or _urethritis_only_context(text, symptom_context):
         return ""
     if is_diarrhea_symptom(context):
@@ -2049,6 +2074,17 @@ SKIN_IRRITATION_KEYWORDS = ("따갑", "따가", "따끔")
 SKIN_EXUDATE_INFLAMMATION_KEYWORDS = ("진물", "염증", "곪", "고름", "감염")
 SKIN_OINTMENT_REQUEST_KEYWORDS = ("연고", "바를", "바르", "발라", "크림")
 
+# ---------------------------------------------------------------------------
+# 포피·표피·피부 벗겨짐 + 먹는약(경구약·복용약·알약·조제약) → 인플라정(소염제)
+#   배달K 실제 등록명: "인플라정  1박스 10정 (소염제)" (id 2147941, 100,000동,
+#   재고 10, 판매중, 카테고리 "진통해열/소염제")
+#   · 바르는 연고를 묻거나 먹는약 언급이 없는 포피 벗겨짐 문의는 기존처럼 에스로반 연고 우선
+#   · 일반 요도/요도염 단독 문의는 기존처럼 요도염 조제약 L22만 (방광염약 L14 제외)
+# ---------------------------------------------------------------------------
+INPLA_PRODUCT_KEYWORD = "인플라"
+INPLA_PRODUCT_NAME = "인플라정  1박스 10정 (소염제)"
+INPLA_CATEGORY_NAME = "진통해열/소염제"
+
 
 def is_skin_damage_ointment_query(text: Any) -> bool:
     """피부·포피·표피·요도(피부)가 벗겨지고/까지고/따갑고/따가워 따가움·진물·염증이 있는 데
@@ -2081,6 +2117,13 @@ def is_skin_damage_ointment_query(text: Any) -> bool:
     if "요도" in compact and has_damage:
         return True
     return False
+
+
+def is_inpla_product(item: Any) -> bool:
+    """상품이 인플라정('인플라정  1박스 10정 (소염제)')인지."""
+    if not isinstance(item, dict):
+        return False
+    return INPLA_PRODUCT_KEYWORD in _compact_text(item.get("name"))
 
 
 def is_esroban_product(item: Any) -> bool:
@@ -2132,7 +2175,7 @@ def _urethritis_only_context(user_message: Any, symptom_context: str = "") -> bo
     current = str(user_message or "")
     if is_urethra_related_query(current) or mentions_cystitis(current):
         return is_urethritis_only_query(current)
-    if is_compounded_request(current) and is_urethritis_only_query(symptom_context):
+    if (is_compounded_request(current) or is_oral_or_compounded_followup(current)) and is_urethritis_only_query(symptom_context):
         return True
     return False
 
@@ -2140,11 +2183,30 @@ def _urethritis_only_context(user_message: Any, symptom_context: str = "") -> bo
 def _skin_ointment_context(user_message: Any, symptom_context: str = "") -> bool:
     """이번 턴(+앞선 증상 문맥)이 피부 벗겨짐·따가움·진물·염증 연고 문의인지."""
     current = str(user_message or "")
+    # 먹는약(경구약·복용약·알약·조제약)을 명시적으로 찾는 후속 턴에는 앞선 포피/피부 벗겨짐 문맥으로
+    # 에스로반 전용 필터를 걸지 않는다 (인플라정·요도염 L22 등 먹는약 카드가 지워지지 않게).
+    if is_oral_or_compounded_followup(current):
+        return False
     if is_skin_damage_ointment_query(current):
         return True
     if is_compounded_request(current) and is_skin_damage_ointment_query(symptom_context):
         return True
     return False
+
+
+def is_skin_peeling_oral_medicine_context(user_message: Any, symptom_context: str = "") -> bool:
+    """포피·표피·피부가 벗겨지고 따가운 상황에서 먹는약(경구약·복용약·알약·조제약)을 찾는 턴인지.
+
+    - 이번 턴에 함께 물었거나("포피 벗겨졌는데 먹는약 있나요?"),
+    - 이전 대화에 포피/피부 벗겨짐 문맥이 있고 후속 턴에 먹는약을 물은 경우("먹는약도 있나요?")
+    → True (이 턴에는 에스로반 전용 필터 대신 인플라정 카드를 보장한다)
+    - 바르는 연고를 묻거나 먹는약 언급이 없는 포피 벗겨짐 문의는 False (에스로반 연고 우선)
+    """
+    current = str(user_message or "")
+    if not is_oral_or_compounded_followup(current):
+        return False
+    context = f"{symptom_context} {current}"
+    return is_skin_damage_ointment_query(context)
 
 
 URETHRITIS_COMPOUNDED_TURN_HINT = (
@@ -2173,6 +2235,27 @@ SKIN_OINTMENT_TURN_HINT = (
     "- 이번 문의에서는 '요도'라는 단어가 들어가도 방광염약 (L14)과 요도염 조제약 (L22)은 추천하거나 언급하지 말고, 에스로반 연고만 추천하세요.\n"
     "- 에스로반 연고가 품절·판매중지면 그렇다고 안내하고 재고 있는 다른 피부 연고를 대신 안내하세요. 조제약은 조회하거나 안내하지 마세요."
 )
+SKIN_PEELING_ORAL_MEDICINE_TURN_HINT = (
+    "\n\n## 이번 손님 메시지 — 포피/피부 벗겨짐 + 먹는약 문의 (인플라정 우선)\n"
+    "- 이번 손님은 피부·포피·표피가 벗겨지고 따가운 상황에서 먹는약(경구약)을 찾고 있습니다.\n"
+    "- 먼저 search_menu(query=\"인플라\") 또는 get_category_items(category_name=\"진통해열/소염제\")로 "
+    "재고 있는(in_stock: true) '인플라정  1박스 10정 (소염제)'을 확인해 가장 먼저 추천하고, 정확한 상품명 그대로 답변에 적어 [담기] 카드가 뜨게 하세요.\n"
+    "- 먹는약으로는 반드시 '인플라정  1박스 10정 (소염제)'을 추천하세요. 바르는 연고(에스로반 연고 10g)를 함께 언급해도 되지만, 인플라정을 빼지 마세요.\n"
+    "- 인플라정은 소염제로 1회 2정·하루 4회(아침·점심·저녁·취침 전) 복용하며, 식사 전 공복을 권장하지만 위장이 예민하면 식후에 드셔도 된다고 안내하세요.\n"
+    "- 앞선 대화에 '요도'·'요도염' 증상이 함께 있었으면 '요도염 1일 2회 5일분(항생제포함) (L22)'도 함께 안내할 수 있지만, "
+    "방광염약 (L14)은 추천하거나 언급하지 마세요.\n"
+    "- 인플라정이 품절·판매중지면 그렇다고 안내하고 재고 있는 먹는 소염제·진통제를 대신 안내하세요."
+)
+
+
+def skin_peeling_oral_medicine_turn_hint(user_message: Any, symptom_context: str = "") -> str:
+    """포피·피부 벗겨짐 + 먹는약(경구약·복용약·알약·조제약) 문의 턴에 붙이는 동적 시스템 안내."""
+    text = str(user_message or "")
+    if is_sold_out_question(text) or is_pharmacist_connect_request(text):
+        return ""
+    if not is_skin_peeling_oral_medicine_context(text, symptom_context):
+        return ""
+    return SKIN_PEELING_ORAL_MEDICINE_TURN_HINT
 
 
 def urethritis_turn_hint(user_message: Any, symptom_context: str = "") -> str:
@@ -2181,6 +2264,8 @@ def urethritis_turn_hint(user_message: Any, symptom_context: str = "") -> str:
     if is_sold_out_question(text) or is_pharmacist_connect_request(text):
         return ""
     if _skin_ointment_context(text, symptom_context):
+        return ""
+    if is_skin_peeling_oral_medicine_context(text, symptom_context):
         return ""
     if not _urethritis_only_context(text, symptom_context):
         return ""
@@ -2214,6 +2299,12 @@ def recovery_categories_for_turn(user_message: Any, symptom_context: str = "", r
     mosquito_ctx = is_mosquito_query(context)
     if mosquito_now or (mosquito_ctx and (is_compounded or is_compounded_request(text))):
         return [MOSQUITO_CATEGORY_NAME]
+    # 포피·표피·피부 벗겨짐 + 먹는약 문의 → 인플라정(진통해열/소염제) 카드를 복구한다.
+    if is_skin_peeling_oral_medicine_context(text, context):
+        cats = [INPLA_CATEGORY_NAME]
+        if is_urethritis_only_query(f"{context} {text}"):
+            cats.append("증상별 조제약")
+        return cats
     # 피부·포피·표피·요도 피부 벗겨짐·따가움·진물·염증 연고 문의 → 연고 카테고리에서 에스로반을 찾는다.
     if is_skin_damage_ointment_query(text) or (
         is_compounded_request(text) and is_skin_damage_ointment_query(context)
@@ -2630,6 +2721,11 @@ def build_system_prompt(
 - 에스로반 연고가 품절·판매중지면 그렇다고 안내하고 재고 있는 다른 피부 연고를 대신 안내하세요. "증상이 심한 경우" 조제약 버튼도 안내하지 마세요.
 - "피부염"처럼 피부 질환명만 묻는 문의에는 이 규칙을 적용하지 말고 기존 알러지약(L17) 규칙을 따르세요.
 
+## 포피·피부 벗겨짐 + 먹는약 규칙 (인플라정 우선)
+- 손님이 포피·표피·피부가 벗겨지고 따가운 상황에서 먹는약(경구약·복용약·알약·조제약)을 찾으면(예: "포피 벗겨졌는데 먹는약 있나요?", "포피 벗겨지고 따가워요" 뒤에 "먹는약도 있나요?"), search_menu(query="인플라") 또는 get_category_items(category_name="진통해열/소염제")로 재고 있는(in_stock: true) '인플라정  1박스 10정 (소염제)'을 확인해 가장 먼저 추천하고, 정확한 상품명 그대로 답변에 적어 [담기] 카드가 뜨게 하세요.
+- 먹는약이 아니라 바르는 연고를 묻는 문의(예: "포피 벗겨지고 따가워요 바를만한 연고 있나요?")에서는 위 에스로반 연고 규칙을 따르세요.
+- 앞선 대화에 "요도"·"요도염" 증상이 함께 있었으면 '요도염 1일 2회 5일분(항생제포함) (L22)'도 함께 안내할 수 있지만, 방광염약 (L14)은 추천하거나 언급하지 마세요.
+
 ## "증상이 심한 경우" 조제약 버튼 표시 기준
 - 버튼은 손님이 말한 증상이 배달K "증상별15세이상성인조제약(전문의약품)" 24종에 실제로 있는 증상일 때만 자동으로 붙습니다(예: 감기·몸살·기침·가래·콧물·코막힘·목통증·인후통·열·두통·편두통·장염·설사·복통·위경련·소화불량·속쓰림·구내염·눈다래끼·결막염·방광염·질염·피부염·두드러기·대상포진·여드름·치질·관절염좌·근육통·담·디스크·통풍 등).
 - 모기 기피제·벌레 물림·영양제·비타민·아티소·상처연고·단순 제품 구매 등 24종 조제약에 없는 문의에는 버튼이 붙지 않으므로 버튼을 안내하지 마세요.
@@ -2667,6 +2763,9 @@ def build_system_prompt(
     skin_hint = skin_ointment_turn_hint(user_message, symptom_context)
     if skin_hint:
         prompt += skin_hint
+    peeling_oral_hint = skin_peeling_oral_medicine_turn_hint(user_message, symptom_context)
+    if peeling_oral_hint:
+        prompt += peeling_oral_hint
     urethritis_hint = urethritis_turn_hint(user_message, symptom_context)
     if urethritis_hint:
         prompt += urethritis_hint
@@ -3024,17 +3123,23 @@ def select_product_cards(
 
     # 피부·포피·표피·요도 피부 벗겨짐·따가움·진물·염증 연고 문의 → 에스로반 연고만 카드로 남긴다.
     skin_ointment = _skin_ointment_context(user_message, symptom_context)
+    # 포피·표피·피부 벗겨짐 + 먹는약(경구약·복용약·알약·조제약) 문의 → 인플라정 카드를 보장한다.
+    peeling_oral = is_skin_peeling_oral_medicine_context(user_message, symptom_context)
     # 요도 단독 문의(방광염·방광 미언급) → 요도염 조제약(L22)만 카드로 남기고 방광염약(L14)은 뺀다.
-    urethritis_only = _urethritis_only_context(user_message, symptom_context) and not skin_ointment
+    urethritis_only = _urethritis_only_context(user_message, symptom_context) and not skin_ointment and not peeling_oral
 
     # 손님이 조제약을 요청하기 전에는 일반의약품만 먼저 추천한다 (조제약은 함께 띄우지 않는다).
-    # 단, 요도 단독 문의는 예외적으로 요도염 조제약(L22)만 바로 추천한다.
-    compounded_allowed = is_compounded if is_compounded is not None else is_compounded_request(user_message)
+    # 단, 요도 단독 문의와 먹는약 후속 질문은 예외적으로 조제약 카드도 함께 허용한다.
+    compounded_allowed = is_compounded if is_compounded is not None else (
+        is_compounded_request(user_message) or is_oral_or_compounded_followup(user_message)
+    )
+    if peeling_oral:
+        compounded_allowed = True
     if user_message and not compounded_allowed and not urethritis_only:
         products = [p for p in products if not is_compounded_product(p)]
         if not products:
             return []
-    elif compounded_allowed and not skin_ointment:
+    elif compounded_allowed and not skin_ointment and not peeling_oral:
         compounded_only = [p for p in products if is_compounded_product(p)]
         if compounded_only and ("조제약" in reply_text or "장염약" in reply_text or "디스크약" in reply_text):
             products = compounded_only
@@ -3054,6 +3159,7 @@ def select_product_cards(
         return []
 
     esroban_products: list[dict] = []
+    inpla_products: list[dict] = []
     urethritis_products: list[dict] = []
     if skin_ointment:
         # 에스로반 연고만 카드로 남긴다 (방광염약 L14·요도염 L22·다른 조제약·다른 연고 제외).
@@ -3064,6 +3170,16 @@ def select_product_cards(
             candidates = [p for p in candidates if not is_compounded_product(p)]
             if not candidates:
                 return []
+    elif peeling_oral:
+        # 포피·피부 벗겨짐 + 먹는약 문의: 인플라정 카드를 남기고 방광염약(L14)은 뺀다.
+        # (요도 문맥이 있으면 요도염 조제약 L22는 본문에 언급됐을 때 함께 카드로 붙는다)
+        if not mentions_cystitis(f"{symptom_context} {user_message}"):
+            without_cystitis = [p for p in candidates if not is_cystitis_compounded_product(p)]
+            if len(without_cystitis) != len(candidates):
+                candidates = without_cystitis
+                if not candidates:
+                    return []
+        inpla_products = [p for p in candidates if is_inpla_product(p)]
     elif urethritis_only:
         # 방광염약(L14)을 후보에서 빼고 요도염 조제약(L22)만 남긴다.
         without_cystitis = [p for p in candidates if not is_cystitis_compounded_product(p)]
@@ -3189,6 +3305,16 @@ def select_product_cards(
         if not matched:
             for item in esroban_products[:2]:
                 _add(item)
+    elif peeling_oral and inpla_products:
+        # 포피·피부 벗겨짐 + 먹는약 문의에서는 본문에 인플라정 상품명이 빠져도
+        # 재고 있는 인플라정 카드를 최우선으로 반드시 붙인다 (L22 등 본문에 언급된 다른 약은 유지, L14 제외).
+        matched = [p for p in matched if not is_cystitis_compounded_product(p)]
+        inpla_matched = [p for p in matched if is_inpla_product(p)]
+        others = [p for p in matched if not is_inpla_product(p)]
+        if inpla_matched:
+            matched = inpla_matched[:2] + others
+        else:
+            matched = inpla_products[:1] + others
     elif urethritis_only and urethritis_products:
         # 요도 단독 문의에서는 요도염 조제약(L22)만 카드로 붙인다.
         matched = [p for p in matched if is_urethritis_compounded_product(p)]
@@ -3676,7 +3802,11 @@ class PharmacyChat:
         )
         if missing_specific_product:
             reply_text = normalize_chat_reply(NOT_AVAILABLE_MESSAGE)
-        compounded_turn = (is_compounded_request(user_message) or is_compounded_follow_up(messages)) and not is_mosquito_conversation(user_message, symptom_context)
+        compounded_turn = (
+            is_compounded_request(user_message)
+            or is_compounded_follow_up(messages)
+            or is_oral_or_compounded_followup(user_message)
+        ) and not is_mosquito_conversation(user_message, symptom_context)
         cards = (
             []
             if missing_specific_product
@@ -3718,6 +3848,25 @@ class PharmacyChat:
                     _collect_products("search_menu", raw, found, shop_box)
             cards = select_product_cards(
                 list(found.values()), reply_text, user_message=user_message, symptom_context=symptom_context,
+            )
+        # 포피·표피·피부 벗겨짐 + 먹는약 문의 → 모델이 인플라정을 조회하지 않았거나 상품명을 빠뜨렸어도
+        # 재고 있는 '인플라정  1박스 10정 (소염제)' 카드를 반드시 복구해 붙인다.
+        if (
+            not missing_specific_product
+            and not _is_symptom_question(reply_text)
+            and not is_age_sex_profile_question(reply_text)
+            and is_skin_peeling_oral_medicine_context(user_message, symptom_context)
+            and not any(is_inpla_product(c) for c in cards)
+        ):
+            if "search_menu" in self.tools:
+                _rt, _err, raw = self._run_tool("search_menu", {"query": INPLA_PRODUCT_KEYWORD})
+                _collect_products("search_menu", raw, found, shop_box)
+            if not any(is_inpla_product(p) for p in found.values()) and "get_category_items" in self.tools:
+                _rt, _err, raw = self._run_tool("get_category_items", {"category_name": INPLA_CATEGORY_NAME})
+                _collect_products("get_category_items", raw, found, shop_box)
+            cards = select_product_cards(
+                list(found.values()), reply_text, user_message=user_message, is_compounded=compounded_turn,
+                symptom_context=symptom_context,
             )
         return {
             "ok": True,

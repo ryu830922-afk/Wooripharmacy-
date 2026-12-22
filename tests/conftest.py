@@ -309,6 +309,22 @@ class StubDeliveryK:
                 "category_id": "75742",
                 "category_name": "진통해열/소염제",
             },
+            # 실제 배달K 등록명 그대로의 인플라정 (포피 벗겨짐 + 먹는약 → 인플라정)
+            {
+                "id": "2147941",
+                "name": "인플라정  1박스 10정 (소염제)",
+                "price_vnd": 100000,
+                "price_text": "100,000동",
+                "status": "판매중",
+                "in_stock": True,
+                "is_sold_out": False,
+                "orderable_now": True,
+                "stock": 10,
+                "stock_tracked": True,
+                "category_id": "75742",
+                "category_name": "진통해열/소염제",
+                "has_options": False,
+            },
         ]
         # 감기/장염약 combo 카테고리 (단독 몸살 → 몸살감기약 combo)
         self.momsal_products = [
@@ -1440,6 +1456,8 @@ class StubDeliveryK:
         items += [p for p in self.supplement_products if q and q in p["name"].lower()]
         # 연고 상품도 이름에 검색어가 들어간 것만 돌려준다 (예: '에스로반' → '에스로반 연고 10g').
         items += [p for p in self.ointment_products if q and q in p["name"].lower()]
+        # 진통해열/소염제 코너 상품도 이름에 검색어가 들어간 것만 돌려준다 (예: '인플라' → '인플라정  1박스 10정 (소염제)').
+        items += [p for p in self.pain_products if q and q in p["name"].lower()]
         return {
             "shop_id": "7537",
             "query": query,
