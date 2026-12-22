@@ -86,6 +86,217 @@ MADECASSOL_PRODUCT = {
     "category_name": "약성분연고및크림/무좀약/비판텐제품",
     "has_options": False,
 }
+FUCIDIN_PRODUCT = {
+    "id": "2149178",
+    "name": "후시딘항생제",
+    "price_vnd": 170000,
+    "status": "판매중",
+    "in_stock": True,
+    "is_sold_out": False,
+    "orderable_now": True,
+    "stock": 5,
+    "stock_tracked": True,
+    "category_id": "52598",
+    "category_name": "약성분연고및크림/무좀약/비판텐제품",
+    "has_options": False,
+}
+FUCIDIN_CREAM_PRODUCT = {
+    "id": "3730021",
+    "name": "Fucidin 2% 후시딘(항생제성분) 크림 15g",
+    "price_vnd": 100000,
+    "status": "판매중",
+    "in_stock": True,
+    "is_sold_out": False,
+    "orderable_now": True,
+    "stock": 2,
+    "stock_tracked": True,
+    "category_id": "52598",
+    "category_name": "약성분연고및크림/무좀약/비판텐제품",
+    "has_options": False,
+}
+FUCICORT_PRODUCT = {
+    "id": "2699136",
+    "name": "Fucicort 15g (후시딘(항생제성분)+스테로이드성분 복합연고) 벌레물림 효과 (유통기한 2028-07-03)",
+    "price_vnd": 113000,
+    "status": "판매중",
+    "in_stock": True,
+    "is_sold_out": False,
+    "orderable_now": True,
+    "stock": 9,
+    "stock_tracked": True,
+    "category_id": "52598",
+    "category_name": "약성분연고및크림/무좀약/비판텐제품",
+    "has_options": False,
+}
+BENOXIN_PRODUCT = {
+    "id": "2147940",
+    "name": "배노신 10캡슐 1박스(소염제)",
+    "price_vnd": 100000,
+    "status": "판매중",
+    "in_stock": True,
+    "is_sold_out": False,
+    "orderable_now": True,
+    "stock": 5,
+    "stock_tracked": True,
+    "category_id": "75742",
+    "category_name": "진통해열/소염제",
+    "has_options": False,
+}
+OPTIMY_PRODUCT = {
+    "id": "2150495",
+    "name": "옵티마이 점안액(토브라마이신) (유통기한 2027-06-26)",
+    "price_vnd": 180000,
+    "status": "판매중",
+    "in_stock": True,
+    "is_sold_out": False,
+    "orderable_now": True,
+    "stock": 8,
+    "stock_tracked": True,
+    "category_id": "52706",
+    "category_name": "안약/안연고/안대(렌즈세척제포함)",
+    "has_options": False,
+}
+CIKLIN_PRODUCT = {
+    "id": "2459099",
+    "name": "시크린원 점안액 14ml ( 박스 손상있음 구매시 참고해주세요)",
+    "price_vnd": 110000,
+    "status": "판매중",
+    "in_stock": True,
+    "is_sold_out": False,
+    "orderable_now": True,
+    "stock": 6,
+    "stock_tracked": True,
+    "category_id": "52706",
+    "category_name": "안약/안연고/안대(렌즈세척제포함)",
+    "has_options": False,
+}
+L12_PRODUCT = {
+    "id": "819040",
+    "name": "눈 다래끼 1일 2회 3일분 (L12)",
+    "price_vnd": 330000,
+    "status": "판매중",
+    "in_stock": True,
+    "is_sold_out": False,
+    "orderable_now": True,
+    "stock": None,
+    "stock_tracked": False,
+    "category_id": "52616",
+    "category_name": "증상별15세이상성인조제약(전문의약품)",
+    "has_options": True,
+    "options_summary": "약물 알러지 유/무 체크(택1): 약물 알러지 없음, 약물 알러지 있음",
+}
+NOSE_PRODUCT = {
+    "id": "3625873",
+    "name": "캐롤비B 노즈 한박스 10캡슐",
+    "price_vnd": 90000,
+    "status": "판매중",
+    "in_stock": True,
+    "is_sold_out": False,
+    "orderable_now": True,
+    "stock": 13,
+    "stock_tracked": True,
+    "category_id": "52593",
+    "category_name": "코감기약/알러지비염/알러지약/코세척제",
+    "has_options": False,
+}
+NOSE_SOLD_OUT_PRODUCT = {
+    "id": "3565848",
+    "name": "모드코S노즈 1박스 10캡슐",
+    "price_vnd": 80000,
+    "status": "판매중지",
+    "in_stock": False,
+    "is_sold_out": False,
+    "orderable_now": False,
+    "stock": None,
+    "stock_tracked": True,
+    "category_id": "52593",
+    "category_name": "코감기약/알러지비염/알러지약/코세척제",
+    "has_options": False,
+}
+CHILD_NOSE_PRODUCT = {
+    "id": "2150605",
+    "name": "Champ /챔프 노즈(코 감기) 5ML*10포 한박스",
+    "price_vnd": 130000,
+    "status": "판매중",
+    "in_stock": True,
+    "is_sold_out": False,
+    "orderable_now": True,
+    "stock": 11,
+    "stock_tracked": True,
+    "category_id": "52605",
+    "category_name": "어린이 일반의약품/어린이 제품",
+    "has_options": False,
+}
+CONTAC_COLD_PRODUCT = {
+    "id": "2149110",
+    "name": "콘택 콜드 1박스 10캡슐",
+    "price_vnd": 120000,
+    "status": "판매중",
+    "in_stock": True,
+    "is_sold_out": False,
+    "orderable_now": True,
+    "stock": 2,
+    "stock_tracked": True,
+    "category_id": "52593",
+    "category_name": "코감기약/알러지비염/알러지약/코세척제",
+    "has_options": False,
+}
+COANCOOL_PRODUCT = {
+    "id": "2148156",
+    "name": "코앤쿨 나잘스프레이 20ml 시원한멘톨향",
+    "price_vnd": 200000,
+    "status": "판매중",
+    "in_stock": True,
+    "is_sold_out": False,
+    "orderable_now": True,
+    "stock": 3,
+    "stock_tracked": True,
+    "category_id": "52593",
+    "category_name": "코감기약/알러지비염/알러지약/코세척제",
+    "has_options": False,
+}
+COANCOOL_S_PRODUCT = {
+    "id": "4496007",
+    "name": "코앤쿨에스 나잘스프레이 ( 박스 손상있음 구매시 참고해주세요)",
+    "price_vnd": 250000,
+    "status": "판매중",
+    "in_stock": True,
+    "is_sold_out": False,
+    "orderable_now": True,
+    "stock": 10,
+    "stock_tracked": True,
+    "category_id": "52593",
+    "category_name": "코감기약/알러지비염/알러지약/코세척제",
+    "has_options": False,
+}
+OTRIVIN_PRODUCT = {
+    "id": "2250001",
+    "name": "오트리빈 Otrivin 0.05 % (xylometazoline) (유통기한 2028-03-31)",
+    "price_vnd": 60000,
+    "status": "판매중",
+    "in_stock": True,
+    "is_sold_out": False,
+    "orderable_now": True,
+    "stock": 7,
+    "stock_tracked": True,
+    "category_id": "52593",
+    "category_name": "코감기약/알러지비염/알러지약/코세척제",
+    "has_options": False,
+}
+OTRIVIN_MENTHOL_PRODUCT = {
+    "id": "2148163",
+    "name": "오트리빈 상쾌한 멘톨향 (박스손상있음  구매시 참고 해 주세요)",
+    "price_vnd": 300000,
+    "status": "판매중",
+    "in_stock": True,
+    "is_sold_out": False,
+    "orderable_now": True,
+    "stock": 3,
+    "stock_tracked": True,
+    "category_id": "52593",
+    "category_name": "코감기약/알러지비염/알러지약/코세척제",
+    "has_options": False,
+}
 
 URETHRITIS_RULE = (
     "요도 관련 증상·문의는 반드시 요도염 1일 2회 5일분(항생제포함) (L22)만 추천하고, "
@@ -181,9 +392,9 @@ def test_build_system_prompt_includes_urethritis_and_esroban_rules():
     assert "에스로반 연고 10g" in skin
     assert "이번 손님 메시지 — 요도 관련 증상 감지" not in skin
 
-    # 요도 피부 벗겨짐도 연고 규칙이 우선한다
+    # 요도 피부 벗겨짐(제형 지정 없음)은 에스로반 연고 + 인플라정 규칙이 우선한다
     urethra_skin = ai_chat.build_system_prompt(user_message="요도 피부 벗겨지고 따가워요")
-    assert "## 이번 손님 메시지 — 피부 벗겨짐·따가움·진물·염증 연고 문의 (에스로반 연고 우선)" in urethra_skin
+    assert "## 이번 손님 메시지 — 피부 벗겨짐·따가움·진물·염증 문의 (에스로반 연고 + 인플라정 함께)" in urethra_skin
     assert "이번 손님 메시지 — 요도 관련 증상 감지" not in urethra_skin
 
 
@@ -262,15 +473,92 @@ def test_select_cards_cystitis_only_or_both_keeps_existing_behavior():
     assert [c["id"] for c in cystitis] == ["818909"]
 
 
-def test_select_cards_skin_peeling_returns_only_esroban():
-    products = [ESROBAN_PRODUCT, MADECASSOL_PRODUCT, L14_PRODUCT, L22_PRODUCT]
+def test_select_cards_skin_peeling_ointment_only_returns_only_esroban():
+    products = [ESROBAN_PRODUCT, INPLA_PRODUCT, MADECASSOL_PRODUCT, L14_PRODUCT, L22_PRODUCT]
     reply = (
         "표피가 벗겨지고 따가울 때는 에스로반 연고 10g을 추천해요. "
-        "마데카솔연고 10g(항생제포함)도 있고, 방광염약 1일 2회 5일분 (L14), 요도염 1일 2회 5일분(항생제포함) (L22)도 있어요."
+        "인플라정  1박스 10정 (소염제)도 있고, 마데카솔연고 10g(항생제포함)도 있고, "
+        "방광염약 1일 2회 5일분 (L14), 요도염 1일 2회 5일분(항생제포함) (L22)도 있어요."
     )
-    for msg in ("표피 벗겨지고 따가워요", "포피 벗겨지고 따가워요 바를만한 연고 있나요?", "요도 피부 벗겨지고 따가워요", "피부에 진물 나요", "피부 염증에 바를 연고 있나요?"):
+    # 이번 메시지에 연고/바르는·크림만 있고 먹는약 언급이 없는 '연고 문의'만
+    for msg in ("포피 벗겨지고 따가워요 바를만한 연고 있나요?", "피부 염증에 바를 연고 있나요?"):
         cards = ai_chat.select_product_cards(products, reply, user_message=msg)
         assert [c["id"] for c in cards] == ["2149163"], (msg, cards)
+
+
+def test_select_cards_skin_peeling_unspecified_returns_esroban_and_inpla_both():
+    products = [ESROBAN_PRODUCT, INPLA_PRODUCT, MADECASSOL_PRODUCT, L14_PRODUCT, L22_PRODUCT]
+    reply = (
+        "표피가 벗겨지고 따가울 때는 에스로반 연고 10g을 바르고, 먹는 소염제로 인플라정  1박스 10정 (소염제)을 함께 추천해요. "
+        "방광염약 1일 2회 5일분 (L14), 요도염 1일 2회 5일분(항생제포함) (L22)도 있어요."
+    )
+    # 제형 지정이 없는 일반 증상 문의 → 에스로반 연고 + 인플라정 두 카드가 모두 붙고 L14·L22는 빠진다.
+    for msg in ("표피 벗겨지고 따가워요", "포피 벗겨지고 따가워요", "요도 피부 벗겨지고 따가워요", "피부에 진물 나요", "피부 염증 약 있나요?"):
+        cards = ai_chat.select_product_cards(products, reply, user_message=msg)
+        assert [c["id"] for c in cards] == ["2149163", "2147941"], (msg, cards)
+
+
+def test_select_cards_skin_peeling_unspecified_both_even_if_reply_mentions_only_one():
+    products = [ESROBAN_PRODUCT, INPLA_PRODUCT]
+    cards = ai_chat.select_product_cards(
+        products, "에스로반 연고 10g을 발라 주세요.", user_message="포피 벗겨지고 따가워요"
+    )
+    assert [c["id"] for c in cards] == ["2149163", "2147941"]
+
+    cards2 = ai_chat.select_product_cards(
+        products, "먹는 소염제 인플라정  1박스 10정 (소염제)을 추천드려요.", user_message="표피 벗겨지고 따가워요"
+    )
+    assert [c["id"] for c in cards2] == ["2149163", "2147941"]
+
+
+def test_select_cards_peeling_oral_excludes_esroban_even_if_reply_mentions_it():
+    products = [ESROBAN_PRODUCT, INPLA_PRODUCT, MADECASSOL_PRODUCT, L22_PRODUCT, L14_PRODUCT]
+    reply = (
+        "먹는약으로 **인플라정  1박스 10정 (소염제)**을 추천드려요. "
+        "에스로반 연고 10g도 있지만 바르는 약이에요. 방광염약 1일 2회 5일분 (L14)도 있습니다."
+    )
+    cards = ai_chat.select_product_cards(products, reply, user_message="포피 벗겨졌는데 먹는약 있나요?")
+    assert [c["id"] for c in cards] == ["2147941"], cards
+    assert all("에스로반" not in c["name"] for c in cards)
+    assert all("방광염" not in c["name"] for c in cards)
+
+
+def test_select_cards_peeling_oral_followup_with_urethra_keeps_l22_but_drops_esroban_and_l14():
+    messages = [
+        {"role": "user", "content": "요도 가려움"},
+        {"role": "assistant", "content": "요도염 조제약을 확인해 볼게요."},
+        {"role": "user", "content": "포피 벗겨지고 따가워요"},
+        {"role": "assistant", "content": "에스로반 연고 10g을 추천해요."},
+        {"role": "user", "content": "먹는약도 있나요?"},
+    ]
+    ctx = ai_chat.conversation_symptom_context(messages, "먹는약도 있나요?")
+    products = [ESROBAN_PRODUCT, INPLA_PRODUCT, L22_PRODUCT, L14_PRODUCT]
+    reply = (
+        "먹는약으로 **인플라정  1박스 10정 (소염제)**을 우선 추천드려요. "
+        "에스로반 연고 10g은 바르는 약이에요. "
+        "앞서 말씀하신 요도 증상에는 **요도염 1일 2회 5일분(항생제포함) (L22)**도 있어요. "
+        "방광염약 1일 2회 5일분 (L14)도 있습니다."
+    )
+    cards = ai_chat.select_product_cards(products, reply, user_message="먹는약도 있나요?", symptom_context=ctx)
+    assert [c["id"] for c in cards] == ["2147941", "1575874"], cards
+
+
+def test_select_cards_peeling_oral_without_urethra_context_drops_l22_even_if_mentioned():
+    products = [ESROBAN_PRODUCT, INPLA_PRODUCT, L22_PRODUCT, L14_PRODUCT]
+    reply = "인플라정  1박스 10정 (소염제)을 추천드려요. 요도염 1일 2회 5일분(항생제포함) (L22)도 있어요."
+    cards = ai_chat.select_product_cards(
+        products, reply, user_message="먹는약도 있나요?", symptom_context="포피 벗겨지고 따가워요"
+    )
+    assert [c["id"] for c in cards] == ["2147941"], cards
+
+
+def test_select_cards_peeling_oral_and_ointment_both_requested_keeps_both():
+    products = [ESROBAN_PRODUCT, INPLA_PRODUCT, L22_PRODUCT, L14_PRODUCT]
+    reply = "에스로반 연고 10g과 인플라정  1박스 10정 (소염제)을 함께 추천해요."
+    cards = ai_chat.select_product_cards(
+        products, reply, user_message="먹는약도 있고 연고도 있나요?", symptom_context="포피 벗겨지고 따가워요"
+    )
+    assert [c["id"] for c in cards] == ["2149163", "2147941"], cards
 
 
 def test_select_cards_skin_peeling_attaches_esroban_even_if_reply_omits_name():
@@ -325,18 +613,15 @@ def test_chat_urethritis_medicine_request_recommends_only_l22_card(client, insta
     "message",
     [
         "포피 벗겨지고 따가워요 바를만한 연고 있나요?",
-        "표피 벗겨지고 따가워요",
-        "요도 피부 벗겨지고 따가워요",
-        "피부에 진물 나요",
         "피부 염증에 바를 연고 있나요?",
     ],
 )
-def test_chat_skin_peeling_query_not_blocked_and_recommends_esroban(client, install_fake, stub_dk, message):
+def test_chat_skin_peeling_ointment_query_not_blocked_and_recommends_only_esroban(client, install_fake, stub_dk, message):
     fake = install_fake([
         FakeResponse([ToolUseBlock("tu_1", "get_category_items", {"category_name": "약성분연고및크림/무좀약/비판텐제품"})], stop_reason="tool_use"),
         FakeResponse([TextBlock(
             "에스로반 연고 10g을 발라 주세요. 마데카솔연고 10g(항생제포함)도 있지만 에스로반 연고 10g을 추천해요. "
-            "방광염약 1일 2회 5일분 (L14)은 해당 없습니다."
+            "인플라정  1박스 10정 (소염제)은 먹는 약이라 해당 없습니다. 방광염약 1일 2회 5일분 (L14)도 해당 없습니다."
         )]),
     ])
     data = client.post("/api/chat", json=_user_msg(message)).json()
@@ -351,6 +636,38 @@ def test_chat_skin_peeling_query_not_blocked_and_recommends_esroban(client, inst
     assert "에스로반 연고 10g" in system
 
 
+@pytest.mark.parametrize(
+    "message",
+    [
+        "표피 벗겨지고 따가워요",
+        "포피 벗겨지고 따가워요",
+        "요도 피부 벗겨지고 따가워요",
+        "피부에 진물 나요",
+        "피부 염증 약 있나요?",
+    ],
+)
+def test_chat_skin_damage_unspecified_query_recommends_both_esroban_and_inpla(client, install_fake, stub_dk, message):
+    fake = install_fake([
+        FakeResponse([ToolUseBlock("tu_1", "get_category_items", {"category_name": "약성분연고및크림/무좀약/비판텐제품"})], stop_reason="tool_use"),
+        FakeResponse([TextBlock(
+            "에스로반 연고 10g을 바르고, 먹는 약으로는 인플라정  1박스 10정 (소염제)을 함께 추천해요. "
+            "방광염약 1일 2회 5일분 (L14)은 해당 없습니다."
+        )]),
+    ])
+    data = client.post("/api/chat", json=_user_msg(message)).json()
+    assert data["ok"] is True
+    assert data["reply"] != ai_chat.NOT_AVAILABLE_MESSAGE
+    assert "해당 약이 없습니다" not in data["reply"]
+    assert [c["id"] for c in data["products"]] == ["2149163", "2147941"], data["products"]
+    assert data["products"][0]["name"] == "에스로반 연고 10g"
+    assert data["products"][1]["name"] == "인플라정  1박스 10정 (소염제)"
+    assert data["show_severe_symptom_button"] is False
+    system = fake.messages.calls[0]["system"]
+    assert "## 이번 손님 메시지 — 피부 벗겨짐·따가움·진물·염증 문의 (에스로반 연고 + 인플라정 함께)" in system
+    assert "에스로반 연고 10g" in system
+    assert "인플라정  1박스 10정 (소염제)" in system
+
+
 def test_chat_foreskin_peeling_with_search_menu_esroban_recommends_esroban(client, install_fake, stub_dk):
     install_fake([
         FakeResponse([ToolUseBlock("tu_1", "search_menu", {"query": "에스로반"})], stop_reason="tool_use"),
@@ -362,15 +679,16 @@ def test_chat_foreskin_peeling_with_search_menu_esroban_recommends_esroban(clien
     assert ("search_products", "에스로반") in [(c[0], c[1][0]) for c in stub_dk.calls if c[0] == "search_products"]
 
 
-def test_chat_skin_peeling_recovers_esroban_when_tools_returned_nothing(client, install_fake, stub_dk):
-    """/api/chat 후처리: 모델이 도구를 안 불러도 연고 카테고리 보강 조회로 에스로반 카드를 붙인다."""
+def test_chat_skin_damage_recovers_esroban_and_inpla_when_tools_returned_nothing(client, install_fake, stub_dk):
+    """/api/chat 후처리: 모델이 도구를 안 불러도 연고·소염제 카테고리 보강 조회로 에스로반 연고 + 인플라정 카드를 붙인다."""
     fake = install_fake([
         FakeResponse([TextBlock("에스로반 연고 10g을 추천해요.")]),
     ])
     data = client.post("/api/chat", json=_user_msg("피부에 진물 나요")).json()
     assert data["ok"] is True
-    assert [c["id"] for c in data["products"]] == ["2149163"]
+    assert [c["id"] for c in data["products"]] == ["2149163", "2147941"], data["products"]
     assert any(c[0] == "get_category_items" and "약성분연고및크림/무좀약/비판텐제품" in c[1] for c in stub_dk.calls)
+    assert any(c[0] == "get_category_items" and "진통해열/소염제" in c[1] for c in stub_dk.calls)
 
 
 # ---------------------------------------------------------------------------
@@ -593,3 +911,294 @@ def test_chat_peeling_oral_medicine_recovers_inpla_when_tools_omitted(client, in
     assert data["ok"] is True
     assert [c["id"] for c in data["products"]] == ["2147941"]
     assert any(c[0] == "get_category_items" and "진통해열/소염제" in str(c[1]) for c in stub_dk.calls)
+
+
+# ---------------------------------------------------------------------------
+# 7) /api/chat 통합 — 피부 벗겨짐 제형 3분류 (먹는약만/연고만/제형 미지정)
+# ---------------------------------------------------------------------------
+
+def test_chat_peeling_oral_standalone_excludes_esroban_card_even_if_reply_mentions_it(client, install_fake, stub_dk):
+    fake = install_fake([
+        FakeResponse([
+            ToolUseBlock("tu_1", "get_category_items", {"category_name": "진통해열/소염제"}),
+            ToolUseBlock("tu_2", "get_category_items", {"category_name": "약성분연고및크림/무좀약/비판텐제품"}),
+        ], stop_reason="tool_use"),
+        FakeResponse([TextBlock(
+            "먹는약으로 **인플라정  1박스 10정 (소염제)**을 추천드려요. "
+            "에스로반 연고 10g은 바르는 약이에요. 방광염약 1일 2회 5일분 (L14)은 해당 없습니다."
+        )]),
+    ])
+    data = client.post("/api/chat", json=_user_msg("포피 벗겨졌는데 먹는약 있나요?")).json()
+    assert data["ok"] is True
+    assert [c["id"] for c in data["products"]] == ["2147941"], data["products"]
+    assert all("에스로반" not in c["name"] for c in data["products"])
+    system = fake.messages.calls[0]["system"]
+    assert "먹는약 문의일 때는 바르는 약인 에스로반 연고(연고·크림·외용제)를 추천 상품이나 상품 카드로 섞지 말고" in system
+
+
+def test_chat_urethra_peeling_then_oral_followup_returns_inpla_with_optional_l22_no_esroban(client, install_fake, stub_dk):
+    messages = [
+        {"role": "user", "content": "요도 가려움"},
+        {"role": "assistant", "content": "요도 증상에 맞는 조제약을 확인해 볼게요."},
+        {"role": "user", "content": "포피 벗겨지고 따가워요"},
+        {"role": "assistant", "content": "에스로반 연고 10g을 추천해요."},
+        {"role": "user", "content": "먹는약도 있나요?"},
+    ]
+    fake = install_fake([
+        FakeResponse([
+            ToolUseBlock("tu_1", "get_category_items", {"category_name": "증상별 조제약"}),
+            ToolUseBlock("tu_2", "get_category_items", {"category_name": "진통해열/소염제"}),
+            ToolUseBlock("tu_3", "get_category_items", {"category_name": "약성분연고및크림/무좀약/비판텐제품"}),
+        ], stop_reason="tool_use"),
+        FakeResponse([TextBlock(
+            "먹는약으로 **인플라정  1박스 10정 (소염제)**을 추천드려요. 에스로반 연고 10g은 바르는 약이에요. "
+            "요도염 1일 2회 5일분(항생제포함) (L22)도 함께 안내해요."
+        )]),
+    ])
+    data = client.post("/api/chat", json={"messages": messages}).json()
+    assert data["ok"] is True
+    ids = [c["id"] for c in data["products"]]
+    assert ids == ["2147941", "1575874"], data["products"]
+    assert "818909" not in ids
+    assert all("에스로반" not in c["name"] for c in data["products"])
+    system = fake.messages.calls[0]["system"]
+    assert "## 이번 손님 메시지 — 포피/피부 벗겨짐 + 먹는약 문의 (인플라정 우선)" in system
+
+
+def test_chat_skin_damage_unspecified_query_returns_both_cards_via_recovery(client, install_fake, stub_dk):
+    fake = install_fake([
+        FakeResponse([TextBlock("에스로반 연고 10g과 인플라정  1박스 10정 (소염제)을 함께 추천해요. 상품 카드의 [담기]를 눌러 주세요.")]),
+    ])
+    data = client.post("/api/chat", json=_user_msg("포피 벗겨지고 따가워요")).json()
+    assert data["ok"] is True
+    assert [c["id"] for c in data["products"]] == ["2149163", "2147941"], data["products"]
+    assert any(c[0] == "get_category_items" and ai_chat.SKIN_OINTMENT_CATEGORY_NAME in c[1] for c in stub_dk.calls)
+    assert any(c[0] == "get_category_items" and ai_chat.INPLA_CATEGORY_NAME in c[1] for c in stub_dk.calls)
+    system = fake.messages.calls[0]["system"]
+    assert "## 이번 손님 메시지 — 피부 벗겨짐·따가움·진물·염증 문의 (에스로반 연고 + 인플라정 함께)" in system
+
+
+# ---------------------------------------------------------------------------
+# 8) 항생제 연고 → 후시딘 + 에스로반 연고
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("message", ["항생제 연고 추천해주세요", "항생제연고 있나요?", "항생제 바르는 약 있어요?", "항생제 크림 추천해줘"])
+def test_antibiotic_ointment_queries_detected(message):
+    assert ai_chat.is_antibiotic_ointment_query(message) is True
+    assert ai_chat.is_antibiotic_ointment_query("먹는 항생제 있나요?") is False
+    assert ai_chat.is_antibiotic_ointment_query("항생제 있어요") is False
+
+
+@pytest.mark.parametrize("message", ["항생제 연고 추천해주세요", "항생제연고 있나요?"])
+def test_antibiotic_ointment_queries_not_blocked_as_unavailable(message):
+    assert ai_chat.is_unavailable_specific_product_request(message, [], ["search_menu"]) is False
+    assert ai_chat.is_unavailable_specific_product_request(message, [ESROBAN_PRODUCT], ["search_menu"]) is False
+
+
+def test_select_cards_antibiotic_ointment_returns_fucidin_and_esroban():
+    products = [ESROBAN_PRODUCT, FUCIDIN_PRODUCT, FUCIDIN_CREAM_PRODUCT, FUCICORT_PRODUCT, MADECASSOL_PRODUCT, L22_PRODUCT]
+    reply = "항생제 연고로는 후시딘항생제와 에스로반 연고 10g을 추천해요."
+    for msg in ("항생제 연고 추천해주세요", "항생제연고 있나요?", "항생제 바르는 약 뭐가 좋아요?", "항생제 크림 추천"):
+        cards = ai_chat.select_product_cards(products, reply, user_message=msg)
+        ids = [c["id"] for c in cards]
+        assert "2149163" in ids and "2149178" in ids, (msg, cards)
+        assert "2699136" not in ids  # Fucicort(스테로이드 복합연고) 제외
+
+
+def test_prompt_and_recovery_include_fucidin_for_antibiotic_ointment():
+    static = ai_chat.build_system_prompt()
+    assert "## 항생제 연고 규칙 (후시딘 + 에스로반 연고)" in static
+    assert "후시딘항생제" in static
+    prompt = ai_chat.build_system_prompt(user_message="항생제 연고 추천해주세요")
+    assert "## 이번 손님 메시지 — 항생제 연고 문의 (후시딘 + 에스로반 연고)" in prompt
+    assert "후시딘항생제" in prompt
+    assert ai_chat.recovery_categories_for_turn("항생제 연고 추천해주세요") == [ai_chat.SKIN_OINTMENT_CATEGORY_NAME]
+
+
+def test_severe_symptom_button_hidden_for_antibiotic_ointment_query():
+    cards = [{"id": "2149163", "name": "에스로반 연고 10g", "category_name": "약성분연고및크림/무좀약/비판텐제품"}]
+    assert ai_chat.should_show_severe_symptom_button(
+        "항생제 연고 추천해주세요", cards, "후시딘항생제와 에스로반 연고 10g을 추천해요."
+    ) is False
+
+
+@pytest.mark.parametrize("message", ["항생제 연고 추천해주세요", "항생제연고 있나요?"])
+def test_chat_antibiotic_ointment_returns_fucidin_and_esroban_cards(client, install_fake, stub_dk, message):
+    fake = install_fake([
+        FakeResponse([ToolUseBlock("tu_1", "get_category_items", {"category_name": "약성분연고및크림/무좀약/비판텐제품"})], stop_reason="tool_use"),
+        FakeResponse([TextBlock(
+            "항생제 연고로 후시딘항생제와 에스로반 연고 10g을 함께 추천해요. 상품 카드의 [담기]를 눌러 주세요."
+        )]),
+    ])
+    data = client.post("/api/chat", json=_user_msg(message)).json()
+    assert data["ok"] is True
+    ids = [c["id"] for c in data["products"]]
+    assert "2149178" in ids and "2149163" in ids, data["products"]
+    assert "2699136" not in ids
+    assert data["reply"] != ai_chat.NOT_AVAILABLE_MESSAGE
+    assert data["show_severe_symptom_button"] is False
+    system = fake.messages.calls[0]["system"]
+    assert "## 이번 손님 메시지 — 항생제 연고 문의 (후시딘 + 에스로반 연고)" in system
+
+
+# ---------------------------------------------------------------------------
+# 9) 다래끼 → 배노신캡슐 · 옵티마이 · 시크린원 점안액
+# ---------------------------------------------------------------------------
+
+def test_select_cards_stye_general_returns_benoxin_optimy_ciklin():
+    products = [BENOXIN_PRODUCT, OPTIMY_PRODUCT, CIKLIN_PRODUCT, L12_PRODUCT, OTHER_COMPOUNDED, ESROBAN_PRODUCT]
+    reply = (
+        "다래끼에는 배노신 10캡슐 1박스(소염제), 옵티마이 점안액(토브라마이신), 시크린원 점안액 14ml를 추천해요. "
+        "옵티마이 또는 시크린원 점안액 사용하시면 됩니다."
+    )
+    for msg in ("다래끼약 추천해주세요", "눈다래끼 났는데 약 있나요?", "다래끼 났어요"):
+        cards = ai_chat.select_product_cards(products, reply, user_message=msg)
+        assert [c["id"] for c in cards] == ["2147940", "2150495", "2459099"], (msg, cards)
+
+
+def test_select_cards_stye_compounded_request_returns_l12_only():
+    products = [BENOXIN_PRODUCT, OPTIMY_PRODUCT, CIKLIN_PRODUCT, L12_PRODUCT]
+    reply = "눈 다래끼 1일 2회 3일분 (L12) 조제약을 추천해요. 상품 카드의 [담기 · 옵션 선택]을 눌러 주세요."
+    cards = ai_chat.select_product_cards(products, reply, user_message="다래끼 조제약 원해요", is_compounded=True)
+    assert [c["id"] for c in cards] == ["819040"], cards
+
+
+@pytest.mark.parametrize("message", ["다래끼약 추천해주세요", "눈다래끼 났는데 약 있나요?", "다래끼약 있나요?"])
+def test_stye_queries_not_blocked_as_unavailable(message):
+    assert ai_chat.is_unavailable_specific_product_request(message, [], ["search_menu"]) is False
+    assert ai_chat.is_unavailable_specific_product_request(message, [BENOXIN_PRODUCT], ["search_menu"]) is False
+
+
+def test_severe_symptom_button_rule_kept_for_general_stye_query():
+    cards = [{"id": "2147940", "name": "배노신 10캡슐 1박스(소염제)", "category_name": "진통해열/소염제"}]
+    assert ai_chat.should_show_severe_symptom_button(
+        "다래끼약 추천해주세요", cards, "배노신 10캡슐 1박스(소염제)를 추천해요."
+    ) is True
+
+
+def test_prompt_and_recovery_include_stye_three_products():
+    static = ai_chat.build_system_prompt()
+    assert "## 다래끼(눈다래끼) 규칙 (배노신캡슐 · 옵티마이 · 시크린원 점안액)" in static
+    assert "옵티마이 또는 시크린원 점안액 사용하시면 됩니다" in static
+    prompt = ai_chat.build_system_prompt(user_message="눈다래끼 났는데 약 있나요?")
+    assert "## 이번 손님 메시지 — 다래끼(눈다래끼) 문의 (배노신캡슐 · 옵티마이 · 시크린원 점안액)" in prompt
+    assert "옵티마이 또는 시크린원 점안액 사용하시면 됩니다" in prompt
+    assert ai_chat.recovery_categories_for_turn("다래끼약 추천해주세요") == ["진통해열/소염제", "안약/안연고/안대(렌즈세척제포함)"]
+    assert ai_chat.recovery_categories_for_turn("다래끼 조제약 원해요", is_compounded=True) == ["증상별 조제약"]
+
+
+@pytest.mark.parametrize("message", ["다래끼약 추천해주세요", "눈다래끼 났는데 약 있나요?"])
+def test_chat_stye_general_query_returns_three_products(client, install_fake, stub_dk, message):
+    fake = install_fake([
+        FakeResponse([ToolUseBlock("tu_1", "get_category_items", {"category_name": "증상별 조제약"})], stop_reason="tool_use"),
+        FakeResponse([TextBlock(
+            "다래끼에는 배노신 10캡슐 1박스(소염제), 옵티마이 점안액(토브라마이신), 시크린원 점안액 14ml를 추천해요. "
+            "옵티마이 또는 시크린원 점안액 사용하시면 됩니다. 상품 카드의 [담기]를 눌러 주세요."
+        )]),
+    ])
+    data = client.post("/api/chat", json=_user_msg(message)).json()
+    assert data["ok"] is True
+    assert [c["id"] for c in data["products"]] == ["2147940", "2150495", "2459099"], data["products"]
+    assert data["show_severe_symptom_button"] is True
+    system = fake.messages.calls[0]["system"]
+    assert "## 이번 손님 메시지 — 다래끼(눈다래끼) 문의 (배노신캡슐 · 옵티마이 · 시크린원 점안액)" in system
+    assert "옵티마이 또는 시크린원 점안액 사용하시면 됩니다" in system
+
+
+# ---------------------------------------------------------------------------
+# 10) 콧물·재채기·코막힘 → 코감기 코너 노즈약 + 콘택콜드
+# ---------------------------------------------------------------------------
+
+def test_select_cards_cold_nose_returns_nose_products_and_contac_cold():
+    products = [NOSE_PRODUCT, NOSE_SOLD_OUT_PRODUCT, CHILD_NOSE_PRODUCT, CONTAC_COLD_PRODUCT, COANCOOL_PRODUCT, ESROBAN_PRODUCT]
+    reply = "콧물·재채기·코막힘에는 캐롤비B 노즈 한박스 10캡슐과 콘택 콜드 1박스 10캡슐을 함께 추천해요."
+    for msg in ("콧물 나고 재채기해요", "코막힘 심해요", "콧물, 재채기, 코막힘"):
+        cards = ai_chat.select_product_cards(products, reply, user_message=msg)
+        assert [c["id"] for c in cards] == ["3625873", "2149110"], (msg, cards)
+
+
+def test_cold_nose_rule_not_applied_to_composite_cold_with_throat_pain():
+    assert ai_chat.is_cold_nose_care_query("콧물 나고 재채기해요") is True
+    assert ai_chat.is_cold_nose_care_query("코막힘 심해요") is True
+    assert ai_chat.is_cold_nose_care_query("기침, 목통증, 콧물") is False
+
+
+def test_prompt_and_recovery_include_nose_products_and_contac_cold():
+    static = ai_chat.build_system_prompt()
+    assert "## 콧물 · 재채기 · 코막힘 규칙 (코감기 코너 노즈약 + 콘택콜드) · 코 스프레이 규칙 (코앤쿨 · 오트리빈)" in static
+    prompt = ai_chat.build_system_prompt(user_message="콧물 나고 재채기해요")
+    assert "## 이번 손님 메시지 — 콧물·재채기·코막힘 문의 (코감기 코너 노즈약 + 콘택콜드)" in prompt
+    assert ai_chat.recovery_categories_for_turn("콧물 나고 재채기해요") == [ai_chat.COLD_RHINITIS_CATEGORY_NAME]
+    assert ai_chat.recovery_categories_for_turn("코막힘 심해요") == [ai_chat.COLD_RHINITIS_CATEGORY_NAME]
+
+
+@pytest.mark.parametrize("message", ["콧물 나고 재채기해요", "코막힘 심해요"])
+def test_chat_cold_nose_query_returns_nose_products_and_contac_cold(client, install_fake, stub_dk, message):
+    fake = install_fake([
+        FakeResponse([TextBlock(
+            "콧물·재채기·코막힘에는 캐롤비B 노즈 한박스 10캡슐, 콜대원 노즈큐 시럽 20ml 1박스 5포, 콘택 콜드 1박스 10캡슐을 함께 추천해요. "
+            "상품 카드의 [담기]를 눌러 주세요."
+        )]),
+    ])
+    data = client.post("/api/chat", json=_user_msg(message)).json()
+    assert data["ok"] is True
+    ids = [c["id"] for c in data["products"]]
+    for expected in ("4615369", "3625873", "2149111", "2257683", "2257848", "2149110"):
+        assert expected in ids, data["products"]
+    assert "3565848" not in ids  # 판매중지 모드코S노즈 제외
+    assert data["show_severe_symptom_button"] is True
+    system = fake.messages.calls[0]["system"]
+    assert "## 이번 손님 메시지 — 콧물·재채기·코막힘 문의 (코감기 코너 노즈약 + 콘택콜드)" in system
+
+
+# ---------------------------------------------------------------------------
+# 11) 코 스프레이 → 코앤쿨 + 오트리빈 종류
+# ---------------------------------------------------------------------------
+
+def test_select_cards_nose_spray_returns_coancool_and_otrivin():
+    products = [COANCOOL_PRODUCT, COANCOOL_S_PRODUCT, OTRIVIN_PRODUCT, OTRIVIN_MENTHOL_PRODUCT, NOSE_PRODUCT, CONTAC_COLD_PRODUCT]
+    reply = "코 스프레이로 코앤쿨 나잘스프레이 20ml 시원한멘톨향과 오트리빈 Otrivin 0.05 % (xylometazoline) (유통기한 2028-03-31)을 추천해요."
+    for msg in ("코 스프레이 있나요?", "코막힘 스프레이 추천해주세요", "비강 스프레이 추천해줘"):
+        cards = ai_chat.select_product_cards(products, reply, user_message=msg)
+        assert [c["id"] for c in cards] == ["2148156", "4496007", "2250001", "2148163"], (msg, cards)
+
+
+def test_nose_spray_rule_not_applied_to_throat_spray():
+    assert ai_chat.is_nose_spray_query("코 스프레이 있나요?") is True
+    assert ai_chat.is_nose_spray_query("코막힘 스프레이 추천해주세요") is True
+    assert ai_chat.is_nose_spray_query("목 스프레이 있나요?") is False
+    assert ai_chat.is_nose_spray_query("목이 아프고 칼칼한데 스프레이 추천해줘") is False
+
+
+@pytest.mark.parametrize("message", ["코 스프레이 있나요?", "코막힘 스프레이 추천해주세요"])
+def test_nose_spray_queries_not_blocked_as_unavailable(message):
+    assert ai_chat.is_unavailable_specific_product_request(message, [], ["search_menu"]) is False
+    assert ai_chat.is_unavailable_specific_product_request(message, [NOSE_PRODUCT], ["search_menu"]) is False
+
+
+def test_prompt_and_recovery_include_coancool_and_otrivin():
+    prompt = ai_chat.build_system_prompt(user_message="코 스프레이 있나요?")
+    assert "## 이번 손님 메시지 — 코 스프레이 문의 (코앤쿨 · 오트리빈)" in prompt
+    prompt2 = ai_chat.build_system_prompt(user_message="코막힘 스프레이 추천해주세요")
+    assert "## 이번 손님 메시지 — 코 스프레이 문의 (코앤쿨 · 오트리빈)" in prompt2
+    assert ai_chat.recovery_categories_for_turn("코 스프레이 있나요?") == [ai_chat.COLD_RHINITIS_CATEGORY_NAME]
+    assert ai_chat.recovery_categories_for_turn("코막힘 스프레이 추천해주세요") == [ai_chat.COLD_RHINITIS_CATEGORY_NAME]
+
+
+@pytest.mark.parametrize("message", ["코 스프레이 있나요?", "코막힘 스프레이 추천해주세요"])
+def test_chat_nose_spray_query_returns_coancool_and_otrivin(client, install_fake, stub_dk, message):
+    fake = install_fake([
+        FakeResponse([ToolUseBlock("tu_1", "search_menu", {"query": "오트리빈"})], stop_reason="tool_use"),
+        FakeResponse([TextBlock(
+            "코 스프레이로 코앤쿨 나잘스프레이 20ml 시원한멘톨향, 코앤쿨에스 나잘스프레이, "
+            "오트리빈 Otrivin 0.05 % (xylometazoline) (유통기한 2028-03-31), 오트리빈 Otrivin 0.1% ( xylometazone) (유통기한 2028-05-31), "
+            "오트리빈 상쾌한 멘톨향, 오트리빈 s 에스를 추천해요."
+        )]),
+    ])
+    data = client.post("/api/chat", json=_user_msg(message)).json()
+    assert data["ok"] is True
+    ids = [c["id"] for c in data["products"]]
+    for expected in ("2148156", "4496007", "2250001", "2250005", "2148163", "2148166"):
+        assert expected in ids, data["products"]
+    system = fake.messages.calls[0]["system"]
+    assert "## 이번 손님 메시지 — 코 스프레이 문의 (코앤쿨 · 오트리빈)" in system

@@ -246,7 +246,8 @@ def test_thinking_blocks_between_tools_are_passed_back_but_not_shown(client, ins
     ])
     data = client.post("/api/chat", json=_user_msg("타이레놀 얼마예요?")).json()
     assert data["ok"] is True
-    assert data["reply"] == "타이레놀 500mg은 15,000동이고 재고가 있어요."
+    assert data["reply"].startswith("타이레놀 500mg은 15,000동이고 재고가 있어요.")
+    assert data["reply"].endswith(ai_chat.MORE_MENU_FOOTER_TEXT)
     assert "확인해 볼게요" not in data["reply"]
     assert "재고도 확인했어요" not in data["reply"]
 
@@ -371,7 +372,8 @@ def test_max_tool_rounds_falls_back_to_final_answer_without_tools(client, instal
 
     data = client.post("/api/chat", json=_user_msg("타이레놀 있어요?")).json()
     assert data["ok"] is True
-    assert data["reply"] == "확인 결과 타이레놀 500mg이 15,000동에 있어요."
+    assert data["reply"].startswith("확인 결과 타이레놀 500mg이 15,000동에 있어요.")
+    assert data["reply"].endswith(ai_chat.MORE_MENU_FOOTER_TEXT)
     assert len(fake.messages.calls) == ai_chat.MAX_TOOL_ROUNDS + 1
     assert "tools" in fake.messages.calls[0]
     assert "tools" not in fake.messages.calls[-1]
@@ -1602,8 +1604,8 @@ def test_search_menu_expands_pain_fever_queries_to_pain_category(stub_dk, query)
         "탁센 덱시연질캡슐(진통해열소염제)",
     ]
     assert result["items"][0]["in_stock"] is True
-    assert all(it["in_stock"] is True for it in result["items"][:6])
-    assert {it["status"] for it in result["items"][-2:]} == {"품절", "판매중지"}
+    assert all(it["in_stock"] is True for it in result["items"][:9])
+    assert result["items"][-1]["status"] in {"품절", "판매중지"}
 
 
 # '근육통만 있어요'는 근육이완제/파스류(리렉스담정·파스류) 규칙으로 확장된다 — test_chat_restore_and_recommend_rules.py 참고
@@ -2039,3 +2041,59 @@ def test_under3_detection_does_not_block_three_year_old_child_flow(client, insta
     assert stub_dk.calls[0][0] == "get_category_items"
     assert [c["id"] for c in data["products"]] == ["301"]
     assert data["show_severe_symptom_button"] is True
+
+
+# ---------------------------------------------------------------------------
+# 상품 추천 답변 끝 — '더 많은 약 종류 확인은 전체메뉴보기에서 확인해주세요' 안내 멘트
+# ---------------------------------------------------------------------------
+
+def test_chat_recommendation_reply_ends_with_more_menu_footer(client, install_fake, stub_dk):
+    install_fake([
+        FakeResponse([ToolUseBlock("tu_1", "search_menu", {"query": "타이레놀"})], stop_reason="tool_use"),
+        FakeResponse([TextBlock("타이레놀 500mg을 추천해요.")]),
+    ])
+    data = client.post("/api/chat", json=_user_msg("타이레놀 추천해주세요")).json()
+    assert data["ok"] is True
+    assert data["products"]
+    assert data["reply"].endswith(ai_chat.MORE_MENU_FOOTER_TEXT)
+    assert data["reply"].count("더 많은 약 종류 확인은 전체메뉴보기에서 확인해주세요") == 1
+
+
+def test_chat_recommendation_reply_does_not_duplicate_more_menu_footer(client, install_fake, stub_dk):
+    install_fake([
+        FakeResponse([ToolUseBlock("tu_1", "search_menu", {"query": "타이레놀"})], stop_reason="tool_use"),
+        FakeResponse([TextBlock("타이레놀 500mg을 추천해요.\n\n더 많은 약 종류 확인은 전체메뉴보기에서 확인해주세요")]),
+    ])
+    data = client.post("/api/chat", json=_user_msg("타이레놀 추천해주세요")).json()
+    assert data["ok"] is True
+    assert data["products"]
+    assert data["reply"].count("더 많은 약 종류 확인은 전체메뉴보기에서 확인해주세요") == 1
+
+
+def test_chat_no_recommendation_reply_has_no_more_menu_footer(client, install_fake, stub_dk):
+    # 미보유 안내 — 추천 상품 카드가 0개이므로 전체메뉴보기 멘트를 붙이지 않는다.
+    install_fake([
+        FakeResponse([ToolUseBlock("tu_1", "search_menu", {"query": "목앤스프레이"})], stop_reason="tool_use"),
+        FakeResponse([TextBlock(ai_chat.NOT_AVAILABLE_MESSAGE)]),
+    ])
+    data = client.post("/api/chat", json=_user_msg("목앤스프레이 있나요?")).json()
+    assert data["ok"] is True
+    assert data["products"] == []
+    assert data["reply"] == ai_chat.NOT_AVAILABLE_MESSAGE
+    assert "전체메뉴보기" not in data["reply"]
+
+    # 1단계 증상 질문(카드 0개)에도 붙이지 않는다.
+    install_fake([
+        FakeResponse([TextBlock(ai_chat.SYMPTOM_STEP1_MESSAGE)]),
+    ])
+    data2 = client.post("/api/chat", json=_user_msg("감기 증상이 있어요")).json()
+    assert data2["products"] == []
+    assert "전체메뉴보기" not in data2["reply"]
+
+
+def test_append_more_menu_footer_unit():
+    assert ai_chat.append_more_menu_footer("타이레놀 500mg을 추천해요.") == (
+        "타이레놀 500mg을 추천해요.\n\n" + ai_chat.MORE_MENU_FOOTER_TEXT
+    )
+    already = "타이레놀 500mg을 추천해요.\n\n" + ai_chat.MORE_MENU_FOOTER_TEXT
+    assert ai_chat.append_more_menu_footer(already) == already
