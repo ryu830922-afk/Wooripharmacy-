@@ -1,16 +1,15 @@
 # -*- coding: utf-8 -*-
-"""렌즈(콘택트렌즈) 착용 문맥 — Sanlein 0.1% santen 점안액 일회용 추천 제외 규칙 회귀 테스트.
+"""렌즈(콘택트렌즈) 착용 문맥 — Sanlein(산레인) 전 제품 추천 제외 규칙 회귀 테스트.
 
 배달K 공개 API 실시간 확인 (2026-12-22, shop 7537, 카테고리 "안약/안연고/안대(렌즈세척제포함)" id 52706):
 - Sanlein 0.1% santen 점안액 일회용 (0.4ml*30개) (id 3329056, 130,000동, 재고 9) — 메뉴 설명 없음.
   사장님 확인("이거는 렌즈착용시 넣으면 안되는거야") → 렌즈 착용 문맥에서 절대 추천 금지.
 - Sanlein 산레인 0,1% (나트리 히알루로네이트 0,1%) (id 2284686, 75,000동, 재고 7)
-  — 메뉴 설명 "콘택트렌즈를 사용 가능" (일회용과 다른 병 제품).
-- 메뉴 설명에 렌즈 착용 가능이 명시된 제품:
+  — 메뉴 설명 "콘택트렌즈를 사용 가능"이지만 사장님 확인("렌즈 사용 안된대") → 병 제품도 렌즈 착용 문맥에서 제외.
+- 메뉴 설명에 렌즈 착용 가능이 명시된 제품(4종):
   인공눈물 큐티스(하드, 소프트렌즈 착용시에도 사용가능), 프렌즈 아이엔젤(모든렌즈 사용가능),
   시스테인 하이드레이션 SYSTANE HYDRATION(콘택트렌즈 착용자 사용 가능), 비줄라이즈 쿨링 &수딩 점안액(콘택트렌즈 착용자 사용 가능).
-- 메뉴 설명(description)이 비어 있거나 렌즈 언급이 없는 제품: 산코바·로토 계열(V.ROHTO vitamin/Lycee/Dryeye·로토 드라이 에이드)·
-  Sanlein 일회용 등.
+- 메뉴 설명(description)이 비어 있거나 렌즈 언급이 없는 제품: 산코바·로토 계열(V.ROHTO vitamin/Lycee/Dryeye·로토 드라이 에이드).
 """
 
 from __future__ import annotations
@@ -21,7 +20,8 @@ import ai_chat
 from test_chat_api import FakeResponse, TextBlock, install_fake  # noqa: F401
 
 EYE_CAT = "안약/안연고/안대(렌즈세척제포함)"
-LENS_HINT_HEADER = "## 이번 손님 메시지 — 렌즈(콘택트렌즈) 착용 문맥 (Sanlein 0.1% 일회용 절대 추천 금지)"
+LENS_HINT_HEADER = "## 이번 손님 메시지 — 렌즈(콘택트렌즈) 착용 문맥 (Sanlein(산레인) 전 제품 절대 추천 금지)"
+LENS_SAFE_PRODUCTS_LINE_PREFIX = "렌즈 착용 가능이 명시된 제품만 추천하세요:"
 FORBIDDEN = "렌즈 착용 시에는 사용하시면 안 됩니다."
 
 
@@ -110,7 +110,7 @@ ALL_EYE_PRODUCTS = [
     SANCOVA, ROHTO_VITAMIN, ROHTO_LYCEE, ROHTO_DRYEYE, ROHTO_DRY_AID, CUTIS, VISULAISE,
     SANLEIN_BOTTLE, SANLEIN_SINGLE, EYE_ANGEL, SYSTANE, LENS_SOLUTION,
 ]
-LENS_SAFE_DRY_IDS = ["3565846", "2284686", "3565847", "4613521", "3789153"]
+LENS_SAFE_DRY_IDS = ["3565846", "3565847", "4613521", "3789153"]  # 큐티스·프렌즈 아이엔젤·SYSTANE·비줄라이즈 (렌즈 가능 명시 4종)
 
 
 # ---------------------------------------------------------------------------
@@ -161,15 +161,24 @@ def test_contact_lens_context_uses_previous_conversation_history():
     assert ai_chat.is_contact_lens_context("렌즈 보존액도 주세요", "소프트렌즈 착용 중이에요") is True
 
 
-def test_sanlein_single_and_lens_safe_product_predicates():
-    # 일회용(Sanlein 0.1% santen 점안액 일회용)만 잡고, 병 제품(Sanlein 산레인 0,1%)과 구분한다.
-    assert ai_chat.is_sanlein_single_product(SANLEIN_SINGLE) is True
-    assert ai_chat.is_sanlein_single_product(SANLEIN_BOTTLE) is False
-    assert ai_chat.is_sanlein_single_product(CUTIS) is False
+def test_sanlein_product_and_lens_safe_product_predicates():
+    # Sanlein(산레인) 전 제품 — 일회용(3329056)·병 제품(2284686) 모두 잡는다.
+    assert ai_chat.is_sanlein_product(SANLEIN_SINGLE) is True
+    assert ai_chat.is_sanlein_product(SANLEIN_BOTTLE) is True
+    # 한글 상품명('산레인')만 있어도 Sanlein 제품으로 본다.
+    assert ai_chat.is_sanlein_product({"name": "산레인 0.1% 점안액"}) is True
+    assert ai_chat.is_sanlein_product(CUTIS) is False
+    assert ai_chat.is_sanlein_product(LENS_SOLUTION) is False
+    assert ai_chat.is_sanlein_product({}) is False
     # 메뉴 설명에 렌즈 착용 가능이 명시된 제품만 렌즈 안전으로 본다.
-    for item in (CUTIS, EYE_ANGEL, SYSTANE, VISULAISE, SANLEIN_BOTTLE):
+    # 단, Sanlein(산레인) 전 제품은 설명에 '콘택트렌즈를 사용 가능'이라고 적혀 있어도 무조건 렌즈 안전이 아니다.
+    for item in (CUTIS, EYE_ANGEL, SYSTANE, VISULAISE):
         assert ai_chat.is_contact_lens_safe_product(item) is True, item["name"]
-    for item in (SANLEIN_SINGLE, ROHTO_DRYEYE, ROHTO_DRY_AID, ROHTO_LYCEE, ROHTO_VITAMIN, SANCOVA, LENS_SOLUTION):
+    assert "콘택트렌즈를 사용 가능" in SANLEIN_BOTTLE["description"]
+    for item in (
+        SANLEIN_SINGLE, SANLEIN_BOTTLE, ROHTO_DRYEYE, ROHTO_DRY_AID, ROHTO_LYCEE,
+        ROHTO_VITAMIN, SANCOVA, LENS_SOLUTION,
+    ):
         assert ai_chat.is_contact_lens_safe_product(item) is False, item["name"]
     # 눈에 넣는 점안액·인공눈물 판별 (안연고·안대·렌즈 보존액은 제외)
     for item in (CUTIS, EYE_ANGEL, SYSTANE, VISULAISE, SANLEIN_BOTTLE, SANLEIN_SINGLE, ROHTO_DRYEYE):
@@ -181,16 +190,32 @@ def test_sanlein_single_and_lens_safe_product_predicates():
 # 2) 정적 프롬프트 · 동적 힌트
 # ---------------------------------------------------------------------------
 
-def test_static_prompt_contains_contact_lens_sanlein_single_rule():
+def _lens_safe_recommendation_line(hint_text: str) -> str:
+    """힌트에서 '렌즈 착용 가능이 명시된 제품만 추천하세요:'가 적힌 한 줄만 뽑는다."""
+    for line in hint_text.splitlines():
+        if LENS_SAFE_PRODUCTS_LINE_PREFIX in line:
+            return line
+    raise AssertionError("렌즈 착용 가능 명시 제품 안내 줄이 힌트에 없습니다")
+
+
+def test_static_prompt_contains_contact_lens_sanlein_all_products_rule():
     static = ai_chat.build_system_prompt()
     assert "렌즈(콘택트렌즈·소프트렌즈·하드렌즈) 착용 중 문의" in static
+    # Sanlein(산레인) 전 제품 — 병 제품·일회용 모두 렌즈 착용 시 금지
+    assert "Sanlein(산레인) 전 제품" in static
+    assert "Sanlein 산레인 0,1% (나트리 히알루로네이트 0,1%)" in static
     assert "Sanlein 0.1% santen 점안액 일회용 (0.4ml*30개)" in static
+    assert "콘택트렌즈를 사용 가능" in static  # 설명에는 적혀 있어도 쓰면 안 된다고 안내
     assert ai_chat.CONTACT_LENS_FORBIDDEN_MESSAGE in static
     assert FORBIDDEN in static
     assert "절대 추천하거나 언급하지 마세요" in static
     assert "렌즈세척액·렌즈 보존액·렌즈 케이스처럼 렌즈 용품만 찾는 문의는 렌즈 착용 문맥이 아니므로" in static
+    # 정적 프롬프트의 렌즈 가능 명시 제품 예시는 4종만 — Sanlein 산레인 병 제품은 빠졌다.
+    assert "'콘택트렌즈 착용자 사용 가능' 시스테인 하이드레이션 SYSTANE HYDRATION·비줄라이즈 쿨링 &수딩 점안액)만 안전하게 추천하고" in static
     # 기존 눈 안약 규칙 헤더·문구는 그대로 유지된다.
     assert "## 눈 안약 규칙 — 눈 피로·건조·불편감·충혈·가려움·이물감 (로토(Rohto) · 인공눈물 종류) · 눈 옆·눈가 상처 (네오덱스 안연고)" in static
+    # 일반(렌즈 미언급) 눈 건조 규칙에는 Sanlein 두 제품이 그대로 남아 있다.
+    assert "Sanlein 산레인 0,1% (나트리 히알루로네이트 0,1%), Sanlein 0.1% santen 점안액 일회용 (0.4ml*30개)" in static
 
 
 @pytest.mark.parametrize(
@@ -205,10 +230,25 @@ def test_lens_wear_message_adds_contact_lens_turn_hint(message):
     prompt = ai_chat.build_system_prompt(user_message=message)
     assert LENS_HINT_HEADER in prompt
     assert "Sanlein 0.1% santen 점안액 일회용" in prompt
+    assert "Sanlein 산레인 0,1% (나트리 히알루로네이트 0,1%)" in prompt
     assert FORBIDDEN in prompt
     assert "절대 추천하거나 언급하지 마세요" in prompt
     assert "렌즈 착용 가능이 명시된 제품만 추천하세요" in prompt
     assert ai_chat.contact_lens_turn_hint(message) == ai_chat.CONTACT_LENS_TURN_HINT
+
+
+def test_contact_lens_hint_recommends_only_four_lens_safe_products():
+    hint = ai_chat.CONTACT_LENS_TURN_HINT
+    # 힌트의 '렌즈 착용 가능이 명시된 제품' 목록에는 4종만 남는다(Sanlein 산레인 병 제품 제거).
+    line = _lens_safe_recommendation_line(hint)
+    for name in ("인공눈물 큐티스", "프렌즈 아이엔젤", "SYSTANE HYDRATION", "비줄라이즈"):
+        assert name in line, line
+    assert "Sanlein" not in line and "산레인" not in line, line
+    # Sanlein(산레인) 전 제품은 절대 추천·언급 금지 대상으로 안내한다.
+    assert "Sanlein(산레인) 전 제품" in hint
+    assert "Sanlein 산레인 0,1% (나트리 히알루로네이트 0,1%)" in hint
+    assert "Sanlein 0.1% santen 점안액 일회용 (0.4ml*30개)" in hint
+    assert FORBIDDEN in hint
 
 
 def test_contact_lens_hint_follows_previous_message_context():
@@ -241,24 +281,29 @@ def test_select_cards_lens_wear_artificial_tear_query_excludes_sanlein_single():
     ids = [c["id"] for c in cards]
     assert "3329056" not in ids, ids
     assert "3565846" in ids and "3565847" in ids and "4613521" in ids, ids
-    # 렌즈 착용 가능이 설명에 명시된 제품만 카드로 남는다.
-    assert set(ids) <= {"3565846", "3565847", "4613521", "2284686", "3789153"}, ids
+    # 렌즈 착용 가능이 설명에 명시된 제품(4종)만 카드로 남는다 — Sanlein 병(2284686)도 제외.
+    assert set(ids) <= {"3565846", "3565847", "4613521", "3789153"}, ids
+    assert "2284686" not in ids, ids
     # 설명 없는 로토 계열·산코바는 카드로 붙지 않는다.
     for excluded in ("2284684", "4378262", "2284683", "2288494", "4559496"):
         assert excluded not in ids, ids
 
 
-def test_select_cards_lens_wear_never_returns_sanlein_single_even_if_reply_mentions_only_it():
+def test_select_cards_lens_wear_never_returns_sanlein_products_even_if_reply_mentions_only_them():
     msg = "렌즈 꼈는데 넣을 수 있는 인공눈물 있나요?"
-    reply = "Sanlein 0.1% santen 점안액 일회용 (0.4ml*30개) (유통기한 2028-05-31)이 있어요."
-    cards = ai_chat.select_product_cards(ALL_EYE_PRODUCTS, reply, user_message=msg)
-    ids = [c["id"] for c in cards]
-    assert "3329056" not in ids, ids
-    # 남는 카드가 있더라도 렌즈 착용 가능이 설명에 명시된 제품뿐이다.
-    assert set(ids) <= {"3565846", "3565847", "4613521", "2284686", "3789153"}, ids
+    for reply in (
+        "Sanlein 0.1% santen 점안액 일회용 (0.4ml*30개) (유통기한 2028-05-31)이 있어요.",
+        "Sanlein 산레인 0,1% (나트리 히알루로네이트 0,1%) (유통기한 2028-01-15) 병 제품이 있어요.",
+    ):
+        cards = ai_chat.select_product_cards(ALL_EYE_PRODUCTS, reply, user_message=msg)
+        ids = [c["id"] for c in cards]
+        assert "3329056" not in ids, ids
+        assert "2284686" not in ids, ids
+        # 남는 카드가 있더라도 렌즈 착용 가능이 설명에 명시된 4종뿐이다.
+        assert set(ids) <= {"3565846", "3565847", "4613521", "3789153"}, ids
 
 
-def test_select_cards_soft_lens_dry_eye_excludes_sanlein_single_and_unmarked_products():
+def test_select_cards_soft_lens_dry_eye_excludes_sanlein_products_and_unmarked_products():
     msg = "소프트렌즈 착용 중 눈 건조해요"
     assert ai_chat.is_contact_lens_context(msg) is True
     assert ai_chat.eye_symptom_kind(msg) == "dry"
@@ -271,7 +316,10 @@ def test_select_cards_soft_lens_dry_eye_excludes_sanlein_single_and_unmarked_pro
     cards = ai_chat.select_product_cards(ALL_EYE_PRODUCTS, reply, user_message=msg)
     ids = [c["id"] for c in cards]
     assert "3329056" not in ids, ids
-    assert ids == LENS_SAFE_DRY_IDS, ids  # 인공눈물(렌즈 가능 명시)이 우선순위대로, 로토(설명 없음)·일회용 제외
+    assert "2284686" not in ids, ids  # Sanlein 산레인 병 제품도 렌즈 착용 시 제외
+    # 인공눈물(렌즈 가능 명시 4종)만 우선순위대로 — 로토(설명 없음)·Sanlein 2종 제외
+    assert ids == LENS_SAFE_DRY_IDS, ids
+    assert ids == ["3565846", "3565847", "4613521", "3789153"], ids
 
 
 def test_select_cards_direct_sanlein_single_question_with_lens_excludes_card():
@@ -287,7 +335,32 @@ def test_select_cards_direct_sanlein_single_question_with_lens_excludes_card():
     )
     ids = [c["id"] for c in cards]
     assert "3329056" not in ids, ids
-    assert set(ids) <= {"3565846", "3565847", "4613521", "2284686", "3789153"}, ids
+    assert "2284686" not in ids, ids
+    assert set(ids) <= {"3565846", "3565847", "4613521", "3789153"}, ids
+
+
+def test_select_cards_direct_sanlein_bottle_question_with_lens_excludes_card_and_adds_forbidden_hint():
+    msg = "Sanlein 산레인 0.1% 병 제품 렌즈 끼고 넣어도 되나요?"
+    assert ai_chat.is_contact_lens_context(msg) is True
+    # 금지 안내만 있는 답변에는 상품 카드가 붙지 않는다 (병 제품 카드 2284686 포함 0개).
+    assert ai_chat.select_product_cards(ALL_EYE_PRODUCTS, FORBIDDEN, user_message=msg) == []
+    # 답변이 Sanlein 산레인 병 제품을 이름으로 언급해도 그 카드(2284686)는 절대 붙지 않는다.
+    cards = ai_chat.select_product_cards(
+        ALL_EYE_PRODUCTS,
+        "Sanlein 산레인 0,1% (나트리 히알루로네이트 0,1%) (유통기한 2028-01-15)은 렌즈 착용 시에는 사용하시면 안 됩니다.",
+        user_message=msg,
+    )
+    ids = [c["id"] for c in cards]
+    assert "2284686" not in ids, ids
+    assert "3329056" not in ids, ids
+    assert set(ids) <= {"3565846", "3565847", "4613521", "3789153"}, ids
+    # 동적 힌트 — 병 제품은 설명에 '콘택트렌즈를 사용 가능'이라고 적혀 있어도 금지, 4종만 추천
+    hint = ai_chat.contact_lens_turn_hint(msg)
+    assert hint == ai_chat.CONTACT_LENS_TURN_HINT
+    assert "Sanlein(산레인) 전 제품" in hint
+    assert "Sanlein 산레인 0,1% (나트리 히알루로네이트 0,1%)" in hint
+    assert FORBIDDEN in hint
+    assert "Sanlein" not in _lens_safe_recommendation_line(hint)
 
 
 def test_select_cards_multiturn_lens_context_from_previous_message_excludes_sanlein_single():
@@ -296,6 +369,7 @@ def test_select_cards_multiturn_lens_context_from_previous_message_excludes_sanl
     )
     ids = [c["id"] for c in cards]
     assert "3329056" not in ids, ids
+    assert "2284686" not in ids, ids
     assert ids == LENS_SAFE_DRY_IDS, ids
 
 
@@ -318,7 +392,8 @@ def test_select_cards_non_lens_dry_eye_keeps_sanlein_single_recommendation():
     ids = [c["id"] for c in cards]
     assert ids[:5] == ["3565846", "2284686", "3329056", "3565847", "4613521"], ids
     assert "2284684" in ids  # 건조용 로토도 기존처럼 포함
-    assert "3329056" in ids
+    # 일반 문의에서는 Sanlein(산레인) 두 제품(병 2284686·일회용 3329056) 모두 기존대로 추천된다.
+    assert "2284686" in ids and "3329056" in ids
 
 
 def test_select_cards_lens_solution_only_purchase_is_not_lens_wear_context():
