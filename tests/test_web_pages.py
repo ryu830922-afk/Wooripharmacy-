@@ -440,7 +440,9 @@ def test_chat_welcome_message_shows_order_method_guide(client):
     # 사용자 원문 그대로 주문방법 안내가 들어간다
     assert '"✌️주문방법✌️\\n" +' in welcome
     assert '"- 전체메뉴에서 필요한 약 주문\\n" +' in welcome
-    assert '"- 채팅 Ai주문 도우미에게 증상 얘기하고 약 추천받기\\n" +' in welcome
+    # 가운데 줄(채팅 Ai주문 도우미 안내)은 사장님 요청(2026-12-22 "빨간줄 지워줘")으로 첫 인사에서 삭제
+    assert "채팅 Ai주문 도우미에게 증상 얘기하고 약 추천받기" not in welcome
+    assert "증상 얘기하고 약 추천받기" not in welcome
     assert '"- 약국 직원 상담 통해 주문 (상담요청이 많을 시 답변이 다소 늦어질수 있는점 참고 부탁드립니다)\\n" +' in welcome
     assert '"💥배달 완료 후 약 주문내역이 모두 삭제됩니다💥";' in welcome
     # 아래 항목(최소주문·영업시간)과 노란 공지 박스는 그대로
