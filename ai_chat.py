@@ -822,7 +822,7 @@ _SYMPTOM_EXTRA_KEYWORDS = (
     "포피", "표피", "벗겨지", "벗겨져", "벗겨짐", "까짐", "까져", "따갑", "따가", "따끔",
     "바를만한", "바를", "연고", "진물",
     # 구강·인후
-    "구내염", "잇몸", "입안", "입병", "구강", "인후통", "인후염", "편도", "위염", "장염",
+    "구내염", "잇몸", "입안", "입병", "혓바늘", "설염", "구순염", "입안염증", "입안이헐", "치은염", "치주염", "풍치", "잇몸출혈", "구강", "인후통", "인후염", "편도", "위염", "장염",
     # 귀·코·기타 질환
     "축농증", "부비동", "중이염", "외이도염", "디스크", "통풍", "헤르페스", "대상포진", "결석",
 )
@@ -928,6 +928,12 @@ def is_unavailable_specific_product_request(
     # 눈 옆·눈가 상처(네오덱스 안연고), 눈 피로·건조 안약, 인공눈물·로토(Rohto) 종류 문의는 특정 제품명 질문이 아니다.
     if is_eye_area_wound_query(text) or is_eye_symptom_query(text):
         return False
+    # 혓바늘·구내염·입안 염증 문의도 특정 제품명 유무 질문이 아니다.
+    if is_mouth_ulcer_query(text):
+        return False
+    # 잇몸 출혈·잇몸 염증 문의도 특정 제품명 유무 질문이 아니다.
+    if is_gum_disease_query(text):
+        return False
     # 피부·포피·표피·요도 피부의 벗겨짐·따가움·진물·염증에 바를 연고를 묻는 증상 문의도 특정 제품명 질문이 아니다.
     if is_skin_damage_ointment_query(text):
         return False
@@ -955,6 +961,9 @@ def is_unavailable_specific_product_request(
     items = [p for p in (found_products or []) if isinstance(p, dict) and p.get("name")]
     # '챔프비타'는 배달K 등록명 '챔큐 비타시럽'을 손님이 부르는 이름이다(텐텐츄정도 같은 어린이 영양제).
     if _matches_child_supplement_alias(term, items):
+        return False
+    # '텐트큐'는 배달K 등록명 '덴트큐'를 손님이 잘못 표기한 이름이다.
+    if "텐트큐" in _compact_text(term) and any(is_dentcue_product(it) for it in items):
         return False
     used = set(tools_used or [])
     if not items:
@@ -3010,6 +3019,158 @@ def is_stye_query(text: Any) -> bool:
 
 
 # ---------------------------------------------------------------------------
+# 혓바늘·구내염·입안 염증 — 구내염 코너 "잇몸질환보조제/ 구내염약" (페리톡겔 · 구내염겔 · 구내염약 이바내정)
+#   배달K 실시간 확인 (2026-12-22, shop 7537, 카테고리 "잇몸질환보조제/ 구내염약" id 52596, 10종 · 판매중 9 · 판매중지 1):
+#     · 페리톡겔 (유통기한 2027-10-22) (id 3813795, 150,000동, 재고 7, 판매중)
+#         — 리도카인 국소마취 겔, 구내염 통증이 심할 때 빠르게 통증 완화, 만 6개월부터 사용 가능
+#     · 구내염겔 Gel Urgo Mouth Ulcers 6ml (유통기한 2028-03-31) (id 2472726, 120,000동, 재고 2, 판매중)
+#         — 아픈 부위에 보호막을 만드는 겔, 하루 3~4회 식사 전
+#     · 구내염약 이바내정 1박스 20정 (id 2149186, 120,000동, 재고 4, 판매중) — 먹는약, 1일 1회 1회 2정
+#     · 그 밖(판매중): 히아로겔 15g(240,000동, 재고 2), 알보칠 5ml(180,000동, 재고 5), 덴트큐(95,000동, 재고 7),
+#       인사돌정(800,000동, 재고 3), 아프니벤큐액(300,000동, 재고 3), 오라메디연고(150,000동, 재고 8)
+#     · 이가탄(500,000동) = 판매중지 → 추천 금지
+#   · search_menu("구내염") 결과에는 구내염겔·이바내정만 나오고 페리톡겔은 나오지 않는다
+#     → 페리톡겔은 get_category_items(category_name="잇몸질환보조제/ 구내염약") 또는 search_menu("페리톡")으로 확인.
+# ---------------------------------------------------------------------------
+MOUTH_ULCER_CATEGORY_NAME = "잇몸질환보조제/ 구내염약"
+PERITOGEL_PRODUCT_KEYWORD = "페리톡"
+PERITOGEL_PRODUCT_NAME = "페리톡겔 (유통기한 2027-10-22)"
+URGO_MOUTH_ULCER_PRODUCT_NAME = "구내염겔 Gel Urgo Mouth Ulcers 6ml (유통기한 2028-03-31)"
+IBANA_PRODUCT_KEYWORD = "이바내정"
+IBANA_PRODUCT_NAME = "구내염약 이바내정 1박스 20정"
+_MOUTH_ULCER_KEYWORDS = (
+    "혓바늘", "구내염", "입안염증", "입안이헐", "입안헐", "입병", "설염", "구순염",
+    "입이헐", "입술헐", "입안상처", "입안물집", "입술물집", "구강염증",
+)
+_MOUTH_ULCER_FOLLOWUP_KEYWORDS = ("추천", "약", "뭐", "있어", "있나", "줘", "알려", "발라", "먹는")
+
+
+def is_mouth_ulcer_query(text: Any) -> bool:
+    """'혓바늘'·'구내염'·'입안 염증'·'입안 헐'·'입병'·'설염'·'구순염' 등 입안 염증 문의인지."""
+    compact = _compact_text(text)
+    if not compact:
+        return False
+    return any(_compact_text(k) in compact for k in _MOUTH_ULCER_KEYWORDS)
+
+
+def mouth_ulcer_turn(user_message: Any, symptom_context: str = "") -> bool:
+    """이번 턴이 혓바늘·구내염 문의이거나, 앞선 대화가 혓바늘·구내염이고 후속으로 약을 묻는 턴인지."""
+    text = str(user_message or "")
+    if not text or is_sold_out_question(text) or is_pharmacist_connect_request(text):
+        return False
+    if is_mouth_ulcer_query(text):
+        return True
+    # 조제약 요청·증상이 심한 경우 버튼 턴은 기존 조제약 흐름을 따른다.
+    if is_compounded_request(text) or is_severe_symptom_request(text):
+        return False
+    if is_mouth_ulcer_query(symptom_context):
+        compact = _compact_text(text)
+        return any(k in compact for k in _MOUTH_ULCER_FOLLOWUP_KEYWORDS)
+    return False
+
+
+def is_peritogel_product(item: Any) -> bool:
+    """상품이 페리톡겔('페리톡겔 (유통기한 2027-10-22)')인지."""
+    return isinstance(item, dict) and PERITOGEL_PRODUCT_KEYWORD in _compact_text(item.get("name"))
+
+
+def is_urgo_mouth_ulcer_product(item: Any) -> bool:
+    """상품이 구내염겔 Gel Urgo Mouth Ulcers 6ml인지."""
+    if not isinstance(item, dict):
+        return False
+    name = _compact_text(item.get("name"))
+    return "구내염겔" in name or ("urgo" in name and "mouth" in name)
+
+
+def is_ibana_product(item: Any) -> bool:
+    """상품이 구내염약 이바내정 1박스 20정인지."""
+    return isinstance(item, dict) and IBANA_PRODUCT_KEYWORD in _compact_text(item.get("name"))
+
+
+# ---------------------------------------------------------------------------
+# 잇몸 출혈·잇몸 염증 — 구내염 코너 "잇몸질환보조제/ 구내염약" (히아로겔 · 덴트큐 · 인사돌정 · 이가탄)
+#   배달K 실시간 확인 (2026-12-22, shop 7537, 카테고리 "잇몸질환보조제/ 구내염약" id 52596):
+#     · 히아로겔 15g (id 4496012, 240,000동, 재고 2, 판매중) — 치은염·잇몸출혈 등, 스테로이드 없는 잇몸 보호·보습 겔
+#       (양치 후 1일 3~4회, 잇몸에 도포 후 가볍게 마사지, 3~4주 지속 사용)
+#     · 덴트큐 1박스 10캡슐 (id 2258053, 95,000동, 재고 7, 판매중) — 치은염·경·중등도 치주염 보조치료
+#       (성인 1일 3회, 1회 1캡슐 복용) ※ 손님이 말하는 '텐트큐' = 배달K 실제 등록명 '덴트큐'
+#     · 인사돌정  100정(1박스) 박스 손상있음 구매시 참고해주세요 (유통기한 2029-02-23) (id 2149189, 800,000동, 재고 3, 판매중)
+#     · 이가탄 1박스 60정 (id 2149193, 500,000동) — 현재 판매중지(주문 불가) → 추천·카드 금지
+#       (다시 판매중이 되면 select_product_cards가 자동으로 4종을 모두 카드로 포함)
+#   · 잇몸 출혈·염증 문의는 위 4종(재고 있는 상품)만 — 페리톡겔·구내염겔·이바내정(혓바늘·구내염 규칙)과 구분.
+# ---------------------------------------------------------------------------
+GUM_DISEASE_CATEGORY_NAME = MOUTH_ULCER_CATEGORY_NAME
+HYAROGEL_PRODUCT_KEYWORD = "히아로겔"
+HYAROGEL_PRODUCT_NAME = "히아로겔 15g"
+DENTCUE_PRODUCT_KEYWORD = "덴트큐"
+DENTCUE_PRODUCT_NAME = "덴트큐 1박스 10캡슐"
+INSADOL_PRODUCT_KEYWORD = "인사돌"
+INSADOL_PRODUCT_NAME = "인사돌정  100정(1박스) 박스 손상있음 구매시 참고해주세요 (유통기한 2029-02-23)"
+IGATAN_PRODUCT_KEYWORD = "이가탄"
+IGATAN_PRODUCT_NAME = "이가탄 1박스 60정"
+_GUM_DISEASE_KEYWORDS = (
+    "치은염", "치주염", "치조농루", "풍치",
+    "잇몸출혈", "잇몸에서피", "잇몸피", "잇몸에피", "잇몸이피", "잇몸염증", "잇몸에염증",
+    "잇몸붓", "잇몸이붓", "잇몸이부", "잇몸시", "잇몸이시", "잇몸통증", "잇몸병", "잇몸질환",
+    "잇몸이벌", "잇몸벌", "잇몸퇴축", "잇몸이내려", "잇몸약", "이가탄",
+)
+_GUM_DISEASE_FOLLOWUP_KEYWORDS = ("추천", "약", "뭐", "있어", "있나", "줘", "알려", "발라", "먹는")
+
+
+def is_gum_disease_query(text: Any) -> bool:
+    """'잇몸 출혈'·'잇몸 염증'·'잇몸에서 피가 나요'·'치은염'·'치주염' 등 잇몸 출혈·염증 문의인지.
+
+    혓바늘·구내염 문의는 구내염 규칙이 우선하므로 False (두 규칙이 겹치지 않게 한다).
+    """
+    compact = _compact_text(text)
+    if not compact:
+        return False
+    if is_mouth_ulcer_query(text):
+        return False
+    if "잇몸" in compact:
+        return True
+    return any(_compact_text(k) in compact for k in _GUM_DISEASE_KEYWORDS)
+
+
+def gum_disease_turn(user_message: Any, symptom_context: str = "") -> bool:
+    """이번 턴이 잇몸 출혈·염증 문의이거나, 앞선 대화가 잇몸 문의이고 후속으로 약을 묻는 턴인지."""
+    text = str(user_message or "")
+    if not text or is_sold_out_question(text) or is_pharmacist_connect_request(text):
+        return False
+    if is_gum_disease_query(text):
+        return True
+    if is_compounded_request(text) or is_severe_symptom_request(text):
+        return False
+    if is_gum_disease_query(symptom_context):
+        compact = _compact_text(text)
+        return any(k in compact for k in _GUM_DISEASE_FOLLOWUP_KEYWORDS)
+    return False
+
+
+def is_hyarogel_product(item: Any) -> bool:
+    """상품이 히아로겔('히아로겔 15g')인지."""
+    return isinstance(item, dict) and HYAROGEL_PRODUCT_KEYWORD in _compact_text(item.get("name"))
+
+
+def is_dentcue_product(item: Any) -> bool:
+    """상품이 덴트큐('덴트큐 1박스 10캡슐')인지. (손님 표기 '텐트큐' 포함)"""
+    if not isinstance(item, dict):
+        return False
+    name = _compact_text(item.get("name"))
+    return "덴트큐" in name or "텐트큐" in name or "dentcue" in name
+
+
+def is_insadol_product(item: Any) -> bool:
+    """상품이 인사돌정('인사돌정  100정(1박스) …')인지."""
+    return isinstance(item, dict) and INSADOL_PRODUCT_KEYWORD in _compact_text(item.get("name"))
+
+
+def is_igatan_product(item: Any) -> bool:
+    """상품이 이가탄('이가탄 1박스 60정')인지."""
+    return isinstance(item, dict) and IGATAN_PRODUCT_KEYWORD in _compact_text(item.get("name"))
+
+
+# ---------------------------------------------------------------------------
 # 눈 안약 — 눈 피로·건조 (로토(Rohto) 계열 · 인공눈물 종류) · 눈 옆·눈가 상처(네오덱스 안연고)
 #   배달K 실시간 확인 (2026-12-22, shop 7537, 카테고리 "안약/안연고/안대(렌즈세척제포함)" id 52706, 20종):
 #   [눈 피로·피곤·침침]
@@ -3767,6 +3928,53 @@ def nose_spray_turn_hint(user_message: Any, symptom_context: str = "") -> str:
     return NOSE_SPRAY_TURN_HINT
 
 
+MOUTH_ULCER_TURN_HINT = (
+    "\n\n## 이번 손님 메시지 — 혓바늘·구내염·입안 염증 문의 (페리톡겔 · 구내염겔 · 구내염약 이바내정)\n"
+    "- 이번 손님은 혓바늘·구내염·입안 염증·입병·설염·구순염 같은 입안 염증에 쓸 약을 찾고 있습니다.\n"
+    "- 먼저 get_category_items(category_name=\"잇몸질환보조제/ 구내염약\")으로 구내염 코너 전체를 조회하세요. "
+    "(search_menu(query=\"구내염\") 결과에는 구내염겔·이바내정만 나오고 페리톡겔은 나오지 않으므로 search_menu(query=\"페리톡\")도 함께 확인)\n"
+    "- 재고 있는(in_stock: true) '페리톡겔 (유통기한 2027-10-22)', '구내염겔 Gel Urgo Mouth Ulcers 6ml (유통기한 2028-03-31)', "
+    "'구내염약 이바내정 1박스 20정' 세 가지를 함께 추천하고, 정확한 상품명 그대로 답변에 적어 [담기] 카드가 모두 뜨게 하세요.\n"
+    "- 페리톡겔은 국소 마취제(리도카인) 성분 겔로 구내염·혓바늘 통증이 심할 때 통증을 빠르게 덜어 주는 제품입니다. "
+    "(만 6개월부터 사용 가능, 사용 후 입안이 얼얼할 수 있어 음식을 씹을 때 혀나 입을 씹지 않도록 주의)\n"
+    "- 구내염겔은 아픈 부위에 보호막을 만들어 주는 겔(하루 3~4회, 식사 전에 바르기), "
+    "이바내정은 먹는 약(1일 1회, 1회 2정)입니다.\n"
+    "- 혓바늘이 1~2주 넘게 낫지 않거나 통증이 심하면 약사 확인 후 구매하시거나 병원 진료를 받아 보시라고 안내하세요.\n"
+    "- 품절·판매중지 상품은 추천하지 말고, 잇몸 규칙의 히아로겔·덴트큐·인사돌정·이가탄은 이 혓바늘·구내염 문의에 추천하지 마세요."
+)
+
+
+def mouth_ulcer_turn_hint(user_message: Any, symptom_context: str = "") -> str:
+    """혓바늘·구내염·입안 염증 문의 턴에 붙이는 동적 시스템 안내."""
+    if not mouth_ulcer_turn(user_message, symptom_context):
+        return ""
+    return MOUTH_ULCER_TURN_HINT
+
+
+GUM_DISEASE_TURN_HINT = (
+    "\n\n## 이번 손님 메시지 — 잇몸 출혈·잇몸 염증 문의 (히아로겔 · 덴트큐 · 인사돌정 · 이가탄)\n"
+    "- 이번 손님은 잇몸 출혈·잇몸 염증(잇몸에서 피가 남, 잇몸이 붓고 아픔, 치은염, 치주염 등)에 쓸 약을 찾고 있습니다.\n"
+    "- 먼저 get_category_items(category_name=\"잇몸질환보조제/ 구내염약\")으로 잇몸·구내염 코너 전체를 조회하세요. "
+    "(search_menu(query=\"히아로겔\")·search_menu(query=\"덴트큐\")·search_menu(query=\"인사돌\")·search_menu(query=\"이가탄\")으로도 확인)\n"
+    "- 재고 있는(in_stock: true) '히아로겔 15g', '덴트큐 1박스 10캡슐', "
+    "'인사돌정  100정(1박스) 박스 손상있음 구매시 참고해주세요 (유통기한 2029-02-23)'을 함께 추천하고, "
+    "정확한 상품명 그대로 답변에 적어 [담기] 카드가 모두 뜨게 하세요.\n"
+    "- '이가탄 1박스 60정'은 지금 판매중지(주문 불가) 상태입니다. 추천하거나 카드에 넣지 말고, "
+    "손님이 이가탄을 찾으면 \"이가탄은 지금 판매중지라 주문이 어려워요\"라고 안내한 뒤 재고 있는 히아로겔·덴트큐·인사돌정을 추천하세요.\n"
+    "- 히아로겔은 스테로이드 없는 잇몸 보호·보습 겔(치은염·잇몸출혈, 양치 후 1일 3~4회), "
+    "덴트큐는 치은염·치주염 보조치료 먹는 약(성인 1일 3회, 1회 1캡슐), 인사돌정은 잇몸질환 보조제입니다.\n"
+    "- 잇몸 출혈·염증이 계속되거나 심하면 치과 진료를 받아 보시라고 안내하세요.\n"
+    "- 혓바늘·구내염 규칙의 페리톡겔·구내염겔·구내염약 이바내정은 이 잇몸 문의에 추천하지 마세요."
+)
+
+
+def gum_disease_turn_hint(user_message: Any, symptom_context: str = "") -> str:
+    """잇몸 출혈·잇몸 염증 문의 턴에 붙이는 동적 시스템 안내."""
+    if not gum_disease_turn(user_message, symptom_context):
+        return ""
+    return GUM_DISEASE_TURN_HINT
+
+
 def recovery_categories_for_turn(user_message: Any, symptom_context: str = "", reply_text: str = "", is_compounded: bool = False) -> list[str]:
     """도구 결과가 비어 카드가 누락될 때 보강 조회할 카테고리 목록을 돌려준다."""
     text = str(user_message or "")
@@ -3789,6 +3997,12 @@ def recovery_categories_for_turn(user_message: Any, symptom_context: str = "", r
     mosquito_ctx = is_mosquito_query(context)
     if mosquito_now or (mosquito_ctx and (is_compounded or is_compounded_request(text))):
         return [MOSQUITO_CATEGORY_NAME]
+    # 혓바늘·구내염·입안 염증 문의 — 구내염 코너(페리톡겔·구내염겔·이바내정)만 보강한다.
+    if not is_compounded and not is_compounded_request(text) and mouth_ulcer_turn(text, context):
+        return [MOUTH_ULCER_CATEGORY_NAME]
+    # 잇몸 출혈·잇몸 염증 문의 — 같은 코너에서 히아로겔·덴트큐·인사돌정·이가탄을 보강한다.
+    if not is_compounded and not is_compounded_request(text) and gum_disease_turn(text, context):
+        return [GUM_DISEASE_CATEGORY_NAME]
     # 눈 옆·눈가 상처(네오덱스 안연고) · 눈 피로·건조 안약 → 안약/안연고 카테고리 보강
     if not is_compounded and not is_compounded_request(text):
         if is_eye_area_wound_query(text):
@@ -4304,6 +4518,22 @@ def build_system_prompt(
 - 이 문의들에서는 조제약을 먼저 조회하거나 추천하지 마세요. (손님이 직접 조제약을 요청할 때만)
 - 품절·판매중지 상품은 추천하지 마세요.
 
+## 혓바늘 · 구내염 · 입안 염증 규칙 (페리톡겔 · 구내염겔 · 구내염약 이바내정)
+- 손님이 "혓바늘", "구내염", "입안 염증", "입안이 헐어요", "입병", "설염", "구순염"처럼 입안 염증 증상을 말하면 get_category_items(category_name="잇몸질환보조제/ 구내염약")으로 구내염 코너 전체를 조회하세요. (search_menu(query="구내염") 결과에는 구내염겔·이바내정만 나오고 페리톡겔은 나오지 않으므로 search_menu(query="페리톡")도 함께 확인하세요.)
+- 지금 재고 있는(in_stock: true) '페리톡겔 (유통기한 2027-10-22)', '구내염겔 Gel Urgo Mouth Ulcers 6ml (유통기한 2028-03-31)', '구내염약 이바내정 1박스 20정' 세 가지를 함께 추천하고, 정확한 상품명 그대로 답변에 적어 [담기] 카드가 셋 다 뜨게 하세요.
+- 페리톡겔은 국소 마취제(리도카인) 성분 겔로 구내염·혓바늘 통증이 심할 때 통증을 빠르게 덜어 주는 제품입니다. (만 6개월부터 사용 가능, 사용 후 입안이 얼얼할 수 있어 음식을 씹을 때 혀나 입을 씹지 않도록 주의) 구내염겔은 아픈 부위에 보호막을 만들어 주는 겔(하루 3~4회, 식사 전에 바르기), 이바내정은 먹는 약(1일 1회, 1회 2정)입니다.
+- 혓바늘이 1~2주 넘게 낫지 않거나 통증이 심하면 약사 확인 후 구매하시거나 병원 진료를 받아 보시라고 안내하세요.
+- 품절·판매중지 상품(이가탄 등)은 추천하지 마세요.
+- 혓바늘·구내염은 증상별 조제약에도 있으므로, 일반 문의에서는 일반의약품 3종만 먼저 추천하고 조제약은 손님이 "증상이 심한 경우" 버튼을 누르거나 조제약을 직접 요청할 때만 안내하세요.
+
+## 잇몸 출혈 · 잇몸 염증 규칙 (히아로겔 · 덴트큐 · 인사돌정 · 이가탄)
+- 손님이 "잇몸 출혈", "잇몸에서 피가 나요", "잇몸 염증", "잇몸이 붓고 아파요", "잇몸 피", "치은염", "치주염"처럼 잇몸 출혈·염증을 말하면 get_category_items(category_name="잇몸질환보조제/ 구내염약")으로 잇몸·구내염 코너 전체를 조회하세요. (search_menu(query="히아로겔")·search_menu(query="덴트큐")·search_menu(query="인사돌")·search_menu(query="이가탄")으로도 확인할 수 있습니다. 손님이 말하는 '텐트큐'는 배달K 등록명 '덴트큐'입니다.)
+- 지금 재고 있는(in_stock: true) '히아로겔 15g', '덴트큐 1박스 10캡슐', '인사돌정  100정(1박스) 박스 손상있음 구매시 참고해주세요 (유통기한 2029-02-23)'을 함께 추천하고, 정확한 상품명 그대로 답변에 적어 [담기] 카드가 모두 뜨게 하세요.
+- '이가탄 1박스 60정'은 현재 판매중지(주문 불가) 상태입니다. 추천하거나 상품 카드에 넣지 말고, 손님이 이가탄을 물으면 "이가탄은 지금 판매중지라 주문이 어려워요"라고 안내한 뒤 재고 있는 히아로겔·덴트큐·인사돌정을 추천하세요. (품절·판매중지 상품은 추천하지 않습니다)
+- 히아로겔은 스테로이드 없는 잇몸 보호·보습 겔(치은염·잇몸출혈, 양치 후 1일 3~4회), 덴트큐는 치은염·치주염 보조치료 먹는 약(성인 1일 3회, 1회 1캡슐), 인사돌정은 잇몸질환 보조제입니다.
+- 잇몸 출혈·염증이 계속되거나 심하면 치과 진료를 받아 보시라고 안내하세요.
+- 혓바늘·구내염 규칙의 페리톡겔·구내염겔·구내염약 이바내정은 이 잇몸 문의에 추천하지 마세요. (혓바늘·구내염 문의에서는 반대로 히아로겔·덴트큐·인사돌정·이가탄을 추천하지 않습니다)
+
 ## "증상이 심한 경우" 조제약 버튼 표시 기준
 - 버튼은 손님이 말한 증상이 배달K "증상별15세이상성인조제약(전문의약품)" 24종에 실제로 있는 증상일 때만 자동으로 붙습니다(예: 감기·몸살·기침·가래·콧물·코막힘·목통증·인후통·열·두통·편두통·장염·설사·복통·위경련·소화불량·속쓰림·구내염·눈다래끼·결막염·방광염·질염·피부염·두드러기·대상포진·여드름·치질·관절염좌·근육통·담·디스크·통풍 등).
 - 모기 기피제·벌레 물림·영양제·비타민·아티소·상처연고·단순 제품 구매 등 24종 조제약에 없는 문의에는 버튼이 붙지 않으므로 버튼을 안내하지 마세요.
@@ -4376,6 +4606,12 @@ def build_system_prompt(
     neodex_hint = neodex_turn_hint(user_message, symptom_context)
     if neodex_hint:
         prompt += neodex_hint
+    mouth_ulcer_hint = mouth_ulcer_turn_hint(user_message, symptom_context)
+    if mouth_ulcer_hint:
+        prompt += mouth_ulcer_hint
+    gum_hint = gum_disease_turn_hint(user_message, symptom_context)
+    if gum_hint:
+        prompt += gum_hint
     urethritis_hint = urethritis_turn_hint(user_message, symptom_context)
     if urethritis_hint:
         prompt += urethritis_hint
@@ -4771,6 +5007,10 @@ def select_product_cards(
     # 눈 옆·눈가 상처(네오덱스 안연고) · 눈 피로·건조 안약(로토·인공눈물)
     eye_area_wound = is_eye_area_wound_query(user_message)
     eye_kind = eye_symptom_kind(user_message, symptom_context) if not stye else ""
+    # 혓바늘·구내염·입안 염증 문의 → 페리톡겔 + 구내염겔 + 구내염약 이바내정 (조제약 직접 요청 턴 제외)
+    mouth_ulcer = mouth_ulcer_turn(user_message, symptom_context) and not compounded_allowed
+    # 잇몸 출혈·잇몸 염증 문의 → 히아로겔 + 덴트큐 + 인사돌정 (+ 판매중인 이가탄) (조제약 직접 요청 턴 제외)
+    gum_disease = gum_disease_turn(user_message, symptom_context) and not compounded_allowed
     if user_message and not compounded_allowed and not urethritis_only:
         products = [p for p in products if not is_compounded_product(p)]
         if not products:
@@ -4815,6 +5055,15 @@ def select_product_cards(
     cold_targets: list[dict] = []
     neodex_products: list[dict] = []
     eye_targets: list[dict] = []
+    peritogel_products: list[dict] = []
+    urgo_products: list[dict] = []
+    ibana_products: list[dict] = []
+    mouth_ulcer_targets: list[dict] = []
+    hyarogel_products: list[dict] = []
+    dentcue_products: list[dict] = []
+    insadol_products: list[dict] = []
+    igatan_products: list[dict] = []
+    gum_disease_targets: list[dict] = []
     throat_pill_targets: list[dict] = []
     if throat_pill_turn:
         # 목감기 알약 요청: 정제·캡슐(연질캡슐)만 남기고 시럽·액상·스틱포·스프레이·가글·캔디·트로키는 제외한다.
@@ -4908,6 +5157,23 @@ def select_product_cards(
         cold_targets = nose_products + contac_products + cold_combo_products
         if cold_targets:
             candidates = cold_targets
+    elif mouth_ulcer:
+        # 혓바늘·구내염 문의: 페리톡겔 · 구내염겔 · 구내염약 이바내정만 남긴다. (다른 구내염 코너 제품·조제약 제외)
+        peritogel_products = [p for p in candidates if is_peritogel_product(p)]
+        urgo_products = [p for p in candidates if is_urgo_mouth_ulcer_product(p)]
+        ibana_products = [p for p in candidates if is_ibana_product(p)]
+        mouth_ulcer_targets = peritogel_products + urgo_products + ibana_products
+        if mouth_ulcer_targets:
+            candidates = mouth_ulcer_targets
+    elif gum_disease:
+        # 잇몸 출혈·염증 문의: 히아로겔 · 덴트큐 · 인사돌정 · 이가탄만 남긴다. (재고 있는 상품만 — 판매중지 이가탄은 위에서 이미 제외)
+        hyarogel_products = [p for p in candidates if is_hyarogel_product(p)]
+        dentcue_products = [p for p in candidates if is_dentcue_product(p)]
+        insadol_products = [p for p in candidates if is_insadol_product(p)]
+        igatan_products = [p for p in candidates if is_igatan_product(p)]
+        gum_disease_targets = hyarogel_products + dentcue_products + insadol_products + igatan_products
+        if gum_disease_targets:
+            candidates = gum_disease_targets
     elif urethritis_only:
         # 방광염약(L14)을 후보에서 빼고 요도염 조제약(L22)만 남긴다.
         without_cystitis = [p for p in candidates if not is_cystitis_compounded_product(p)]
@@ -5102,6 +5368,22 @@ def select_product_cards(
         ordered_cold = contac_products[:1] + cold_combo_products[:1] + nose_products
         effective_limit = max(limit, len(ordered_cold))
         for item in ordered_cold[:effective_limit]:
+            _add(item)
+    elif mouth_ulcer and mouth_ulcer_targets:
+        # 혓바늘·구내염 문의: 페리톡겔 · 구내염겔 · 이바내정 카드를 셋 다 보장한다.
+        matched = []
+        seen_ids.clear()
+        ordered_mouth = peritogel_products[:1] + urgo_products[:1] + ibana_products[:1]
+        for item in ordered_mouth[:limit]:
+            _add(item)
+    elif gum_disease and gum_disease_targets:
+        # 잇몸 출혈·염증 문의: 히아로겔 · 덴트큐 · 인사돌정(+판매중인 이가탄) 카드를 모두 보장한다.
+        matched = []
+        seen_ids.clear()
+        ordered_gum = (
+            hyarogel_products[:1] + dentcue_products[:1] + insadol_products[:1] + igatan_products[:1]
+        )
+        for item in ordered_gum[:limit]:
             _add(item)
     elif urethritis_only and urethritis_products:
         # 요도 단독 문의에서는 요도염 조제약(L22)만 카드로 붙인다.
@@ -5853,6 +6135,68 @@ class PharmacyChat:
                 for _q in _EYE_KIND_SEARCH_QUERIES[eye_kind_now]:
                     _rt, _err, raw = self._run_tool("search_menu", {"query": _q})
                     _collect_products("search_menu", raw, found, shop_box)
+            cards = select_product_cards(
+                list(found.values()), reply_text, user_message=user_message, is_compounded=compounded_turn,
+                symptom_context=symptom_context,
+            )
+        # 혓바늘·구내염·입안 염증 문의 → 모델이 구내염겔·이바내정만 조회했어도 페리톡겔을 포함한 3종 카드를 보장한다.
+        if (
+            not suppress_product_cards
+            and not _is_symptom_question(reply_text)
+            and not is_age_sex_profile_question(reply_text)
+            and mouth_ulcer_turn(user_message, symptom_context)
+            and not compounded_turn
+            and not all(
+                any(pred(c) for c in cards)
+                for pred in (is_peritogel_product, is_urgo_mouth_ulcer_product, is_ibana_product)
+            )
+        ):
+            if "search_menu" in self.tools and not any(is_peritogel_product(p) for p in found.values()):
+                _rt, _err, raw = self._run_tool("search_menu", {"query": PERITOGEL_PRODUCT_KEYWORD})
+                _collect_products("search_menu", raw, found, shop_box)
+            if "get_category_items" in self.tools and not all(
+                any(pred(p) for p in found.values())
+                for pred in (is_peritogel_product, is_urgo_mouth_ulcer_product, is_ibana_product)
+            ):
+                _rt, _err, raw = self._run_tool("get_category_items", {"category_name": MOUTH_ULCER_CATEGORY_NAME})
+                _collect_products("get_category_items", raw, found, shop_box)
+            cards = select_product_cards(
+                list(found.values()), reply_text, user_message=user_message, is_compounded=compounded_turn,
+                symptom_context=symptom_context,
+            )
+        # 잇몸 출혈·잇몸 염증 문의 → 모델이 일부만 조회했어도 히아로겔·덴트큐·인사돌정(판매중인 이가탄 포함) 카드를 모두 보장한다.
+        if (
+            not suppress_product_cards
+            and not _is_symptom_question(reply_text)
+            and not is_age_sex_profile_question(reply_text)
+            and gum_disease_turn(user_message, symptom_context)
+            and not compounded_turn
+            and (
+                not all(
+                    any(pred(c) for c in cards)
+                    for pred in (is_hyarogel_product, is_dentcue_product, is_insadol_product)
+                )
+                or (
+                    any(is_igatan_product(p) and _is_in_stock(p) for p in found.values())
+                    and not any(is_igatan_product(c) for c in cards)
+                )
+            )
+        ):
+            if "search_menu" in self.tools:
+                for _q, _pred in (
+                    (HYAROGEL_PRODUCT_KEYWORD, is_hyarogel_product),
+                    (DENTCUE_PRODUCT_KEYWORD, is_dentcue_product),
+                    (INSADOL_PRODUCT_KEYWORD, is_insadol_product),
+                ):
+                    if not any(_pred(p) for p in found.values()):
+                        _rt, _err, raw = self._run_tool("search_menu", {"query": _q})
+                        _collect_products("search_menu", raw, found, shop_box)
+            if "get_category_items" in self.tools and not all(
+                any(pred(p) for p in found.values())
+                for pred in (is_hyarogel_product, is_dentcue_product, is_insadol_product)
+            ):
+                _rt, _err, raw = self._run_tool("get_category_items", {"category_name": GUM_DISEASE_CATEGORY_NAME})
+                _collect_products("get_category_items", raw, found, shop_box)
             cards = select_product_cards(
                 list(found.values()), reply_text, user_message=user_message, is_compounded=compounded_turn,
                 symptom_context=symptom_context,

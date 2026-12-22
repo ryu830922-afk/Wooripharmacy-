@@ -1979,6 +1979,156 @@ class StubDeliveryK:
                 "category_name": "숙취해소제/아티소",
             },
         ]
+        # 잇몸질환보조제/ 구내염약 카테고리 (실제 배달K 공개 API 확인 — 2026-12-22, id 52596, 10종 · 판매중 9 · 판매중지 1)
+        #  — 혓바늘·구내염: 페리톡겔 · 구내염겔 · 구내염약 이바내정
+        #  — 잇몸 출혈·염증: 히아로겔 · 덴트큐 · 인사돌정 (이가탄은 판매중지)
+        self.mouth_ulcer_products = [
+            {
+                "id": "4496012",
+                "name": "히아로겔 15g",
+                "price_vnd": 240000,
+                "price_text": "240,000동",
+                "status": "판매중",
+                "in_stock": True,
+                "is_sold_out": False,
+                "orderable_now": True,
+                "stock": 2,
+                "stock_tracked": True,
+                "category_id": "52596",
+                "category_name": "잇몸질환보조제/ 구내염약",
+                "description": "효능: 치은염, 잇몸출혈 등 염증 상태나 스케일링·발치·외과적 처치 후의 외상성 상태 치료\n특징: 스테로이드가 없는 비(非)스테로이드 제품으로, 잇몸 점막의 보호·보습·회복 환경 조성에 초점을 맞춥니다\n사용 방법\n횟수: 양치 후 1일 3~4회(식사 후) 사용합니다.\n방법: 잇몸 조직에 도포한 뒤 점막 표면에 잘 분포하도록 손가락으로 가볍게 마사지합니다.\n기간: 모든 증상이 소실될 때까지 3~4주간 지속적으로 사용합니다",
+            },
+            {
+                "id": "2472726",
+                "name": "구내염겔 Gel Urgo Mouth Ulcers 6ml (유통기한 2028-03-31)",
+                "price_vnd": 120000,
+                "price_text": "120,000동",
+                "status": "판매중",
+                "in_stock": True,
+                "is_sold_out": False,
+                "orderable_now": True,
+                "stock": 2,
+                "stock_tracked": True,
+                "category_id": "52596",
+                "category_name": "잇몸질환보조제/ 구내염약",
+                "description": "구강 내 궤양이나 작은 상처를 치료하는 데 도움이 되는 제품입니다. 하루에 3~4회 식사 전에 바르는 것이 가장 좋습니다.",
+            },
+            {
+                "id": "3813795",
+                "name": "페리톡겔 (유통기한 2027-10-22)",
+                "price_vnd": 150000,
+                "price_text": "150,000동",
+                "status": "판매중",
+                "in_stock": True,
+                "is_sold_out": False,
+                "orderable_now": True,
+                "stock": 7,
+                "stock_tracked": True,
+                "category_id": "52596",
+                "category_name": "잇몸질환보조제/ 구내염약",
+                "description": "6개월아이부터 사용가능\n국소 마취제인 리도카인이 들어있어 구내염으로 인한 통증이 너무너무 심할 때 통증을 빠르게 없애주는 효과가 있습니다. 다만, 사용 후 입 안이 얼얼한 느낌이 들 수 있습니다. 감각이 둔해지는 것이므로 음식을 씹을 때 혀나 입을 씹지 않도록 주의가 필요한 제품이에요.",
+            },
+            {
+                "id": "2149186",
+                "name": "구내염약 이바내정 1박스 20정",
+                "price_vnd": 120000,
+                "price_text": "120,000동",
+                "status": "판매중",
+                "in_stock": True,
+                "is_sold_out": False,
+                "orderable_now": True,
+                "stock": 4,
+                "stock_tracked": True,
+                "category_id": "52596",
+                "category_name": "잇몸질환보조제/ 구내염약",
+                "description": "1일 1회, 1회 2정 복용",
+            },
+            {
+                "id": "2149188",
+                "name": "알보칠 5ml",
+                "price_vnd": 180000,
+                "price_text": "180,000동",
+                "status": "판매중",
+                "in_stock": True,
+                "is_sold_out": False,
+                "orderable_now": True,
+                "stock": 5,
+                "stock_tracked": True,
+                "category_id": "52596",
+                "category_name": "잇몸질환보조제/ 구내염약",
+            },
+            {
+                "id": "2258053",
+                "name": "덴트큐 1박스 10캡슐",
+                "price_vnd": 95000,
+                "price_text": "95,000동",
+                "status": "판매중",
+                "in_stock": True,
+                "is_sold_out": False,
+                "orderable_now": True,
+                "stock": 7,
+                "stock_tracked": True,
+                "category_id": "52596",
+                "category_name": "잇몸질환보조제/ 구내염약",
+                "description": "효능 · 효과 치주(치아주위조직) 치료 후 치은염(잇몸염), 경·중등도 치주(치아주위조직)염의 보조치료\n성인 : 1일 3회, 1회 1캡슐 복용",
+            },
+            {
+                "id": "2149189",
+                "name": "인사돌정  100정(1박스) 박스 손상있음 구매시 참고해주세요 (유통기한 2029-02-23)",
+                "price_vnd": 800000,
+                "price_text": "800,000동",
+                "status": "판매중",
+                "in_stock": True,
+                "is_sold_out": False,
+                "orderable_now": True,
+                "stock": 3,
+                "stock_tracked": True,
+                "category_id": "52596",
+                "category_name": "잇몸질환보조제/ 구내염약",
+            },
+            {
+                "id": "2149190",
+                "name": "아프니벤큐액 15ml * 12포",
+                "price_vnd": 300000,
+                "price_text": "300,000동",
+                "status": "판매중",
+                "in_stock": True,
+                "is_sold_out": False,
+                "orderable_now": True,
+                "stock": 3,
+                "stock_tracked": True,
+                "category_id": "52596",
+                "category_name": "잇몸질환보조제/ 구내염약",
+            },
+            {
+                "id": "2149192",
+                "name": "오라메디연고",
+                "price_vnd": 150000,
+                "price_text": "150,000동",
+                "status": "판매중",
+                "in_stock": True,
+                "is_sold_out": False,
+                "orderable_now": True,
+                "stock": 8,
+                "stock_tracked": True,
+                "category_id": "52596",
+                "category_name": "잇몸질환보조제/ 구내염약",
+            },
+            {
+                "id": "2149193",
+                "name": "이가탄 1박스 60정",
+                "price_vnd": 500000,
+                "price_text": "500,000동",
+                "status": "판매중지",
+                "in_stock": False,
+                "is_sold_out": False,
+                "orderable_now": False,
+                "stock": None,
+                "stock_tracked": False,
+                "category_id": "52596",
+                "category_name": "잇몸질환보조제/ 구내염약",
+            },
+        ]
         self.supplement_products = (
             self.health_products + self.hangover_products
             + self.child_supplement_products + self.mosquito_products
@@ -2053,6 +2203,9 @@ class StubDeliveryK:
         items += [p for p in self.momsal_products if q and q in p["name"].lower()]
         # 진통해열/소염제 코너 상품도 이름에 검색어가 들어간 것만 돌려준다 (예: '인플라' → '인플라정  1박스 10정 (소염제)').
         items += [p for p in self.pain_products if q and q in p["name"].lower()]
+        # 잇몸질환보조제/ 구내염약 코너 상품도 이름 매칭으로 돌려준다.
+        # (실제 배달K처럼 search_menu('구내염') 결과에는 구내염겔·이바내정만 나오고 페리톡겔은 나오지 않는다)
+        items += [p for p in self.mouth_ulcer_products if q and q in p["name"].lower()]
         return {
             "shop_id": "7537",
             "query": query,
@@ -2066,7 +2219,7 @@ class StubDeliveryK:
 
     def get_product_detail(self, product_id):
         self._record("get_product_detail", product_id)
-        for product in self.products:
+        for product in self.products + self.mouth_ulcer_products:
             if str(product.get("id")) == str(product_id):
                 return dict(product)
         return None
@@ -2077,6 +2230,7 @@ class StubDeliveryK:
         "2": "진통해열/소염제",
         "52605": "어린이 일반의약품/어린이 제품",
         "52909": "어린이조제약(만3세이상~만15세미만)",
+        "52596": "잇몸질환보조제/ 구내염약",
     }
 
     def get_categories(self):
@@ -2296,6 +2450,21 @@ class StubDeliveryK:
                 "shop_id": "7537",
                 "category": {"id": "52606", "name": "어린이영양제", "grid_name": "", "products_count": len(items)},
                 "total_in_category": len(items),
+                "returned": len(items),
+                "items": items,
+                "shop_open_now": True,
+                "shop_status_summary": "지금 영업 중이고 배달 주문을 받고 있습니다",
+                "fetched_at": "2026-12-21T08:00:00+07:00",
+                "from_cache": False,
+            }
+        if category_name in ("잇몸질환보조제/ 구내염약", "잇몸질환보조제", "구내염", "구내염약", "잇몸"):
+            items = list(self.mouth_ulcer_products)
+            if on_sale_only:
+                items = [it for it in items if it.get("in_stock")]
+            return {
+                "shop_id": "7537",
+                "category": {"id": "52596", "name": "잇몸질환보조제/ 구내염약", "grid_name": "", "products_count": len(self.mouth_ulcer_products)},
+                "total_in_category": len(self.mouth_ulcer_products),
                 "returned": len(items),
                 "items": items,
                 "shop_open_now": True,
