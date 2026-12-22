@@ -1068,7 +1068,7 @@ class StubDeliveryK:
                 "category_id": "52706",
                 "category_name": "안약/안연고/안대(렌즈세척제포함)",
                 "has_options": False,
-                "description": "눈의 피로, 눈의건조, 눈의 침침함등에 사용",
+                "description": "하드, 소프트렌즈 착용시에도 사용가능 / 눈의 피로, 눈의건조, 눈의 침침함등에 사용 / 1회 2~3방울 , 1일 5~6회 점안",
             },
             {
                 "id": "3789153",
@@ -1084,7 +1084,7 @@ class StubDeliveryK:
                 "category_id": "52706",
                 "category_name": "안약/안연고/안대(렌즈세척제포함)",
                 "has_options": False,
-                "description": "눈의 건조함, 불편함, 피로감을 줄여주고 상쾌한 기분을 선사",
+                "description": "콘택트렌즈 착용자 사용 가능 / PH 밸런스 조절 / 눈의 건조함, 불편함, 피로감을 줄여주고 상쾌한 기분을 선사 / 필요시 증상이 있는 눈에 1~2방울 점안하세요",
             },
             {
                 "id": "4378262",
@@ -1116,7 +1116,7 @@ class StubDeliveryK:
                 "category_id": "52706",
                 "category_name": "안약/안연고/안대(렌즈세척제포함)",
                 "has_options": False,
-                "description": "눈의통증, 안구건조,시야 흐림",
+                "description": "눈의통증, 안구건조,시야 흐림 / 1회 1방울을 1일 5~6회 눈에 점안합니다 / 콘택트렌즈를 사용 가능",
             },
             {
                 "id": "3329056",
@@ -1147,7 +1147,7 @@ class StubDeliveryK:
                 "category_id": "52706",
                 "category_name": "안약/안연고/안대(렌즈세척제포함)",
                 "has_options": False,
-                "description": "안구건조증, 자극감, 불쾌감을 일시적으로 완화시킴",
+                "description": "모든렌즈 사용가능 / 안구건조증, 자극감, 불쾌감을 일시적으로 완화시킴 / 필요시 증상이 있는 눈에 1~2방울 점안후 남은 액과 용기는 버립니다",
             },
             {
                 "id": "4613521",
@@ -1163,7 +1163,7 @@ class StubDeliveryK:
                 "category_id": "52706",
                 "category_name": "안약/안연고/안대(렌즈세척제포함)",
                 "has_options": False,
-                "description": "안구건조증 증상 완화, 보습 및 윤활 효과",
+                "description": "콘택트렌즈 착용자 사용 가능 / 1회 1~2방울을 눈에 점안한다. / 시스테인 하이드레이션 점안액은 수분을 유지하여 보습 및 윤활 효과를 높이고, 오래 지속되는 증상 완화를 제공합니다. / 사용 대상 / 안구건조증 증상(작열감 및 자극)이 있는 사람, 소프트 콘택트렌즈를 착용하고 렌즈를 다시 적셔야 하는 사람.",
             },
             {
                 "id": "2150502",
@@ -2219,7 +2219,7 @@ class StubDeliveryK:
 
     def get_product_detail(self, product_id):
         self._record("get_product_detail", product_id)
-        for product in self.products + self.mouth_ulcer_products:
+        for product in self.products + self.mouth_ulcer_products + self.eye_products:
             if str(product.get("id")) == str(product_id):
                 return dict(product)
         return None

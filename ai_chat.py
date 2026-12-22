@@ -3431,6 +3431,100 @@ _EYE_IRRITATION_PRIORITY = (
     "dryeye", "v.로토 드라이", "드라이 에이드", "lycee", "리세", "로토 비타민", "rohto vitamin",
 )
 
+# ---------------------------------------------------------------------------
+# 렌즈(콘택트렌즈) 착용 문맥 — Sanlein 0.1% santen 점안액 일회용 추천 금지
+#   배달K 실시간 확인 (2026-12-22, shop 7537, 카테고리 "안약/안연고/안대(렌즈세척제포함)" id 52706):
+#     · Sanlein 0.1% santen 점안액 일회용 (0.4ml*30개) (id 3329056, 130,000동, 재고 9) — 메뉴 설명 없음.
+#       사장님 확인: 렌즈 착용 시 넣으면 안 되는 제품 → 렌즈 착용 문맥에서는 절대 추천 금지.
+#     · Sanlein 산레인 0,1% (나트리 히알루로네이트 0,1%) (id 2284686, 75,000동, 재고 7)
+#       — 메뉴 설명 "콘택트렌즈를 사용 가능" (병 제품은 렌즈 착용 가능으로 등록됨)
+#     · 메뉴 설명에 렌즈 착용 가능이 명시된 제품:
+#       인공눈물 큐티스("하드, 소프트렌즈 착용시에도 사용가능"),
+#       프렌즈 아이엔젤("모든렌즈 사용가능"),
+#       시스테인 하이드레이션 SYSTANE HYDRATION("콘택트렌즈 착용자 사용 가능"),
+#       비줄라이즈 쿨링 &수딩 점안액("콘택트렌즈 착용자 사용 가능")
+# ---------------------------------------------------------------------------
+SANLEIN_SINGLE_PRODUCT_NAME = "Sanlein 0.1% santen 점안액 일회용 (0.4ml*30개)"
+CONTACT_LENS_FORBIDDEN_MESSAGE = "렌즈 착용 시에는 사용하시면 안 됩니다."
+# 렌즈를 끼고 있다는 문맥이 아닌 '렌즈 용품' 구매 표현 — 이 표현만 있으면 착용 문맥이 아니다.
+_CONTACT_LENS_ACCESSORY_KEYWORDS = (
+    "렌즈세척", "렌즈보존", "렌즈케이스", "렌즈클리너", "렌즈용액", "렌즈세정",
+    "렌즈습윤", "렌즈식염수", "렌즈생리식염수", "렌즈보관", "렌즈집게", "렌즈통",
+    "렌즈세척기", "렌즈용품", "렌즈제거", "렌즈액",
+)
+_CONTACT_LENS_STATUS_KEYWORDS = ("렌즈", "contactlens", "softlens", "hardlens", "lens")
+# 메뉴 설명(description)에 렌즈 착용 가능이 명시된 문구 (공백 제거·소문자 기준)
+_CONTACT_LENS_SAFE_DESC_KEYWORDS = (
+    "렌즈착용시에도사용가능", "렌즈착용자사용가능", "모든렌즈사용가능",
+    "콘택트렌즈를사용가능", "콘택트렌즈착용자",
+)
+_CONTACT_LENS_CAUTION_DESC_KEYWORDS = (
+    "렌즈착용시사용할수없", "렌즈착용시에는사용하시면안됩", "렌즈착용중에는사용하지",
+    "렌즈착용중사용금지", "렌즈를뺀뒤", "렌즈제거후사용", "콘택트렌즈착용중에는",
+)
+_CONTACT_LENS_NON_DROP_KEYWORDS = (
+    "안연고", "안대", "보존액", "세척", "케이스", "클리너", "용품", "세정", "습윤액",
+)
+
+
+def is_contact_lens_context(user_message: Any, symptom_context: str = "") -> bool:
+    """이번 메시지(또는 앞선 대화 문맥)가 콘택트렌즈 착용 문맥인지.
+
+    '렌즈 꼈는데', '소프트렌즈 착용 중', '콘택트렌즈 끼고'처럼 렌즈를 착용 중이라는 상황을 뜻한다.
+    '렌즈세척액', '렌즈 케이스', '렌즈 보존액'처럼 렌즈 용품만 구매하려는 문의는 착용 문맥이 아니다.
+    """
+    text = _compact_text(f"{symptom_context or ''} {user_message or ''}")
+    if not text:
+        return False
+    for keyword in _CONTACT_LENS_ACCESSORY_KEYWORDS:
+        text = text.replace(keyword, " ")
+    return any(keyword in text for keyword in _CONTACT_LENS_STATUS_KEYWORDS)
+
+
+def is_sanlein_single_product(item: Any) -> bool:
+    """상품이 'Sanlein 0.1% santen 점안액 일회용 (0.4ml*30개)'(id 3329056)인지.
+
+    같은 브랜드 병 제품 'Sanlein 산레인 0,1%'(id 2284686, 75,000동)과 구분한다.
+    (렌즈 착용 시 넣으면 안 되는 일회용 제품만 잡는다)
+    """
+    if not isinstance(item, dict):
+        return False
+    name = _compact_text(item.get("name"))
+    if not name or "sanlein" not in name:
+        return False
+    return any(keyword in name for keyword in ("일회용", "santen", "0.4ml"))
+
+
+def is_eye_medication_product(item: Any) -> bool:
+    """눈에 직접 넣는 점안액·인공눈물인지 (안연고·안대·렌즈 보존/세척액은 제외)."""
+    if not isinstance(item, dict):
+        return False
+    name = _compact_text(item.get("name"))
+    category = _compact_text(item.get("category_name"))
+    if not name:
+        return False
+    if "안약" not in category and not any(k in name for k in ("점안액", "인공눈물")):
+        return False
+    return not any(keyword in name for keyword in _CONTACT_LENS_NON_DROP_KEYWORDS)
+
+
+def is_contact_lens_safe_product(item: Any) -> bool:
+    """메뉴 설명(description)에 렌즈 착용 중 사용 가능이 명시된 안약인지.
+
+    예: '하드, 소프트렌즈 착용시에도 사용가능'(인공눈물 큐티스), '모든렌즈 사용가능'(프렌즈 아이엔젤),
+    '콘택트렌즈 착용자 사용 가능'(시스테인 하이드레이션 SYSTANE HYDRATION·비줄라이즈),
+    '콘택트렌즈를 사용 가능'(Sanlein 산레인 0,1% 병 제품).
+    Sanlein 0.1% santen 점안액 일회용은 설명과 무관하게 절대 렌즈 안전 제품으로 보지 않는다.
+    """
+    if is_sanlein_single_product(item):
+        return False
+    description = _compact_text(item.get("description"))
+    if not description or "렌즈" not in description:
+        return False
+    if any(keyword in description for keyword in _CONTACT_LENS_CAUTION_DESC_KEYWORDS):
+        return False
+    return any(keyword in description for keyword in _CONTACT_LENS_SAFE_DESC_KEYWORDS)
+
 
 def is_neodex_product(item: Any) -> bool:
     """상품이 네오덱스 안연고('네오덱스 안연고 5g …')인지."""
@@ -3999,6 +4093,21 @@ NEODEX_TURN_HINT = (
     "- \"증상이 심한 경우\" 조제약 버튼은 안내하지 마세요.\n"
     "- 눈에 가까운 상처라 사용 전 약사 확인 후 사용하시는 게 안전하다고 안내하세요."
 )
+CONTACT_LENS_TURN_HINT = (
+    "\n\n## 이번 손님 메시지 — 렌즈(콘택트렌즈) 착용 문맥 (Sanlein 0.1% 일회용 절대 추천 금지)\n"
+    "- 손님이(또는 앞선 대화에서) 콘택트렌즈·소프트렌즈·하드렌즈를 착용 중이라고 말했습니다.\n"
+    "- 렌즈 착용 문맥에서는 'Sanlein 0.1% santen 점안액 일회용 (0.4ml*30개)'을 절대 추천하거나 답변에 언급하지 마세요.\n"
+    "- 손님이 렌즈 착용 중 'Sanlein 0.1% santen 점안액 일회용'을 넣어도 되는지 직접 물으면 "
+    "\"렌즈 착용 시에는 사용하시면 안 됩니다.\"라고 정확히 안내하세요.\n"
+    "- 렌즈 착용 중에는 get_product_detail로 메뉴 설명(description)을 확인해 렌즈 착용 가능이 명시된 제품만 추천하세요: "
+    "'인공눈물 큐티스 1병 15ml'(하드, 소프트렌즈 착용시에도 사용가능), "
+    "'프렌즈 아이엔젤 1박스 30개입'(모든렌즈 사용가능), "
+    "'시스테인 하이드레이션 SYSTANE HYDRATION 10ml'(콘택트렌즈 착용자 사용 가능), "
+    "'비줄라이즈 쿨링 &수딩 점안액'(콘택트렌즈 착용자 사용 가능), "
+    "'Sanlein 산레인 0,1% (나트리 히알루로네이트 0,1%)'(콘택트렌즈를 사용 가능).\n"
+    "- 메뉴 설명에 렌즈 착용 가능 여부가 없는 제품(로토 계열 등)은 렌즈 착용 중 사용 여부를 약사에게 확인하라고 안내하고, 임의로 추천하지 마세요.\n"
+    "- 렌즈 보존액·렌즈세척액·안대는 안약이 아니므로 안약 추천에 넣지 마세요."
+)
 
 
 def eye_symptom_turn_hint(user_message: Any, symptom_context: str = "") -> str:
@@ -4020,6 +4129,16 @@ def eye_symptom_turn_hint(user_message: Any, symptom_context: str = "") -> str:
     if is_eye_symptom_unspecified_query(text):
         return EYE_EMPTY_SYMPTOM_TURN_HINT
     return ""
+
+
+def contact_lens_turn_hint(user_message: Any, symptom_context: str = "") -> str:
+    """렌즈(콘택트렌즈) 착용 문맥 턴에 붙이는 동적 시스템 안내."""
+    text = str(user_message or "")
+    if is_sold_out_question(text) or is_pharmacist_connect_request(text):
+        return ""
+    if not is_contact_lens_context(text, symptom_context):
+        return ""
+    return CONTACT_LENS_TURN_HINT
 
 
 def neodex_turn_hint(user_message: Any, symptom_context: str = "") -> str:
@@ -4716,6 +4835,9 @@ def build_system_prompt(
 - 눈 충혈·가려움: 로토(Rohto) 계열 안약 중 증상에 맞는 약을 추천하세요. V.Rohto Lycee V. 론토 리세(충혈·가려움·눈의 피로)를 최우선 1순위로 안내하고, V.ROHTO vitamin V.로토 비타민, V.Rohto Dryeye V.로토 드라이, 로토 드라이 에이드 ROHTO 10ml도 함께 추천할 수 있습니다.
 - 눈 이물감: 인공눈물이 아니라 로토(Rohto) 계열 안약 중 증상에 맞는 약을 추천하세요. V.Rohto Dryeye V.로토 드라이, 로토 드라이 에이드 ROHTO 10ml, V.Rohto Lycee V. 론토 리세, V.ROHTO vitamin V.로토 비타민 순으로 안내하세요.
 - 인공눈물 종류랑 Rohto 종류 중 증상에 맞는 약을 물으면 증상을 먼저 확인해 위 기준으로 추천하세요. 판매중지 상품(V.Rohto New, V.Rohto Mineral Tear, V.Rohto antibacterial)과 렌즈 보존액·안대는 추천하지 마세요. 다래끼 규칙(배노신·옵티마이·시크린원)과 섞지 말고, 옵티마이 점안액(항생제)·시크린원 점안액은 눈 피로·건조·충혈 추천에 넣지 마세요.
+- 렌즈(콘택트렌즈·소프트렌즈·하드렌즈) 착용 중 문의(앞선 대화 포함)에서는 'Sanlein 0.1% santen 점안액 일회용 (0.4ml*30개)'을 절대 추천하거나 언급하지 마세요. 손님이 렌즈 착용 중 이 제품을 넣어도 되는지 직접 물으면 "렌즈 착용 시에는 사용하시면 안 됩니다."라고 명확히 안내하세요.
+- 렌즈 착용 중에는 get_product_detail로 메뉴 설명(description)을 확인해 렌즈 착용 가능이 명시된 제품(예: '하드, 소프트렌즈 착용시에도 사용가능' 인공눈물 큐티스, '모든렌즈 사용가능' 프렌즈 아이엔젤, '콘택트렌즈 착용자 사용 가능' 시스테인 하이드레이션 SYSTANE HYDRATION·비줄라이즈 쿨링 &수딩 점안액, '콘택트렌즈를 사용 가능' Sanlein 산레인 0,1% 병 제품)만 안전하게 추천하고, 메뉴 설명에 렌즈 착용 가능 여부가 없는 제품은 약사 확인 후 사용하도록 안내하세요.
+- 렌즈세척액·렌즈 보존액·렌즈 케이스처럼 렌즈 용품만 찾는 문의는 렌즈 착용 문맥이 아니므로 이 규칙을 적용하지 마세요.
 - 눈 옆·눈가·눈꺼풀 근처의 상처·찢어짐·긁힘·까짐·벗겨짐·따가움: 일반 피부 연고 규칙(에스로반 연고 10g·인플라정)보다 이 규칙을 먼저 적용해, 재고 있는 '네오덱스 안연고 5g (유통기한 2027-04-22)'(눈 주변 상처용 안연고)을 가장 먼저 추천하세요. 이 문의에서는 에스로반 연고 10g·인플라정·방광염약 (L14)·요도염 조제약 (L22)을 추천하거나 언급하지 마세요.
 
 ## 콧물 · 재채기 · 코막힘 규칙 (코감기 코너 노즈약 + 콘택콜드 + 코감기 콤보) · 코 스프레이 규칙 (코앤쿨 · 오트리빈)
@@ -4811,6 +4933,9 @@ def build_system_prompt(
     eye_hint = eye_symptom_turn_hint(user_message, symptom_context)
     if eye_hint:
         prompt += eye_hint
+    contact_lens_hint = contact_lens_turn_hint(user_message, symptom_context)
+    if contact_lens_hint:
+        prompt += contact_lens_hint
     neodex_hint = neodex_turn_hint(user_message, symptom_context)
     if neodex_hint:
         prompt += neodex_hint
@@ -5222,6 +5347,16 @@ def select_product_cards(
     # 눈 옆·눈가 상처(네오덱스 안연고) · 눈 피로·건조 안약(로토·인공눈물)
     eye_area_wound = is_eye_area_wound_query(user_message)
     eye_kind = eye_symptom_kind(user_message, symptom_context) if not stye else ""
+    # 렌즈(콘택트렌즈) 착용 문맥 — 'Sanlein 0.1% santen 점안액 일회용' 결정론적 제외 · 렌즈 가능 명시 제품만 추천
+    contact_lens = is_contact_lens_context(user_message, symptom_context)
+    # 'Sanlein 0.1% 일회용 렌즈 끼고 넣어도 되나요?'처럼 안약 추천을 구하지 않는 직접 질문
+    # (렌즈 착용 문맥 + 눈 점안액 문의지만 인공눈물·안약·증상 문의는 아님)에는 카드 폴백을 붙이지 않는다.
+    contact_lens_direct_question = contact_lens and (
+        not eye_kind
+        and not eye_area_wound
+        and not _has_eye_query_context(user_message)
+        and any(k in _compact_text(user_message) for k in ("sanlein", "산레인", "일회용", "점안"))
+    )
     # 혓바늘·구내염·입안 염증 문의 → 페리톡겔 + 구내염겔 + 구내염약 이바내정 (조제약 직접 요청 턴 제외)
     mouth_ulcer = mouth_ulcer_turn(user_message, symptom_context) and not compounded_allowed
     # 잇몸 출혈·잇몸 염증 문의 → 히아로겔 + 덴트큐 + 인사돌정 (+ 판매중인 이가탄) (조제약 직접 요청 턴 제외)
@@ -5248,6 +5383,28 @@ def select_product_cards(
     candidates = list(products) if allow_out_of_stock else [p for p in products if _is_in_stock(p)]
     if not candidates:
         return []
+    if contact_lens:
+        # 렌즈 착용 문맥: 'Sanlein 0.1% santen 점안액 일회용'은 결정론적으로 카드에서 제외한다.
+        # 눈에 넣는 점안액·인공눈물은 메뉴 설명에 렌즈 착용 가능이 명시된 제품만 남긴다.
+        candidates = [p for p in candidates if not is_sanlein_single_product(p)]
+        candidates = [
+            p for p in candidates
+            if (not is_eye_medication_product(p)) or is_contact_lens_safe_product(p)
+        ]
+        if not candidates:
+            return []
+        if (
+            eye_kind == ""
+            and not eye_area_wound
+            and not stye
+            and _has_eye_query_context(user_message)
+        ):
+            # '렌즈 꼈는데 넣을 수 있는 인공눈물 있나요?' — 렌즈 착용 가능이 명시된 안약만 후보로 남긴다.
+            lens_safe_eye = [p for p in candidates if is_eye_medication_product(p)]
+            if lens_safe_eye:
+                candidates = lens_safe_eye
+            else:
+                return []
     if pill_compounded_excluded:
         # 알약 요청 턴에서는 조제약(성인·어린이 조제약 모두)을 카드에서 결정론적으로 제외한다.
         without_compounded = [p for p in candidates if not is_compounded_product(p)]
@@ -5401,8 +5558,14 @@ def select_product_cards(
         # 눈 충혈·가려움·이물감 → 로토(Rohto) 계열 안약
         eye_pred = _EYE_KIND_PRODUCT_PREDICATES[eye_kind]
         eye_targets = [p for p in candidates if eye_pred(p)]
+        if contact_lens:
+            # 렌즈 착용 문맥: 메뉴 설명에 렌즈 착용 가능이 명시된 제품만 남긴다.
+            eye_targets = [p for p in eye_targets if is_contact_lens_safe_product(p)]
         if eye_targets:
             candidates = eye_targets
+        elif contact_lens:
+            # 렌즈 착용 중 사용 가능이 명시된 해당 증상 안약이 없으면 카드 없이 안내한다.
+            return []
     elif stye:
         # 다래끼 일반 문의: 배노신·옵티마이·시크린원 3종을 남긴다.
         stye_products = [p for p in candidates if is_stye_product(p)]
@@ -5695,7 +5858,10 @@ def select_product_cards(
         for item in combined_eye[:eye_cap]:
             _add(item)
 
-    if not matched:
+    if contact_lens:
+        # 렌즈 착용 문맥 최종 안전장치 — 'Sanlein 0.1% santen 점안액 일회용' 카드는 절대 내보내지 않는다.
+        matched = [p for p in matched if not is_sanlein_single_product(p)]
+    if not matched and not contact_lens_direct_question:
         # 이름 매칭이 하나도 안 잡혔을 때, 답변이 "없다·품절"이라고 안내하는 경우가 아니면
         # 재고 있는 상위 추천 상품 카드를 폴백으로 붙여 [담기] 버튼이 누락되지 않게 한다.
         # ("재고가 없는 약은 빼고 추천해요"처럼 추천 긍정 문구가 있는 답변은 폴백을 막지 않는다)
@@ -6213,6 +6379,27 @@ class PharmacyChat:
             missing_specific_product = False
         # 나이 질문 턴에는 상품 카드·카드 보강 조회를 하지 않는다.
         suppress_product_cards = bool(missing_specific_product or child_age_question_turn)
+        # 렌즈(콘택트렌즈) 착용 문맥이면 눈 점안액 후보의 메뉴 설명(description)을 보강 조회해
+        # 렌즈 착용 가능이 명시된 제품만 카드로 남기고 'Sanlein 0.1% santen 점안액 일회용'은 제외한다.
+        def _fetch_eye_detail_descriptions() -> None:
+            if "get_product_detail" not in self.tools:
+                return
+            fetched = 0
+            for _pid, _item in list(found.items()):
+                if fetched >= 12:
+                    break
+                if (
+                    isinstance(_item, dict)
+                    and is_eye_medication_product(_item)
+                    and _is_in_stock(_item)
+                    and not str(_item.get("description") or "").strip()
+                ):
+                    _rt, _err, _raw = self._run_tool("get_product_detail", {"product_id": _pid})
+                    _collect_products("get_product_detail", _raw, found, shop_box)
+                    fetched += 1
+
+        if not suppress_product_cards and is_contact_lens_context(user_message, symptom_context):
+            _fetch_eye_detail_descriptions()
         # 목감기 문맥의 알약 요청이면 모델이 도구를 누락해도 목감기 코너의 알약 후보와
         # 메뉴 설명(description: 복용 가능 나이)을 보강 조회한다.
         throat_pill_turn_now = is_throat_cold_pill_turn(user_message, symptom_context)
@@ -6401,6 +6588,8 @@ class PharmacyChat:
                 for _q in _EYE_KIND_SEARCH_QUERIES[eye_kind_now]:
                     _rt, _err, raw = self._run_tool("search_menu", {"query": _q})
                     _collect_products("search_menu", raw, found, shop_box)
+            if is_contact_lens_context(user_message, symptom_context):
+                _fetch_eye_detail_descriptions()
             cards = select_product_cards(
                 list(found.values()), reply_text, user_message=user_message, is_compounded=compounded_turn,
                 symptom_context=symptom_context,
