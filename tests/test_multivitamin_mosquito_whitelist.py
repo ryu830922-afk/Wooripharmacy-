@@ -245,11 +245,22 @@ def test_non_child_supplement_not_detected(text):
 
 
 def test_child_supplement_prompt_and_static_rule():
-    prompt = ai_chat.build_system_prompt(user_message="어린이 영양제 추천해줘")
+    # 어린이 키워드가 있는데 나이가 아직 없으면 나이를 먼저 묻는 규칙이 최우선으로 붙는다
+    no_age = ai_chat.build_system_prompt(user_message="어린이 영양제 추천해줘")
+    assert ai_chat.CHILD_AGE_TURN_HINT in no_age
+    assert ai_chat.CHILD_AGE_QUESTION_TEXT in no_age
+    assert "## 이번 손님 메시지 — 어린이 영양제 (텐텐츄정 · 챔큐 비타시럽 우선)" not in no_age
+    assert 'get_category_items(category_name="어린이영양제")' in no_age  # 정적 규칙은 그대로
+    # 나이가 함께 나오면(7살) 어린이 영양제 추천 안내가 붙는다
+    prompt = ai_chat.build_system_prompt(user_message="7살 어린이 영양제 추천해줘")
     assert "## 이번 손님 메시지 — 어린이 영양제 (텐텐츄정 · 챔큐 비타시럽 우선)" in prompt
     assert "텐텐츄정" in prompt and "챔큐 비타시럽" in prompt and "챔프비타" in prompt
     assert 'get_category_items(category_name="어린이영양제")' in prompt
     assert "성인용 멀티비타민(Centrum, 포맨, 우먼 등)은 어린이에게 추천하지 마세요" in prompt
+    # 어린이 영양제를 묻고 나이를 답한 후속 턴에도 어린이 영양제 안내로 이어진다
+    prompt_follow = ai_chat.build_system_prompt(user_message="7살이에요", symptom_context="어린이 영양제 추천해줘")
+    assert "## 이번 손님 메시지 — 어린이 영양제 (텐텐츄정 · 챔큐 비타시럽 우선)" in prompt_follow
+    assert "- 복용할 어린이: 7세" in prompt_follow
     # 나이·성별 질문에 어린이(7살 여아)를 답하면 어린이 영양제 안내로 이어진다
     prompt2 = ai_chat.build_system_prompt(user_message="7살 여아", symptom_context="종합영양제 추천해줘")
     assert "## 이번 손님 메시지 — 어린이 영양제 (텐텐츄정 · 챔큐 비타시럽 우선)" in prompt2
@@ -290,7 +301,7 @@ def test_chat_child_supplement_returns_cards_without_severe_button(client, insta
             "텐텐츄정 120정 (유통기한 2027-12-16)은 현재 판매중지라 주문이 어려워요."
         )]),
     ])
-    data = client.post("/api/chat", json=_user_msg("어린이 영양제 추천해줘")).json()
+    data = client.post("/api/chat", json=_user_msg("7살 어린이 영양제 추천해줘")).json()
     assert data["ok"] is True
     ids = [p["id"] for p in data["products"]]
     assert ids == ["932"]

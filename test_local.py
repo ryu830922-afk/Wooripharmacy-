@@ -543,7 +543,9 @@ def main() -> int:
             in ai_chat.build_system_prompt(user_message="50대 남성", symptom_context="종합영양제 추천해줘")
             and ai_chat.is_child_supplement_request("어린이 영양제 추천해줘")
             and "## 이번 손님 메시지 — 어린이 영양제 (텐텐츄정 · 챔큐 비타시럽 우선)"
-            in ai_chat.build_system_prompt(user_message="어린이 영양제 추천해줘")
+            in ai_chat.build_system_prompt(user_message="7살 어린이 영양제 추천해줘")
+            and ai_chat.needs_child_age_question("어린이 영양제 추천해줘")
+            and ai_chat.CHILD_AGE_QUESTION_TEXT in ai_chat.build_system_prompt(user_message="어린이 영양제 추천해줘")
             and ai_chat.is_mosquito_query("모기 기피제 추천해줘")
             and "## 이번 손님 메시지 — 모기 기피제·벌레 물림 문의 (일반제품만 · 조제약 절대 금지)"
             in ai_chat.build_system_prompt(user_message="모기 기피제 추천해줘")
@@ -626,6 +628,12 @@ def main() -> int:
             check('fetch("/api/menu")' in chat_html and 'fetch("/api/menu?category_id="' in chat_html, "/chat 전체메뉴 API 호출")
             check("addProductDirect(p);" in chat_html and "openOptionPicker(p, btn);" in chat_html and 'thumb.addEventListener("click", () => openProductGuide(p));' in chat_html, "/chat 메뉴 약 [담기]·복용법 모달 연동")
             check('placeholder="필요한 약 및 증상 입력해주세요"' in chat_html and "약 이름이나 증상을 적어주세요" not in chat_html and ".composer textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }" in chat_html, "/chat 입력창 안내 문구 한 줄(필요한 약 및 증상 입력해주세요)")
+            check(
+                "isChildCompoundedProduct" in chat_html and "optChildAge" in chat_html and "optChildWeight" in chat_html
+                and "나이 (필수)" in chat_html and "몸무게 (필수)" in chat_html
+                and "나이와 몸무게를 모두 입력해야" in chat_html,
+                "/chat 소아 조제약 옵션 나이·몸무게 필수 입력(L25)",
+            )
 
     finally:
         fake.shutdown()

@@ -487,6 +487,61 @@ def options_text_from_groups(groups: list[dict]) -> str:
     return text
 
 
+# ---------------------------------------------------------------------------
+# 소아·어린이 조제약 — 나이·몸무게 필수 입력 검증
+#   예: "감기약 1일 2회 아침/저녁 3일분 (L25)" (카테고리 "어린이조제약(만3세이상~만15세미만)",
+#       옵션 "한국항생제알약(30kg이상 알약복용)") → 옵션 메모에 "나이: 6살 / 몸무게: 20kg" 필수.
+#   성인 조제약("증상별15세이상성인조제약"·L1 등)은 해당 없음(옵션 메모 선택 유지).
+# ---------------------------------------------------------------------------
+_CHILD_COMPOUNDED_CATEGORY_MARKERS = ("어린이조제약", "소아조제약", "유아조제약", "15세미만", "14세이하")
+_CHILD_AGE_NOTE_RE = re.compile(r"나이\s*[:：]\s*\S+|\d+\s*(?:살|세|개월)")
+_CHILD_WEIGHT_NOTE_RE = re.compile(r"몸무게\s*[:：]\s*\S+|\d+(?:\.\d+)?\s*(?:kg|킬로그램|킬로)", re.IGNORECASE)
+# '30kg이상' 같은 몸무게 기준 옵션 (Ginkgo 같은 단어 속 kg 는 제외)
+_KG_OPTION_RE = re.compile(r"(?:[0-9]\s*kg)|(?:^|[^a-z])kg(?![a-z])", re.IGNORECASE)
+CHILD_AGE_WEIGHT_REQUIRED_MESSAGE = "소아 조제약은 나이와 몸무게를 모두 입력해 주세요. (예: 나이: 6살 / 몸무게: 20kg)"
+
+
+def is_child_compounded_item(
+    name: Any,
+    category_name: Any = "",
+    selected_options: Any = None,
+    options_text: Any = "",
+) -> bool:
+    """주문 상품이 소아·어린이 조제약(나이·몸무게 필수)인지 판별한다."""
+    cat = re.sub(r"\s+", "", str(category_name or ""))
+    if any(marker in cat for marker in _CHILD_COMPOUNDED_CATEGORY_MARKERS):
+        return True
+    name_text = str(name or "")
+    if re.search(r"어린이\s*조제약|소아\s*조제약|유아\s*조제약", name_text):
+        return True
+    if "(l25)" in re.sub(r"\s+", "", name_text).lower():
+        return True
+    has_options = bool(str(options_text or "").strip()) or bool(
+        isinstance(selected_options, list) and selected_options
+    )
+    if not has_options:
+        return False
+    parts = [name_text, str(options_text or "")]
+    if isinstance(selected_options, list):
+        for group in selected_options:
+            if not isinstance(group, dict):
+                continue
+            parts.append(str(group.get("group") or group.get("name") or ""))
+            for opt in group.get("options") or []:
+                if isinstance(opt, dict):
+                    parts.append(str(opt.get("name") or ""))
+    opt_blob = " ".join(parts)
+    if re.search(r"어린이|소아|유아", opt_blob):
+        return True
+    return bool(_KG_OPTION_RE.search(opt_blob))
+
+
+def option_note_has_child_age_weight(option_note: Any) -> bool:
+    """소아 조제약 옵션 메모에 나이와 몸무게가 모두 들어 있는지 (예: '나이: 6살 / 몸무게: 20kg')."""
+    text = str(option_note or "")
+    return bool(_CHILD_AGE_NOTE_RE.search(text)) and bool(_CHILD_WEIGHT_NOTE_RE.search(text))
+
+
 def clean_tracking_url(raw: Any) -> str:
     """그랩 등 외부 배달 추적 링크를 검증한다. 빈 문자열은 삭제(허용), 그 외에는 http(s) URL 만 허용."""
     if raw is None:
@@ -667,6 +722,17 @@ def validate_order_payload(payload: Any) -> dict:
         )
         if selected_options and not options_text:
             options_text = options_text_from_groups(selected_options)
+        category_name = _text(
+            raw.get("category_name"), field=f"'{name}' 카테고리", max_len=120, required=False
+        )
+        # 소아·어린이 조제약은 나이와 몸무게가 옵션 메모(option_note)에 모두 있어야 주문을 받는다.
+        if is_child_compounded_item(name, category_name, selected_options, options_text):
+            if not option_note_has_child_age_weight(option_note):
+                raise OrderError(
+                    f"'{name}' · {CHILD_AGE_WEIGHT_REQUIRED_MESSAGE}",
+                    code="child_age_weight_required",
+                    status_code=400,
+                )
         unit_price = price + options_extra
         raw_unit_price = raw.get("unit_price_vnd", raw.get("unit_price"))
         if raw_unit_price is not None:

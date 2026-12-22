@@ -314,6 +314,115 @@ def has_child_age_info(text: Any) -> bool:
     return any(pattern.search(raw) for pattern in _CHILD_AGE_PATTERNS)
 
 
+# ---------------------------------------------------------------------------
+# 아이·어린이 문의 — 나이 먼저 묻기 규칙
+#   · 손님이 아이·아들·어린이·소아·유아·딸 관련 질문을 했는데 나이가 아직 없으면
+#     약을 추천하기 전에 먼저 "아이 나이가 어떻게 되나요?"를 묻는다.
+#   · '아이엔젤'·'아이스팩'·'아이폰'·'아이디'·'딸기'처럼 단어 속 글자는 오탐하지 않는다.
+# ---------------------------------------------------------------------------
+CHILD_AGE_QUESTION_TEXT = "아이 나이가 어떻게 되나요?"
+
+CHILD_AGE_TURN_HINT = (
+    "\n\n## 이번 손님 메시지 — 아이·어린이 문의 (약 추천 전 나이 먼저 확인 — 최우선)\n"
+    "- 이번 손님 메시지는 아이(아들·어린이·소아·유아·딸 포함) 관련 질문이지만, 대화에 아직 아이 나이가 없습니다.\n"
+    "- 약 추천 전 반드시 먼저 \"아이 나이가 어떻게 되나요?\"를 물어보고, 나이를 듣기 전에는 성인용 약·상품 카드를 미리 추천하지 말 것.\n"
+    f"- 이번 턴 답변은 정확히 \"{CHILD_AGE_QUESTION_TEXT}\" 한 문장으로만 답하세요. "
+    "상품 조회·상품명 언급·상품 카드·\"증상이 심한 경우\" 조제약 버튼은 모두 없습니다. (도구 호출 금지)\n"
+    "- 손님이 나이를 답하면(예: \"5살이에요\") 그다음 턴에서 나이에 맞는 어린이 일반의약품·어린이약을 추천하세요."
+)
+
+# '아이'는 낱말 끝(조사 결합 포함)일 때만 — 아이엔젤·아이스팩·아이폰·아이디·아이돌 등은 제외.
+# '아들'·'딸'도 같은 방식으로 낱말 끝에서만(딸기는 제외). '어린이'·'소아'·'유아'는 어디에 있어도 인식한다.
+_CHILD_KEYWORD_RE = re.compile(
+    r"(?:"
+    r"아이(?:가|는|은|도|를|을|의|와|과|랑|이랑|한테|에게|용|만|부터|까지|"
+    r"들(?:이|은|는|도|을|의|이랑|에게)?|야)?(?:요)?(?=$|[\s,./?!~·\"'()\[\]{}])"
+    r"|(?:아들|딸)(?!기)(?:이|은|는|도|를|을|의|와|과|랑|한테|에게|용|만|부터|까지|아|"
+    r"들(?:이|은|는|도|을|의|이랑|에게)?)?(?:요)?(?=$|[\s,./?!~·\"'()\[\]{}])"
+    r"|어린이"
+    r"|소아(?!과)"
+    r"|유아"
+    r")"
+)
+
+_CHILD_AGE_KNOWN_RE = re.compile(
+    r"(?:"
+    r"(?:만\s*)?\d+(?:\.\d+)?\s*(?:세|살)"
+    r"|(?:한|두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s*살"
+    r"|\d+\s*개월"
+    r"|생후\s*\d+"
+    r"|신생아"
+    r"|초등학생|초등학교|초딩|초\s*[1-6](?!\d)"
+    r"|중학생|중학교|중\s*[1-3](?!\d)"
+    r"|고등학생|고\s*[1-3](?!\d)"
+    r"|(?:^|[\s,./?!~])(?:돌(?:쟁이|이에요|이요|입니다|쯤|됐|되었|지났|무렵|전|미만|된|아기|아이)?"
+    r"|두\s*돌(?:이에요|이요|쯤|됐|되었)?"
+    r"|백일(?:\s*(?:아기|아이|전|미만|무렵|된|이에요|이요|잔치))?)(?=$|[\s,./?!~])"
+    r")"
+)
+
+# 특정 어린이 제품(재고·유무 질문)으로 볼 브랜드/제품 단서
+_CHILD_PRODUCT_NAME_HINTS = (
+    "타이레놀", "누로펜", "부루펜", "바이바이피버", "모트린", "챔프", "텐텐", "챔큐",
+)
+
+
+def mentions_child_keyword(text: Any) -> bool:
+    """메시지에 아이·아들·어린이·소아·유아·딸 키워드가 있는지.
+
+    '아이엔젤'·'아이스팩'·'아이폰'·'아이디'·'아이돌'·'딸기'처럼 단어 속 글자는 오탐하지 않는다.
+    """
+    raw = str(text or "")
+    if not raw.strip():
+        return False
+    return bool(_CHILD_KEYWORD_RE.search(raw))
+
+
+def has_child_age(text: Any) -> bool:
+    """메시지에 아이 나이(예: 6살, 만 3세, 18개월, 초등학생, 초1, 중학생, 신생아, 돌, 백일)가 이미 적혀 있는지."""
+    raw = str(text or "").strip()
+    if not raw:
+        return False
+    return bool(_CHILD_AGE_KNOWN_RE.search(raw)) or has_child_age_info(raw)
+
+
+def is_specific_child_product_query(text: Any) -> bool:
+    """'텐텐츄정 있나요?'·'어린이 타이레놀 있어요?'처럼 특정 어린이 제품의 재고·유무를 직접 묻는 질문.
+
+    이런 질문은 나이를 묻지 않고 제품 재고 여부를 바로 안내한다.
+    """
+    raw = str(text or "")
+    compact = _compact_text(raw)
+    if not compact:
+        return False
+    if not any(_compact_text(m) in compact for m in _PRODUCT_AVAILABILITY_MARKERS):
+        return False
+    if is_child_supplement_product_query(raw):
+        return True
+    if mentions_child_keyword(raw) and any(k in compact for k in _CHILD_PRODUCT_NAME_HINTS):
+        return True
+    return False
+
+
+def needs_child_age_question(current_text: Any, symptom_context: str = "") -> bool:
+    """현재 턴(또는 대화 문맥)에 아이 키워드가 있고, 아직 나이가 나오지 않았으면 True.
+
+    True 인 턴에는 약을 추천하기 전에 먼저 "아이 나이가 어떻게 되나요?"를 묻는다.
+    나이가 이미 있으면(예: "6살 아이가 열이 나요", 후속 턴에 "5살이에요") False라서
+    기존처럼 나이에 맞는 어린이약 추천을 진행한다.
+    """
+    text = str(current_text or "")
+    context = str(symptom_context or "")
+    combined = f"{context} {text}".strip()
+    if not combined:
+        return False
+    if is_specific_child_product_query(text):
+        return False
+    if not mentions_child_keyword(combined):
+        return False
+    return not has_child_age(combined)
+
+
 def is_child_compounding_question(text: Any) -> bool:
     """나이·개월을 밝히지 않고 '아기/아이/어린이 약 조제 가능한가요?'처럼 어린이 조제약 가능 여부를 묻는지.
 
@@ -800,6 +909,10 @@ def is_unavailable_specific_product_request(
         return False
     if is_under3_child_inquiry(text):
         return False
+    # 아이·아들·어린이·소아·유아·딸 관련 질문은 미보유 특정 제품 가드로 막지 않는다
+    # (나이를 먼저 묻는 안내가 나와야 한다).
+    if mentions_child_keyword(text):
+        return False
     compact_msg = _compact_text(text)
     if any(q in compact_msg for q in ("뭐", "무엇", "어떤", "무슨", "어디", "몇", "추천", "증상")):
         return False
@@ -1258,6 +1371,8 @@ def _mentions_child(text: Any) -> bool:
     raw = str(text or "").lower()
     if not raw:
         return False
+    if mentions_child_keyword(raw):
+        return True
     tokens = [t for t in re.split(r"[\s,./·()\[\]~!?\"'…-]+", raw) if t]
     for token in tokens:
         if token.startswith(CHILD_MENTION_EXCEPTIONS):
@@ -2079,11 +2194,12 @@ def multivitamin_turn_hint(user_message: Any, symptom_context: str = "") -> str:
     child_direct = is_child_supplement_request(text)
     multi_now = is_multivitamin_request(text)
     multi_ctx = is_multivitamin_request(context)
+    child_supp_ctx = is_child_supplement_request(context)
     profile_now = extract_age_sex_profile(text)
     profile_ctx = extract_age_sex_profile(combined)
 
     # 어린이 영양제 직접 문의 또는 나이·성별 답변에서 어린이를 밝힌 경우
-    if child_direct or (profile_now and profile_now.get("is_child") and multi_ctx) or (
+    if child_direct or (profile_now and profile_now.get("is_child") and (multi_ctx or child_supp_ctx)) or (
         multi_now and profile_ctx and profile_ctx.get("is_child")
     ):
         return child_supplement_turn_hint(profile_ctx if profile_ctx and profile_ctx.get("is_child") else profile_now)
@@ -3318,9 +3434,12 @@ def recovery_categories_for_turn(user_message: Any, symptom_context: str = "", r
     reply = str(reply_text or "")
     if is_pharmacist_connect_request(text) or is_sold_out_question(text):
         return []
-    # 1단계 나이·성별 질문 답변에는 상품 카드를 붙이지 않는다.
-    # 모기 기피제·벌레 물림 문의 — 조제약 대신 모기/벌레 카테고리만 보강한다.
+    # 1단계 나이·성별 질문 답변에는 상품 카드를 붙이지 않는다. (카드가 없으면 보강 조회도 하지 않는다)
     context = str(symptom_context or "")
+    # 아이 문의인데 나이가 아직 없으면 나이를 먼저 묻는 턴 — 카테고리 보강 조회를 하지 않는다.
+    if needs_child_age_question(text, context) and not is_specific_child_product_query(text):
+        return []
+    # 모기 기피제·벌레 물림 문의 — 조제약 대신 모기/벌레 카테고리만 보강한다.
     mosquito_now = is_mosquito_query(text)
     mosquito_ctx = is_mosquito_query(context)
     if mosquito_now or (mosquito_ctx and (is_compounded or is_compounded_request(text))):
@@ -3362,7 +3481,8 @@ def recovery_categories_for_turn(user_message: Any, symptom_context: str = "", r
     profile_now = extract_age_sex_profile(text)
     profile_ctx = extract_age_sex_profile(f"{context} {text}")
     if is_child_supplement_request(text) or (
-        profile_now and profile_now.get("is_child") and is_multivitamin_request(context)
+        profile_now and profile_now.get("is_child")
+        and (is_multivitamin_request(context) or is_child_supplement_request(context))
     ):
         return [CHILD_SUPPLEMENT_CATEGORY_NAME, CHILD_OTC_CATEGORY_NAME, MULTIVITAMIN_CATEGORY_NAME]
     # 종합영양제·멀티비타민 문의 — 나이·성별이 확인되면 해당 카테고리를 보강한다.
@@ -3510,6 +3630,9 @@ def should_show_severe_symptom_button(
         return False
     if is_under3_child_inquiry(user_message):
         return False
+    # 아이 문의인데 나이가 아직 없으면 나이를 묻는 질문 턴이므로 조제약 버튼을 붙이지 않는다.
+    if needs_child_age_question(user_message):
+        return False
     if is_sold_out_question(user_message):
         return False
     if is_delivery_fee_question(user_message) or "check_delivery_fee" in (tools_used or []):
@@ -3617,6 +3740,13 @@ def build_system_prompt(
 - 성인이든 15세 미만 어린이·소아·유아든, 단일 증상이든 여러 증상이 겹치든, 손님이 직접 조제약을 요청하거나 "증상이 심한 경우" 버튼을 누르기 전까지는 지금 재고 있는 일반의약품만 먼저 추천하세요. (성인 → 해당 증상의 일반의약품 카테고리·search_menu, 어린이·소아·유아(15세 미만) → "어린이 일반의약품") 조제약(증상별 조제약 / 어린이조제약)은 이름을 언급하거나 상품명을 적지도 말고 함께 띄우지도 마세요. 조제약 카테고리를 미리 조회하지도 마세요.
 - 손님이 아래 "증상이 심한 경우" 버튼 메시지("{SEVERE_SYMPTOM_BUTTON_MESSAGE}")를 보내거나 "조제약 원해요"·"조제약 추가"처럼 직접 조제약을 요청하면, 앞선 대화에서 그 손님이 말한 증상과 연령을 확인해 재고 있는 조제약 1~3개(성인 → get_category_items(category_name="증상별 조제약"), 15세 미만 어린이 → get_category_items(category_name="어린이조제약"))를 골라 추천하고 "[담기 · 옵션 선택]" 카드가 뜨게 하세요. 이때는 일반의약품을 다시 나열하지 말고 조제약만 추천하세요.
 - 일반의약품이든 조제약이든 추천하는 약은 반드시 재고 있는 약(in_stock: true)만, 도구 결과에 나온 정확한 상품명 그대로 답변에 적어 [담기] 버튼 카드가 뜨게 하세요.
+
+## 최우선 규칙 — 아이·어린이 문의는 나이 먼저 확인 (나이를 듣기 전 약 추천 금지)
+- 손님이 아이·아들·어린이·소아·유아·딸 관련 질문(예: "아이가 열이 나요", "아들 감기약 추천해주세요", "어린이 콧물약 있나요?", "소아 해열제 있나요?", "유아 설사약", "딸이 기침해요")을 했는데 대화에 아직 아이 나이가 나오지 않았으면, 약 추천 전 반드시 먼저 "아이 나이가 어떻게 되나요?"를 물어보세요.
+- 나이를 듣기 전에는 성인용 약·상품 카드를 미리 추천하지 말고, 상품명을 언급하거나 상품을 조회하지 마세요. 이 질문 턴에는 상품 카드 0개·"{SEVERE_SYMPTOM_BUTTON_LABEL}" 버튼 0개입니다.
+- 나이가 이미 나와 있으면(예: "6살 아이가 열이 나요", "만 3세 유아 콧물", "아이가 18개월인데 콧물나요", 후속 턴에 "5살이에요"·"초등학생이에요") 묻지 말고, 나이에 맞는 어린이 일반의약품·어린이약을 기존 규칙대로 추천하세요.
+- 단, "텐텐츄정 있나요?"·"어린이 타이레놀 있어요?"처럼 특정 어린이 제품의 재고·유무를 직접 물으면 나이를 묻지 말고 그 제품의 재고 여부를 안내하세요.
+- 제품명·단어 속 '아이' 글자(예: 프렌즈 아이엔젤, 아이스팩, 아이폰, 아이디, 딸기)는 아이 문의가 아닙니다.
 
 ## 최우선 규칙 — 약 추천 전 메뉴 설명(description)으로 증상 일치 확인
 - 약을 추천하기 전에는 반드시 메뉴 설명(description: 효능·적응증·증상 안내)을 확인해 손님 증상과 실제로 맞는 약만 추천하세요.
@@ -3890,9 +4020,13 @@ def build_system_prompt(
     urethritis_hint = urethritis_turn_hint(user_message, symptom_context)
     if urethritis_hint:
         prompt += urethritis_hint
-    multivitamin_hint = multivitamin_turn_hint(user_message, symptom_context)
-    if multivitamin_hint:
-        prompt += multivitamin_hint
+    if needs_child_age_question(user_message, symptom_context):
+        # 아이 문의인데 나이가 아직 없으면 다른 추천 안내보다 나이 질문 규칙을 최우선으로 붙인다.
+        prompt += CHILD_AGE_TURN_HINT
+    else:
+        multivitamin_hint = multivitamin_turn_hint(user_message, symptom_context)
+        if multivitamin_hint:
+            prompt += multivitamin_hint
     return prompt
 
 
@@ -4236,6 +4370,10 @@ def select_product_cards(
       [담기] 버튼이 빠지지 않게 한다.
     """
     if not products:
+        return []
+    # 아이·어린이 문의인데 나이가 아직 없으면 나이를 먼저 묻는 1단계 질문이므로 상품 카드를 붙이지 않는다.
+    # ("텐텐츄정 있나요?"처럼 특정 어린이 제품 재고를 직접 물은 경우는 제외)
+    if needs_child_age_question(user_message, symptom_context) and not is_specific_child_product_query(user_message):
         return []
     # 조제약 1단계(증상 질문)·종합영양제 1단계(나이·성별 질문) 답변에는 어떤 경우에도 카드를 붙이지 않는다.
     # (예시 문구에 "감기"·"조제약" 같은 낱말이 들어 있어 이름 매칭으로 카드가 뜨는 것을 막는다)
@@ -5111,6 +5249,14 @@ class PharmacyChat:
             user_message = str(messages[-1].get("content") or "")
         if has_image and not user_message.strip():
             user_message = IMAGE_PLACEHOLDER_TEXT
+        # 아이·아들·어린이·소아·유아·딸 문의인데 나이가 아직 없으면 약을 추천하지 않고
+        # 먼저 "아이 나이가 어떻게 되나요?"를 묻는다. (특정 어린이 제품 재고 질문은 제외)
+        child_age_question_turn = (
+            needs_child_age_question(user_message, symptom_context)
+            and not is_specific_child_product_query(user_message)
+        )
+        if child_age_question_turn and CHILD_AGE_QUESTION_TEXT not in reply_text:
+            reply_text = CHILD_AGE_QUESTION_TEXT
         # 특정 브랜드·제품명을 콕 집어 물었는데 검색 결과에 그 제품이 없으면
         # 다른 브랜드 제품이 섞여 나와도 정확히 미보유 한 문장만 답하고 카드를 붙이지 않는다.
         missing_specific_product = is_unavailable_specific_product_request(
@@ -5118,6 +5264,11 @@ class PharmacyChat:
         )
         if missing_specific_product:
             reply_text = normalize_chat_reply(NOT_AVAILABLE_MESSAGE)
+        # 나이 질문 턴에는 미보유 안내로 덮어쓰지 않는다.
+        if child_age_question_turn:
+            missing_specific_product = False
+        # 나이 질문 턴에는 상품 카드·카드 보강 조회를 하지 않는다.
+        suppress_product_cards = bool(missing_specific_product or child_age_question_turn)
         compounded_turn = (
             is_compounded_request(user_message)
             or is_compounded_follow_up(messages)
@@ -5125,7 +5276,7 @@ class PharmacyChat:
         ) and not is_mosquito_conversation(user_message, symptom_context)
         cards = (
             []
-            if missing_specific_product
+            if suppress_product_cards
             else select_product_cards(
                 list(found.values()), reply_text, user_message=user_message, is_compounded=compounded_turn,
                 symptom_context=symptom_context,
@@ -5134,7 +5285,7 @@ class PharmacyChat:
         # 도구 호출이 없었거나 도구 결과가 비어 카드가 0개면, 증상·조제약 카테고리를 한 번 더 조회해
         # 답변에 이름이 언급된 재고 있는 상품 카드가 빠지지 않게 보강한다.
         if (
-            not missing_specific_product
+            not suppress_product_cards
             and not cards
             and not _is_symptom_question(reply_text)
             and not is_age_sex_profile_question(reply_text)
@@ -5148,7 +5299,7 @@ class PharmacyChat:
                 symptom_context=symptom_context,
             )
         if (
-            not missing_specific_product
+            not suppress_product_cards
             and not cards
             and not _is_symptom_question(reply_text)
             and not is_age_sex_profile_question(reply_text)
@@ -5171,7 +5322,7 @@ class PharmacyChat:
         #  · 연고만(OINTMENT) → 에스로반 연고 (항생제 연고 문의면 후시딘도)
         skin_mode_now = skin_damage_turn_mode(user_message, symptom_context)
         if (
-            not missing_specific_product
+            not suppress_product_cards
             and not _is_symptom_question(reply_text)
             and not is_age_sex_profile_question(reply_text)
             and skin_mode_now
@@ -5215,7 +5366,7 @@ class PharmacyChat:
                 )
         # 항생제 연고 문의 → 모델이 한쪽만 조회했어도 후시딘 + 에스로반 연고 카드를 모두 보장한다.
         if (
-            not missing_specific_product
+            not suppress_product_cards
             and not _is_symptom_question(reply_text)
             and not is_age_sex_profile_question(reply_text)
             and is_antibiotic_ointment_query(user_message)
@@ -5241,7 +5392,7 @@ class PharmacyChat:
             )
         # 눈 옆·눈가 상처 문의 → 모델이 다른 연고만 조회했어도 네오덱스 안연고 카드를 보장한다.
         if (
-            not missing_specific_product
+            not suppress_product_cards
             and not _is_symptom_question(reply_text)
             and not is_age_sex_profile_question(reply_text)
             and is_eye_area_wound_query(user_message)
@@ -5261,7 +5412,7 @@ class PharmacyChat:
         # 눈 피로·건조 문의 → 모델이 안약을 조회하지 않았거나 카드가 빠졌어도 눈 피로/건조용 안약 카드를 보장한다.
         eye_kind_now = eye_symptom_kind(user_message, symptom_context) if not is_stye_query(user_message) else ""
         if (
-            not missing_specific_product
+            not suppress_product_cards
             and not _is_symptom_question(reply_text)
             and not is_age_sex_profile_question(reply_text)
             and eye_kind_now in _EYE_CARD_KINDS
@@ -5282,7 +5433,7 @@ class PharmacyChat:
             )
         # 다래끼 일반 문의 → 모델이 일부만 조회했어도 배노신캡슐·옵티마이·시크린원 점안액 카드를 모두 보장한다.
         if (
-            not missing_specific_product
+            not suppress_product_cards
             and not _is_symptom_question(reply_text)
             and not is_age_sex_profile_question(reply_text)
             and is_stye_query(user_message)
@@ -5309,7 +5460,7 @@ class PharmacyChat:
             )
         # 코 스프레이 문의 → 모델이 일부만 조회했어도 코앤쿨 + 오트리빈 종류 카드를 모두 보장한다.
         if (
-            not missing_specific_product
+            not suppress_product_cards
             and not _is_symptom_question(reply_text)
             and not is_age_sex_profile_question(reply_text)
             and is_nose_spray_care_query(user_message)
@@ -5335,7 +5486,7 @@ class PharmacyChat:
             )
         # 콧물·재채기·코막힘 문의 → 모델이 일부만 조회했어도 코감기 코너 노즈약 + 콘택콜드 + 코감기 콤보 카드를 모두 보장한다.
         if (
-            not missing_specific_product
+            not suppress_product_cards
             and not _is_symptom_question(reply_text)
             and not is_age_sex_profile_question(reply_text)
             and (is_cold_nose_care_query(user_message) or is_cold_combo_query(user_message))

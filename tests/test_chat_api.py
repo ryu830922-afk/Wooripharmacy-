@@ -990,7 +990,7 @@ def test_chat_child_fever_recommends_in_stock_child_otc_only(client, install_fak
             "바이바이 피버 어린이용(만 2세 이상) 16매입/1박스는 지금 품절이에요."
         )]),
     ])
-    data = client.post("/api/chat", json=_user_msg("어린이 열이 나요")).json()
+    data = client.post("/api/chat", json=_user_msg("6살 어린이 열이 나요")).json()
     assert data["ok"] is True
     assert data["tools_used"] == ["get_category_items"]
     assert stub_dk.calls[0][0] == "get_category_items"
@@ -1018,7 +1018,7 @@ def test_chat_child_multiple_or_severe_symptoms_offer_child_compounded_after_otc
             "장염 조제약 (어린이)는 지금 품절이에요."
         )]),
     ])
-    data = client.post("/api/chat", json=_user_msg("아이가 열이 나고 기침도 해요")).json()
+    data = client.post("/api/chat", json=_user_msg("6살 아이가 열이 나고 기침도 해요")).json()
     assert data["ok"] is True
     assert data["tools_used"] == ["get_category_items", "get_category_items"]
     assert stub_dk.calls[0][1] == ("어린이 일반의약품",)
@@ -1040,7 +1040,7 @@ def test_chat_child_severe_symptom_button_recommends_child_compounded(client, in
             "상품 카드의 [담기 · 옵션 선택]을 누르면 세부 증상·추가 약을 체크하실 수 있어요. 장염 조제약 (어린이)는 지금 품절이에요."
         )]),
     ])
-    history = [{"role": "user", "content": "아이가 열이 나고 기침도 해요"}]
+    history = [{"role": "user", "content": "6살 아이가 열이 나고 기침도 해요"}]
     first = client.post("/api/chat", json={"messages": history}).json()
     assert [c["id"] for c in first["products"]] == ["301"]
     assert first["show_severe_symptom_button"] is True
@@ -1107,7 +1107,7 @@ def test_should_show_severe_symptom_button_rules():
     compounded = {"id": "201", "name": "감기 조제약 (성인)", "category_name": "증상별 조제약"}
     # 일반의약품 추천 카드가 있고 증상 문의면 true
     assert ai_chat.should_show_severe_symptom_button("두통이 있어요", [otc], "두통에는 타이레놀 500mg을 추천해요.") is True
-    assert ai_chat.should_show_severe_symptom_button("어린이 열이 나요", [child_otc], "누로펜 시럽을 추천해요.") is True
+    assert ai_chat.should_show_severe_symptom_button("6살 어린이 열이 나요", [child_otc], "누로펜 시럽을 추천해요.") is True
     # 카드 0개 → false
     assert ai_chat.should_show_severe_symptom_button("두통이 있어요", [], "타이레놀 500mg을 추천해요.") is False
     # 조제약 카드만 있는 턴 → false
@@ -1681,7 +1681,7 @@ def test_chat_child_fever_keeps_child_rule_without_adult_pain_turn_hint(client, 
         FakeResponse([ToolUseBlock("tu_1", "get_category_items", {"category_name": "어린이 일반의약품"})], stop_reason="tool_use"),
         FakeResponse([TextBlock("아이 열에는 누로펜 시럽(이부프로펜) 100MG/5ML 1병 60ml을 먼저 추천해요.")]),
     ])
-    data = client.post("/api/chat", json=_user_msg("아이 열이 나요")).json()
+    data = client.post("/api/chat", json=_user_msg("6살 아이 열이 나요")).json()
     assert data["ok"] is True
     assert stub_dk.calls[0][0] == "get_category_items"
     assert stub_dk.calls[0][1] == ("어린이 일반의약품",)
@@ -1948,7 +1948,7 @@ def test_recovery_categories_for_turn_maps_symptoms():
         "진통해열/소염제", "설사 지사제/위경련 및 복통약", "제산제/역류성식도염/소화제",
     }
     assert ai_chat.recovery_categories_for_turn("조제약 추천이 없는데", "속쓰림, 설사, 열") == ["증상별 조제약"]
-    assert ai_chat.recovery_categories_for_turn("조제약 추천이 없는데", "아이 설사") == ["어린이조제약"]
+    assert ai_chat.recovery_categories_for_turn("조제약 추천이 없는데", "6살 아이 설사") == ["어린이조제약"]
 
 
 # ---------------------------------------------------------------------------

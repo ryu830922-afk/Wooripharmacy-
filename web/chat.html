@@ -524,6 +524,10 @@
   .opt-summary .hint { font-size: 11.5px; color: var(--muted); margin-top: 4px; }
   .opt-note { width: 100%; border: 1px solid #cbd5e1; border-radius: 10px; padding: 8px 10px; margin-top: 6px; font-size: 14px; }
   .opt-error { color: var(--red); font-size: 12.5px; font-weight: 700; margin-top: 6px; }
+  .opt-child-guide { margin-top: 10px; padding: 9px 11px; border-radius: 11px; background: var(--amber-soft); color: #78350f; font-size: 12.5px; font-weight: 700; line-height: 1.45; }
+  .opt-child-hint { margin-top: 6px; font-size: 12px; font-weight: 700; color: var(--red); }
+  .opt-req { color: var(--red); font-weight: 800; }
+  .opt-child-row { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin-top: 8px; }
   .opt-foot { padding: 10px 16px calc(14px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--line); display: flex; gap: 8px; }
 
   /* ---- 배달비 자동 계산 (주소 · 지도 핀) ---- */
@@ -1565,6 +1569,55 @@
     return (selected || []).map((g) => String(g.group || "") + "=" + (g.options || []).map((o) => String(o.name || "")).join(",")).join("|");
   }
 
+  // 소아/어린이 조제약 판별 — 성인 조제약(증상별15세이상성인조제약)은 옵션 메모(선택)만 쓰고,
+  // 소아 조제약(예: 어린이조제약(만3세이상~만15세미만)·L25)은 나이·몸무게를 필수로 받는다.
+  function isChildCompoundedProduct(product, groups) {
+    const p = product || {};
+    const cat = String(p.category_name || "").replace(/\s+/g, "");
+    if (/(어린이조제약|소아조제약|유아조제약|어린이|소아|유아|15세미만|만15세미만|14세이하|만14세이하)/.test(cat)) return true;
+    const optText = [];
+    (groups || []).forEach((g) => {
+      optText.push(String(g.name || ""));
+      (g.options || []).forEach((o) => optText.push(String(o.name || "")));
+    });
+    const allText = [String(p.name || ""), String(p.options_summary || ""), optText.join(" ")].join(" ");
+    if (/(어린이|소아|유아)/.test(allText)) return true;
+    // '30kg이상 알약복용' 같은 몸무게 기준 옵션 (Ginkgo 같은 단어 속 kg 는 제외)
+    if (/(?:[0-9]\s*kg)|(?:^|[^a-z])kg(?![a-z])/i.test(allText)) return true;
+    return false;
+  }
+
+  // 소아 조제약 option_note — 예: "나이: 6살 / 몸무게: 20kg" (+ 선택 메모는 뒤에)
+  function composeOptionNote(isChild, age, weight, memo) {
+    const parts = [];
+    if (isChild) {
+      parts.push("나이: " + String(age || "").trim());
+      parts.push("몸무게: " + String(weight || "").trim());
+    }
+    const m = String(memo || "").trim();
+    if (m) parts.push(isChild ? "메모: " + m : m);
+    return parts.join(" / ").slice(0, 200);
+  }
+
+  function childAgeWeightComplete(picker) {
+    if (!picker || !picker.childCompounded) return true;
+    const ageEl = $("optChildAge");
+    const wtEl = $("optChildWeight");
+    const age = String(ageEl ? ageEl.value : (picker.childAge || "")).trim();
+    const wt = String(wtEl ? wtEl.value : (picker.childWeight || "")).trim();
+    return !!(age && wt);
+  }
+
+  function updateOptionAddState() {
+    const picker = optionPicker;
+    const btn = $("optAdd");
+    if (!picker || !btn) return;
+    const ok = childAgeWeightComplete(picker);
+    btn.disabled = !ok;
+    const hint = $("optChildHint");
+    if (hint) hint.classList.toggle("hidden", ok);
+  }
+
   function unitPriceOf(it) {
     const unit = it && it.unit_price_vnd != null ? Number(it.unit_price_vnd) : Number((it && it.price_vnd) || 0);
     return isFinite(unit) ? unit : 0;
@@ -1590,6 +1643,7 @@
       selected_options: selected,
       options_text: String(raw.options_text || (selected.length ? optionsTextFromGroups(selected) : "")),
       option_note: String(raw.option_note || ""),
+      category_name: String(raw.category_name || ""),
       image_url: safeUrl(raw.image_url),
       qty: qty
     };
@@ -1599,6 +1653,7 @@
     const base = Number(product.price_vnd || 0);
     const item = normalizeCartItem({
       id: String(product.id || ""), name: product.name || "상품", price_vnd: base,
+      category_name: product.category_name || "",
       image_url: product.image_url, qty: 1, selected_options: [], options_extra_vnd: 0
     });
     if (!item) return;
@@ -1623,6 +1678,7 @@
         if (detail.name) product.name = detail.name;
         if (detail.price_vnd != null) product.price_vnd = Number(detail.price_vnd);
         if (detail.image_url) product.image_url = detail.image_url;
+        if (detail.category_name) product.category_name = detail.category_name;
         if (detail.options_summary) product.options_summary = detail.options_summary;
       } catch (err) {
         toast((err && err.message) || "옵션 정보를 불러오지 못했어요. 잠시 후 다시 시도해 주세요.");
@@ -1639,7 +1695,11 @@
       product: product,
       groups: groups,
       single: groups.map(() => -1),
-      multi: groups.map(() => new Set())
+      multi: groups.map(() => new Set()),
+      childCompounded: isChildCompoundedProduct(product, groups),
+      childAge: "",
+      childWeight: "",
+      note: ""
     };
     renderOptionPicker();
     $("optionModal").classList.remove("hidden");
@@ -1740,9 +1800,59 @@
     err.setAttribute("role", "alert");
     body.appendChild(err);
 
+    const isChild = !!picker.childCompounded;
+    if (isChild) {
+      // 소아·어린이 조제약: 나이·몸무게 필수 입력 (예: L25 · 한국항생제알약(30kg이상 알약복용))
+      body.appendChild(el(
+        "div", "opt-child-guide",
+        "👶 소아 조제약은 나이와 몸무게가 꼭 필요해요. 나이와 몸무게를 모두 입력해야 장바구니에 담을 수 있어요."
+      ));
+      const childRow = el("div", "opt-child-row");
+      const ageField = el("div", "field");
+      const ageLabel = el("label", null, "");
+      ageLabel.appendChild(document.createTextNode("나이 "));
+      ageLabel.appendChild(el("span", "opt-req", "(필수)"));
+      ageLabel.setAttribute("for", "optChildAge");
+      ageField.appendChild(ageLabel);
+      const ageInput = document.createElement("input");
+      ageInput.id = "optChildAge";
+      ageInput.className = "opt-note";
+      ageInput.type = "text";
+      ageInput.maxLength = 20;
+      ageInput.placeholder = "예: 6살 / 24개월";
+      ageInput.setAttribute("required", "required");
+      ageInput.setAttribute("aria-label", "나이 (필수)");
+      ageInput.addEventListener("input", () => { picker.childAge = ageInput.value; hideOptionError(); updateOptionAddState(); });
+      ageField.appendChild(ageInput);
+      childRow.appendChild(ageField);
+
+      const wtField = el("div", "field");
+      const wtLabel = el("label", null, "");
+      wtLabel.appendChild(document.createTextNode("몸무게 "));
+      wtLabel.appendChild(el("span", "opt-req", "(필수)"));
+      wtLabel.setAttribute("for", "optChildWeight");
+      wtField.appendChild(wtLabel);
+      const wtInput = document.createElement("input");
+      wtInput.id = "optChildWeight";
+      wtInput.className = "opt-note";
+      wtInput.type = "text";
+      wtInput.maxLength = 20;
+      wtInput.placeholder = "예: 20kg";
+      wtInput.setAttribute("required", "required");
+      wtInput.setAttribute("aria-label", "몸무게 (필수)");
+      wtInput.addEventListener("input", () => { picker.childWeight = wtInput.value; hideOptionError(); updateOptionAddState(); });
+      wtField.appendChild(wtInput);
+      childRow.appendChild(wtField);
+      body.appendChild(childRow);
+
+      const childHint = el("div", "opt-child-hint hidden", "나이와 몸무게를 모두 입력해야 [장바구니에 담기]가 됩니다.");
+      childHint.id = "optChildHint";
+      body.appendChild(childHint);
+    }
+
     const noteField = el("div", "field");
     noteField.style.marginTop = "10px";
-    const noteLabel = el("label", null, "옵션 메모 (선택)");
+    const noteLabel = el("label", null, isChild ? "추가 요청 메모 (선택)" : "옵션 메모 (선택)");
     noteLabel.setAttribute("for", "optNote");
     noteField.appendChild(noteLabel);
     const noteInput = document.createElement("input");
@@ -1756,6 +1866,7 @@
     body.appendChild(noteField);
 
     updateOptionSummary();
+    updateOptionAddState();
     body.scrollTop = 0;
   }
 
@@ -1796,11 +1907,27 @@
         return;
       }
     }
+    let childAge = "";
+    let childWeight = "";
+    if (picker.childCompounded) {
+      const ageEl = $("optChildAge");
+      const wtEl = $("optChildWeight");
+      childAge = String((ageEl && ageEl.value) || picker.childAge || "").trim().slice(0, 20);
+      childWeight = String((wtEl && wtEl.value) || picker.childWeight || "").trim().slice(0, 20);
+      if (!childAge || !childWeight) {
+        updateOptionAddState();
+        showOptionError("소아 조제약은 나이와 몸무게를 모두 입력해야 장바구니에 담을 수 있어요.");
+        const target = !childAge ? ageEl : wtEl;
+        if (target && typeof target.focus === "function") target.focus();
+        return;
+      }
+    }
     const selected = pickerSelectedGroups(picker);
     const extra = extraOfSelected(selected);
     const base = Number(picker.product.price_vnd || 0);
     const noteInput = $("optNote");
-    const note = String((noteInput && noteInput.value) || "").trim().slice(0, 200);
+    const memo = String((noteInput && noteInput.value) || "").trim().slice(0, 200);
+    const note = composeOptionNote(!!picker.childCompounded, childAge, childWeight, memo);
     const item = normalizeCartItem({
       id: String(picker.product.id || ""),
       name: picker.product.name || "상품",
@@ -1810,6 +1937,7 @@
       selected_options: selected,
       options_text: optionsTextFromGroups(selected),
       option_note: note,
+      category_name: picker.product.category_name || "",
       image_url: picker.product.image_url,
       qty: 1
     });
@@ -3454,7 +3582,8 @@
         const item = {
           id: it.id, name: it.name, price_vnd: Number(it.price_vnd), qty: Number(it.qty),
           unit_price_vnd: unitPriceOf(it), options_extra_vnd: Number(it.options_extra_vnd || 0),
-          options_text: it.options_text || "", option_note: it.option_note || ""
+          options_text: it.options_text || "", option_note: it.option_note || "",
+          category_name: it.category_name || ""
         };
         if (Array.isArray(it.selected_options) && it.selected_options.length) item.selected_options = it.selected_options;
         return item;
