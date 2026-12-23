@@ -435,6 +435,9 @@ def test_chat_page_has_option_modal_and_option_order_fields(client):
     assert 'id="optionModal"' in html
     assert 'id="optBody"' in html and 'id="optAdd"' in html and "optSumTotal" in html and "optSumExtra" in html
     assert "복수 선택" in html and "택1" in html
+    # 단일 선택(택1) 배지는 빨간 글씨 '필수'로 표시(서버·배달K 원본 그룹 타입 '택1' 데이터는 그대로 유지)
+    assert 'group.type === "single" ? "필수" : "복수 선택"' in html
+    assert ".opt-badge.single { background: #fef2f2; color: #dc2626; border: 1px solid #fecaca; font-weight: 700; }" in html
     assert "openOptionPicker" in html and "/api/product/" in html
     assert "selected_options" in html and "options_text" in html and "unit_price_vnd" in html
     assert "options_extra_vnd" in html and "증상·추가 약 선택" in html
