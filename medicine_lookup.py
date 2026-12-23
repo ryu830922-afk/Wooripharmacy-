@@ -6,9 +6,9 @@
 배달K 공개 메뉴(실시간 · 짧은 TTL 캐시)를 기준으로
 
 - 배달K 메뉴에 있는 약 → 해당 약이 실제로 들어 있는 배달K 카테고리 위치와 그 안의 약 이름 안내
-    · 1개 카테고리에 1개 상품: "전체메뉴에 카테고리 {카테고리명} 클릭하시면 해당 약 및 가격 확인 가능합니다."
+    · 1개 카테고리에 1개 상품: "전체메뉴에 카테고리 {카테고리명} 클릭하시면 해당 증상/약 및 가격 확인이 가능합니다."
     · 2개 이상 상품(또는 2개+ 카테고리):
-      "전체메뉴에 아래 카테고리 클릭하시면 해당 약 및 가격 확인 가능합니다."
+      "전체메뉴에 아래 카테고리 클릭하시면 해당 증상/약 및 가격 확인이 가능합니다."
       + "• {카테고리명}: 약1, 약2" 목록
       · 예) '타이레놀' → "• 진통해열/소염제: 타이레놀 500mg, 타이레놀 우먼스, 타이레놀 이알"
              "• 종합감기약/에키나포스(감기증상치료제): 타이레놀 콜드 에스정"
@@ -30,7 +30,7 @@
 - 코감기 키워드 문의(콧물·콧물약·코막힘·코막힘약·재채기·재채기약·코감기·코감기약, 띄어쓰기 무시)
   → 설명글 전체 스캔(종합감기약·기침,가래 목 감기약 등)으로 넘기지 않고
     배달K '코감기약/알러지비염/알러지약/코세척제' 카테고리 1개만 안내
-    · "전체메뉴에 카테고리 코감기약/알러지비염/알러지약/코세척제 클릭하시면 해당 약 및 가격 확인 가능합니다."
+    · "전체메뉴에 카테고리 코감기약/알러지비염/알러지약/코세척제 클릭하시면 해당 증상/약 및 가격 확인이 가능합니다."
     · '콧물이 계속 나고 머리가 아파요' 같은 문장형 증상 설명은 기존 직원 대기로 보낸다
 - 배달K 메뉴에 없는 약 → "해당 약은 저희 약국에 없습니다."
 
@@ -57,8 +57,8 @@ import ai_chat
 log = logging.getLogger("woori.medicine_lookup")
 
 # 결과 안내 문구 (사용자 요청 문구 그대로)
-MEDICINE_FOUND_SINGLE_TEMPLATE = "전체메뉴에 카테고리 {category} 클릭하시면 해당 약 및 가격 확인 가능합니다."
-MEDICINE_FOUND_MULTI_HEADER = "전체메뉴에 아래 카테고리 클릭하시면 해당 약 및 가격 확인 가능합니다."
+MEDICINE_FOUND_SINGLE_TEMPLATE = "전체메뉴에 카테고리 {category} 클릭하시면 해당 증상/약 및 가격 확인이 가능합니다."
+MEDICINE_FOUND_MULTI_HEADER = "전체메뉴에 아래 카테고리 클릭하시면 해당 증상/약 및 가격 확인이 가능합니다."
 MEDICINE_FOUND_FAMILY_HEADER = "전체메뉴에 아래 카테고리 클릭하시면 {family} 약 및 가격 확인 가능합니다."
 MEDICINE_NOT_FOUND_MESSAGE = "해당 약은 저희 약국에 없습니다."
 # 조제약·제조약 문의 — 배달K '증상별15세이상성인조제약' 카테고리 안내 (2026-12-23 사장님 요청 문구)
@@ -1141,9 +1141,11 @@ def _lookup_throat_cough(parsed: dict, dk_client: Any) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# ⑪ 배달K 실시간 카테고리명 · 메뉴 설명 매칭 (2026-12-23 연욱님 요청)
+# ⑪ 배달K 실시간 카테고리명·설명글 · 메뉴 설명 매칭 (2026-12-23 연욱님 요청)
 #   "카테고리에 있는 문구 손님이 치면 바로 안내" · "전체메뉴 상품, 메뉴설명글씨 다 스캔해놔"
-#   - 카테고리명: get_categories() 실시간 목록에서 자동 매칭(수동 등록 없음)
+#   "카테고리 밑에 증상이 적혀있고 약 메뉴설명에도 증상있는데 속쓰림 질문했는데 카테고리 추천 왜 안해줘?"
+#   - 카테고리명: get_categories() 실시간 목록에서 자동 매칭(수동 등록 없음) — 이름 우선
+#   - 카테고리 설명글: 이름에 없으면 카테고리 아래 증상 설명글(desc → description)로 즉시 매칭(API 1회 · 0.1초 이내)
 #   - 메뉴 설명: 전체 상품 설명글을 15분 TTL 인메모리 인덱스로 스캔(저부하 · 백그라운드 워밍)
 # ---------------------------------------------------------------------------
 
@@ -1157,6 +1159,20 @@ _CATEGORY_SENTENCE_HINTS = (
     "어요", "아요", "워요", "고요", "나고", "러워", "가려", "두드러", "간지러", "아니라",
 )
 
+# 카테고리 설명글(증상 안내)에만 나오는 일반 안내어 — 이 말만으로는 카테고리를 안내하지 않는다 (설명 매칭 오탐 방지)
+#   예: 조제약 설명 "조제 후 교환/취소/환불 불가 합니다, 증상별로 가격이 정해진 금액입니다"
+_GENERIC_CATEGORY_TOKENS = (
+    "증상별", "증상", "가격", "정해진", "금액", "추천", "상비약", "미만", "이상", "의사", "진료",
+    "항생제", "가루약", "알약", "가능", "불가", "조제", "교환", "취소", "환불", "불편함", "불편",
+    "종합적인", "종합", "적인", "일때", "때", "등", "세", "필수", "냉장보관", "선불", "예약", "주문",
+    "문의", "상담", "신중하게", "주세요", "해주세요", "입니다", "합니다", "보세요", "및", "후", "만",
+    "로", "은", "는", "이", "가", "을", "를", "의", "에", "와", "과", "도", "시",
+)
+_GENERIC_CATEGORY_TOKENS_SORTED = tuple(sorted(set(_GENERIC_CATEGORY_TOKENS), key=len, reverse=True))
+# 검색어가 일반 안내어뿐인지 판단할 때는 2글자 이상 토큰만 뗀다 — '가래'·'피로' 같은 2글자 증상 단어를 망가뜨리지 않도록
+_GENERIC_CATEGORY_WORDS_SORTED = tuple(t for t in _GENERIC_CATEGORY_TOKENS_SORTED if len(t) >= 2)
+_SINGLE_CHAR_GENERIC_TOKENS = frozenset(t for t in _GENERIC_CATEGORY_TOKENS if len(t) == 1)
+
 # 카테고리명·설명 매칭 후보가 되면 안 되는 너무 포괄적인 조각 단어 (1개만 있는 입력은 오탐 위험)
 _CATEGORY_STOPWORDS = (
     "영업", "배달", "시간", "카드", "주차", "직원", "약사", "상담", "제품", "성인", "어린이",
@@ -1165,7 +1181,7 @@ _CATEGORY_STOPWORDS = (
     "입금", "주소", "위치", "지도", "전화", "번호", "예약", "사진", "문의", "질문", "답변",
     "안녕", "감사", "네", "예", "아니요", "오늘", "내일", "지금", "어디", "언제", "얼마",
     "어떻게", "뭐", "무엇", "가능", "되나요", "돼요", "진료", "병원", "처방",
-)
+) + _GENERIC_CATEGORY_TOKENS
 
 # 카테고리명·설명 매칭에서 검색어 정리 시 떼어 내는 요청·구어 표현 (길이 긴 것부터)
 _CATEGORY_IGNORABLE_TOKENS = tuple(sorted({
@@ -1245,11 +1261,11 @@ def _parse_category_terms(text: Any) -> dict | None:
         return None
     if any(word in compact for word in _INTENT_WORDS):
         return None
-    if compact in _CATEGORY_STOPWORDS:
+    if compact in _CATEGORY_STOPWORDS or _is_generic_category_term(compact):
         return None
     if any(hint in compact for hint in _CATEGORY_SENTENCE_HINTS):
         return None
-    if all(tok in _CATEGORY_STOPWORDS for tok in tokens):
+    if all(tok in _CATEGORY_STOPWORDS or _is_generic_category_term(tok) for tok in tokens):
         return None
     return {"raw": raw, "tokens": tokens, "query": query, "compact": compact}
 
@@ -1266,7 +1282,7 @@ def _match_terms(compact: str) -> list[str]:
 
 
 def _visible_categories(dk_client: Any) -> list[dict]:
-    """배달K 실시간 카테고리 목록(숨김 제외)."""
+    """배달K 실시간 카테고리 목록(숨김 제외) — 이름과 카테고리 아래 증상 설명글(description) 포함."""
     getter = getattr(dk_client, "get_categories", None)
     if not callable(getter):
         return []
@@ -1282,8 +1298,70 @@ def _visible_categories(dk_client: Any) -> list[dict]:
             continue
         name = str(category.get("name") or "").strip()
         if name:
-            result.append({"id": str(category.get("id") or ""), "name": name})
+            result.append({
+                "id": str(category.get("id") or ""),
+                "name": name,
+                "description": str(category.get("description") or "").strip(),
+                "grid_name": str(category.get("grid_name") or "").strip(),
+            })
     return result
+
+
+def _is_generic_category_term(term: str) -> bool:
+    """일반 안내어(증상·가격·조제·교환 등)만으로 된 검색어인지 — 설명글 매칭 오탐 방지."""
+    residual = str(term or "")
+    for token in _GENERIC_CATEGORY_WORDS_SORTED:
+        residual = residual.replace(token, "")
+    return len(residual) < 2 or all(ch in _SINGLE_CHAR_GENERIC_TOKENS for ch in residual)
+
+
+def _category_description_symptom_chunks(description: str) -> list[str]:
+    """카테고리 설명글에서 증상 키워드만 남긴다 — 조제·교환·가격 같은 일반 안내어는 빼고 본다.
+
+    예: '속쓰림, 소화불량, 복부팽만,구토,구역 증상' → ['속쓰림', '소화불량', '복부팽만', '구토', '구역']
+    """
+    text = str(description or "")
+    if not text.strip():
+        return []
+    chunks: list[str] = []
+    for raw_chunk in re.split(r"[,\n/·!()\[\]]+", text):
+        norm = _normalize_name(raw_chunk)
+        if not norm:
+            continue
+        residual = norm
+        for token in _GENERIC_CATEGORY_WORDS_SORTED:
+            residual = residual.replace(token, "")
+        if re.search(r"\d", residual):
+            continue  # '30kg이상' 같은 용량·나이 조건은 증상 키워드가 아니다
+        stripped_digits = re.sub(r"\d+", "", residual)
+        if len(residual) < 2 or not stripped_digits or all(ch in _SINGLE_CHAR_GENERIC_TOKENS for ch in stripped_digits):
+            continue
+        if residual in _CATEGORY_STOPWORDS or residual in _GENERIC_CATEGORY_TOKENS:
+            continue
+        if residual not in chunks:
+            chunks.append(residual)
+    return chunks
+
+
+def _match_categories_by_description(terms: list[str], categories: list[dict]) -> list[str]:
+    """카테고리 아래 증상 설명글(description)에 검색어가 있는 카테고리를 배달K 순서대로 돌려준다."""
+    for term in terms:
+        if not term or len(term) < 2 or _is_generic_category_term(term):
+            continue
+        if term in _CATEGORY_STOPWORDS or term in _GENERIC_CATEGORY_TOKENS:
+            continue
+        matched: list[str] = []
+        for category in categories:
+            chunks = _category_description_symptom_chunks(category.get("description") or "")
+            if not chunks:
+                continue
+            if any(term in chunk or chunk in term for chunk in chunks):
+                name = category["name"]
+                if name not in matched:
+                    matched.append(name)
+        if matched:
+            return matched
+    return []
 
 
 def _match_categories_by_terms(terms: list[str], category_names: list[str]) -> list[str]:
@@ -1316,14 +1394,24 @@ def _category_name_result(matched: list[str], query: str, *, source: str = "") -
 
 
 def _lookup_category_name(parsed: dict, dk_client: Any) -> dict | None:
-    """배달K 실시간 카테고리명 문구 매칭 — '지사제'·'감기약'·'소화제'·'변비약'·'파스' 등."""
-    names = [category["name"] for category in _visible_categories(dk_client)]
-    if not names:
+    """배달K 실시간 카테고리명·설명글 매칭 — '지사제'·'감기약'·'소화제'·'변비약'·'파스' 등.
+
+    1) 카테고리 이름(name) 일치 우선
+    2) 이름에 없으면 카테고리 아래 증상 설명글(description) 일치 — API 1회로 즉시 동작
+       예: '속쓰림'·'소화불량'·'복부팽만' → 제산제/역류성식도염/소화제
+    """
+    categories = _visible_categories(dk_client)
+    if not categories:
         return None
-    matched = _match_categories_by_terms(_match_terms(parsed["compact"]), names)
-    if not matched:
-        return None
-    return _category_name_result(matched, parsed["query"], source="category_name")
+    names = [category["name"] for category in categories]
+    terms = _match_terms(parsed["compact"])
+    matched = _match_categories_by_terms(terms, names)
+    if matched:
+        return _category_name_result(matched, parsed["query"], source="category_name")
+    matched_by_description = _match_categories_by_description(terms, categories)
+    if matched_by_description:
+        return _category_name_result(matched_by_description, parsed["query"], source="category_description")
+    return None
 
 
 # ---- 전체메뉴 설명 인덱스 (15분 TTL · 백그라운드 데몬 스레드 워밍) -----------------------------
@@ -1556,8 +1644,8 @@ def lookup_medicine_message(text: Any, dk_client: Any) -> dict | None:
     우선순위
       1) 맞춤 규칙 (조제약·제조약 / 덱시부프로펜·나프록센·이부프로펜·알러지약 / 코감기 키워드)
       2) 배달K 실시간 상품명 검색
-      3) 배달K 실시간 카테고리명 문구 매칭 (지사제·감기약·소화제·변비약·파스 등)
-      4) 배달K 전체메뉴 설명글 인덱스 매칭 (속쓰림·숙취·근육통 등 — 코감기 키워드는 1)에서 먼저 처리)
+      3) 배달K 실시간 카테고리명·설명글 문구 매칭 (지사제·감기약·소화제·변비약·파스 / 속쓰림·소화불량·복부팽만 등)
+      4) 배달K 전체메뉴 설명글 인덱스 매칭 (숙취·근육통 등 — 코감기 키워드는 1)에서 먼저 처리)
       5) 미보유 약 이름 안내 / 그 밖의 문의는 None(호출부가 직원 답변 대기로 넘긴다)
     배달K 조회 오류(DeliveryKError 등)는 호출부에서 잡아 직원 답변 대기로 처리한다.
     """
@@ -1614,7 +1702,7 @@ def lookup_medicine_message(text: Any, dk_client: Any) -> dict | None:
                 "query": parsed["query"],
             }
 
-    # ③ 배달K 실시간 카테고리명 문구 매칭 · ④ 전체메뉴 설명글 인덱스 매칭
+    # ③ 배달K 실시간 카테고리명·설명글 문구 매칭 · ④ 전체메뉴 설명글 인덱스 매칭
     category_terms = _parse_category_terms(text)
     if category_terms is not None:
         category_result = _lookup_category_name(category_terms, dk_client)

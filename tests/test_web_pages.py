@@ -657,6 +657,100 @@ def test_chat_assistant_bubble_menu_button_text_is_clickable(client):
     assert "hideMenuHint();" in open_menu
 
 
+def test_chat_bubble_category_name_click_opens_menu_category(client):
+    """/chat 말풍선 속 검은 볼드 카테고리명 → 누르면 전체메뉴 모달에서 그 카테고리 상품 목록으로 바로 진입."""
+    html = client.get("/chat").text
+    # 카테고리명은 누를 수 있는 버튼(role=button · tabindex=0) + data-cat 속성
+    assert "function lookupCatButtonHtml(escapedCat)" in html
+    assert "role=\"button\" tabindex=\"0\" data-cat=\"" in html
+    # 클릭 위임 — 말풍선 빨간 [전체메뉴] 와 같이 chatList 클릭 핸들러에서 처리
+    assert '$("chatList").addEventListener("click", (ev) => {' in html
+    assert 'ev.target.closest(".lookup-cat-emph[data-cat]")' in html
+    assert 'openMenuCategoryByName(catLink.getAttribute("data-cat") || "");' in html
+    # 키보드 접근 — Enter/Space
+    keydown = html[html.index('$("chatList").addEventListener("keydown"'):]
+    assert 'if (ev.key !== "Enter" && ev.key !== " ") return;' in keydown
+    assert 'ev.target.closest(".lookup-cat-emph[data-cat]")' in keydown
+    assert "ev.preventDefault();" in keydown
+    assert 'openMenuCategoryByName(catLink.getAttribute("data-cat") || "");' in keydown
+    # 스타일 — 기존 검은 볼드 유지 + 클릭 가능 표시
+    assert (
+        ".bubble .lookup-cat-emph { color: #111827; font-weight: 700; cursor: pointer; "
+        "text-decoration: underline; text-underline-offset: 2px;"
+    ) in html
+    # 전체메뉴 모달 열기 + 배지 숨김(openMenu) → 목록 로딩 대기 → 카테고리 찾기 → 바로 카테고리 상품 목록
+    jump = html[html.index("async function openMenuCategoryByName(rawName)"):html.index('$("chatList").addEventListener("click"')]
+    assert "openMenu();" in jump
+    assert "await loadMenuCategories();" in jump
+    assert "findMenuCategoryByName(name)" in jump
+    assert "if (!cat) return;" in jump          # 이름이 달라 못 찾아도 전체메뉴 모달 맨 위로 안전하게 열려 있음
+    assert "await openMenuCategory(cat);" in jump
+    assert "body.scrollTop = 0;" in jump
+    assert 'head.scrollIntoView({ block: "start" })' in jump
+    # 카테고리 목록이 아직 없으면 로딩 완료까지 기다린다 — 중복 요청 방지 프로미스
+    assert "let menuCategoriesPromise = null;" in html
+    load_fn = html[html.index("function loadMenuCategories()"):html.index("function renderMenuCategories(list, loadingText)")]
+    assert "if (menuCategoriesPromise) return menuCategoriesPromise;" in load_fn
+    assert "menuCategoriesPromise = null;" in load_fn
+    assert "return menuCategoriesPromise;" in load_fn
+    # openMenu 는 로딩 프로미스를 돌려주고, closeMenu 는 대기 중인 이동 요청을 취소한다
+    open_menu = html[html.index("function openMenu() {"):html.index("function closeMenu() {")]
+    assert "return loadMenuCategories();" in open_menu
+    close_menu = html[html.index("function closeMenu() {"):html.index("function setMenuSub(text)")]
+    assert "menuJumpSeq++;" in close_menu
+
+
+def _find_menu_category_js_port(raw_name: str, categories: list) -> dict | None:
+    """web/chat.html findMenuCategoryByName 를 파이썬으로 옮긴 테스트용 매칭기 (같은 정규화 규칙)."""
+    import re as _re
+
+    name = (raw_name or "").strip()
+    if not name or not categories:
+        return None
+    for cat in categories:
+        if str(cat.get("name") or "").strip() == name:
+            return cat
+
+    def norm(value):
+        return _re.sub(r"[\s/·,()\[\]{}<>._-]+", "", str(value or "").lower())
+
+    target = norm(name)
+    if not target:
+        return None
+    for cat in categories:
+        if norm(cat.get("name")) == target:
+            return cat
+    partial = [
+        cat for cat in categories
+        if norm(cat.get("name")) and (target in norm(cat.get("name")) or norm(cat.get("name")) in target)
+    ]
+    if not partial:
+        return None
+    partial.sort(key=lambda c: abs(len(norm(c.get("name"))) - len(target)))
+    return partial[0]
+
+
+def test_chat_category_name_matching_normalizes_and_falls_back(client):
+    """말풍선 카테고리명 ↔ 배달K 실시간 카테고리명 매칭 — 정확 일치·공백/구두점 무시·포함 관계·못 찾으면 None."""
+    cats = [
+        {"id": "75746", "name": "종합감기약/에키나포스(감기증상치료제)"},
+        {"id": "75755", "name": "기침,가래 목 감기약"},
+        {"id": "52909", "name": "어린이조제약(만3세이상~만15세미만)"},
+        {"id": "52616", "name": "증상별15세이상성인조제약(전문의약품)"},
+    ]
+    assert _find_menu_category_js_port("종합감기약/에키나포스(감기증상치료제)", cats)["id"] == "75746"
+    assert _find_menu_category_js_port("기침,가래 목 감기약", cats)["id"] == "75755"
+    # 공백·구두점만 다른 이름
+    assert _find_menu_category_js_port("기침 가래 목 감기약", cats)["id"] == "75755"
+    assert _find_menu_category_js_port("종합감기약 에키나포스 감기증상치료제", cats)["id"] == "75746"
+    # 한쪽이 다른 쪽을 품는 이름 (폴백 카테고리명 ↔ 실제 등록명)
+    assert _find_menu_category_js_port("어린이조제약", cats)["id"] == "52909"
+    assert _find_menu_category_js_port("증상별15세이상성인조제약", cats)["id"] == "52616"
+    # 못 찾으면 None — 전체메뉴 모달은 맨 위 카테고리 목록으로 안전하게 열린다
+    assert _find_menu_category_js_port("없는카테고리", cats) is None
+    assert _find_menu_category_js_port("", cats) is None
+
+
 def test_chat_order_countdown_ui_and_3s_timer(client):
     """/chat 주문서 — [주문 접수하기] 후 3초 주문 취소 유예 카운트다운 UI + 3000ms 타이머."""
     html = client.get("/chat").text

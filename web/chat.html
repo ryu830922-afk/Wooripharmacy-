@@ -111,7 +111,11 @@
   .bubble li { margin: 2px 0; }
   /* 약 이름 조회 응답 — '전체메뉴'는 한 사이즈 큰 빨간 글씨, 카테고리명은 진한 검은 글씨 */
   .bubble .lookup-menu-emph { font-size: 1.15em; color: #dc2626; font-weight: 700; }
-  .bubble .lookup-cat-emph { color: #111827; font-weight: 700; }
+  /* 카테고리명 — 누르면 전체메뉴 모달에서 해당 카테고리 상품 목록으로 바로 이동 (밑줄·손가락 커서로 클릭 가능 표시) */
+  .bubble .lookup-cat-emph { color: #111827; font-weight: 700; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; text-decoration-thickness: 1.5px; border-radius: 3px; }
+  .bubble .lookup-cat-emph:hover { color: #0f766e; }
+  .bubble .lookup-cat-emph:active { opacity: .7; }
+  .bubble .lookup-cat-emph:focus-visible { outline: 2px solid #0f766e; outline-offset: 2px; }
   /* 말풍선 안 빨간 [전체메뉴] — 누르면 바로 전체메뉴 모달이 열리는 버튼 (밑줄·손가락 커서로 클릭 가능함을 표시) */
   .bubble button.lookup-menu-emph {
     border: none; background: none; padding: 0 2px; margin: 0; font-family: inherit; line-height: inherit;
@@ -1336,6 +1340,12 @@
   const LOOKUP_MENU_BTN_HTML = '<button type="button" class="lookup-menu-emph" aria-label="전체메뉴 열기 — 눌러서 약 목록 보기">전체메뉴</button>';
   // 말풍선 안 [📋 전체메뉴보기] / [전체메뉴보기] → 누르면 바로 전체메뉴 모달이 열리는 버튼 칩
   const MENU_INLINE_BTN_HTML = '<button type="button" class="menu-inline-btn" aria-label="전체메뉴보기 — 눌러서 주문하기">📋 전체메뉴보기</button>';
+  // 카테고리명 → 누르면 전체메뉴 모달이 열리며 그 카테고리 상품 목록으로 바로 이동하는 버튼 (role=button, Enter/Space 지원)
+  //   escapedCat 은 esc() 로 이미 이스케이프된 문자열이라 data-cat="..." 속성에도 따옴표가 깨지지 않고 그대로 안전하게 들어간다.
+  function lookupCatButtonHtml(escapedCat) {
+    const cat = String(escapedCat === undefined || escapedCat === null ? "" : escapedCat).trim();
+    return '<strong class="lookup-cat-emph" role="button" tabindex="0" data-cat="' + cat + '" aria-label="' + cat + ' 카테고리 상품 바로 보기">' + cat + "</strong>";
+  }
   function linkifyMenuButtonText(escapedLine) {
     return escapedLine.replace(/\[\s*(?:📋\s*)?전체메뉴보기\s*\]/g, MENU_INLINE_BTN_HTML);
   }
@@ -1346,22 +1356,22 @@
       // '성인 (카테고리명): 약1, 약2' · '어린이 (카테고리명): 약' (대상별 표시)
       const target = out.match(/^((?:성인|어린이)\s*\()(.+)(\)\s*:)/);
       if (target) {
-        return target[1] + '<strong class="lookup-cat-emph">' + target[2] + "</strong>" + target[3] + out.slice(target[0].length);
+        return target[1] + lookupCatButtonHtml(target[2]) + target[3] + out.slice(target[0].length);
       }
       // '카테고리명: 약1, 약2'
       const plain = out.match(/^([^:<>{}\[\]]+?)(\s*:)(?=\s|$)/);
       if (plain) {
-        return '<strong class="lookup-cat-emph">' + plain[1].trim() + "</strong>" + plain[2] + out.slice(plain[0].length);
+        return lookupCatButtonHtml(plain[1].trim()) + plain[2] + out.slice(plain[0].length);
       }
       // '• 카테고리명' (콜론 없이 카테고리명만 있는 목록 줄) → 줄 전체를 진한 검은 볼드로
       if (out.trim() && out.indexOf("<button") === -1) {
-        return '<strong class="lookup-cat-emph">' + out + "</strong>";
+        return lookupCatButtonHtml(out);
       }
       return out;
     }
     // 한 줄 안내: '전체메뉴에 카테고리 {카테고리명} 클릭하시면 ...' / '... 에서 보시고 ...' / '... 에서 확인하시면 ...' (조제약·카테고리 안내)
     return out.replace(/(카테고리\s+)(.+?)(\s*(?:클릭하시면|에서\s*보시고|에서\s*확인하시면))/, function (_m, pre, cat, post) {
-      return pre + '<strong class="lookup-cat-emph">' + cat.trim() + "</strong>" + post;
+      return pre + lookupCatButtonHtml(cat.trim()) + post;
     });
   }
 
@@ -2284,6 +2294,8 @@
 
   // ---- 📋 전체메뉴보기 (배달K 카테고리 → 약 목록 → 바로 담기) ----
   let menuCategories = null;          // /api/menu 카테고리 목록 (열 때마다 최신으로 갱신)
+  let menuCategoriesPromise = null;   // 진행 중인 카테고리 목록 요청 (중복 요청 방지 · 로딩 완료 대기용)
+  let menuJumpSeq = 0;                // 카테고리명 클릭 이동 순번 (뒤에 누른 요청이 이기도록)
   let menuView = { category: null, items: [], search: "", loading: false, error: "", token: 0 };
 
   // 💬 버튼 위 '여기를 눌러 주문하세요 ↓' 안내 배지 — 메뉴를 한 번 열면 이 탭(세션) 동안 숨긴다.
@@ -2311,11 +2323,12 @@
     // 받아둔 카테고리 목록이 있으면 바로 보여주고, 최신 목록을 조용히 다시 받는다.
     if (menuCategories) renderMenuCategories(menuCategories);
     else renderMenuCategories(null, "메뉴를 불러오는 중…");
-    loadMenuCategories();
+    return loadMenuCategories();
   }
 
   function closeMenu() {
     menuView.token++;
+    menuJumpSeq++;
     $("menuModal").classList.add("hidden");
     document.body.style.overflow = "";
   }
@@ -2336,26 +2349,34 @@
     return box;
   }
 
-  async function loadMenuCategories() {
-    try {
-      const resp = await fetch("/api/menu");
-      const data = await resp.json().catch(() => null);
-      if (!resp.ok || !data || !data.ok) throw new Error((data && data.error) || "메뉴를 불러오지 못했어요.");
-      menuCategories = Array.isArray(data.categories) ? data.categories : [];
-      if (!$("menuModal").classList.contains("hidden") && !menuView.category) {
-        renderMenuCategories(menuCategories);
+  function loadMenuCategories() {
+    if (menuCategoriesPromise) return menuCategoriesPromise;
+    menuCategoriesPromise = (async () => {
+      try {
+        const resp = await fetch("/api/menu");
+        const data = await resp.json().catch(() => null);
+        if (!resp.ok || !data || !data.ok) throw new Error((data && data.error) || "메뉴를 불러오지 못했어요.");
+        menuCategories = Array.isArray(data.categories) ? data.categories : [];
+        if (!$("menuModal").classList.contains("hidden") && !menuView.category) {
+          renderMenuCategories(menuCategories);
+        }
+        return menuCategories;
+      } catch (err) {
+        if (!$("menuModal").classList.contains("hidden") && !menuView.category && !menuCategories) {
+          const body = $("menuBody");
+          body.innerHTML = "";
+          setMenuSub("배달K 우리약국 메뉴를 불러오지 못했어요");
+          body.appendChild(menuErrorNode((err && err.message) || "메뉴를 불러오지 못했어요.", "다시 시도", () => {
+            renderMenuCategories(null, "메뉴를 불러오는 중…");
+            loadMenuCategories();
+          }));
+        }
+        return null;
+      } finally {
+        menuCategoriesPromise = null;
       }
-    } catch (err) {
-      if (!$("menuModal").classList.contains("hidden") && !menuView.category && !menuCategories) {
-        const body = $("menuBody");
-        body.innerHTML = "";
-        setMenuSub("배달K 우리약국 메뉴를 불러오지 못했어요");
-        body.appendChild(menuErrorNode((err && err.message) || "메뉴를 불러오지 못했어요.", "다시 시도", () => {
-          renderMenuCategories(null, "메뉴를 불러오는 중…");
-          loadMenuCategories();
-        }));
-      }
-    }
+    })();
+    return menuCategoriesPromise;
   }
 
   function renderMenuCategories(list, loadingText) {
@@ -2420,6 +2441,59 @@
       menuView.error = (err && err.message) || "약 목록을 불러오지 못했어요.";
     }
     renderMenuCategoryView();
+  }
+
+  // 카테고리명 정규화 — 공백·구두점·기호 제거 + 소문자 (예: '기침,가래 목 감기약' ↔ '기침가래목감기약')
+  function normCategoryName(value) {
+    return String(value || "").toLowerCase().replace(/[\s/·,()[\]{}<>._-]+/g, "");
+  }
+
+  // 말풍선 카테고리명 → 전체메뉴 카테고리 찾기 (정확 일치 → 공백·구두점 무시 일치 → 한쪽이 다른 쪽을 품는 이름)
+  function findMenuCategoryByName(rawName) {
+    const list = Array.isArray(menuCategories) ? menuCategories : [];
+    const name = String(rawName || "").trim();
+    if (!name || !list.length) return null;
+    const exact = list.find((cat) => String((cat && cat.name) || "").trim() === name);
+    if (exact) return exact;
+    const target = normCategoryName(name);
+    if (!target) return null;
+    const normed = list.filter((cat) => normCategoryName(cat && cat.name) === target);
+    if (normed.length) return normed[0];
+    const partial = list.filter((cat) => {
+      const cn = normCategoryName(cat && cat.name);
+      return cn && (cn.indexOf(target) !== -1 || target.indexOf(cn) !== -1);
+    });
+    if (!partial.length) return null;
+    partial.sort((a, b) => {
+      const d = (c) => Math.abs(normCategoryName(c && c.name).length - target.length);
+      return d(a) - d(b);
+    });
+    return partial[0];
+  }
+
+  // 말풍선 속 카테고리명 클릭 → 전체메뉴 모달을 열고 그 카테고리 상품 목록으로 바로 진입
+  async function openMenuCategoryByName(rawName) {
+    const name = String(rawName || "").trim();
+    const seq = ++menuJumpSeq;
+    openMenu();                       // 툴팁 배지 숨김 + 모달 열기 + 카테고리 목록 최신화
+    if (!name) return;
+    if (!menuCategories) {
+      await loadMenuCategories();     // 목록이 아직 없으면 로딩이 끝날 때까지 기다렸다가 이동
+      if (seq !== menuJumpSeq) return;
+    }
+    if ($("menuModal").classList.contains("hidden")) return;   // 기다리는 사이 닫혔으면 그만
+    const cat = findMenuCategoryByName(name);
+    if (!cat) return;                 // 이름이 달라 못 찾아도 전체메뉴 모달은 맨 위 카테고리 목록으로 열려 있다
+    await openMenuCategory(cat);      // 해당 카테고리 상품 목록으로 즉시 전환
+    if (seq !== menuJumpSeq) return;
+    const body = $("menuBody");
+    if (body) {
+      body.scrollTop = 0;             // 모바일에서도 카테고리 제목·첫 상품이 바로 보이게 맨 위로
+      const head = body.querySelector ? body.querySelector(".menu-cat-head") : null;
+      if (head && head.scrollIntoView) {
+        try { head.scrollIntoView({ block: "start" }); } catch (e) { /* ignore */ }
+      }
+    }
   }
 
   function renderMenuCategoryView() {
@@ -4436,6 +4510,18 @@
   $("chatList").addEventListener("click", (ev) => {
     const menuLink = ev.target && ev.target.closest ? ev.target.closest(".lookup-menu-emph, .menu-inline-btn") : null;
     if (menuLink) openMenu();
+    // 말풍선 속 카테고리명을 누르면 전체메뉴 모달에서 그 카테고리 상품 목록으로 바로 이동
+    const catLink = ev.target && ev.target.closest ? ev.target.closest(".lookup-cat-emph[data-cat]") : null;
+    if (catLink) openMenuCategoryByName(catLink.getAttribute("data-cat") || "");
+  });
+  // ⌨️ 카테고리명(role="button") — Enter/Space 로도 해당 카테고리 상품 목록으로 이동
+  $("chatList").addEventListener("keydown", (ev) => {
+    if (ev.key !== "Enter" && ev.key !== " ") return;
+    if (ev.isComposing) return;
+    const catLink = ev.target && ev.target.closest ? ev.target.closest(".lookup-cat-emph[data-cat]") : null;
+    if (!catLink) return;
+    ev.preventDefault();
+    openMenuCategoryByName(catLink.getAttribute("data-cat") || "");
   });
   // 🛒 지금 주문할게요 · 👋 다음에 주문할게요 버튼
   $("orderNowBtn").addEventListener("click", handleOrderNow);

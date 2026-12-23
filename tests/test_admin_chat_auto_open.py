@@ -187,7 +187,7 @@ def test_api_admin_chats_assigns_unique_display_labels_for_verify_sessions(clien
     verify_ids = ["verify_nc_aaa1", "verify_nc_aaa2", "verify_nc_aaa3"]
     for sid in verify_ids:
         store.append_message(sid, "user", "콧물", mark_needs_staff=False)
-        store.append_message(sid, "assistant", "전체메뉴에 카테고리 코감기약/알러지비염/알러지약/코세척제 클릭하시면 해당 약 및 가격 확인 가능합니다.")
+        store.append_message(sid, "assistant", "전체메뉴에 카테고리 코감기약/알러지비염/알러지약/코세척제 클릭하시면 해당 증상/약 및 가격 확인이 가능합니다.")
     real = "45479e2d-1111-2222-3333-444455556666"
     store.append_message(real, "user", "직원 연결해 주세요", mark_needs_staff=True)
 
