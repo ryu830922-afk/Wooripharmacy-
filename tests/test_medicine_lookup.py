@@ -961,18 +961,34 @@ def test_chat_html_has_lookup_emphasis_css_and_safe_renderer(client):
     # CSS — 전체메뉴는 한 사이즈 큰 빨간 글씨, 카테고리명은 진한 검은 글씨
     assert ".bubble .lookup-menu-emph { font-size: 1.15em; color: #dc2626; font-weight: 700; }" in html
     assert ".bubble .lookup-cat-emph { color: #111827; font-weight: 700; }" in html
+    # 말풍선 안 빨간 [전체메뉴] 는 누르면 전체메뉴 모달이 열리는 버튼 — 클릭 가능 표시(밑줄·손가락 커서)
+    assert ".bubble button.lookup-menu-emph {" in html
+    assert "cursor: pointer; text-decoration: underline; text-underline-offset: 2px;" in html
     # 어시스턴트 말풍선에서만 적용 (사용자·직원 말풍선은 그대로)
     assert 'bubble.innerHTML = formatReply(text, { lookupEmphasis: role === "assistant" });' in html
     assert "function emphasizeLookupReply(escapedLine, isBullet, isLookupReply)" in html
     # esc(escapeHtml) 적용 뒤에만 치환하고, '전체메뉴보기' 버튼 문구는 건드리지 않는다
     assert "esc(line)" in html
     assert "전체메뉴(?!보기)" in html
-    assert '<span class="lookup-menu-emph">전체메뉴</span>' in html
+    assert (
+        'const LOOKUP_MENU_BTN_HTML = \'<button type="button" class="lookup-menu-emph" '
+        'aria-label="전체메뉴 열기 — 눌러서 약 목록 보기">전체메뉴</button>\';'
+    ) in html
+    assert "escapedLine.replace(/전체메뉴(?!보기)/g, LOOKUP_MENU_BTN_HTML)" in html
     assert '<strong class="lookup-cat-emph">' in html
+    # 말풍선 안 [전체메뉴] 버튼 클릭 → 기존 전체메뉴보기 버튼과 같은 openMenu() 모달 열림
+    assert '$("chatList").addEventListener("click", (ev) => {' in html
+    assert 'ev.target.closest(".lookup-menu-emph, .menu-inline-btn")' in html
+    assert "if (menuLink) openMenu();" in html
     # 약 이름 조회 응답 형태(첫 줄 '전체메뉴에 아래 카테고리...' / '전체메뉴에 카테고리...')에만 카테고리 강조
     assert "isLookupReply = allowLookupEmphasis && /^전체메뉴에\\s*(?:아래\\s*카테고리|카테고리)/.test(raw);" in html
     # 한 줄 안내는 '... 클릭하시면'과 '... 에서 보시고'(조제약 안내) 둘 다 카테고리명을 강조한다
     assert "(?:클릭하시면|에서\\s*보시고)" in html
+
+
+LOOKUP_MENU_BTN = (
+    '<button type="button" class="lookup-menu-emph" aria-label="전체메뉴 열기 — 눌러서 약 목록 보기">전체메뉴</button>'
+)
 
 
 def _render_lookup_line_js_port(line: str, is_bullet: bool) -> str:
@@ -981,7 +997,7 @@ def _render_lookup_line_js_port(line: str, is_bullet: bool) -> str:
         line.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
         .replace('"', "&quot;").replace("'", "&#39;")
     )
-    out = re.sub(r"전체메뉴(?!보기)", '<span class="lookup-menu-emph">전체메뉴</span>', escaped)
+    out = re.sub(r"전체메뉴(?!보기)", LOOKUP_MENU_BTN, escaped)
     if is_bullet:
         target = re.match(r"^((?:성인|어린이)\s*\()(.+)(\)\s*:)", out)
         if target:
@@ -1006,7 +1022,7 @@ def _render_lookup_line_js_port(line: str, is_bullet: bool) -> str:
 def test_lookup_emphasis_rendering_matches_requested_style():
     # 덱시부프로펜 계열 — 카테고리별 두 줄
     assert _render_lookup_line_js_port(DEXIBUPROFEN_HEADER, False) == (
-        '<span class="lookup-menu-emph">전체메뉴</span>에 아래 카테고리 클릭하시면 덱시부프로펜 계열 약 및 가격 확인 가능합니다.'
+        LOOKUP_MENU_BTN + "에 아래 카테고리 클릭하시면 덱시부프로펜 계열 약 및 가격 확인 가능합니다."
     )
     assert _render_lookup_line_js_port("성인 (진통해열/소염제): 이지엔 6 프로, 탁센 덱시연질캡슐", True) == (
         '성인 (<strong class="lookup-cat-emph">진통해열/소염제</strong>): 이지엔 6 프로, 탁센 덱시연질캡슐'
@@ -1022,14 +1038,14 @@ def test_lookup_emphasis_rendering_matches_requested_style():
     assert _render_lookup_line_js_port(
         "전체메뉴에 카테고리 진통해열/소염제 클릭하시면 해당 약 및 가격 확인 가능합니다.", False
     ) == (
-        '<span class="lookup-menu-emph">전체메뉴</span>에 카테고리 '
+        LOOKUP_MENU_BTN + "에 카테고리 "
         '<strong class="lookup-cat-emph">진통해열/소염제</strong> 클릭하시면 해당 약 및 가격 확인 가능합니다.'
     )
     # 조제약 안내 한 줄 — '전체메뉴에 카테고리 {카테고리명}에서 보시고 ...' 도 카테고리명 검은 볼드
     assert _render_lookup_line_js_port(
         "전체메뉴에 카테고리 증상별15세이상성인조제약(전문의약품)에서 보시고 해당 증상 조제약으로 주문하시면 됩니다.", False
     ) == (
-        '<span class="lookup-menu-emph">전체메뉴</span>에 카테고리 '
+        LOOKUP_MENU_BTN + "에 카테고리 "
         '<strong class="lookup-cat-emph">증상별15세이상성인조제약(전문의약품)</strong>에서 보시고 해당 증상 조제약으로 주문하시면 됩니다.'
     )
     # '전체메뉴보기' 버튼 문구는 강조하지 않는다

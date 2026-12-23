@@ -112,6 +112,27 @@
   /* 약 이름 조회 응답 — '전체메뉴'는 한 사이즈 큰 빨간 글씨, 카테고리명은 진한 검은 글씨 */
   .bubble .lookup-menu-emph { font-size: 1.15em; color: #dc2626; font-weight: 700; }
   .bubble .lookup-cat-emph { color: #111827; font-weight: 700; }
+  /* 말풍선 안 빨간 [전체메뉴] — 누르면 바로 전체메뉴 모달이 열리는 버튼 (밑줄·손가락 커서로 클릭 가능함을 표시) */
+  .bubble button.lookup-menu-emph {
+    border: none; background: none; padding: 0 2px; margin: 0; font-family: inherit; line-height: inherit;
+    cursor: pointer; text-decoration: underline; text-underline-offset: 2px; text-decoration-thickness: 1.5px;
+    border-radius: 4px;
+  }
+  .bubble button.lookup-menu-emph:hover { color: #b91c1c; }
+  .bubble button.lookup-menu-emph:active { transform: scale(.96); }
+  .bubble button.lookup-menu-emph:focus-visible { outline: 2px solid #dc2626; outline-offset: 2px; }
+  /* 어시스턴트 말풍선 안 [📋 전체메뉴보기] — 누르면 바로 전체메뉴 모달이 열리는 인라인 버튼 칩 */
+  .bubble .menu-inline-btn {
+    display: inline-flex; align-items: center; gap: 2px;
+    margin: 1px; padding: 2px 9px; border-radius: 999px;
+    border: 1px solid #0f766e; background: var(--teal-soft); color: var(--teal-dark);
+    font-size: .95em; font-weight: 800; line-height: 1.35; font-family: inherit;
+    box-shadow: 0 2px 6px rgba(15,118,110,.22);
+    cursor: pointer; text-decoration: none; vertical-align: baseline;
+  }
+  .bubble .menu-inline-btn:hover { background: #d5efe9; }
+  .bubble .menu-inline-btn:active { transform: translateY(1px) scale(.97); box-shadow: 0 1px 2px rgba(15,118,110,.25); }
+  .bubble .menu-inline-btn:focus-visible { outline: 2px solid #0f766e; outline-offset: 2px; }
   .bubble code { background: rgba(15,118,110,.09); padding: 1px 5px; border-radius: 5px; font-size: 13px; }
   .msg.user .bubble code { background: rgba(255,255,255,.2); }
   /* 사장님이 /admin [AI 답변 설정]에서 저장한 첫 인사 공지 박스 */
@@ -270,14 +291,55 @@
     flex: 0 0 auto; padding: 8px 12px 0; background: #f8fafc;
     display: flex; flex-direction: column; gap: 8px;
   }
-  .menu-open-btn {
-    display: flex; align-items: center; justify-content: center; gap: 6px;
-    width: 100%; min-height: 46px; border: none; border-radius: 13px;
-    background: linear-gradient(135deg, #14b8a6, #0f766e); color: #fff;
-    font-size: 15px; font-weight: 800; letter-spacing: -.1px;
-    box-shadow: 0 4px 12px rgba(15,118,110,.22);
+  /* 버튼 바로 위 작은 안내 배지 — '여기를 눌러 주문하세요 ↓' (메뉴를 한 번 열면 이 탭에서는 숨김) */
+  .menu-hint-badge {
+    align-self: center; position: relative;
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 3px 11px; border-radius: 999px;
+    background: #fef3c7; border: 1px solid #f59e0b; color: #92400e;
+    font-size: 11.5px; font-weight: 800; letter-spacing: -.2px; line-height: 1.35; white-space: nowrap;
+    box-shadow: 0 2px 8px rgba(245,158,11,.28);
+    animation: menu-hint-bounce 1.4s ease-in-out infinite;
   }
-  .menu-open-btn:active { transform: scale(.985); }
+  .menu-hint-badge::after {
+    content: ""; position: absolute; left: 50%; top: 100%; transform: translateX(-50%);
+    border: 5px solid transparent; border-top-color: #f59e0b; border-bottom: none;
+  }
+  @keyframes menu-hint-bounce {
+    0%, 100% { transform: translateY(0); }
+    50% { transform: translateY(-4px); }
+  }
+  .menu-open-btn {
+    display: flex; align-items: center; justify-content: center; gap: 4px;
+    position: relative; overflow: hidden;
+    width: 100%; min-height: 48px; padding: 0 8px; border: none; border-radius: 13px;
+    background: linear-gradient(135deg, #14b8a6, #0f766e); color: #fff;
+    font-size: clamp(12.5px, 3.8vw, 15px); font-weight: 800; letter-spacing: -.2px; white-space: nowrap;
+    box-shadow: 0 3px 10px rgba(15,118,110,.28), inset 0 1px 0 rgba(255,255,255,.28);
+    animation: menu-open-pulse 2.4s ease-in-out infinite;
+  }
+  /* 은은한 반짝임 — 버튼 위를 천천히 훑고 지나간다 */
+  .menu-open-btn::after {
+    content: ""; position: absolute; top: 0; left: -60%; width: 40%; height: 100%;
+    background: linear-gradient(100deg, transparent, rgba(255,255,255,.38), transparent);
+    transform: skewX(-18deg); pointer-events: none;
+    animation: menu-open-shine 3.4s ease-in-out infinite;
+  }
+  @keyframes menu-open-pulse {
+    0%, 100% { box-shadow: 0 3px 10px rgba(15,118,110,.28), inset 0 1px 0 rgba(255,255,255,.28); }
+    50% { box-shadow: 0 5px 16px rgba(15,118,110,.46), inset 0 1px 0 rgba(255,255,255,.4); }
+  }
+  @keyframes menu-open-shine {
+    0%, 55% { left: -60%; }
+    85%, 100% { left: 130%; }
+  }
+  .menu-open-btn:active {
+    transform: translateY(2px) scale(.99);
+    box-shadow: 0 1px 4px rgba(15,118,110,.3); animation: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .menu-open-btn, .menu-open-btn::after, .menu-hint-badge { animation: none !important; }
+  }
   /* 🛒 지금 주문할게요 · 👋 다음에 주문할게요 — 모바일에서 바로 보이는 두 버튼 */
   .menu-quick-row { display: flex; gap: 8px; }
   .menu-quick-btn {
@@ -655,7 +717,8 @@
   </div>
 
   <div class="menu-bar">
-    <button id="openMenuBtn" class="menu-open-btn" type="button" aria-label="전체메뉴보기 — 배달K 카테고리별 약 바로 담기">📋 전체메뉴보기</button>
+    <div id="menuHintBadge" class="menu-hint-badge" role="note">여기를 눌러 주문하세요 ↓</div>
+    <button id="openMenuBtn" class="menu-open-btn" type="button" aria-label="전체메뉴보기 — 눌러서 주문하기, 배달K 카테고리별 약 바로 담기">📋 전체메뉴보기 (눌러서 주문하기) ›</button>
     <div class="menu-quick-row">
       <button id="orderNowBtn" class="menu-quick-btn order" type="button" aria-label="지금 주문할게요 — 장바구니에 담긴 약으로 주문서 열기">🛒 지금 주문할게요</button>
       <button id="leaveChatBtn" class="menu-quick-btn leave" type="button" aria-label="다음에 주문할게요 — 주문 종료">👋 다음에 주문할게요</button>
@@ -1237,11 +1300,17 @@
 
   // ---- markdown-lite (escape first, then format) ----
   // 약 이름 조회 응답(전체메뉴 카테고리 안내)만 — escapeHtml(esc)로 이스케이프한 뒤 안전한 패턴만 강조한다.
-  //   - '전체메뉴' (버튼 문구 '전체메뉴보기' 는 제외): 한 사이즈 큰 빨간 글씨 (.lookup-menu-emph)
+  //   - '전체메뉴' (버튼 문구 '전체메뉴보기' 는 제외): 한 사이즈 큰 빨간 글씨 + 누르면 바로 전체메뉴 모달이 열리는 버튼 (.lookup-menu-emph)
   //   - 카테고리명: 진한 검은 글씨 (.lookup-cat-emph)
+  const LOOKUP_MENU_BTN_HTML = '<button type="button" class="lookup-menu-emph" aria-label="전체메뉴 열기 — 눌러서 약 목록 보기">전체메뉴</button>';
+  // 말풍선 안 [📋 전체메뉴보기] / [전체메뉴보기] → 누르면 바로 전체메뉴 모달이 열리는 버튼 칩
+  const MENU_INLINE_BTN_HTML = '<button type="button" class="menu-inline-btn" aria-label="전체메뉴보기 — 눌러서 주문하기">📋 전체메뉴보기</button>';
+  function linkifyMenuButtonText(escapedLine) {
+    return escapedLine.replace(/\[\s*(?:📋\s*)?전체메뉴보기\s*\]/g, MENU_INLINE_BTN_HTML);
+  }
   function emphasizeLookupReply(escapedLine, isBullet, isLookupReply) {
     if (!isLookupReply) return escapedLine;
-    let out = escapedLine.replace(/전체메뉴(?!보기)/g, '<span class="lookup-menu-emph">전체메뉴</span>');
+    let out = escapedLine.replace(/전체메뉴(?!보기)/g, LOOKUP_MENU_BTN_HTML);
     if (isBullet) {
       // '성인 (카테고리명): 약1, 약2' · '어린이 (카테고리명): 약' (대상별 표시)
       const target = out.match(/^((?:성인|어린이)\s*\()(.+)(\)\s*:)/);
@@ -1270,13 +1339,15 @@
     const lines = raw.split("\n");
     let html = "";
     let inList = false;
-    const inline = (line, isBullet) => emphasizeLookupReply(
-      esc(line)
+    const inline = (line, isBullet) => {
+      const escaped = esc(line)
         .replace(/`([^`]+)`/g, "<code>$1</code>")
-        .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>"),
-      !!isBullet,
-      isLookupReply
-    );
+        .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+      const emphasized = emphasizeLookupReply(escaped, !!isBullet, isLookupReply);
+      // 어시스턴트 말풍선 안 [📋 전체메뉴보기] · [전체메뉴보기] 문구 → 누르면 바로 전체메뉴 모달이 열리는 버튼
+      // (esc() 로 이스케이프한 뒤에만 치환하므로 사용자 입력이 태그로 살아나지 않는다)
+      return allowLookupEmphasis ? linkifyMenuButtonText(emphasized) : emphasized;
+    };
     for (const line of lines) {
       const trimmed = line.trim();
       const bullet = trimmed.match(/^[-•*]\s+(.*)$/);
@@ -2153,7 +2224,26 @@
   let menuCategories = null;          // /api/menu 카테고리 목록 (열 때마다 최신으로 갱신)
   let menuView = { category: null, items: [], search: "", loading: false, error: "", token: 0 };
 
+  // 💬 버튼 위 '여기를 눌러 주문하세요 ↓' 안내 배지 — 메뉴를 한 번 열면 이 탭(세션) 동안 숨긴다.
+  //    새 탭·새 손님에게는 다시 보인다 (sessionStorage).
+  const MENU_HINT_KEY = "woori_menu_hint_hidden";
+
+  function hideMenuHint() {
+    const badge = $("menuHintBadge");
+    if (badge) badge.classList.add("hidden");
+    try { sessionStorage.setItem(MENU_HINT_KEY, "1"); } catch (e) { /* 저장 실패해도 이번 화면에서는 숨김 */ }
+  }
+
+  function applyMenuHintState() {
+    const badge = $("menuHintBadge");
+    if (!badge) return;
+    let hidden = false;
+    try { hidden = sessionStorage.getItem(MENU_HINT_KEY) === "1"; } catch (e) { hidden = false; }
+    badge.classList.toggle("hidden", hidden);
+  }
+
   function openMenu() {
+    hideMenuHint();
     $("menuModal").classList.remove("hidden");
     document.body.style.overflow = "hidden";
     // 받아둔 카테고리 목록이 있으면 바로 보여주고, 최신 목록을 조용히 다시 받는다.
@@ -4168,6 +4258,11 @@
   $("productGuideModal").addEventListener("click", (ev) => { if (ev.target === $("productGuideModal")) closeProductGuide(); });
   // 📋 전체메뉴보기 모달
   $("openMenuBtn").addEventListener("click", openMenu);
+  // 💬 안내 말풍선 안 빨간 [전체메뉴]·[📋 전체메뉴보기] 버튼을 눌러도 바로 전체메뉴 모달이 열린다 (button 이라 키보드 Enter/Space 도 기본 클릭)
+  $("chatList").addEventListener("click", (ev) => {
+    const menuLink = ev.target && ev.target.closest ? ev.target.closest(".lookup-menu-emph, .menu-inline-btn") : null;
+    if (menuLink) openMenu();
+  });
   // 🛒 지금 주문할게요 · 👋 다음에 주문할게요 버튼
   $("orderNowBtn").addEventListener("click", handleOrderNow);
   $("leaveChatBtn").addEventListener("click", leaveChat);
@@ -4201,6 +4296,7 @@
   setOrderType("delivery");
   renderCart();
   renderQuickReplies(DEFAULT_QUICK_REPLIES);
+  applyMenuHintState();
   sessionId = getOrCreateSessionId();
   loadShop().then(() => { addWelcome(); return restoreChatSession(); });
   loadStatus();

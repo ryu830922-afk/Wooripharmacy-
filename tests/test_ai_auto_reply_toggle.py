@@ -208,6 +208,12 @@ def test_off_free_text_skips_claude_and_registers_staff_waiting(client, ai_off_d
     assert data["needs_staff"] is True
     assert data["reply"] == ai_chat.STAFF_REPLY_OFF_GUIDE_MESSAGE
     assert "문의가 접수되었습니다" in data["reply"] and "전체메뉴보기" in data["reply"]
+    # 2026-12-23 연욱님 요청 — 바로 전체메뉴보기를 누르게 하는 문구
+    assert data["reply"] == (
+        "문의가 접수되었습니다. 약국 직원이 확인 후 곧 답변드리겠습니다.\n"
+        "바로 주문하시려면 [📋 전체메뉴보기] 눌러 이용해 주세요."
+    )
+    assert "아래 [📋 전체메뉴보기]를 이용해 주세요" not in data["reply"]
     assert isinstance(data["user_message_id"], int) and isinstance(data["assistant_message_id"], int)
     # Claude·배달K 어느 쪽도 호출되지 않는다 (크레딧 소모 0)
     assert fake.messages.calls == []

@@ -572,3 +572,86 @@ def test_chat_page_pickup_has_no_min_order_limit_but_delivery_keeps_100000(clien
     # 포장 선택 시 남아 있던 최소주문금액 부족 안내는 지운다.
     assert 'if (selected === "pickup" && errNode && errNode.textContent.indexOf("최소 주문금액") !== -1) showFormError("");' in html
 
+
+def test_chat_menu_button_emphasis_label_shadow_and_active_effect(client):
+    """/chat 하단 [전체메뉴보기] 버튼 — 문구·입체 그림자·눌리는 효과·은은한 반짝임(모션 최소화 존중)."""
+    html = client.get("/chat").text
+    # 버튼 문구 — 누르면 주문하는 버튼임을 글이름으로 명시
+    assert "📋 전체메뉴보기 (눌러서 주문하기) ›" in html
+    assert 'aria-label="전체메뉴보기 — 눌러서 주문하기, 배달K 카테고리별 약 바로 담기"' in html
+    # 기존 버튼 연결·기존 문구 접두사 유지
+    assert 'id="openMenuBtn"' in html
+    assert '$("openMenuBtn").addEventListener("click", openMenu);' in html
+    # 모바일 320~360px 한 줄 — clamp 폰트·nowrap·여백
+    assert "font-size: clamp(12.5px, 3.8vw, 15px);" in html
+    assert "white-space: nowrap;" in html
+    # 입체 그림자 + 클릭 시 살짝 눌리는 tactile 효과
+    assert "box-shadow: 0 3px 10px rgba(15,118,110,.28), inset 0 1px 0 rgba(255,255,255,.28);" in html
+    assert ".menu-open-btn:active {" in html
+    assert "transform: translateY(2px) scale(.99);" in html
+    # 은은한 펄스·반짝임과 prefers-reduced-motion 존중
+    assert "@keyframes menu-open-pulse {" in html
+    assert "@keyframes menu-open-shine {" in html
+    assert ".menu-open-btn::after {" in html
+    assert "@media (prefers-reduced-motion: reduce) {" in html
+    assert ".menu-open-btn, .menu-open-btn::after, .menu-hint-badge { animation: none !important; }" in html
+    # 기존 두 버튼(지금 주문할게요 · 다음에 주문할게요)은 그대로
+    assert "🛒 지금 주문할게요" in html and "👋 다음에 주문할게요" in html
+    assert '$("orderNowBtn").addEventListener("click", handleOrderNow);' in html
+    assert '$("leaveChatBtn").addEventListener("click", leaveChat);' in html
+
+
+def test_chat_menu_hint_badge_above_button_and_hides_after_open(client):
+    """/chat [전체메뉴보기] 버튼 바로 위 '여기를 눌러 주문하세요 ↓' 배지 — 한 번 열면 세션 동안 숨김."""
+    html = client.get("/chat").text
+    # 배지 문구·위치 (버튼 바로 위, 버튼보다 먼저)
+    assert 'id="menuHintBadge"' in html
+    assert "여기를 눌러 주문하세요 ↓" in html
+    assert html.index('id="menuHintBadge"') < html.index('id="openMenuBtn"')
+    # 작고 선명한 배지 + 아래를 가리키는 꼬리 + 은은한 상하 바운스
+    assert ".menu-hint-badge {" in html
+    assert "animation: menu-hint-bounce 1.4s ease-in-out infinite;" in html
+    assert "@keyframes menu-hint-bounce {" in html
+    assert ".menu-hint-badge::after {" in html
+    # 숨김 로직 — 메뉴를 열면(버튼·말풍선 빨간 [전체메뉴] 어느쪽이든 openMenu) 숨기고 sessionStorage 에 기억
+    assert 'const MENU_HINT_KEY = "woori_menu_hint_hidden";' in html
+    assert "function hideMenuHint()" in html
+    assert "function applyMenuHintState()" in html
+    assert "sessionStorage.setItem(MENU_HINT_KEY, \"1\")" in html
+    assert "sessionStorage.getItem(MENU_HINT_KEY) === \"1\"" in html
+    assert "badge.classList.add(\"hidden\")" in html
+    open_menu = html[html.index("function openMenu() {"):html.index("function closeMenu() {")]
+    assert open_menu.index("hideMenuHint();") < open_menu.index('$("menuModal").classList.remove("hidden");')
+    # 페이지 초기화 시 저장된 숨김 상태 반영 (새 탭에서는 다시 보임)
+    assert "renderQuickReplies(DEFAULT_QUICK_REPLIES);\n  applyMenuHintState();" in html
+
+
+def test_chat_assistant_bubble_menu_button_text_is_clickable(client):
+    """/chat 어시스턴트 말풍선 안 [📋 전체메뉴보기] → 누르면 바로 전체메뉴 모달이 열리는 버튼(칩)으로 렌더."""
+    import ai_chat
+
+    html = client.get("/chat").text
+    # 직원 접수 안내 문구(ai_chat)에 [📋 전체메뉴보기] 가 들어 있다
+    assert "문의가 접수되었습니다. 약국 직원이 확인 후 곧 답변드리겠습니다.\n" in ai_chat.STAFF_REPLY_OFF_GUIDE_MESSAGE
+    assert "바로 주문하시려면 [📋 전체메뉴보기] 눌러 이용해 주세요." in ai_chat.STAFF_REPLY_OFF_GUIDE_MESSAGE
+    # esc() 이스케이프 뒤에만 안전한 패턴([📋 전체메뉴보기] · [전체메뉴보기])을 버튼으로 치환
+    assert (
+        'const MENU_INLINE_BTN_HTML = \'<button type="button" class="menu-inline-btn" '
+        'aria-label="전체메뉴보기 — 눌러서 주문하기">📋 전체메뉴보기</button>\';'
+    ) in html
+    assert "function linkifyMenuButtonText(escapedLine)" in html
+    assert "return escapedLine.replace(" in html
+    assert r"(?:📋\s*)?전체메뉴보기\s*\]/g, MENU_INLINE_BTN_HTML);" in html
+    # 어시스턴트 말풍선에서만 적용 (esc → 강조 → 버튼 치환)
+    assert "const emphasized = emphasizeLookupReply(escaped, !!isBullet, isLookupReply);" in html
+    assert "return allowLookupEmphasis ? linkifyMenuButtonText(emphasized) : emphasized;" in html
+    # 인라인 버튼 칩 스타일 (누를 수 있는 버튼임이 보이도록 테두리·그림자·:active)
+    assert ".bubble .menu-inline-btn {" in html
+    assert "cursor: pointer; text-decoration: none; vertical-align: baseline;" in html
+    assert ".bubble .menu-inline-btn:active {" in html
+    # 클릭(및 button 이라 키보드 Enter/Space) → 전체메뉴보기 버튼과 같은 openMenu() → 툴팀 배지 숨김
+    assert 'ev.target.closest(".lookup-menu-emph, .menu-inline-btn")' in html
+    assert "if (menuLink) openMenu();" in html
+    open_menu = html[html.index("function openMenu() {"):html.index("function closeMenu() {")]
+    assert "hideMenuHint();" in open_menu
+
