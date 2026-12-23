@@ -572,6 +572,23 @@
     border: 1px solid #99d5cc; color: var(--teal-dark); font-size: 12.5px; font-weight: 800; line-height: 1.45;
   }
   .tracker-meta { font-size: 11.5px; color: var(--muted); margin-top: 8px; }
+  .tracker-add-notice { margin-top: 10px; padding: 7px 10px; border-radius: 10px; background: var(--teal-soft); color: var(--teal-dark); font-size: 12px; font-weight: 700; text-align: center; line-height: 1.4; }
+  .tracker-add-notice:empty { display: none; }
+  .tracker-add-notice.closed { background: var(--amber-soft); color: var(--amber); }
+  /* ➕ 약 추가 모드 (전체메뉴·장바구니 배너 + 합산 자동 계산 미리보기) */
+  .add-mode-banner { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 8px 0 0; padding: 8px 10px; border-radius: 11px; background: var(--teal-soft); color: var(--teal-dark); font-size: 12.5px; font-weight: 800; line-height: 1.4; }
+  .add-mode-banner .add-mode-text { flex: 1 1 auto; min-width: 0; }
+  .add-mode-banner .add-mode-cancel { flex: 0 0 auto; border: 1px solid #99d5cc; background: #fff; color: var(--teal-dark); border-radius: 8px; padding: 5px 8px; font-size: 11.5px; font-weight: 700; }
+  .add-order-preview { margin-top: 10px; padding: 10px 12px; border: 1.5px solid #99d5cc; border-radius: 13px; background: #f0fbf8; font-size: 13px; }
+  .add-order-preview .ap-title { font-weight: 800; color: var(--teal-dark); margin-bottom: 6px; font-size: 13px; }
+  .add-order-preview .ap-row { display: flex; justify-content: space-between; gap: 10px; margin: 4px 0; }
+  .add-order-preview .ap-row span:first-child { color: var(--muted); }
+  .add-order-preview .ap-row b { text-align: right; }
+  .add-order-preview .ap-row b.free { color: var(--teal-dark); }
+  .add-order-preview .ap-sum { padding-top: 5px; border-top: 1px dashed #99d5cc; }
+  .add-order-preview .ap-total { margin-top: 6px; padding-top: 6px; border-top: 1.5px solid #99d5cc; font-size: 14.5px; font-weight: 800; color: var(--teal-dark); }
+  .add-order-preview .ap-note { margin-top: 5px; font-size: 11.5px; color: var(--muted); line-height: 1.45; }
+  .add-order-preview .ap-free-note { color: var(--teal-dark); font-weight: 800; }
   /* 🛵 배달 기사님 실시간 위치 (주문 진행 상태 모달) */
   .tr-tracking { margin-top: 10px; padding: 10px; border: 1px solid #bfdbfe; background: #eff6ff; border-radius: 12px; display: flex; flex-direction: column; gap: 7px; }
   .tr-tracking-title { font-size: 12.5px; font-weight: 800; color: #1e40af; }
@@ -773,8 +790,11 @@
     <button id="drawerClose" class="icon-btn" type="button" aria-label="닫기">✕</button>
   </div>
   <div class="drawer-body">
+    <div id="drawerAddBanner" class="add-mode-banner hidden" role="status" aria-live="polite"></div>
     <div id="cartItems"></div>
     <div id="cartTotals" class="totals hidden"></div>
+    <div id="addOrderPreview" class="add-order-preview hidden" role="status" aria-live="polite"></div>
+    <div id="addOrderError" class="form-error hidden" role="alert"></div>
 
     <form id="orderForm" class="form-grid" novalidate>
       <div class="field">
@@ -894,9 +914,9 @@
       <a id="trTrackingLink" class="tr-tracking-link hidden" target="_blank" rel="noopener noreferrer">🛵 그랩/배달 기사 실시간 위치 보기</a>
       <div id="trTrackingEmpty" class="tr-tracking-empty hidden">🛵 기사님이 위치 공유를 시작하면 여기에 표시돼요.</div>
     </div>
+    <div id="trAddNotice" class="tracker-add-notice" aria-live="polite"></div>
     <div class="modal-actions">
-      <button id="trRefresh" class="ghost-btn" type="button">지금 확인</button>
-      <button id="trClose" class="primary-btn slim" type="button">새 주문하기</button>
+      <button id="trAddBtn" class="primary-btn slim" type="button" disabled>약 추가</button>
     </div>
   </div>
 </div>
@@ -959,6 +979,7 @@
       </div>
       <button id="menuClose" class="icon-btn" type="button" aria-label="전체메뉴 닫기">✕</button>
     </div>
+    <div id="menuAddBanner" class="add-mode-banner hidden" style="margin:8px 16px 0" role="status" aria-live="polite"></div>
     <div id="menuBody" class="menu-body"></div>
     <div class="menu-foot">
       <button id="menuCartBtn" class="primary-btn" type="button">🛒 장바구니 보기</button>
@@ -1077,6 +1098,8 @@
   }
   const CART_KEY = "woori_cart_v1";
   const ORDER_KEY = "woori_order_v1";
+  // ⏱️ 주문 시각(created_at)으로부터 10분 이내에만 '약 추가' 가능
+  const ADD_MEDICINE_WINDOW_MS = 10 * 60 * 1000;
   // 우리약국 자체 주문 정책 (서버 shop_policy.py 와 같은 내용 — 매장 정보를 못 불러와도 안내한다)
   const DELIVERY_FEE_TEXT = "호치민 전역 배달 가능 · 2.5km 이내 무료 · 지정 구역 500,000동 이상 무료 · 그 외 도로거리 2.5km 초과 시 기본 30,000동 + 추가 2km당 10,000동 · 빈홈 그랜드파크 80,000동 · 지정 무료구역 500,000동 미만 시 최대 100,000동";
   const MIN_ORDER_VND = 100000;
@@ -1168,7 +1191,11 @@
   let aiAutoReplyEnabled = false; // /api/shop 이 준 전역 AI 자동 답변 스위치 (기본 OFF = 빠른질문만 AI 답변)
   let aiConfigured = true;
   let sending = false;
-  let tracker = { orderId: null, token: null, order: null, timer: null, finishedNotified: new Set() };
+  let tracker = { orderId: null, token: null, order: null, timer: null, addTimer: null, finishedNotified: new Set() };
+  // ➕ 약 추가 모드 — 주문 진행 상태 모달의 [약 추가]로 들어가면 주문번호·토큰·주문 스냅샷을 보관한다.
+  let addToOrder = null;           // { orderNo, token, order, createdAt }
+  let addModeTimer = null;         // 1초마다 남은 시간·배너 갱신
+  let addPreview = { key: "", loading: false, fee: null, reason: "" };
   let optionPicker = null;     // 옵션 선택 시트 상태 {product, groups, single[], multi[], note}
   let orderCountdown = null;   // ⏱️ 3초 주문 취소 유예 상태 { phase: "counting"|"sending", tickTimer, doneTimer, deadline, resolve }
   let chatPhoto = null;        // 채팅 입력창에 첨부한 사진 {dataUrl, mediaType, bytes}
@@ -3035,6 +3062,12 @@
       box.appendChild(el("div", "cart-empty", "장바구니가 비어 있어요.\n아래 [📋 전체메뉴보기]에서 약을 골라 [담기]를 누르거나, AI 상담 상품 카드의 [담기]를 눌러 주세요."));
       totals.classList.add("hidden");
       $("orderSubmit").disabled = true;
+      if (addToOrder) {
+        updateAddModeBanners();
+        ensureAddOrderPreview();
+        renderAddOrderPreview();
+        $("orderSubmit").textContent = "약 추가 접수하기";
+      }
       return;
     }
     $("orderSubmit").disabled = false;
@@ -3092,6 +3125,16 @@
     });
 
     const pickup = isPickupOrder();
+    if (addToOrder) {
+      // ➕ 약 추가 모드 — 일반 장바구니 합계 대신 기존 주문과의 합산 미리보기를 보여 준다.
+      totals.classList.add("hidden");
+      updateAddModeBanners();
+      ensureAddOrderPreview();
+      renderAddOrderPreview();
+      $("orderSubmit").disabled = false;
+      $("orderSubmit").textContent = "약 추가 접수하기";
+      return;
+    }
     const delivery = (shopInfo && shopInfo.delivery) || {};
     const minOrder = Math.max(MIN_ORDER_VND, Number(delivery.min_order_vnd || 0));
     const subtotal = cartSubtotal();
@@ -3136,6 +3179,12 @@
     $("cartDrawer").classList.remove("hidden");
     renderCart();
     document.body.style.overflow = "hidden";
+    if (addToOrder) {
+      updateAddModeBanners();
+      showFormError("");
+      showAddOrderError("");
+      return;
+    }
     // 영업시간 외에는 주문서를 열거나 [주문 접수하기]를 누르면 안내하고 접수를 막는다.
     // (영업시간 외·일요일에는 주문 접수는 어렵다고 안내한다)
     showFormError(shopOpen === false ? CLOSED_HOURS_ORDER_MESSAGE : "");
@@ -3945,6 +3994,7 @@
 
   async function submitOrder() {
     if (orderCountdown) return;   // ⏱️ 3초 카운트다운·접수 진행 중에는 중복 제출을 무시한다
+    if (addToOrder) { await submitAddItems(); return; }   // ➕ 약 추가 모드 — 일반 신규 주문 대신 기존 주문에 합산
     showFormError("");
     if (shopOpen === false) { showFormError(CLOSED_HOURS_ORDER_MESSAGE); return; }
     if (!cart.length) { showFormError("장바구니가 비어 있어요. 상품을 먼저 담아주세요."); return; }
@@ -4120,6 +4170,78 @@
     }
   }
 
+  // ➕ 약 추가 모드 접수 — POST /api/orders/{order_no}/add-items (서버가 합산·배달비 재계산)
+  async function submitAddItems() {
+    if (!addToOrder) return;
+    showFormError("");
+    showAddOrderError("");
+    if (!cart.length) { showAddOrderError("추가할 약을 먼저 담아주세요."); return; }
+    const remaining = addToOrderRemainingMs();
+    if (remaining == null || remaining <= 0) { expireAddToOrder(); return; }
+    const mode = addToOrder;
+    const items = cart.map((it) => {
+      const item = {
+        id: it.id, name: it.name, price_vnd: Number(it.price_vnd), qty: Number(it.qty),
+        unit_price_vnd: unitPriceOf(it), options_extra_vnd: Number(it.options_extra_vnd || 0),
+        options_text: it.options_text || "", option_note: it.option_note || "",
+        category_name: it.category_name || ""
+      };
+      if (Array.isArray(it.selected_options) && it.selected_options.length) item.selected_options = it.selected_options;
+      return item;
+    });
+    const btn = $("orderSubmit");
+    btn.disabled = true;
+    btn.textContent = "약 추가 접수 중…";
+    try {
+      const resp = await fetch("/api/orders/" + encodeURIComponent(mode.orderNo) + "/add-items", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: mode.token, items: items })
+      });
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok || !data || !data.ok) {
+        const msg = (data && (data.message || data.error)) || "약 추가에 실패했어요. 잠시 후 다시 시도해 주세요.";
+        if (data && data.code === "add_window_expired") { expireAddToOrder(); return; }
+        showAddOrderError(msg);
+        return;
+      }
+      const updatedOrder = data.order || null;
+      const bd = data.breakdown || {};
+      cart = [];
+      saveCart();
+      addToOrder = null;
+      stopAddModeTimer();
+      addPreview = { key: "", loading: false, fee: null, reason: "" };
+      updateAddModeBanners(0);
+      resetAddOrderUI();
+      renderCart();
+      closeDrawer();
+      const fee = Number(bd.delivery_fee || 0);
+      const isPickup = !!updatedOrder && updatedOrder.order_type === "pickup";
+      const feeText = fee > 0 ? fmtVnd(fee) : (isPickup ? "0동 (포장·방문예약)" : "0동 (무료 적용!)");
+      const totalVnd = bd.total != null ? Number(bd.total) : Number((updatedOrder && updatedOrder.total_vnd) || 0);
+      const lines = [
+        "➕ 약 추가가 접수되었습니다 · 주문번호 " + mode.orderNo,
+        "기존 약값 " + fmtVnd(bd.previous_subtotal || 0) + " + 추가 약값 " + fmtVnd(bd.added_subtotal || 0) + " = 합산 약값 " + fmtVnd(bd.combined_subtotal || 0),
+        "배달비 " + feeText,
+        "총 금액 " + fmtVnd(totalVnd)
+      ];
+      if (fee === 0 && !isPickup) lines.push("🎉 배달비 무료 적용 — 약값만 결제하세요!");
+      const msg = lines.join("\n");
+      addMessage("assistant", msg);
+      history.push({ role: "assistant", content: msg });
+      toast("약 추가 완료 · 총 금액 " + fmtVnd(totalVnd));
+      startTracker(mode.orderNo, mode.token, updatedOrder);
+    } catch (err) {
+      showAddOrderError("네트워크 연결이 원활하지 않아요. 다시 시도해 주세요.");
+    } finally {
+      if (addToOrder === mode) {
+        btn.disabled = cart.length === 0;
+        btn.textContent = "약 추가 접수하기";
+      }
+    }
+  }
+
   // ---- order tracker ----
   function saveTracker() {
     try {
@@ -4142,11 +4264,13 @@
     pollOrder();
     if (tracker.timer) clearInterval(tracker.timer);
     tracker.timer = setInterval(pollOrder, 5000);
+    startTrackerAddTimer();
   }
 
   function stopTracker(clearSaved) {
     if (tracker.timer) clearInterval(tracker.timer);
     tracker.timer = null;
+    stopTrackerAddTimer();
     destroyTrackerMap();
     const trBox = $("trTracking");
     if (trBox) trBox.classList.add("hidden");
@@ -4158,6 +4282,17 @@
     }
   }
 
+  // '약 추가' — 주문 진행 상태 모달만 닫는다. 주문 저장 정보와 5초 폴링(tracker.timer)은 그대로 유지해
+  // 진행 중인 주문 추적이 끊기지 않게 한다 (예전 '새 주문하기'처럼 stopTracker(true)로 지우지 않는다).
+  function hideTrackerForAddMedicine() {
+    destroyTrackerMap();
+    const trBox = $("trTracking");
+    if (trBox) trBox.classList.add("hidden");
+    $("tracker").classList.add("hidden");
+    document.body.style.overflow = "";
+    stopTrackerAddTimer();
+  }
+
   async function pollOrder() {
     if (!tracker.orderId || !tracker.token) return;
     try {
@@ -4166,6 +4301,7 @@
       const data = await resp.json().catch(() => null);
       if (data && data.ok && data.order) {
         tracker.order = data.order;
+        if (addToOrder && addToOrder.orderNo === tracker.orderId) addToOrder.order = data.order;
         applyTrackerTime(data.server_time);
         renderTracker();
         if (data.order.status === "completed" || data.order.status === "cancelled") {
@@ -4319,13 +4455,276 @@
   }
 
   let trackerCheckedAt = "";
+  let trackerServerOffsetMs = 0;   // 서버 시각 - 기기 시각 (기기 시계가 틀려도 남은 시간이 정확하도록)
   function applyTrackerTime(serverTime) {
     trackerCheckedAt = serverTime ? String(serverTime).replace("T", " ").slice(0, 19) : "";
+    const serverMs = serverTime ? Date.parse(String(serverTime)) : NaN;
+    if (isFinite(serverMs)) trackerServerOffsetMs = serverMs - Date.now();
+  }
+
+  // ⏱️ 약 추가 가능 시간 — 서버가 준 주문 시각(order.created_at) 기준으로 남은 시간(ms)을 계산한다.
+  //    created_at 은 "2026-12-23T13:29:00+07:00" 형식이라 새로고침해도 남은 시간이 초기화되지 않는다.
+  function orderAddRemainingMs(order) {
+    const raw = order && order.created_at ? String(order.created_at).trim() : "";
+    if (!raw) return null;
+    const createdMs = Date.parse(raw.indexOf("T") >= 0 ? raw : raw.replace(" ", "T"));
+    if (!isFinite(createdMs)) return null;
+    return createdMs + ADD_MEDICINE_WINDOW_MS - (Date.now() + trackerServerOffsetMs);
+  }
+
+  function trackerAddRemainingMs() {
+    return orderAddRemainingMs(tracker.order);
+  }
+
+  function formatTrackerRemaining(ms) {
+    const totalSec = Math.max(0, Math.ceil(ms / 1000));
+    const mm = Math.floor(totalSec / 60);
+    const ss = String(totalSec % 60).padStart(2, "0");
+    return mm + ":" + ss;
+  }
+
+  function stopTrackerAddTimer() {
+    if (tracker.addTimer) clearInterval(tracker.addTimer);
+    tracker.addTimer = null;
+  }
+
+  function startTrackerAddTimer() {
+    stopTrackerAddTimer();
+    tracker.addTimer = setInterval(updateTrackerAddWindow, 1000);
+  }
+
+  function updateTrackerAddWindow() {
+    const btn = $("trAddBtn");
+    const notice = $("trAddNotice");
+    if (!btn || !notice) return;
+    const remaining = trackerAddRemainingMs();
+    if (remaining == null) {
+      btn.disabled = true;
+      btn.textContent = "약 추가";
+      notice.textContent = "약 추가 가능 시간을 확인하고 있어요…";
+      notice.classList.remove("closed");
+      return;
+    }
+    if (remaining > 0) {
+      btn.disabled = false;
+      btn.textContent = "약 추가";
+      notice.textContent = "주문 후 10분 이내 약 추가 가능 · " + formatTrackerRemaining(remaining) + " 남음";
+      notice.classList.remove("closed");
+      return;
+    }
+    btn.disabled = true;
+    btn.textContent = "약 추가 마감";
+    notice.textContent = "주문 후 10분이 지나 약 추가가 마감되었습니다.";
+    notice.classList.add("closed");
+    stopTrackerAddTimer();
+  }
+
+  // '약 추가' 클릭 — 남은 시간을 한 번 더 확인한 뒤, 10분 이내면 진행 상태 모달을 닫고 약 추가 모드로 전체메뉴를 연다.
+  function handleTrackerAddMedicine() {
+    const remaining = trackerAddRemainingMs();
+    if (remaining == null || remaining <= 0) {
+      updateTrackerAddWindow();
+      return;
+    }
+    enterAddToOrder();
+  }
+
+  // ---- ➕ 약 추가 모드 (주문 후 10분 이내) ----
+  function addToOrderRemainingMs() {
+    return addToOrder ? orderAddRemainingMs(addToOrder.order) : null;
+  }
+
+  function stopAddModeTimer() {
+    if (addModeTimer) clearInterval(addModeTimer);
+    addModeTimer = null;
+  }
+
+  function startAddModeTimer() {
+    stopAddModeTimer();
+    addModeTimer = setInterval(() => {
+      if (!addToOrder) { stopAddModeTimer(); return; }
+      const remaining = addToOrderRemainingMs();
+      if (remaining == null || remaining <= 0) { expireAddToOrder(); return; }
+      updateAddModeBanners(remaining);
+    }, 1000);
+  }
+
+  function renderAddModeBanner(box, remaining) {
+    if (!box) return;
+    box.innerHTML = "";
+    if (!addToOrder) { box.classList.add("hidden"); return; }
+    box.classList.remove("hidden");
+    box.appendChild(el("span", "add-mode-text", "➕ 주문번호 " + addToOrder.orderNo + "에 약 추가 중 · 남은 시간 " + formatTrackerRemaining(remaining)));
+    const cancel = el("button", "add-mode-cancel", "취소");
+    cancel.type = "button";
+    cancel.addEventListener("click", cancelAddToOrder);
+    box.appendChild(cancel);
+  }
+
+  function updateAddModeBanners(remainingOverride) {
+    const remaining = remainingOverride !== undefined ? remainingOverride : addToOrderRemainingMs();
+    const secs = remaining == null ? 0 : remaining;
+    renderAddModeBanner($("menuAddBanner"), secs);
+    renderAddModeBanner($("drawerAddBanner"), secs);
+  }
+
+  function resetAddOrderUI() {
+    const form = $("orderForm");
+    if (form) form.classList.remove("hidden");
+    const preview = $("addOrderPreview");
+    if (preview) { preview.classList.add("hidden"); preview.innerHTML = ""; }
+    showAddOrderError("");
+    const submitBtn = $("orderSubmit");
+    if (submitBtn) submitBtn.textContent = "주문 접수하기";
+  }
+
+  function showAddOrderError(msg) {
+    const box = $("addOrderError");
+    if (!box) return;
+    box.textContent = msg || "";
+    box.classList.toggle("hidden", !msg);
+  }
+
+  function enterAddToOrder() {
+    if (!tracker.orderId || !tracker.token) return false;
+    const remaining = trackerAddRemainingMs();
+    if (remaining == null || remaining <= 0) { updateTrackerAddWindow(); return false; }
+    addToOrder = {
+      orderNo: tracker.orderId,
+      token: tracker.token,
+      order: tracker.order || null,
+      createdAt: (tracker.order && tracker.order.created_at) || ""
+    };
+    addPreview = { key: "", loading: false, fee: null, reason: "" };
+    hideTrackerForAddMedicine();
+    $("orderForm").classList.add("hidden");
+    $("orderSubmit").textContent = "약 추가 접수하기";
+    showFormError("");
+    showAddOrderError("");
+    updateAddModeBanners(remaining);
+    startAddModeTimer();
+    openMenu();
+    return true;
+  }
+
+  function clearAddToOrderMode(msg) {
+    const had = !!addToOrder;
+    addToOrder = null;
+    stopAddModeTimer();
+    addPreview = { key: "", loading: false, fee: null, reason: "" };
+    updateAddModeBanners(0);
+    resetAddOrderUI();
+    if (had) {
+      if (msg) {
+        toast(msg);
+        if (!$("cartDrawer").classList.contains("hidden")) showAddOrderError(msg);
+      }
+      renderCart();
+    }
+    return had;
+  }
+
+  function cancelAddToOrder() {
+    clearAddToOrderMode("");
+  }
+
+  function expireAddToOrder() {
+    clearAddToOrderMode("주문 후 10분이 지나 약 추가가 마감되었습니다.");
+  }
+
+  function addOrderCombinedSubtotal() {
+    if (!addToOrder) return 0;
+    const base = Number((addToOrder.order && addToOrder.order.subtotal_vnd) || 0);
+    return base + cartSubtotal();
+  }
+
+  function addPreviewKey() {
+    if (!addToOrder) return "";
+    return addToOrder.orderNo + ":" + addOrderCombinedSubtotal();
+  }
+
+  // ➕ 약 추가 미리보기 — 기존 주문의 배달 위치·거리 기준으로 합산 금액의 배달비를 자동 재계산한다.
+  function ensureAddOrderPreview() {
+    if (!addToOrder) return;
+    const key = addPreviewKey();
+    if (addPreview.key === key && (addPreview.loading || addPreview.fee != null)) return;
+    const order = addToOrder.order || {};
+    const pickup = order.order_type === "pickup";
+    if (pickup || order.delivery_lat == null || order.delivery_lng == null) {
+      addPreview = {
+        key, loading: false,
+        fee: pickup ? 0 : Number(order.delivery_fee_vnd || 0),
+        reason: pickup ? "포장·방문예약 주문 · 배달비 0동" : "배달 위치 정보가 없어 주문 당시 배달비를 그대로 적용했어요."
+      };
+      return;
+    }
+    addPreview = { key, loading: true, fee: null, reason: "" };
+    const combined = addOrderCombinedSubtotal();
+    fetch("/api/delivery-fee", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ lat: order.delivery_lat, lng: order.delivery_lng, subtotal_vnd: combined })
+    })
+      .then((resp) => resp.json().catch(() => null))
+      .then((data) => {
+        if (!addToOrder || addPreviewKey() !== key) return;
+        if (data && data.ok && data.estimated) {
+          const fee = Math.max(0, Number(data.delivery_fee_vnd || 0));
+          addPreview = { key, loading: false, fee, reason: data.reason || "" };
+        } else {
+          addPreview = { key, loading: false, fee: Math.max(0, Number(order.delivery_fee_vnd || 0)), reason: "배달비는 접수할 때 서버에서 다시 계산돼요." };
+        }
+        renderAddOrderPreview();
+      })
+      .catch(() => {
+        if (!addToOrder || addPreviewKey() !== key) return;
+        addPreview = { key, loading: false, fee: Math.max(0, Number(order.delivery_fee_vnd || 0)), reason: "배달비는 접수할 때 서버에서 다시 계산돼요." };
+        renderAddOrderPreview();
+      });
+  }
+
+  function renderAddOrderPreview() {
+    const box = $("addOrderPreview");
+    if (!box) return;
+    if (!addToOrder) { box.classList.add("hidden"); box.innerHTML = ""; return; }
+    const order = addToOrder.order || {};
+    const existing = Number(order.subtotal_vnd || 0);
+    const added = cartSubtotal();
+    const combined = existing + added;
+    const pickup = order.order_type === "pickup";
+    const loading = !!addPreview.loading;
+    const fee = addPreview.fee;
+    const feeKnown = !loading && fee != null;
+    const total = combined + (feeKnown ? fee : 0);
+    box.innerHTML = "";
+    box.classList.remove("hidden");
+    box.appendChild(el("div", "ap-title", "➕ 주문번호 " + addToOrder.orderNo + "에 약 추가 — 자동 합산 계산"));
+    const rowExist = el("div", "ap-row"); rowExist.appendChild(el("span", null, "기존 약값")); rowExist.appendChild(el("b", null, fmtVnd(existing))); box.appendChild(rowExist);
+    const rowAdd = el("div", "ap-row"); rowAdd.appendChild(el("span", null, "추가 약값")); rowAdd.appendChild(el("b", null, fmtVnd(added))); box.appendChild(rowAdd);
+    const rowSum = el("div", "ap-row ap-sum"); rowSum.appendChild(el("span", null, "합산 약값")); rowSum.appendChild(el("b", null, fmtVnd(combined))); box.appendChild(rowSum);
+    const rowFee = el("div", "ap-row");
+    rowFee.appendChild(el("span", null, pickup ? "배달비 (포장·방문예약)" : "배달비"));
+    let feeText;
+    if (loading) feeText = "재계산 중…";
+    else if (pickup) feeText = "0동 (포장·방문예약)";
+    else if (fee > 0) feeText = fmtVnd(fee);
+    else feeText = "0동 (무료 적용!)";
+    rowFee.appendChild(el("b", fee === 0 && feeKnown && !pickup ? "free" : null, feeText));
+    box.appendChild(rowFee);
+    if (!loading && addPreview.reason) box.appendChild(el("div", "ap-note", "🚚 " + addPreview.reason));
+    const rowTotal = el("div", "ap-row ap-total");
+    rowTotal.appendChild(el("span", null, "최종 총 금액"));
+    rowTotal.appendChild(el("b", null, loading ? "계산 중…" : fmtVnd(total)));
+    box.appendChild(rowTotal);
+    if (feeKnown && fee === 0 && !pickup) {
+      box.appendChild(el("div", "ap-note ap-free-note", "🎉 배달비 무료 적용 — 약값만 결제하세요!"));
+    }
   }
 
   function renderTracker() {
     const order = tracker.order;
     $("trOrderId").textContent = tracker.orderId || "-";
+    updateTrackerAddWindow();
     if (!order) return;
     const status = order.status || "pending";
     const isPickup = order.order_type === "pickup";
@@ -4429,6 +4828,7 @@
         document.body.style.overflow = "hidden";
         pollOrder();
         tracker.timer = setInterval(pollOrder, 5000);
+        startTrackerAddTimer();
       }
     } catch (e) { /* ignore */ }
   }
@@ -4498,8 +4898,7 @@
   // ⏱️ 카운트다운 중 페이지를 떠나면 타이머를 안전하게 정리한다(접수 전이므로 취소).
   window.addEventListener("beforeunload", () => { cancelOrderCountdown(false); });
   window.addEventListener("pagehide", () => { cancelOrderCountdown(false); });
-  $("trRefresh").addEventListener("click", () => { pollOrder(); });
-  $("trClose").addEventListener("click", () => stopTracker(true));
+  $("trAddBtn").addEventListener("click", handleTrackerAddMedicine);
   $("optClose").addEventListener("click", closeOptionPicker);
   $("optCancel").addEventListener("click", closeOptionPicker);
   $("optAdd").addEventListener("click", confirmOptionPicker);

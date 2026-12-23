@@ -398,6 +398,126 @@ def test_chat_page_shows_amount_adjustment_in_tracker(client):
     assert "order.total_vnd" in html
 
 
+def test_chat_tracker_has_no_manual_refresh_button(client):
+    """주문 진행 상태 모달에서 '지금 확인' 수동 새로고침 버튼을 제거 — 자동 새로고침·마지막 확인·약 추가 버튼만 유지."""
+    html = client.get("/chat").text
+    start = html.index('<div id="tracker"')
+    end = html.index("<!-- 상품 옵션 선택", start)
+    tracker_html = html[start:end]
+    assert "trRefresh" not in tracker_html
+    assert "지금 확인" not in tracker_html
+    assert "새 주문하기" not in tracker_html
+    # 약 추가 버튼: modal-actions 안의 primary-btn 하나가 하단 가로 폭을 채운다
+    assert '<button id="trAddBtn" class="primary-btn slim" type="button" disabled>약 추가</button>' in tracker_html
+    assert 'id="trAddNotice"' in tracker_html
+    # 버튼 전용 이벤트 리스너도 제거됨
+    assert "trRefresh" not in html and "trClose" not in html
+    # 5초 자동 새로고침과 마지막 확인 문구는 유지
+    assert "setInterval(pollOrder, 5000)" in html
+    assert "5초마다 자동으로 새로고침돼요" in html
+    assert "마지막 확인 " in html
+
+
+def test_chat_tracker_add_medicine_only_within_10_minutes(client):
+    """주문 진행 상태 '약 추가' — 주문 시각(created_at) 기준 10분 이내만 활성, 지나면 마감, 클릭 시 전체메뉴 열기."""
+    html = client.get("/chat").text
+    assert "const ADD_MEDICINE_WINDOW_MS = 10 * 60 * 1000;" in html
+    # 남은 시간은 서버가 준 주문 시각(created_at) 기준으로 계산 (새로고침해도 초기화되지 않음)
+    fn = html[html.index("function orderAddRemainingMs(order)"):html.index("function trackerAddRemainingMs()")]
+    assert "order.created_at" in fn
+    assert "Date.parse(" in fn
+    assert "createdMs + ADD_MEDICINE_WINDOW_MS" in fn
+    assert "trackerServerOffsetMs" in fn
+    assert "trackerServerOffsetMs = serverMs - Date.now();" in html
+    # 1초 타이머로 남은 시간 실시간 갱신
+    assert "tracker.addTimer = setInterval(updateTrackerAddWindow, 1000);" in html
+    # 활성: 남은 시간 M:SS 안내 + 버튼 활성 / 마감: 버튼 비활성 + '약 추가 마감' + 안내 문구
+    upd = html[html.index("function updateTrackerAddWindow()"):html.index("// '약 추가' 클릭")]
+    assert "주문 후 10분 이내 약 추가 가능 · " in upd
+    assert 'formatTrackerRemaining(remaining) + " 남음"' in upd
+    assert "btn.disabled = false;" in upd
+    assert "btn.disabled = true;" in upd
+    assert 'btn.textContent = "약 추가 마감";' in upd
+    assert "주문 후 10분이 지나 약 추가가 마감되었습니다." in upd
+    assert 'notice.classList.add("closed")' in upd
+    # 클릭: 남은 시간을 한 번 더 확인 → 10분 이내면 진행 상태 모달만 닫고 약 추가 모드로 전체메뉴 열기
+    click = html[html.index("function handleTrackerAddMedicine()"):html.index("// ---- ➕ 약 추가 모드")]
+    assert "if (remaining == null || remaining <= 0)" in click
+    assert "enterAddToOrder();" in click
+    assert "stopTracker(true)" not in click
+    enter = html[html.index("function enterAddToOrder()"):html.index("function clearAddToOrderMode(msg)")]
+    assert "hideTrackerForAddMedicine();" in enter
+    assert "openMenu();" in enter
+    assert '$("orderForm").classList.add("hidden");' in enter
+    assert 'addToOrder = {' in enter
+    # 진행 상태 모달만 숨기고 주문 저장 정보·5초 폴링은 유지 (새 주문하기처럼 지우지 않음)
+    hide = html[html.index("function hideTrackerForAddMedicine()"):html.index("async function pollOrder()")]
+    assert '$("tracker").classList.add("hidden");' in hide
+    assert "saveTracker()" not in hide and "clearInterval(tracker.timer)" not in hide
+    # 버튼 리스너 교체
+    assert '$("trAddBtn").addEventListener("click", handleTrackerAddMedicine);' in html
+
+
+def test_chat_add_to_order_mode_banner_preview_and_api(client):
+    """약 추가 모드 — 전체메뉴·장바구니 배너, 합산 자동 계산 미리보기(배달비 무료 적용), add-items API 호출."""
+    html = client.get("/chat").text
+    # 배너·미리보기 요소
+    assert 'id="menuAddBanner"' in html and 'id="drawerAddBanner"' in html
+    assert 'id="addOrderPreview"' in html and 'id="addOrderError"' in html
+    assert 'class="add-order-preview hidden"' in html
+    # 배너 문구·남은 시간
+    banner = html[html.index("function renderAddModeBanner(box, remaining)"):html.index("function updateAddModeBanners(remainingOverride)")]
+    assert '"에 약 추가 중 · 남은 시간 "' in banner
+    assert "formatTrackerRemaining(remaining)" in banner
+    # 모드 해제·만료
+    clear = html[html.index("function clearAddToOrderMode(msg)"):html.index("function cancelAddToOrder()")]
+    assert "addToOrder = null;" in clear
+    assert "stopAddModeTimer();" in clear
+    assert "resetAddOrderUI();" in clear
+    assert 'clearAddToOrderMode("주문 후 10분이 지나 약 추가가 마감되었습니다.")' in html
+    # 미리보기: 기존 약값 / 추가 약값 / 합산 약값 / 배달비 0동(무료 적용!) / 최종 총 금액
+    preview = html[html.index("function renderAddOrderPreview()"):html.index("function renderTracker()")]
+    assert '"기존 약값"' in preview
+    assert '"추가 약값"' in preview
+    assert '"합산 약값"' in preview
+    assert '"배달비"' in preview or '? "배달비 (포장·방문예약)" : "배달비"' in preview
+    assert '"0동 (무료 적용!)"' in preview
+    assert '"최종 총 금액"' in preview
+    assert "🎉 배달비 무료 적용 — 약값만 결제하세요!" in preview
+    assert '"/api/delivery-fee"' in html
+    # 합산 금액 = 기존 주문 subtotal + 추가 cartSubtotal
+    combined = html[html.index("function addOrderCombinedSubtotal()"):html.index("function addPreviewKey()")]
+    assert "addToOrder.order.subtotal_vnd" in combined and "cartSubtotal()" in combined
+    # 접수: add-items API에 token·items 전송, 합산 결과 말풍선 + 진행 상태 모달 다시 열기
+    sub = html[html.index("function submitAddItems()"):html.index("// ---- order tracker ----")]
+    assert '"/api/orders/" + encodeURIComponent(mode.orderNo) + "/add-items"' in sub
+    assert "token: mode.token" in sub
+    assert "breakdown" in sub
+    assert "기존 약값 " in sub and "추가 약값 " in sub and "합산 약값 " in sub
+    assert "startTracker(mode.orderNo, mode.token, updatedOrder);" in sub
+    assert "if (addToOrder) { await submitAddItems(); return; }" in html
+    # 주문서 폼은 약 추가 모드에서 숨긴다 (기존 신규 주문 흐름 유지)
+    render_cart = html[html.index("function renderCart()"):html.index("function openDrawer()")]
+    assert "if (addToOrder) {" in render_cart
+    assert "renderAddOrderPreview();" in render_cart
+
+
+def test_admin_completed_tab_is_delivery_closed_and_excluded_from_all(client):
+    """/admin 주문판 — '배달 완료' 필터를 '배달 종료건'으로 바꾸고 전체 탭에서는 완료 주문을 뺀다."""
+    html = client.get("/admin").text
+    assert '<div class="lab">배달 종료건</div>' in html
+    assert '<button class="tab" data-filter="completed" type="button">배달 종료건</button>' in html
+    assert 'data-filter="all" type="button">전체</button>' in html
+    render = html[html.index("function renderOrders()"):html.index("function buildOrderCard(order)")]
+    assert 'state.filter === "all"' in render
+    assert '.filter((o) => o.status !== "completed")' in render
+    assert '.filter((o) => o.status === state.filter)' in render
+    assert "배달 완료된 주문은 [배달 종료건] 탭에서 볼 수 있어요." in render
+    # /admin 카드: 약 추가된 주문 표시(added_note) + 추가 품목 배지
+    assert "order.added_note" in html and "➕ 약 추가됨" in html
+    assert 'el("span", "added-item-badge", "추가")' in html
+
+
 def test_chat_welcome_message_has_no_delivery_fee_line(client):
     """첫 인사 말풍선(addWelcome)에서 배달비 항목을 뺐다 — 최소주문·영업시간 등 나머지 항목은 유지."""
     html = client.get("/chat").text

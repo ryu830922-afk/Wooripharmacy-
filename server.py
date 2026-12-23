@@ -3027,6 +3027,100 @@ async def api_get_order(request: Request) -> Response:
     return JSONResponse({"ok": True, "order": _public_order(order), "server_time": now_iso()})
 
 
+@mcp.custom_route("/api/orders/{order_id}/add-items", methods=["POST"])
+async def api_add_order_items(request: Request) -> Response:
+    """➕ 약 추가 — 주문 후 10분 이내에 기존 주문에 약을 합산하고 배달비를 자동 재계산한다.
+
+    입력: {token, items}. token 은 주문 생성 시 받은 order_token (다른 주문 무단 추가 방지).
+    기존 주문의 수령 방식(pickup/delivery)·좌표·거리·구역을 그대로 써서 합산 금액 기준 배달비를 다시 계산한다.
+    """
+    order_id = request.path_params.get("order_id", "")
+    try:
+        payload = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"ok": False, "code": "bad_json", "error": "요청 형식이 올바르지 않습니다."}, status_code=400)
+    if not isinstance(payload, dict):
+        return JSONResponse({"ok": False, "code": "bad_json", "error": "요청 형식이 올바르지 않습니다."}, status_code=400)
+    token = str(payload.get("token") or "").strip() or request.query_params.get("token", "")
+    order = await run_in_threadpool(order_store.get_order, order_id, token=token)
+    if order is None:
+        return JSONResponse(
+            {"ok": False, "code": "not_found", "error": "주문을 찾을 수 없습니다. 주문번호와 토큰을 확인해 주세요."},
+            status_code=404,
+        )
+    try:
+        clean = orders.validate_add_items_payload(payload)
+    except orders.OrderError as exc:
+        return JSONResponse({"ok": False, "code": exc.code, "error": exc.message, "message": exc.message}, status_code=exc.status_code)
+
+    # 새 합산 금액 기준으로 기존 주문의 배달 위치·거리·구역을 그대로 써서 배달비를 다시 계산한다.
+    previous_subtotal = int(order["subtotal_vnd"])
+    previous_fee = int(order["delivery_fee_vnd"])
+    combined_subtotal = previous_subtotal + clean["added_subtotal_vnd"]
+    is_pickup_order = order.get("order_type") == orders.ORDER_TYPE_PICKUP
+    new_fee = 0
+    delivery_info: dict = {}
+    free_delivery_applied = False
+    if is_pickup_order:
+        new_fee = 0
+        delivery_info = {"reason": order.get("delivery_fee_reason") or ""}
+        delivery_fee_note = "포장·방문예약 주문 · 배달비 0동"
+    else:
+        coords = delivery_fee.parse_coords(order.get("delivery_lat"), order.get("delivery_lng"))
+        if coords is None:
+            # 배달 좌표가 없는 주문(구 주문 등)은 배달비를 다시 계산할 수 없어 주문 당시 값을 유지한다.
+            new_fee = previous_fee
+            delivery_info = {"reason": order.get("delivery_fee_reason") or ""}
+            delivery_fee_note = "배달 위치 정보가 없어 주문 당시 배달비를 그대로 유지했어요."
+        else:
+            try:
+                zones = await run_in_threadpool(delivery_zones_store.get)
+            except Exception:  # noqa: BLE001 - 구역을 못 읽어도 2.5km 규칙으로는 계산한다
+                log.exception("배달 지정 구역을 읽지 못했습니다(기본 규칙으로 계산)")
+                zones = []
+            stored_distance = order.get("delivery_distance_km")
+            try:
+                distance_km = float(stored_distance) if stored_distance is not None else None
+            except (TypeError, ValueError):
+                distance_km = None
+            straight_km = None
+            if distance_km is not None:
+                distance_source = "road"   # 주문 당시 저장한 도로거리(또는 추정 도로거리)를 그대로 사용한다.
+            else:
+                road = await run_in_threadpool(delivery_fee.get_road_distance_info, coords[0], coords[1])
+                distance_km = road["distance_km"]
+                distance_source = road["source"]
+                straight_km = road["straight_distance_km"]
+            calc = delivery_fee.calculate_delivery_fee(
+                coords[0], coords[1], combined_subtotal, zones,
+                distance_km=distance_km,
+                distance_source=distance_source,
+                straight_distance_km=straight_km,
+            )
+            new_fee = int(calc["delivery_fee_vnd"])
+            free_delivery_applied = bool(
+                new_fee == 0 and (calc.get("zone_free_applied") or calc.get("in_free_radius"))
+            )
+            delivery_info = {"reason": calc["reason"], "distance_km": calc["distance_km"]}
+            delivery_fee_note = calc["reason"]
+
+    try:
+        updated, breakdown = await run_in_threadpool(
+            order_store.add_items,
+            order_id,
+            token,
+            clean["items"],
+            delivery_fee_vnd=new_fee,
+            delivery=delivery_info,
+        )
+    except orders.OrderError as exc:
+        return JSONResponse({"ok": False, "code": exc.code, "error": exc.message, "message": exc.message}, status_code=exc.status_code)
+    breakdown.update({"free_delivery_applied": free_delivery_applied, "delivery_fee_note": delivery_fee_note})
+    return JSONResponse(
+        {"ok": True, "order": _public_order(updated), "breakdown": breakdown, "server_time": now_iso()}
+    )
+
+
 # -- 기사님 실시간 위치 공유 (기사님 전용 모바일 페이지 · API) -----------------
 
 @mcp.custom_route("/driver/{order_id}", methods=["GET"])

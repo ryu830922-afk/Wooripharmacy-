@@ -188,6 +188,11 @@ MAX_OPTION_EXTRA_VND = 50_000_000
 MAX_OPTIONS_TEXT = 500
 MAX_TOTAL_VND = 100_000_000  # 사장님이 수정할 수 있는 총 결제 금액 상한
 MAX_AMOUNT_REASON = 200
+# ➕ 약 추가 — 주문 시각(created_at) 기준 10분 이내에만 가능
+ADD_ITEMS_WINDOW_SECONDS = 10 * 60
+ADD_ITEMS_EXPIRED_MESSAGE = "주문 후 10분이 지나 약 추가가 마감되었습니다."
+ADD_ITEMS_BLOCKED_STATUSES = ("delivering", "completed", "cancelled")
+MAX_ADDED_NOTE = 300
 MAX_PHOTO_BYTES = 2 * 1024 * 1024  # 주문서 첨부 사진(리사이즈 후) 최대 2MB
 ALLOWED_PHOTO_MEDIA_TYPES = ("image/jpeg", "image/png", "image/webp", "image/gif")
 _PHOTO_DATA_URL_RE = re.compile(r"^data:(image/(?:jpeg|png|webp|gif));base64,(.*)$", re.IGNORECASE | re.DOTALL)
@@ -214,6 +219,32 @@ def now_vn(now: datetime | None = None) -> str:
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=VN_TZ)
     return dt.astimezone(VN_TZ).isoformat(timespec="seconds")
+
+
+def _parse_iso_dt(value: Any) -> datetime | None:
+    """ISO 시각 문자열을 호치민 시간대 datetime 으로 바꾼다 (파싱 실패 시 None)."""
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=VN_TZ)
+    return dt.astimezone(VN_TZ)
+
+
+def add_items_window_remaining_seconds(created_at: Any, now: datetime | None = None) -> int | None:
+    """주문 시각 기준 약 추가 가능 긴로 남은 시간(초). created_at 을 해석할 수 없으면 None."""
+    created = _parse_iso_dt(created_at)
+    if created is None:
+        return None
+    current = now or datetime.now(VN_TZ)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=VN_TZ)
+    elapsed = (current.astimezone(VN_TZ) - created).total_seconds()
+    return max(0, int(ADD_ITEMS_WINDOW_SECONDS - elapsed))
 
 
 def _default_db_path() -> str:
@@ -653,50 +684,8 @@ def _clean_photo_data_url(raw: Any) -> str:
     return f"data:{media_type};base64,{data}"
 
 
-def validate_order_payload(payload: Any) -> dict:
-    """주문 요청 본문을 검증하고 정규화한 dict를 돌려준다."""
-    if not isinstance(payload, dict):
-        raise OrderError("주문 형식이 올바르지 않습니다.")
-
-    customer_name = _text(payload.get("customer_name"), field="주문자 이름", min_len=1, max_len=60)
-    phone = _text(payload.get("phone"), field="전화번호", min_len=8, max_len=25)
-    if not re.fullmatch(r"[0-9+\-\s().]+", phone):
-        raise OrderError("전화번호는 숫자와 +, -, 공백만 입력할 수 있습니다.", code="invalid_phone")
-    digits = re.sub(r"\D", "", phone)
-    if not (8 <= len(digits) <= 15):
-        raise OrderError("전화번호를 정확히 입력해 주세요. (예: +84 366 551 106)", code="invalid_phone")
-
-    order_type = normalize_order_type(payload.get("order_type"))
-    if order_type == ORDER_TYPE_PICKUP:
-        # 포장·방문예약은 배달 주소가 필수가 아니고, 방문 날짜·시간이 필수다.
-        address = _text(payload.get("address"), field="배달 주소", max_len=300, required=False)
-        if not address:
-            address = PICKUP_ADDRESS_LABEL
-        visit_time = clean_visit_time(payload.get("visit_time"), payload.get("visit_date"))
-    else:
-        address = _text(payload.get("address"), field="배달 주소", min_len=5, max_len=300)
-        visit_time = ""
-    payment_method = normalize_payment(payload.get("payment_method"))
-    note = _text(payload.get("note"), field="요청 메모", max_len=500, required=False, multiline=True)
-
-    # 수령 방법(직접 받을게요 / 맡겨주세요) + 방·호실 — 배달 주문에만 적용한다.
-    # 포장·방문예약(pickup)은 배달 수령 방법을 숨기고 검증에서 제외한다.
-    handoff_type = normalize_handoff_type(payload.get("handoff_type"))
-    room_number = _text(payload.get("room_number"), field="방·호실", max_len=MAX_ROOM_NUMBER, required=False)
-    if order_type == ORDER_TYPE_PICKUP:
-        handoff_type = ""
-        room_number = ""
-    elif handoff_type == HANDOFF_TYPE_LEAVE:
-        if payment_method != "bank_transfer":
-            raise OrderError(HANDOFF_PAYMENT_REQUIRED_MESSAGE, code="handoff_payment_required")
-        if not room_number:
-            raise OrderError(ROOM_NUMBER_REQUIRED_MESSAGE, code="room_number_required")
-    elif handoff_type == HANDOFF_TYPE_DIRECT:
-        room_number = ""
-    if handoff_type:
-        note = compose_note_with_handoff(note, handoff_type, room_number)
-
-    raw_items = payload.get("items")
+def validate_items(raw_items: Any) -> tuple[list[dict], int]:
+    """주문·약 추가 요청의 상품 목록을 검증하고 (정규화된 items, 합계)를 돌려준다."""
     if not isinstance(raw_items, list) or not raw_items:
         raise OrderError("장바구니가 비어 있습니다. 상품을 먼저 담아주세요.", code="empty_items")
     if len(raw_items) > MAX_ITEMS:
@@ -773,6 +762,61 @@ def validate_order_payload(payload: Any) -> dict:
         subtotal += unit_price * qty
         if subtotal > 200_000_000:
             raise OrderError("주문 금액이 너무 큽니다.", code="amount_too_large")
+    return items, subtotal
+
+
+def validate_add_items_payload(payload: Any) -> dict:
+    """약 추가 요청의 상품 목록을 검증한다 — 응답: {"items", "added_subtotal_vnd"}."""
+    if not isinstance(payload, dict):
+        raise OrderError("요청 형식이 올바르지 않습니다.", code="invalid_request")
+    items, subtotal = validate_items(payload.get("items"))
+    return {"items": items, "added_subtotal_vnd": subtotal}
+
+
+def validate_order_payload(payload: Any) -> dict:
+    """주문 요청 본문을 검증하고 정규화한 dict를 돌려준다."""
+    if not isinstance(payload, dict):
+        raise OrderError("주문 형식이 올바르지 않습니다.")
+
+    customer_name = _text(payload.get("customer_name"), field="주문자 이름", min_len=1, max_len=60)
+    phone = _text(payload.get("phone"), field="전화번호", min_len=8, max_len=25)
+    if not re.fullmatch(r"[0-9+\-\s().]+", phone):
+        raise OrderError("전화번호는 숫자와 +, -, 공백만 입력할 수 있습니다.", code="invalid_phone")
+    digits = re.sub(r"\D", "", phone)
+    if not (8 <= len(digits) <= 15):
+        raise OrderError("전화번호를 정확히 입력해 주세요. (예: +84 366 551 106)", code="invalid_phone")
+
+    order_type = normalize_order_type(payload.get("order_type"))
+    if order_type == ORDER_TYPE_PICKUP:
+        # 포장·방문예약은 배달 주소가 필수가 아니고, 방문 날짜·시간이 필수다.
+        address = _text(payload.get("address"), field="배달 주소", max_len=300, required=False)
+        if not address:
+            address = PICKUP_ADDRESS_LABEL
+        visit_time = clean_visit_time(payload.get("visit_time"), payload.get("visit_date"))
+    else:
+        address = _text(payload.get("address"), field="배달 주소", min_len=5, max_len=300)
+        visit_time = ""
+    payment_method = normalize_payment(payload.get("payment_method"))
+    note = _text(payload.get("note"), field="요청 메모", max_len=500, required=False, multiline=True)
+
+    # 수령 방법(직접 받을게요 / 맡겨주세요) + 방·호실 — 배달 주문에만 적용한다.
+    # 포장·방문예약(pickup)은 배달 수령 방법을 숨기고 검증에서 제외한다.
+    handoff_type = normalize_handoff_type(payload.get("handoff_type"))
+    room_number = _text(payload.get("room_number"), field="방·호실", max_len=MAX_ROOM_NUMBER, required=False)
+    if order_type == ORDER_TYPE_PICKUP:
+        handoff_type = ""
+        room_number = ""
+    elif handoff_type == HANDOFF_TYPE_LEAVE:
+        if payment_method != "bank_transfer":
+            raise OrderError(HANDOFF_PAYMENT_REQUIRED_MESSAGE, code="handoff_payment_required")
+        if not room_number:
+            raise OrderError(ROOM_NUMBER_REQUIRED_MESSAGE, code="room_number_required")
+    elif handoff_type == HANDOFF_TYPE_DIRECT:
+        room_number = ""
+    if handoff_type:
+        note = compose_note_with_handoff(note, handoff_type, room_number)
+
+    items, subtotal = validate_items(payload.get("items"))
 
     return {
         "customer_name": customer_name,
@@ -863,6 +907,7 @@ _ORDER_EXTRA_COLUMNS: tuple[tuple[str, str], ...] = (
     ("visit_time", "TEXT NOT NULL DEFAULT ''"),
     ("handoff_type", "TEXT NOT NULL DEFAULT ''"),
     ("room_number", "TEXT NOT NULL DEFAULT ''"),
+    ("added_note", "TEXT NOT NULL DEFAULT ''"),
 )
 
 # 기존 order_events 표에도 이력 라벨·메모 열을 더한다 (금액 수정 이력용).
@@ -1095,6 +1140,7 @@ class OrderStore:
             "total_vnd": int(row["total_vnd"]),
             "original_total_vnd": int(original_total) if original_total is not None else None,
             "amount_adjustment_reason": (row["amount_adjustment_reason"] or "") if "amount_adjustment_reason" in row.keys() else "",
+            "added_note": (row["added_note"] or "") if "added_note" in row.keys() else "",
             "status": status,
             "status_label": status_label(status, order_type),
             "driver_token": (row["driver_token"] or "") if "driver_token" in row.keys() else "",
@@ -1227,6 +1273,143 @@ class OrderStore:
             updated = self._fetch(conn, order_id)
         assert updated is not None
         return updated
+
+    # -- ➕ 약 추가 (주문 후 10분 이내) ------------------------------------
+
+    def add_items(
+        self,
+        order_id: str,
+        token: Any,
+        new_items: list[dict],
+        *,
+        delivery_fee_vnd: int | None = None,
+        delivery: dict | None = None,
+        now: datetime | None = None,
+    ) -> tuple[dict, dict]:
+        """진행 중인 주문에 약을 추가하고 (갱신된 주문, 계산 내역)을 돌려준다.
+
+        - token 은 주문 생성 시 받은 order_token 과 일치해야 한다 (다른 주문에 무단 추가 방지).
+        - 주문 시각(created_at) 기준 10분(600초)을 넘으면 409 add_window_expired 로 거부.
+        - 배달 출발·완료·취소 상태면 409 invalid_status_transition 로 거부.
+        - 기존 items 뒤에 추가 품목(added=True)을 붙이고 subtotal·delivery_fee·total 을 다시 계산한다.
+          delivery: {"reason": str, "distance_km": float|None} — 새 합산 금액 기준 배달비 계산 결과.
+        """
+        order_id = str(order_id or "").strip()
+        provided = str(token or "").encode("utf-8")
+        if not isinstance(new_items, list) or not new_items:
+            raise OrderError("추가할 약이 없습니다. 상품을 먼저 담아주세요.", code="empty_items")
+        added_subtotal = sum(int(it.get("line_total_vnd") or 0) for it in new_items)
+        if added_subtotal <= 0:
+            raise OrderError("추가할 약의 금액이 올바르지 않습니다.", code="invalid_amount")
+        now_dt = now or datetime.now(VN_TZ)
+        if now_dt.tzinfo is None:
+            now_dt = now_dt.replace(tzinfo=VN_TZ)
+        now_dt = now_dt.astimezone(VN_TZ)
+        at = now_vn(now_dt)
+        with self._lock:
+            conn = self._db()
+            row = conn.execute("SELECT * FROM orders WHERE order_id = ?", (order_id,)).fetchone()
+            if row is None:
+                raise OrderError("주문을 찾을 수 없습니다.", code="not_found", status_code=404)
+            expected = str(row["token"]).encode("utf-8")
+            if not hmac.compare_digest(provided, expected):
+                raise OrderError("주문을 찾을 수 없습니다.", code="not_found", status_code=404)
+            order_type = ((row["order_type"] or ORDER_TYPE_DELIVERY) if "order_type" in row.keys() else ORDER_TYPE_DELIVERY)
+            if order_type not in ORDER_TYPE_LABELS:
+                order_type = ORDER_TYPE_DELIVERY
+            current_status = row["status"]
+            if current_status in ADD_ITEMS_BLOCKED_STATUSES:
+                raise OrderError(
+                    f"'{status_label(current_status, order_type)}' 상태에서는 약을 추가할 수 없습니다.",
+                    code="invalid_status_transition",
+                    status_code=409,
+                )
+            created = _parse_iso_dt(row["created_at"])
+            if created is None:
+                raise OrderError(ADD_ITEMS_EXPIRED_MESSAGE, code="add_window_expired", status_code=409)
+            elapsed = (now_dt - created).total_seconds()
+            if elapsed > ADD_ITEMS_WINDOW_SECONDS:
+                raise OrderError(ADD_ITEMS_EXPIRED_MESSAGE, code="add_window_expired", status_code=409)
+            try:
+                existing_items = json.loads(row["items_json"] or "[]")
+            except json.JSONDecodeError:
+                existing_items = []
+            if not isinstance(existing_items, list):
+                existing_items = []
+            previous_subtotal = int(row["subtotal_vnd"])
+            combined_subtotal = previous_subtotal + added_subtotal
+            if combined_subtotal > 200_000_000:
+                raise OrderError("주문 금액이 너무 큽니다.", code="amount_too_large")
+            previous_fee = int(row["delivery_fee_vnd"])
+            if order_type == ORDER_TYPE_PICKUP:
+                new_fee = 0
+            elif delivery_fee_vnd is None:
+                new_fee = previous_fee
+            else:
+                new_fee = max(0, int(delivery_fee_vnd))
+            total = combined_subtotal + new_fee
+            info = delivery if isinstance(delivery, dict) else {}
+            d_distance = row["delivery_distance_km"] if "delivery_distance_km" in row.keys() else None
+            if info.get("distance_km") is not None:
+                try:
+                    d_distance = float(info["distance_km"])
+                except (TypeError, ValueError):
+                    pass
+            d_reason = (row["delivery_fee_reason"] or "") if "delivery_fee_reason" in row.keys() else ""
+            if isinstance(info.get("reason"), str) and info["reason"]:
+                d_reason = info["reason"][:300]
+            added_items: list[dict] = []
+            for it in new_items:
+                item = dict(it)
+                item["added"] = True
+                added_items.append(item)
+            merged_items = existing_items + added_items
+            names = ", ".join(f"{it.get('name', '')} ×{int(it.get('qty', 1))}" for it in new_items[:3])
+            if len(new_items) > 3:
+                names += f" 외 {len(new_items) - 3}종"
+            event_label = f"약 추가 (+{added_subtotal:,}동)"
+            event_note = names[:200]
+            prev_added_note = (row["added_note"] or "") if "added_note" in row.keys() else ""
+            new_line = f"+{added_subtotal:,}동 · {names}"
+            added_note = (prev_added_note + " / " + new_line).strip(" /") if prev_added_note else new_line
+            added_note = added_note[-MAX_ADDED_NOTE:]
+            with conn:
+                conn.execute(
+                    """
+                    UPDATE orders
+                       SET items_json = ?, subtotal_vnd = ?, delivery_fee_vnd = ?,
+                           delivery_distance_km = ?, delivery_fee_reason = ?, total_vnd = ?,
+                           added_note = ?, updated_at = ?
+                     WHERE order_id = ?
+                    """,
+                    (
+                        json.dumps(merged_items, ensure_ascii=False),
+                        combined_subtotal,
+                        new_fee,
+                        d_distance,
+                        d_reason,
+                        total,
+                        added_note,
+                        at,
+                        order_id,
+                    ),
+                )
+                conn.execute(
+                    "INSERT INTO order_events (order_id, status, at, label, note) VALUES (?, ?, ?, ?, ?)",
+                    (order_id, current_status, at, event_label, event_note),
+                )
+            updated = self._fetch(conn, order_id)
+        assert updated is not None
+        breakdown = {
+            "previous_subtotal": previous_subtotal,
+            "added_subtotal": added_subtotal,
+            "combined_subtotal": combined_subtotal,
+            "previous_delivery_fee": previous_fee,
+            "delivery_fee": new_fee,
+            "total": total,
+            "remaining_add_seconds": max(0, int(ADD_ITEMS_WINDOW_SECONDS - elapsed)),
+        }
+        return updated, breakdown
 
     def list_orders(self, status: str | None = None, limit: int = 200) -> list[dict]:
         status_filter: str | None = None

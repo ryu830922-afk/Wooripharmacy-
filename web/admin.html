@@ -292,6 +292,7 @@
   .items .opt-note { display: block; font-size: 11.5px; color: var(--amber); font-weight: 600; margin-top: 2px; }
   .items .price-break { display: block; font-size: 11px; color: var(--muted); font-weight: 600; margin-top: 2px; }
   .items .qty { color: var(--muted); font-weight: 700; margin-left: 3px; }
+  .items .added-item-badge { display: inline-block; margin-left: 4px; padding: 0 5px; border-radius: 6px; background: #dcfce7; color: #15803d; font-size: 10.5px; font-weight: 800; vertical-align: 1px; }
   .items .amt { white-space: nowrap; font-weight: 700; }
   .oc-total { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; font-size: 12.5px; color: var(--muted); }
   .oc-total b { font-size: 16px; color: var(--teal-dark); }
@@ -430,7 +431,7 @@
       <div class="stat preparing" data-filter="preparing" role="tab" tabindex="0"><div class="num" id="cnt-preparing">0</div><div class="lab">준비 중</div></div>
       <div class="stat delivering" data-filter="delivering" role="tab" tabindex="0"><div class="num" id="cnt-delivering">0</div><div class="lab">배달 출발</div></div>
       <div class="stat ready_for_pickup" data-filter="ready_for_pickup" role="tab" tabindex="0"><div class="num" id="cnt-ready_for_pickup">0</div><div class="lab">📦 포장 완료</div></div>
-      <div class="stat completed" data-filter="completed" role="tab" tabindex="0"><div class="num" id="cnt-completed">0</div><div class="lab">배달 완료</div></div>
+      <div class="stat completed" data-filter="completed" role="tab" tabindex="0"><div class="num" id="cnt-completed">0</div><div class="lab">배달 종료건</div></div>
       <div class="stat cancelled" data-filter="cancelled" role="tab" tabindex="0"><div class="num" id="cnt-cancelled">0</div><div class="lab">취소</div></div>
     </div>
 
@@ -440,7 +441,7 @@
       <button class="tab" data-filter="preparing" type="button">준비 중</button>
       <button class="tab" data-filter="delivering" type="button">배달 출발</button>
       <button class="tab" data-filter="ready_for_pickup" type="button">📦 포장 완료</button>
-      <button class="tab" data-filter="completed" type="button">배달 완료</button>
+      <button class="tab" data-filter="completed" type="button">배달 종료건</button>
       <button class="tab" data-filter="cancelled" type="button">취소</button>
       <button class="tab chat-tab" id="chatsTab" type="button">💬 손님 실시간 채팅<span id="chatsBadge" class="tab-badge hidden"></span></button>
     </div>
@@ -2342,9 +2343,15 @@
   function renderOrders() {
     const grid = $("ordersGrid");
     grid.innerHTML = "";
-    const list = state.filter === "all" ? state.orders : state.orders.filter((o) => o.status === state.filter);
+    // 전체 탭에서는 배달 완료(종료) 주문을 빼고 진행 중인 주문만 보여 준다 — 종료된 주문은 [배달 종료건] 탭에 모인다.
+    const list = state.filter === "all"
+      ? state.orders.filter((o) => o.status !== "completed")
+      : state.orders.filter((o) => o.status === state.filter);
     if (!list.length) {
-      const text = state.orders.length === 0 ? "아직 들어온 주문이 없어요. 고객이 주문하면 5초 안에 여기에 표시됩니다." : "이 상태의 주문이 없어요.";
+      let text = state.orders.length === 0 ? "아직 들어온 주문이 없어요. 고객이 주문하면 5초 안에 여기에 표시됩니다." : "이 상태의 주문이 없어요.";
+      if (state.filter === "all" && state.orders.some((o) => o.status === "completed")) {
+        text = "진행 중인 주문이 없어요. 배달 완료된 주문은 [배달 종료건] 탭에서 볼 수 있어요.";
+      }
       grid.appendChild(el("div", "empty", text));
       return;
     }
@@ -2456,6 +2463,7 @@
       const left = el("span", "nm");
       left.appendChild(document.createTextNode(it.name || "상품"));
       left.appendChild(el("span", "qty", "×" + it.qty));
+      if (it.added) left.appendChild(el("span", "added-item-badge", "추가"));
       const optGroups = Array.isArray(it.selected_options) ? it.selected_options : [];
       if (optGroups.length) {
         // 조제약처럼 손님이 체크한 증상·추가 약을 그룹별로 한눈에 보이게 표시한다
@@ -2512,6 +2520,14 @@
       if (order.amount_adjustment_reason) adj.appendChild(document.createTextNode(" · " + order.amount_adjustment_reason));
       if (order.original_total_vnd != null) adj.appendChild(el("span", "amount-adj-orig", " (원래 " + fmtVnd(order.original_total_vnd) + ")"));
       card.appendChild(adj);
+    }
+
+    // ➕ 손님이 주문 후 10분 이내에 약을 추가한 주문 — 사장님 주문판에서 한눈에 보이도록 표시한다.
+    if (order.added_note) {
+      const addBox = el("div", "amount-adj added-items-note");
+      addBox.appendChild(el("span", "amount-adj-badge", "➕ 약 추가됨"));
+      addBox.appendChild(document.createTextNode(" · " + order.added_note));
+      card.appendChild(addBox);
     }
 
     // ✏️ 금액 수정 인라인 폼 (카드 안에서 바로 새 총액·사유 입력)
