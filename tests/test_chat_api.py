@@ -781,13 +781,14 @@ def test_chat_symptom_less_recommend_request_shows_guide_message_only(client, in
     system = fake.messages.calls[0]["system"]
     assert '"약추천 (증상말씀해주세요)", "약 추천 (증상 말씀해주세요)", "약 추천(증상 말씀해주세요)", "약 추천해줘", "약 추천"' in system
     assert ai_chat.SYMPTOM_STEP1_MESSAGE in system
-    # 기본 빠른 질문 버튼 4개 — '약추천 (증상말씀해주세요)' 칩은 사장님 요청으로 빠졌고(직접 입력 시 1단계 안내는 유지),
-    # '약국 직원상담'은 남아 있고 '찾으시는 약이 없는 경우'는 없다
+    # 기본 빠른 질문 버튼 2개 (2026-12-23 사장님 요청) — '영업 및 배달시간'·'배달받을 장소 배달료 확인'만 남기고
+    # '조제약 원해요'·'약국 직원상담'·'약추천 (증상말씀해주세요)' 칩은 빠졌다(직접 입력 시 규칙·감지는 유지)
     import ai_settings
+    assert ai_settings.DEFAULT_QUICK_REPLIES == ["영업 및 배달시간", "배달받을 장소 배달료 확인"]
+    assert "조제약 원해요" not in ai_settings.DEFAULT_QUICK_REPLIES
+    assert "약국 직원상담" not in ai_settings.DEFAULT_QUICK_REPLIES
     assert "약추천 (증상말씀해주세요)" not in ai_settings.DEFAULT_QUICK_REPLIES
     assert "찾으시는 약이 없는 경우" not in ai_settings.DEFAULT_QUICK_REPLIES
-    assert "약국 직원상담" in ai_settings.DEFAULT_QUICK_REPLIES
-    assert len(ai_settings.DEFAULT_QUICK_REPLIES) == 4
 
 
 # ---------------------------------------------------------------------------

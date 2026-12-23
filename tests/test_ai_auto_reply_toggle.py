@@ -332,14 +332,24 @@ def test_off_quick_reply_business_hours_runs_ai(client, ai_off_default, install_
 def test_off_default_quick_reply_text_without_source_flag_is_recognized(client, ai_off_default, install_fake, stub_dk):
     """source 표시가 없어도 설정된 빠른질문 문구와 정확히 일치하면 빠른질문으로 인정한다."""
     fake = install_fake([
-        _FakeResponse([_TextBlock("어떤 증상이신가요?")]),
+        _FakeResponse([_TextBlock("영업시간은 월~토 08:00~22:00입니다.")]),
     ])
-    data = client.post("/api/chat", json=_user_msg("조제약 원해요")).json()
+    data = client.post("/api/chat", json=_user_msg("영업 및 배달시간")).json()
     assert data["ok"] is True
     assert data["code"] == "ok"
     assert data["quick_reply"] is True
-    assert data["reply"] == "어떤 증상이신가요?"
+    assert "08:00~22:00" in data["reply"]
     assert len(fake.messages.calls) == 1
+
+
+def test_off_removed_quick_reply_text_goes_to_staff_when_no_source_flag(client, ai_off_default, install_fake, stub_dk):
+    """기본 목록에서 빠진 '조제약 원해요'는 source 표시 없이 입력하면 OFF 자유질문 → 직원 답변 대기로 간다."""
+    fake = install_fake([])
+    data = client.post("/api/chat", json=_user_msg("조제약 원해요")).json()
+    assert data["ok"] is True
+    assert data["code"] == "staff_reply_off"
+    assert data["quick_reply"] is False
+    assert fake.messages.calls == []
 
 
 def test_off_quick_reply_compounded_flow_returns_rules_reply_and_cards(client, ai_off_default, install_fake, stub_dk):

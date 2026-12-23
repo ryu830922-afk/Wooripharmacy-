@@ -55,21 +55,19 @@ def test_chat_page_served_as_mobile_html(client):
     assert '<div id="quickChips" class="chips" aria-label="추천 질문"></div>' in html
     assert "quick_replies" in html
     assert "DEFAULT_QUICK_REPLIES" in html and "renderQuickReplies" in html
-    # 기본 빠른 질문 버튼 4개 (chat.html 기본값 = ai_settings 기본값, '약추천 (증상말씀해주세요)'·'찾으시는 약이 없는 경우' 버튼은 제외)
+    # 기본 빠른 질문 버튼 2개 (chat.html 기본값 = ai_settings 기본값, 2026-12-23 사장님 요청으로 2개만)
     for label in ai_settings.DEFAULT_QUICK_REPLIES:
         assert label in html, label
     assert ai_settings.DEFAULT_QUICK_REPLIES == [
         "영업 및 배달시간",
-        "조제약 원해요",
         "배달받을 장소 배달료 확인",
-        "약국 직원상담",
     ]
     # 사장님 요청(2026-12-22 "빠른질문에 약추천 빼줘") — '약추천 (증상말씀해주세요)' 칩은 chat.html 기본값에서 제거
     assert "약추천 (증상말씀해주세요)" not in html
-    assert 'const DEFAULT_QUICK_REPLIES = ["영업 및 배달시간", "조제약 원해요", "배달받을 장소 배달료 확인", "약국 직원상담"];' in html
-    # 기본 버튼 목록(DEFAULT_QUICK_REPLIES)에는 빠졌지만, 직접 입력 시 직원 연결 기능은 유지
+    assert 'const DEFAULT_QUICK_REPLIES = ["영업 및 배달시간", "배달받을 장소 배달료 확인"];' in html
+    # 기본 버튼 목록(DEFAULT_QUICK_REPLIES)에서는 빠졌지만, 직접 입력 시 직원 연결 기능은 유지
     assert "배달가능지역" not in html
-    assert "조제약 원해요" in html
+    assert "조제약 원해요" not in html
     assert "조제약 주문하고 싶어요" not in html
     # '배달받을 장소 배달료 확인' 빠른 질문 버튼 → AI 응답 없이 바로 주소·지도 입력 안내 말풍선 + 위치 입력 모달
     assert "배달 받으실 주소나 아파트 이름을 입력하시거나 지도에서 위치를 찍어 주세요!" in html
@@ -215,10 +213,12 @@ def test_admin_page_served_as_html(client):
     assert "quick_replies" in html
     assert "기본 버튼으로 돌아가요" in html
     assert "빠른 질문 버튼은 기본값으로 되돌렸어요" in html
-    # 기본값 안내(placeholder)에 기본 버튼 4개가 모두 보인다 ('약추천 (증상말씀해주세요)'·'찾으시는 약이 없는 경우' 줄은 빠짐)
+    # 기본값 안내(placeholder)에 기본 버튼 2개가 모두 보인다 ('조제약 원해요'·'약국 직원상담'·'약추천'·'찾으시는 약이 없는 경우' 줄은 빠짐)
     for label in ai_settings.DEFAULT_QUICK_REPLIES:
         assert label in html, label
-    assert "조제약 원해요&#10;배달받을 장소 배달료 확인" in html
+    assert "영업 및 배달시간&#10;배달받을 장소 배달료 확인" in html
+    assert "조제약 원해요" not in html
+    assert "약국 직원상담" not in html
     assert "찾으시는 약이 없는 경우" not in html
     assert "약추천 (증상말씀해주세요)" not in html
     # 주문 카드 주소 클릭 → 구글지도 검색 · 약국 출발 거리·경로 버튼

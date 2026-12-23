@@ -271,7 +271,7 @@ def main() -> int:
         check("openPinMap" in chat_html.text and "pinModal" in chat_html.text and "/api/delivery-fee" in chat_html.text and "delivery_lat" in chat_html.text and "unpkg.com/leaflet@1.9.4" in chat_html.text, "/chat HTML 에 지도 핀 배달비 자동 계산(Leaflet 모달·/api/delivery-fee)")
         check("배달 주소 입력 / 지도에서 배달료 확인" in chat_html.text and "show_delivery_fee_button" in chat_html.text and "summary_message" in chat_html.text and "pin-summary" in chat_html.text, "/chat HTML 에 배달료 확인 버튼·50만동 기준 배달료 안내(summary_message) 표시")
         check("배달 받으실 주소나 아파트 이름을 입력하시거나 지도에서 위치를 찍어 주세요!" in chat_html.text and "isDeliveryFeeCheckMessage" in chat_html.text and "openDeliveryFeeAddressPrompt" in chat_html.text, "/chat HTML '배달료 확인' 버튼 → 즉시 주소 안내 말풍선 + 위치 입력 모달")
-        check("quick_replies" in chat_html.text and "renderQuickReplies" in chat_html.text and "조제약 원해요" in chat_html.text and "조제약 주문하고 싶어요" not in chat_html.text, "/chat HTML 빠른 질문 버튼 동적 렌더링(기본값 조제약 원해요)")
+        check("quick_replies" in chat_html.text and "renderQuickReplies" in chat_html.text and "영업 및 배달시간" in chat_html.text and "조제약 원해요" not in chat_html.text and "조제약 주문하고 싶어요" not in chat_html.text, "/chat HTML 빠른 질문 버튼 동적 렌더링(기본값 영업 및 배달시간·배달받을 장소 배달료 확인 2개)")
         check(
             "sendMessage(chip.textContent, { quickReply: true })" in chat_html.text
             and 'body.source = "quick_reply"' in chat_html.text
@@ -288,17 +288,20 @@ def main() -> int:
         check("약추천 (증상말씀해주세요)" not in chat_html.text and "약추천 (증상말씀해주세요)" not in ai_settings.DEFAULT_QUICK_REPLIES and "감기약 추천해줘" not in chat_html.text, "/chat HTML 기본 빠른 질문에서 '약추천 (증상말씀해주세요)' 칩 제거")
         check('"약추천 (증상말씀해주세요)", "약 추천 (증상 말씀해주세요)"' in ai_chat.build_system_prompt() and ai_chat.is_delivery_fee_question("배달료 확인") is True and ai_chat.is_delivery_fee_question("배달받을 장소 배달료 확인") is True, "/api/chat 시스템 프롬프트 1단계 '약추천 (증상말씀해주세요)' + '배달받을 장소 배달료 확인' 버튼 트리거")
         check(
-            all(label in chat_html.text for label in ("영업 및 배달시간", "조제약 원해요", "배달받을 장소 배달료 확인", "약국 직원상담"))
-            and 'const DEFAULT_QUICK_REPLIES = ["영업 및 배달시간", "조제약 원해요", "배달받을 장소 배달료 확인", "약국 직원상담"];' in chat_html.text
+            all(label in chat_html.text for label in ("영업 및 배달시간", "배달받을 장소 배달료 확인"))
+            and 'const DEFAULT_QUICK_REPLIES = ["영업 및 배달시간", "배달받을 장소 배달료 확인"];' in chat_html.text
+            and "조제약 원해요" not in chat_html.text
+            and "약국 직원상담\"];" not in chat_html.text
             and "약추천 (증상말씀해주세요)" not in chat_html.text
             and "배달가능지역" not in chat_html.text
             and ai_settings.DEFAULT_QUICK_REPLIES == [
-                "영업 및 배달시간", "조제약 원해요",
-                "배달받을 장소 배달료 확인", "약국 직원상담",
+                "영업 및 배달시간", "배달받을 장소 배달료 확인",
             ]
+            and "조제약 원해요" not in ai_settings.DEFAULT_QUICK_REPLIES
+            and "약국 직원상담" not in ai_settings.DEFAULT_QUICK_REPLIES
             and "약추천 (증상말씀해주세요)" not in ai_settings.DEFAULT_QUICK_REPLIES
             and "찾으시는 약이 없는 경우" not in ai_settings.DEFAULT_QUICK_REPLIES,
-            "/chat HTML 기본 빠른 질문 4개 버튼 = '약추천 (증상말씀해주세요)' 제거 · '약국 직원상담' 포함, '찾으시는 약이 없는 경우'·'배달가능지역' 제외",
+            "/chat HTML 기본 빠른 질문 2개 버튼 = '영업 및 배달시간'·'배달받을 장소 배달료 확인'만 유지, '조제약 원해요'·'약국 직원상담'·'약추천'·'찾으시는 약이 없는 경우'·'배달가능지역' 제외",
         )
         check(
             'compact.includes("배달료확인")' in chat_html.text and "const FREE_RADIUS_KM = 2.5;" in chat_html.text
@@ -521,7 +524,7 @@ def main() -> int:
             and ai_chat.should_show_severe_symptom_button("두통이 있어요", [{"id": "1", "name": "타이레놀", "category_name": "진통해열/소염제"}], "타이레놀을 추천해요.") is True,
             "/api/chat 일반의약품 추천 카드 → '증상이 심한 경우' 버튼 플래그 판정",
         )
-        check('id="quickReplies"' in admin_html.text and "빠른 질문 버튼 (한 줄에 하나씩, 최대 8개)" in admin_html.text and "quick_replies" in admin_html.text and "조제약 원해요&#10;배달받을 장소 배달료 확인&#10;약국 직원상담" in admin_html.text and "약국 직원상담" in admin_html.text and "찾으시는 약이 없는 경우" not in admin_html.text and "약추천 (증상말씀해주세요)" not in admin_html.text, "/admin HTML 빠른 질문 버튼 입력칸(기본 4개 버튼 안내 — '약추천'·'찾으시는 약이 없는 경우' 제외)")
+        check('id="quickReplies"' in admin_html.text and "빠른 질문 버튼 (한 줄에 하나씩, 최대 8개)" in admin_html.text and "quick_replies" in admin_html.text and "영업 및 배달시간&#10;배달받을 장소 배달료 확인" in admin_html.text and "조제약 원해요" not in admin_html.text and "약국 직원상담" not in admin_html.text and "찾으시는 약이 없는 경우" not in admin_html.text and "약추천 (증상말씀해주세요)" not in admin_html.text, "/admin HTML 빠른 질문 버튼 입력칸(기본 2개 버튼 안내 — '조제약 원해요'·'약국 직원상담'·'약추천'·'찾으시는 약이 없는 경우' 제외)")
         check(
             ai_chat.is_throat_pain_symptom("목통증") is True
             and ai_chat.is_throat_pain_symptom("목이 아파요") is True

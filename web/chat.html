@@ -988,11 +988,13 @@
   const SHOP_LNG = 106.707028;
   const FREE_RADIUS_KM = 2.5;
   // 하단 빠른 질문 버튼 기본값 — /api/shop 의 quick_replies 로 덮어쓴다 (로드 실패 시 이 값 사용)
-  const DEFAULT_QUICK_REPLIES = ["영업 및 배달시간", "조제약 원해요", "배달받을 장소 배달료 확인", "약국 직원상담"];
+  // 사장님 요청(2026-12-23): '영업 및 배달시간'·'배달받을 장소 배달료 확인' 2개만 기본 버튼으로 둔다.
+  const DEFAULT_QUICK_REPLIES = ["영업 및 배달시간", "배달받을 장소 배달료 확인"];
   const MAX_QUICK_REPLIES = 8;
   // 하단 '배달받을 장소 배달료 확인' 빠른 질문을 누르면 AI 응답을 기다리지 않고 바로 띄우는 주소·지도 입력 안내
   const DELIVERY_FEE_ADDRESS_GUIDE = "배달 받으실 주소나 아파트 이름을 입력하시거나 지도에서 위치를 찍어 주세요!";
-  // 하단 '약국 직원상담' 빠른 질문(또는 예전 문구 '찾으시는 약이 없는 경우' 직접 입력)을 보내면 AI 응답을 기다리지 않고 바로 띄우는 직원 연결 안내
+  // '약국 직원상담' 직접 입력(또는 예전 문구 '찾으시는 약이 없는 경우' 직접 입력)을 보내면 AI 응답을 기다리지 않고 바로 띄우는 직원 연결 안내
+  // (기본 빠른 질문 버튼에서는 빠졌지만 직원 연결 동작은 그대로 유지)
   const PHARMACIST_CONNECT_MESSAGE = "잠시만 기다려주세요. 직원분을 연결해 드리겠습니다.";
   // 손님 세션 ID (localStorage 에 생성·유지) — /admin 손님 실시간 채팅 · 직원 직접 답변 모드(AI 일시정지)
   const SESSION_KEY = "woori_chat_session_v1";

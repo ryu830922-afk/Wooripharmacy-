@@ -263,7 +263,7 @@ def is_quick_reply_request(
 
     - 사진이 첨부된 요청은 빠른질문이 아니다.
     - 요청에 source="quick_reply" 또는 is_quick_reply=True 표시가 있으면 빠른질문으로 인정한다.
-    - 표시가 없어도 현재 설정된 quick_replies 목록(기본 4개 + /admin 편집 항목)과
+    - 표시가 없어도 현재 설정된 quick_replies 목록(기본 버튼 + /admin 편집 항목)과
       마지막 손님 메시지가 정확히 일치하면(공백 차이만 허용) 빠른질문으로 인정한다.
     """
     if has_image:

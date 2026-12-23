@@ -46,14 +46,14 @@ def test_store_defaults_when_nothing_saved(tmp_path):
 
 def test_default_quick_replies_values():
     assert ai_settings.MAX_QUICK_REPLIES == 8
-    # 3개 버튼 + '약국 직원상담' 1개 = 4개 ('약추천 (증상말씀해주세요)'·'찾으시는 약이 없는 경우' 버튼은 제외)
+    # 사장님 요청(2026-12-23 "빠른질문에 영업 및 배달시간, 배달받을 장소 배달료확인 이거두개만 넣어줘")으로 2개만 남긴다
     assert ai_settings.DEFAULT_QUICK_REPLIES == [
         "영업 및 배달시간",
-        "조제약 원해요",
         "배달받을 장소 배달료 확인",
-        "약국 직원상담",
     ]
-    assert len(ai_settings.DEFAULT_QUICK_REPLIES) == 4
+    assert len(ai_settings.DEFAULT_QUICK_REPLIES) == 2
+    assert "조제약 원해요" not in ai_settings.DEFAULT_QUICK_REPLIES
+    assert "약국 직원상담" not in ai_settings.DEFAULT_QUICK_REPLIES
     assert "약추천 (증상말씀해주세요)" not in ai_settings.DEFAULT_QUICK_REPLIES
     assert "찾으시는 약이 없는 경우" not in ai_settings.DEFAULT_QUICK_REPLIES
     assert "배달가능지역" not in ai_settings.DEFAULT_QUICK_REPLIES
