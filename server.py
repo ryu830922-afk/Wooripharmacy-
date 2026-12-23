@@ -3715,6 +3715,37 @@ async def admin_order_status(request: Request) -> Response:
     )
 
 
+@mcp.custom_route("/api/admin/orders/{order_id}/mark-arrived", methods=["POST"])
+async def admin_order_mark_arrived(request: Request) -> Response:
+    """🛵 사장님이 /chat 주문 진행 카드에서 '배달 도착'을 누른다.
+
+    기사 도착(/api/driver/{order_id}/arrive)과 같은 흐름 — driver_arrived_at 기록 + order_events 1건 +
+    손님 채팅 세션에 '배달기사가 도착했습니다.' 알림 1회 저장.
+    관리자 인증 없으면 401, 없는 주문 404, 완료·취소 주문 409, 이미 도착 기록이 있으면 changed=False.
+    """
+    if not _admin_authed(request):
+        return _unauthorized()
+    order_id = request.path_params.get("order_id", "")
+    try:
+        order, changed = await run_in_threadpool(order_store.mark_driver_arrived_by_admin, order_id)
+    except orders.OrderError as exc:
+        return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
+    chat_notice_sent = False
+    if changed:
+        chat_notice_sent = await _send_driver_arrived_notice(order)
+    return JSONResponse(
+        {
+            "ok": True,
+            "order_id": order["order_id"],
+            "changed": changed,
+            "driver_arrived_at": order.get("driver_arrived_at", ""),
+            "chat_notice_sent": chat_notice_sent,
+            "order": _admin_order(order),
+            "server_time": now_iso(),
+        }
+    )
+
+
 @mcp.custom_route("/api/admin/orders/{order_id}/amount", methods=["POST"])
 async def admin_order_amount(request: Request) -> Response:
     """사장님이 주문 총 결제 금액을 수정한다 (약 추가 등)."""

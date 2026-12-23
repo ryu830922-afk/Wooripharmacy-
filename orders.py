@@ -1559,6 +1559,44 @@ class OrderStore:
         assert updated is not None
         return updated, True
 
+    def mark_driver_arrived_by_admin(
+        self, order_id: str, *, now: datetime | None = None
+    ) -> tuple[dict, bool]:
+        """🛵 사장님(관리자)이 /chat 주문 진행 카드에서 '배달 도착'을 누름 — 기사 도착과 같은 기록·이력.
+
+        - 관리자 세션 인증은 server.py 라우트(_admin_authed)에서 확인한다.
+        - 없는 주문 404 not_found · completed / cancelled 주문 409 invalid_status_transition
+        - 이미 도착 기록이 있으면 changed=False (중복 이력·중복 알림 없음)
+        """
+        order_id = str(order_id or "").strip()
+        with self._lock:
+            conn = self._db()
+            row = conn.execute("SELECT * FROM orders WHERE order_id = ?", (order_id,)).fetchone()
+            if row is None:
+                raise OrderError("주문을 찾을 수 없습니다.", code="not_found", status_code=404)
+            status = row["status"]
+            if status in ("completed", "cancelled"):
+                raise OrderError(
+                    "이미 완료되거나 취소된 주문입니다.",
+                    code="invalid_status_transition",
+                    status_code=409,
+                )
+            if (row["driver_arrived_at"] or "").strip():
+                return self._row_to_order(conn, row), False
+            at = now_vn(now)
+            with conn:
+                conn.execute(
+                    "UPDATE orders SET driver_arrived_at = ?, updated_at = ? WHERE order_id = ?",
+                    (at, at, order_id),
+                )
+                conn.execute(
+                    "INSERT INTO order_events (order_id, status, at, label, note) VALUES (?, ?, ?, ?, ?)",
+                    (order_id, status, at, DRIVER_ARRIVED_EVENT_LABEL, ""),
+                )
+            updated = self._fetch(conn, order_id)
+        assert updated is not None
+        return updated, True
+
     def save_driver_arrival_photo(
         self, order_id: str, driver_token: Any, photo_data_url: Any, *, now: datetime | None = None
     ) -> dict:

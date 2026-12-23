@@ -586,6 +586,25 @@
   .inline-tracker-card .tracker-meta { margin-top: 6px; }
   .inline-tracker-card .tr-tools { margin-top: 8px; }
   .inline-tracker-card .modal-actions { margin-top: 8px; }
+  /* 🔒 사장님 전용 주문 상태 버튼 — 관리자 세션이 있을 때만 JS 가 hidden 을 떼고 보여 준다 */
+  .tr-admin-controls {
+    margin-top: 10px; padding: 9px 10px 10px; border-radius: 12px;
+    border: 1.5px dashed #d97706; background: #fffbeb;
+    display: flex; flex-direction: column; gap: 7px;
+  }
+  .tr-admin-label { font-size: 11.5px; font-weight: 800; color: #92400e; letter-spacing: .2px; }
+  .tr-admin-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .tr-admin-btn {
+    border: 1px solid #0f766e; background: #fff; color: var(--teal-dark);
+    border-radius: 10px; padding: 9px 4px; font-size: 12px; font-weight: 800;
+    line-height: 1.25; word-break: keep-all; cursor: pointer;
+  }
+  .tr-admin-btn:active { transform: scale(.97); }
+  .tr-admin-btn:disabled { border-color: #cbd5e1; background: #f1f5f9; color: #94a3b8; cursor: default; transform: none; }
+  .tr-admin-btn.current { border-color: #0f766e; background: var(--teal-soft); color: var(--teal-dark); }
+  .tr-admin-btn.arrived { border-color: #2563eb; background: #eff6ff; color: #1e40af; }
+  .tr-admin-hint { font-size: 11px; color: #92400e; line-height: 1.35; }
+  .tr-admin-hint:empty { display: none; }
 
   .modal { position: fixed; inset: 0; z-index: 60; background: rgba(15,23,42,.5); display: flex; align-items: center; justify-content: center; padding: 16px; }
   .modal-card {
@@ -1041,6 +1060,16 @@
   <div id="trKoreanPhoneNotice" class="korean-phone-notice hidden" role="note" aria-live="polite"></div>
   <div id="trManualPing" class="tr-manual-ping hidden" role="alert"></div>
   <div id="trSteps" class="steps"></div>
+  <div id="trAdminControls" class="tr-admin-controls hidden" role="group" aria-label="사장님 전용 주문 상태 변경" hidden>
+    <div class="tr-admin-label">🔒 사장님 전용</div>
+    <div class="tr-admin-row">
+      <button id="trAdminPreparing" class="tr-admin-btn" type="button" data-admin-action="preparing" disabled>준비 중</button>
+      <button id="trAdminDelivering" class="tr-admin-btn" type="button" data-admin-action="delivering" disabled>배달 출발</button>
+      <button id="trAdminArrived" class="tr-admin-btn" type="button" data-admin-action="mark-arrived" disabled>배달 도착</button>
+      <button id="trAdminCompleted" class="tr-admin-btn" type="button" data-admin-action="completed" disabled>배달 완료</button>
+    </div>
+    <div id="trAdminHint" class="tr-admin-hint"></div>
+  </div>
   <div id="trDriverArrival" class="tr-arrival hidden" role="status" aria-live="polite">
     <div id="trDriverArrivalText" class="tr-arrival-text"></div>
     <div id="trArrivalUrgent" class="tr-arrival-urgent hidden" role="alert">🚨 기사님 도착 후 5분이 지났어요! 바로 확인해 주세요.</div>
@@ -1364,6 +1393,8 @@
   let aiConfigured = true;
   let sending = false;
   let tracker = { orderId: null, token: null, order: null, timer: null, addTimer: null, finishedNotified: new Set(), lastArrivedAt: "", lastNotifiedStatus: "", notifiedKeys: new Set(), lastManualPingCount: null };
+  // 🔒 사장님 전용 상태 버튼 — /api/admin/me 의 authenticated 가 true 일 때만 노출 (일반 손님은 hidden 그대로)
+  let adminSession = { isAdmin: false, checked: false, busy: false };
   // 🛡️ 화면 꺼짐 방지(Screen Wake Lock) · 🔔 도착 알림(Notification+차임+진동) 상태
   const ACTIVE_ORDER_STATUSES = ["pending", "preparing", "delivering", "ready_for_pickup"];
   const ORDER_LOOKUP_PATH = "/api/orders/lookup";
@@ -4872,6 +4903,7 @@
     if (trBox) trBox.classList.add("hidden");
     hideTrackerCard();
     updateOrderStatusBar(null);
+    updateAdminControls(null);
     if (clearSaved) {
       tracker.orderId = null; tracker.token = null; tracker.order = null;
       tracker.lastManualPingCount = null;
@@ -5463,6 +5495,7 @@
     $("trMeta").textContent = "5초마다 자동으로 새로고침돼요" + (trackerCheckedAt ? " · 마지막 확인 " + trackerCheckedAt.slice(11) : "") + " · 주문 시각 " + String(order.created_at || "").replace("T", " ").slice(0, 16);
     updateTrackerArrival(order);
     updateTrackerTracking(order);
+    updateAdminControls(order);
   }
 
   // 채팅창 위 얇은 고정 상태 바 — 진행 중인 주문이 있을 때만 보이고, 누르면 인라인 카드로 스크롤한다
@@ -5544,6 +5577,113 @@
         "바로 주문 진행 상태를 확인해 주세요. (주문번호 " + orderId + ")",
         orderId + ":unanswered5m"
       );
+    }
+  }
+
+  // ---- 🔒 사장님 전용 상태 버튼 (인라인 카드 안 · 관리자 로그인 상태에서만 보이고 누를 수 있다) ----
+  const ADMIN_STATUS_LABELS = { preparing: "준비 중", delivering: "배달 출발", completed: "배달 완료", "mark-arrived": "배달 도착" };
+
+  // /admin 에 로그인해 둔 관리자 세션 쿠키(같은 출처)가 있으면 /chat 에서도 바로 버튼이 보인다.
+  // 손님(미인증 · 401 · 네트워크 오류)은 조용히 일반 손님 모드로 동작한다 (콘솔 오류·UX 방해 없음).
+  async function checkAdminSession() {
+    try {
+      const resp = await fetch("/api/admin/me", { credentials: "same-origin", cache: "no-store" });
+      if (!resp.ok) {
+        adminSession.isAdmin = false;
+      } else {
+        const data = await resp.json().catch(() => null);
+        adminSession.isAdmin = !!(data && data.ok && data.authenticated);
+      }
+    } catch (e) {
+      adminSession.isAdmin = false;
+    }
+    adminSession.checked = true;
+    updateAdminControls(tracker.order);
+  }
+
+  function updateAdminControls(order) {
+    const box = $("trAdminControls");
+    if (!box) return;
+    const show = !!(adminSession.isAdmin && order);
+    box.classList.toggle("hidden", !show);
+    box.hidden = !show;
+    if (!show) return;
+    const status = String(order.status || "pending");
+    const isPickup = order.order_type === "pickup";
+    const arrived = !!String(order.driver_arrived_at || "").trim();
+    const setBtn = (id, enabled, state) => {
+      const btn = $(id);
+      if (!btn) return;
+      btn.disabled = !enabled || adminSession.busy;
+      btn.classList.toggle("current", state === "current");
+      btn.classList.toggle("arrived", state === "arrived");
+    };
+    // 준비 중 — '접수 대기'에서만
+    setBtn("trAdminPreparing", status === "pending", status === "preparing" ? "current" : "");
+    // 배달 출발 — '준비 중'에서만 (포장·방문예약 주문은 사장님 주문판에서 처리)
+    setBtn("trAdminDelivering", status === "preparing" && !isPickup, status === "delivering" ? "current" : "");
+    // 배달 도착 — '배달 출발' 상태이고 도착 기록이 아직 없을 때만
+    setBtn("trAdminArrived", status === "delivering" && !isPickup && !arrived, arrived && !isPickup && status !== "cancelled" ? "arrived" : "");
+    // 배달 완료 — '배달 출발'(배달) 또는 '픽업 대기'(포장)에서만
+    setBtn("trAdminCompleted", status === "delivering" || status === "ready_for_pickup", status === "completed" ? "current" : "");
+    const hint = $("trAdminHint");
+    if (hint) {
+      if (status === "completed" || status === "cancelled") hint.textContent = "완료·취소된 주문은 상태를 바꿀 수 없어요.";
+      else if (isPickup) hint.textContent = "포장·방문예약 주문의 포장 완료는 사장님 주문판에서 처리해 주세요.";
+      else if (arrived) hint.textContent = "🛵 배달 도착 기록됨";
+      else hint.textContent = "";
+    }
+  }
+
+  async function runAdminStateAction(action, btn) {
+    if (!adminSession.isAdmin || !tracker.orderId || adminSession.busy) return;
+    const orderId = tracker.orderId;
+    const label = ADMIN_STATUS_LABELS[action] || action;
+    adminSession.busy = true;
+    const oldText = btn ? btn.textContent : "";
+    if (btn) btn.textContent = "처리 중…";
+    updateAdminControls(tracker.order);
+    try {
+      const isArrived = action === "mark-arrived";
+      const url = "/api/admin/orders/" + encodeURIComponent(orderId) + (isArrived ? "/mark-arrived" : "/status");
+      const resp = await fetch(url, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(isArrived ? {} : { status: action })
+      });
+      const data = await resp.json().catch(() => null);
+      if (resp.status === 401) {
+        adminSession.isAdmin = false;
+        toast("🔒 사장님 로그인이 필요합니다. /admin 에서 로그인해 주세요.");
+        return;
+      }
+      if (!resp.ok || !data || !data.ok) {
+        toast((data && (data.error || data.message)) || "상태를 바꾸지 못했어요.");
+        return;
+      }
+      if (tracker.orderId === orderId && data.order) {
+        tracker.order = data.order;
+        checkOrderAlertTransitions(data.order);
+        applyTrackerTime(data.server_time);
+        renderTracker();
+        if (data.order.status === "completed" || data.order.status === "cancelled") {
+          if (tracker.timer) clearInterval(tracker.timer);
+          tracker.timer = null;
+          handleTrackerFinished(data.order);
+        }
+      }
+      if (isArrived) {
+        toast(data.changed ? "🛵 배달 도착으로 기록했어요" : "이미 배달 도착으로 기록되어 있어요");
+      } else {
+        toast("✅ " + label + " 처리했어요");
+      }
+    } catch (e) {
+      toast("네트워크 연결이 원활하지 않아요. 다시 시도해 주세요.");
+    } finally {
+      adminSession.busy = false;
+      if (btn) btn.textContent = oldText;
+      updateAdminControls(tracker.order);
     }
   }
 
@@ -5635,6 +5775,15 @@
   window.addEventListener("beforeunload", () => { cancelOrderCountdown(false); });
   window.addEventListener("pagehide", () => { cancelOrderCountdown(false); });
   $("trAddBtn").addEventListener("click", handleTrackerAddMedicine);
+  // 🔒 사장님 전용 상태 버튼 4개 — 버튼 하나로 위임 처리 (준비 중 · 배달 출발 · 배달 도착 · 배달 완료)
+  const adminControlsBox = $("trAdminControls");
+  if (adminControlsBox) {
+    adminControlsBox.addEventListener("click", (ev) => {
+      const btn = ev.target && ev.target.closest ? ev.target.closest("button[data-admin-action]") : null;
+      if (!btn || btn.disabled) return;
+      runAdminStateAction(btn.getAttribute("data-admin-action") || "", btn);
+    });
+  }
   // 🛡️ 화면 꺼짐 방지 토글 · 🔗 주문 링크 복사 · 👋 도착 확인 · 📋 내 주문 찾기 · 진행 상태 보기(인라인 카드로 스크롤)
   $("wakeLockToggle").addEventListener("click", toggleWakeLock);
   $("trCopyLinkBtn").addEventListener("click", handleCopyOrderLink);
@@ -5664,7 +5813,7 @@
   });
   // 🛡️ 화면이 다시 보이면(숨김 시 브라우저가 wake lock 을 자동 해제) 진행 중일 때 다시 요청한다.
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") updateWakeLock();
+    if (document.visibilityState === "visible") { updateWakeLock(); checkAdminSession(); }
   });
   $("optClose").addEventListener("click", closeOptionPicker);
   $("optCancel").addEventListener("click", closeOptionPicker);
@@ -5741,6 +5890,8 @@
   applyMenuHintState();
   sessionId = getOrCreateSessionId();
   loadStatus();
+  // 🔒 /admin 관리자 세션이 있으면(같은 브라우저) /chat 인라인 카드에 사장님 전용 버튼을 보여 준다
+  checkAdminSession();
   // 첫 인사·지난 대화를 먼저 복원한 뒤 진행 중 주문(저장된 주문·주문 링크)을 채팅창 맨 아래 인라인 카드로 붙인다
   loadShop()
     .then(() => { addWelcome(); return restoreChatSession(); })
