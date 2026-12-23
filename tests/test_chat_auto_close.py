@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""⏱️ 미주문 채팅 30분 무응답 자동 종료 · 👋 [나가기] · 🛒 [주문할게요]."""
+"""⏱️ 미주문 채팅 30분 무응답 자동 종료 · 👋 [다음에 주문할게요] · 🛒 [지금 주문할게요]."""
 
 from __future__ import annotations
 
@@ -334,8 +334,10 @@ def test_leave_endpoint_closes_session_and_returns_notice(client, stub_dk):
 
 def test_chat_page_has_order_now_and_leave_buttons_and_order_end_notice(client):
     html = client.get("/chat").text
-    assert 'id="orderNowBtn"' in html and "🛒 주문할게요" in html
-    assert 'id="leaveChatBtn"' in html and "👋 나가기" in html
+    assert 'id="orderNowBtn"' in html and "🛒 지금 주문할게요" in html
+    assert 'id="leaveChatBtn"' in html and "👋 다음에 주문할게요" in html
+    assert 'aria-label="지금 주문할게요 — 장바구니에 담긴 약으로 주문서 열기"' in html
+    assert 'aria-label="다음에 주문할게요 — 주문 종료"' in html
     assert "menu-quick-row" in html and "menu-quick-btn order" in html and "menu-quick-btn leave" in html
     # 버튼 클릭 핸들러
     assert "function handleOrderNow()" in html and "handleOrderNow" in html
