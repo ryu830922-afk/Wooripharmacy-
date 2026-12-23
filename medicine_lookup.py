@@ -70,6 +70,23 @@ NOSE_COLD_CATEGORY_FALLBACK = "코감기약/알러지비염/알러지약/코세�
 # '~약'을 뗀 기본 키워드 — '콧물'·'콧물약'·'코막힘 약'·'재채기약'·'코감기' 모두 이 카테고리로
 _NOSE_COLD_KEYWORD_BASES = ("콧물", "코막힘", "재채기", "코감기")
 
+# 🤧 복합 감기 증상 → 카테고리 1개만 안내 (2026-12-23 연욱님 요청)
+#   "콧물,기침,목아픔이면 전체메뉴에서 카테고리 종합감기약으로 추천해야지"
+#   "기침,가래,목아픔이면 카테고리 목감기코너로 추천해주고"
+#   - 서로 다른 2개 이상 증상 그룹(코+목/기침, 코+전신/발열, 목/기침+전신/발열) → 종합감기약
+#   - 목·기침 그룹만 2개 이상(기침,가래,목아픔 등) → 기침,가래 목 감기약
+#   - 코 그룹만(콧물, 코막힘, 재채기) → 기존 코감기 규칙 그대로
+COMPREHENSIVE_COLD_CATEGORY_FALLBACK = "종합감기약/에키나포스(감기증상치료제)"
+THROAT_COUGH_CATEGORY_FALLBACK = "기침,가래 목 감기약"
+COLD_SYMPTOM_GROUP_KEYWORDS = (
+    ("nose", ("콧물", "코막힘", "재채기", "코감기")),
+    ("throat", ("기침", "가래", "목아픔", "목아파", "목감기", "목통증", "인후통")),
+    ("systemic", ("열", "발열", "몸살", "오한", "으슬", "두통", "근육통", "감기몸살")),
+)
+NOSE_SYMPTOM_KEYWORDS = COLD_SYMPTOM_GROUP_KEYWORDS[0][1]
+# 카테고리명('기침,가래 목 감기약')에 글자 그대로는 없어 단독 입력이 카테고리명 매칭에 안 걸리는 목 증상 키워드
+_THROAT_ONLY_KEYWORDS = ("목아픔", "목아파", "목통증", "인후통")
+
 CODE_FOUND = "medicine_lookup_found"
 CODE_NOT_FOUND = "medicine_lookup_not_found"
 
@@ -1015,6 +1032,114 @@ def _lookup_nose_cold(parsed: dict, dk_client: Any) -> dict:
     }
 
 
+def _cold_symptom_group_of(token: str) -> str:
+    """'콧물약'·'목아파' 같은 증상 키워드 토큰이 속한 증상 그룹(nose/throat/systemic), 아니면 ""."""
+    core = str(token or "").strip()
+    if not core or core == "약":
+        return ""
+    if core.endswith("약") and len(core) > 1:
+        core = core[:-1]
+    for group, keywords in COLD_SYMPTOM_GROUP_KEYWORDS:
+        if core in keywords:
+            return group
+    return ""
+
+
+def _parse_cold_symptom_combo(text: Any) -> dict | None:
+    """'콧물, 기침, 목아픔'처럼 짧은 감기 증상 키워드 조합만으로 된 입력인지 판별한다.
+
+    - 모든 토큰이 감기 증상 키워드(또는 '약')여야 한다. '콧물이 계속 나고 머리가 너무 아파서 병원 가야
+      할까요?' 같은 서술형 상담 문장은 증상 외 토큰이 남아 탈락 → 기존 직원 대기로 간다.
+    - 증상 그룹: 코(nose)·목/기침(throat)·전신/발열(systemic)
+    - 반환: {"groups": [...], "keyword_count": N, "multi_group": bool, "throat_combo": bool}
+    """
+    raw = str(text or "").strip()
+    if not raw:
+        return None
+    if ai_chat.is_pharmacist_connect_request(raw) or ai_chat.is_delivery_fee_question(raw):
+        return None
+    if ai_chat.is_compounded_request(raw) or ai_chat.is_hospital_recommendation_question(raw):
+        return None
+    if ai_chat.mentions_child_keyword(raw) or ai_chat.has_child_age(raw) or ai_chat.is_under3_child_inquiry(raw):
+        return None
+    compact_raw = _compact(raw)
+    if any(word in compact_raw for word in _NON_MEDICINE_WORDS):
+        return None
+    if any(word in compact_raw for word in _INTENT_WORDS):
+        return None
+    tokens = _category_match_tokens(raw)
+    if not tokens or len("".join(tokens)) > MAX_QUERY_LENGTH:
+        return None
+    groups: list[str] = []
+    keywords: list[str] = []
+    for tok in tokens:
+        core = tok[:-1] if (tok.endswith("약") and len(tok) > 1) else tok
+        if core == "약":
+            continue
+        group = _cold_symptom_group_of(tok)
+        if not group:
+            return None
+        if group not in groups:
+            groups.append(group)
+        keywords.append(core)
+    if not keywords:
+        return None
+    return {
+        "raw": raw,
+        "tokens": tokens,
+        "query": " ".join(tokens),
+        "groups": groups,
+        "keywords": keywords,
+        "keyword_count": len(keywords),
+        "multi_group": len(groups) >= 2,
+        "throat_combo": groups == ["throat"] and (
+            len(keywords) >= 2 or any(k in _THROAT_ONLY_KEYWORDS for k in keywords)
+        ),
+    }
+
+
+def _find_cold_category(dk_client: Any, keywords: tuple[str, ...], fallback: str) -> str:
+    """배달K 실시간 카테고리 목록에서 keywords 가 들어간 카테고리의 실제 등록명을 찾는다."""
+    names = [category["name"] for category in _visible_categories(dk_client)]
+    for keyword in keywords:
+        for name in names:
+            if keyword in _compact(name):
+                return name
+    return fallback
+
+
+def _lookup_comprehensive_cold(parsed: dict, dk_client: Any) -> dict:
+    """복합 감기 증상(2개 이상 그룹) — '종합감기약/에키나포스(감기증상치료제)' 카테고리 1개만 안내."""
+    category = _find_cold_category(dk_client, ("종합감기",), COMPREHENSIVE_COLD_CATEGORY_FALLBACK)
+    return {
+        "found": True,
+        "code": CODE_FOUND,
+        "reply": MEDICINE_FOUND_SINGLE_TEMPLATE.format(category=category),
+        "categories": [category],
+        "category_products": [{"category": category, "products": []}],
+        "matched_products": [],
+        "ingredient_family": "종합감기",
+        "query": parsed["query"],
+        "match_source": "comprehensive_cold_keyword",
+    }
+
+
+def _lookup_throat_cough(parsed: dict, dk_client: Any) -> dict:
+    """목·기침 증상 조합 — '기침,가래 목 감기약' 카테고리 1개만 안내."""
+    category = _find_cold_category(dk_client, ("기침,가래", "목감기"), THROAT_COUGH_CATEGORY_FALLBACK)
+    return {
+        "found": True,
+        "code": CODE_FOUND,
+        "reply": MEDICINE_FOUND_SINGLE_TEMPLATE.format(category=category),
+        "categories": [category],
+        "category_products": [{"category": category, "products": []}],
+        "matched_products": [],
+        "ingredient_family": "목감기",
+        "query": parsed["query"],
+        "match_source": "throat_cough_keyword",
+    }
+
+
 # ---------------------------------------------------------------------------
 # ⑪ 배달K 실시간 카테고리명 · 메뉴 설명 매칭 (2026-12-23 연욱님 요청)
 #   "카테고리에 있는 문구 손님이 치면 바로 안내" · "전체메뉴 상품, 메뉴설명글씨 다 스캔해놔"
@@ -1440,6 +1565,15 @@ def lookup_medicine_message(text: Any, dk_client: Any) -> dict | None:
     compounded_parsed = _parse_compounded_query(text)
     if compounded_parsed is not None:
         return _lookup_compounded(compounded_parsed, dk_client)
+
+    # ① 복합 감기 증상 키워드 조합(코+목/기침, 코+전신, 목/기침+전신 → 종합감기약 /
+    #    목·기침만 2개 이상 → 기침,가래 목 감기약)은 코감기·단일 카테고리 규칙보다 먼저 검사한다.
+    cold_combo = _parse_cold_symptom_combo(text)
+    if cold_combo is not None:
+        if cold_combo["multi_group"]:
+            return _lookup_comprehensive_cold(cold_combo, dk_client)
+        if cold_combo["throat_combo"]:
+            return _lookup_throat_cough(cold_combo, dk_client)
 
     # ① 코감기 키워드(콧물·콧물약·코막힘·코막힘약·재채기·재채기약·코감기·코감기약) 문의는
     #    설명글 전체 스캔(종합감기약·기침,가래 목 감기약 등)까지 넘기지 않고

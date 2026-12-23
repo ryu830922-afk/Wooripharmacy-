@@ -1597,3 +1597,155 @@ def test_category_bullet_without_colon_gets_dark_bold_style():
         '<strong class="lookup-cat-emph">설사 지사제/위경련 및 복통약</strong> '
         "클릭하시면 해당 약 및 가격 확인 가능합니다."
     )
+
+
+# ---------------------------------------------------------------------------
+# ⑬ 복합 감기 증상 → 카테고리 1개만 안내 (2026-12-23 연욱님 요청)
+#   "콧물,기침,목아픔이면 전체메뉴에서 카테고리 종합감기약으로 추천해야지"
+#   "기침,가래,목아픔이면 카테고리 목감기코너로 추천해주고"
+# ---------------------------------------------------------------------------
+
+COMPREHENSIVE_COLD_CATEGORY = "종합감기약/에키나포스(감기증상치료제)"
+COMPREHENSIVE_COLD_SINGLE_REPLY = (
+    "전체메뉴에 카테고리 종합감기약/에키나포스(감기증상치료제) 클릭하시면 해당 약 및 가격 확인 가능합니다."
+)
+THROAT_COUGH_CATEGORY = "기침,가래 목 감기약"
+THROAT_COUGH_SINGLE_REPLY = (
+    "전체메뉴에 카테고리 기침,가래 목 감기약 클릭하시면 해당 약 및 가격 확인 가능합니다."
+)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "콧물, 기침",
+        "콧물, 기침, 목아픔",
+        "콧물,기침,목아픔",
+        "콧물,기침,목아픔 약",
+        "콧물 기침",
+        "코막힘 기침",
+        "콧물 열",
+        "기침 목아픔 열",
+        "기침, 열",
+        "코감기 기침",
+    ],
+)
+def test_comprehensive_cold_combo_guides_only_comprehensive_cold_category(text):
+    """서로 다른 2개 이상 증상 그룹(코+목/기침, 코+전신, 목/기침+전신) → 종합감기약 카테고리 1개만."""
+    dk = _DescriptionIndexDeliveryK()
+    # 설명 인덱스(원래 콧물→3개 카테고리)가 준비돼 있어도 종합감기약 1개만 안내한다
+    assert medicine_lookup.warm_menu_description_index(dk, background=False) is True
+    result = medicine_lookup.lookup_medicine_message(text, dk)
+    assert result is not None and result["found"] is True, text
+    assert result["code"] == "medicine_lookup_found"
+    assert result.get("match_source") == "comprehensive_cold_keyword"
+    assert result["categories"] == [COMPREHENSIVE_COLD_CATEGORY]
+    assert [g["category"] for g in result["category_products"]] == [COMPREHENSIVE_COLD_CATEGORY]
+    assert result["reply"] == COMPREHENSIVE_COLD_SINGLE_REPLY
+    assert any(call[0] == "get_categories" for call in dk.calls)
+    assert "코감기약" not in result["reply"] and "기침,가래" not in result["reply"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "기침,가래,목아픔",
+        "기침, 가래, 목아픔",
+        "기침, 목아픔",
+        "가래, 목아픔",
+        "기침, 가래",
+        "목아픔",
+        "인후통",
+        "목통증",
+        "기침,가래,목아픔 약",
+    ],
+)
+def test_throat_cough_combo_guides_only_throat_cold_category(text):
+    """목·기침 그룹만 있는 조합(기침,가래,목아픔 등) → 기침,가래 목 감기약 카테고리 1개만."""
+    dk = _DescriptionIndexDeliveryK()
+    assert medicine_lookup.warm_menu_description_index(dk, background=False) is True
+    result = medicine_lookup.lookup_medicine_message(text, dk)
+    assert result is not None and result["found"] is True, text
+    assert result["code"] == "medicine_lookup_found"
+    assert result.get("match_source") == "throat_cough_keyword"
+    assert result["categories"] == [THROAT_COUGH_CATEGORY]
+    assert result["reply"] == THROAT_COUGH_SINGLE_REPLY
+    assert "종합감기약" not in result["reply"] and "코감기약" not in result["reply"]
+
+
+@pytest.mark.parametrize(
+    "text, expected_category, expected_reply, expected_source",
+    [
+        ("콧물", NOSE_COLD_CATEGORY, NOSE_COLD_SINGLE_REPLY, "nose_cold_keyword"),
+        ("콧물, 코막힘, 재채기", NOSE_COLD_CATEGORY, NOSE_COLD_SINGLE_REPLY, "nose_cold_keyword"),
+        ("기침", THROAT_COUGH_CATEGORY, THROAT_COUGH_SINGLE_REPLY, "category_name"),
+        ("가래약", THROAT_COUGH_CATEGORY, THROAT_COUGH_SINGLE_REPLY, "category_name"),
+    ],
+)
+def test_single_group_cold_keywords_keep_existing_category(text, expected_category, expected_reply, expected_source):
+    """단일 영역 증상(코만 / 목·기침만 키워드 1개)은 기존 카테고리 그대로 유지된다."""
+    dk = _DescriptionIndexDeliveryK()
+    result = medicine_lookup.lookup_medicine_message(text, dk)
+    assert result is not None and result["found"] is True, text
+    assert result["categories"] == [expected_category]
+    assert result["reply"] == expected_reply
+    assert result.get("match_source") == expected_source
+    # 복합 규칙이 단일 증상까지 가로채지 않는다
+    combo = medicine_lookup._parse_cold_symptom_combo(text)
+    assert combo is not None
+    assert combo["multi_group"] is False
+    assert combo["throat_combo"] is (expected_source == "throat_cough_keyword")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "콧물이 계속 나고 머리가 너무 아파서 병원 가야 할까요?",
+        "콧물이 계속 나고 머리가 아파요",
+        "콧물 나요",
+        "재채기가 나고 목이 아파요",
+        "코막힘이 심해서 잠을 못 자요",
+        "오한이 들고 몸살이 났어요",
+        "콧물, 기침, 열이 나요",
+    ],
+)
+def test_comprehensive_cold_long_narrative_stays_staff(client, ai_off_default, install_fake, stub_dk, text):
+    """질문·의사상담·아이 나이 등이 섞인 긴 상담 문장은 기존처럼 직원 대기로 보낸다."""
+    assert medicine_lookup._parse_cold_symptom_combo(text) is None
+    fake = install_fake([])
+    data = _post(client, text, "med-cold-combo-narrative")
+    assert data["code"] == "staff_reply_off", f"{text!r} → {data.get('code')}"
+    assert data["needs_staff"] is True
+    assert fake.messages.calls == []
+    assert stub_dk.calls == []
+
+
+def test_comprehensive_cold_combo_http_guides_category_without_claude(client, ai_off_default, install_fake, monkeypatch):
+    """HTTP /api/chat — '콧물, 기침, 목아픔' → 종합감기약 카테고리 1개만(Claude 0회 · needs_staff=False)."""
+    fake = install_fake([])
+    dk = _CategoryListDeliveryK()
+    monkeypatch.setattr(server, "client", dk)
+    sid = "med-cold-combo-http"
+    data = _post(client, "콧물, 기침, 목아픔", sid)
+    assert data["code"] == "medicine_lookup_found"
+    assert data["reply"] == COMPREHENSIVE_COLD_SINGLE_REPLY
+    assert data["categories"] == [COMPREHENSIVE_COLD_CATEGORY]
+    assert data["needs_staff"] is False
+    assert fake.messages.calls == []
+    assert any(call[0] == "get_categories" for call in dk.calls)
+    # 자동 안내 세션은 직원 답변 대기(needs_staff)로 올라가지 않는다
+    session = server.chat_session_store.get_session(sid)
+    assert session["needs_staff"] is False
+
+
+def test_throat_cough_combo_http_guides_throat_category_without_claude(client, ai_off_default, install_fake, monkeypatch):
+    """HTTP /api/chat — '기침,가래,목아픔' → 기침,가래 목 감기약 카테고리 1개만(Claude 0회 · needs_staff=False)."""
+    fake = install_fake([])
+    dk = _CategoryListDeliveryK()
+    monkeypatch.setattr(server, "client", dk)
+    data = _post(client, "기침,가래,목아픔", "med-throat-combo-http")
+    assert data["code"] == "medicine_lookup_found"
+    assert data["reply"] == THROAT_COUGH_SINGLE_REPLY
+    assert data["categories"] == [THROAT_COUGH_CATEGORY]
+    assert data["needs_staff"] is False
+    assert fake.messages.calls == []

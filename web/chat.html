@@ -1408,17 +1408,44 @@
     return /^[A-Za-z0-9_-]{8,64}$/.test(String(value || ""));
   }
 
+  // 👤 한 손님 = 한 대화방 — 같은 브라우저/기기면 문의 종료 후 다시 와도 같은 session_id 를 유지한다.
+  // localStorage 가 지워지거나 막힌 인앱 브라우저에서도 이어지도록 쿠키에도 같은 id 를 같이 저장한다.
+  const SESSION_COOKIE = "woori_chat_sid";
+  function readSessionCookie() {
+    try {
+      const parts = String(document.cookie || "").split(";");
+      for (let i = 0; i < parts.length; i++) {
+        const kv = parts[i].split("=");
+        if (kv[0].trim() !== SESSION_COOKIE) continue;
+        const value = decodeURIComponent((kv[1] || "").trim());
+        if (isSessionIdFormat(value)) return value;
+      }
+    } catch (e) { /* ignore */ }
+    return "";
+  }
+  function writeSessionCookie(value) {
+    if (!value) return;
+    try {
+      document.cookie = SESSION_COOKIE + "=" + encodeURIComponent(value) + "; max-age=31536000; path=/; SameSite=Lax";
+    } catch (e) { /* ignore */ }
+  }
   function getOrCreateSessionId() {
     try {
       const saved = localStorage.getItem(SESSION_KEY);
-      if (isSessionIdFormat(saved)) return saved;
-    } catch (e) { /* localStorage 사용 불가 시 새 세션 */ }
+      if (isSessionIdFormat(saved)) { writeSessionCookie(saved); return saved; }
+    } catch (e) { /* localStorage 사용 불가 시 쿠키 → 새 세션 */ }
+    const fromCookie = readSessionCookie();
+    if (fromCookie) {
+      try { localStorage.setItem(SESSION_KEY, fromCookie); } catch (e) { /* ignore */ }
+      return fromCookie;
+    }
     let fresh = "";
     try {
       if (window.crypto && typeof window.crypto.randomUUID === "function") fresh = window.crypto.randomUUID();
     } catch (e) { fresh = ""; }
     if (!fresh) fresh = "s-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 12);
     try { localStorage.setItem(SESSION_KEY, fresh); } catch (e) { /* ignore */ }
+    writeSessionCookie(fresh);
     return fresh;
   }
 

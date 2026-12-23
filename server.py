@@ -3272,6 +3272,35 @@ def _invalid_chat_session(exc: chat_sessions.ChatSessionError) -> JSONResponse:
     return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
 
 
+def _chat_display_label(session_id: str) -> str:
+    """관리자 채팅 카드 제목용 손님 이름 — session_id 앞 8글자가 겹쳐도(verify_nc_* 등) 구분되게 앞4·뒤4."""
+    sid = str(session_id or "")
+    if not sid:
+        return "손님"
+    if len(sid) <= 8:
+        return "손님 " + sid
+    return "손님 " + sid[:4] + "…" + sid[-4:]
+
+
+def _with_chat_display_labels(sessions: list[dict]) -> list[dict]:
+    """세션 목록에 고유 display_label 을 붙인다 (동일 session_id 는 항상 1개 카드, 라벨 충돌 시 번호)."""
+    used: dict[str, int] = {}
+    seen_ids: set[str] = set()
+    out: list[dict] = []
+    for s in sessions:
+        sid = str(s.get("session_id") or "")
+        if not sid or sid in seen_ids:
+            continue
+        seen_ids.add(sid)
+        base = _chat_display_label(sid)
+        n = used.get(base, 0) + 1
+        used[base] = n
+        item = dict(s)
+        item["display_label"] = base if n == 1 else f"{base} ({n})"
+        out.append(item)
+    return out
+
+
 @mcp.custom_route("/api/admin/chats", methods=["GET"])
 async def admin_chats(request: Request) -> Response:
     """손님 채팅 세션 목록 — needs_staff(직원 연결 요청) 최상단, 최근 활동 순 · 배지 카운트."""
@@ -3283,6 +3312,7 @@ async def admin_chats(request: Request) -> Response:
         limit = 100
     include_closed = (request.query_params.get("include_closed") or "").strip().lower() in ("1", "true", "yes")
     sessions = await run_in_threadpool(chat_session_store.list_sessions, limit, include_closed)
+    sessions = _with_chat_display_labels(sessions)
     counts = await run_in_threadpool(chat_session_store.counts)
     return JSONResponse({
         "ok": True,
