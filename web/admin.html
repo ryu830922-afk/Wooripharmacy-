@@ -463,6 +463,9 @@
   .arrival-ack-badge { display: inline-block; font-size: 11.5px; font-weight: 800; padding: 2px 9px; border-radius: 999px; margin-left: 4px; vertical-align: middle; }
   .arrival-ack-badge.pending { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; }
   .arrival-ack-badge.acked { background: #dcfce7; color: #166534; border: 1px solid #86efac; }
+  /* 📍 손님 '주문 장소가 아니에요' — 눈에 띄게 빨간 강조 */
+  .arrival-ack-badge.wrong { background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; font-weight: 900; }
+  .amount-adj.arrival-ack.wrong { background: #fef2f2; border-color: #fca5a5; color: #991b1b; font-weight: 800; }
   /* 🚨 기사 도착 후 5분 미응답 — 카드 빨간 테두리·빨간 배지 */
   .order-card.arrival-unanswered { border-color: #dc2626; border-left-color: #dc2626; box-shadow: 0 0 0 2px rgba(220,38,38,.22), var(--shadow); }
   .arrival-unanswered-badge {
@@ -2556,13 +2559,30 @@
     return row;
   }
 
-  // 🛵 손님 도착 확인 상태 배지 — customer_arrival_ack_at 이 있으면 '✅ 확인 완료 (HH:MM)', 없으면 '⏳ 확인 전'
+  // 📍 도착 위치 확인 상태 — confirmed '✅ 주문장소가 맞습니다 (HH:MM)' / wrong '⚠️ 주문 장소가 아니에요 (HH:MM)' / 미응답 '⏳ 손님 확인 전'
+  function arrivalLocationBadgeInfo(src) {
+    const o = src || {};
+    const status = String(o.arrival_location_status || "").trim();
+    const respondedRaw = String(o.arrival_location_responded_at || o.customer_arrival_ack_at || "").trim();
+    const hhmm = respondedRaw ? respondedRaw.replace("T", " ").slice(11, 16) : "";
+    if (status === "confirmed") {
+      return { cls: "acked", text: "✅ 주문장소가 맞습니다" + (hhmm ? " (" + hhmm + ")" : "") };
+    }
+    if (status === "wrong") {
+      return { cls: "wrong", text: "⚠️ 주문 장소가 아니에요" + (hhmm ? " (" + hhmm + ")" : "") };
+    }
+    const ackRaw = String(o.customer_arrival_ack_at || "").trim();
+    if (ackRaw) {
+      const ackHhmm = ackRaw.replace("T", " ").slice(11, 16);
+      return { cls: "acked", text: "✅ 손님 확인 완료" + (ackHhmm ? " (" + ackHhmm + ")" : "") };
+    }
+    return { cls: "pending", text: "⏳ 손님 확인 전" };
+  }
+
+  // 🛵 손님 도착 확인 상태 배지 — arrival_location_status 가 있으면 주문장소 맞음/아니에요, 없으면 기존 확인 전 / 확인 완료
   function arrivalAckBadgeNode(arrival) {
-    const a = arrival || {};
-    const ackRaw = String(a.customer_arrival_ack_at || "").trim();
-    const ackHhmm = ackRaw ? ackRaw.replace("T", " ").slice(11, 16) : "";
-    return el("span", "arrival-ack-badge " + (ackRaw ? "acked" : "pending"),
-      ackRaw ? "✅ 확인 완료" + (ackHhmm ? " (" + ackHhmm + ")" : "") : "⏳ 확인 전");
+    const info = arrivalLocationBadgeInfo(arrival);
+    return el("span", "arrival-ack-badge " + info.cls, info.text);
   }
 
   function openOrderChat(order) {
@@ -3150,12 +3170,10 @@
     const arrivedRaw = String(order.driver_arrived_at || "").trim();
     if (arrivedRaw) {
       const arrivedAtText = arrivedRaw.replace("T", " ").slice(11, 16);
-      const ackRaw = String(order.customer_arrival_ack_at || "").trim();
-      const ackAtText = ackRaw.replace("T", " ").slice(11, 16);
-      const ackBox = el("div", "amount-adj arrival-ack " + (ackRaw ? "acked" : "pending"));
+      const locInfo = arrivalLocationBadgeInfo(order);
+      const ackBox = el("div", "amount-adj arrival-ack " + locInfo.cls);
       ackBox.appendChild(document.createTextNode("🛵 배달기사 도착 " + arrivedAtText + " · "));
-      ackBox.appendChild(el("span", "arrival-ack-badge " + (ackRaw ? "acked" : "pending"),
-        ackRaw ? "✅ 손님 확인 완료" + (ackAtText ? " (" + ackAtText + ")" : "") : "⏳ 손님 확인 전"));
+      ackBox.appendChild(el("span", "arrival-ack-badge " + locInfo.cls, locInfo.text));
       if (!arrivalPhotoUrl) ackBox.appendChild(document.createTextNode(" · 사진 미촬영"));
       card.appendChild(ackBox);
     }
@@ -3671,7 +3689,7 @@
     let hintText = "";
     if (status === "completed" || status === "cancelled") hintText = "완료·취소된 주문은 상태를 바꿀 수 없어요.";
     else if (isPickup) hintText = "포장·방문예약 주문의 포장 완료는 아래 [📦 포장 완료] 버튼으로 처리해 주세요.";
-    else if (arrived) hintText = "🛵 배달 도착 기록됨 · " + (String(order.customer_arrival_ack_at || "").trim() ? "✅ 손님 확인 완료" : "⏳ 손님 확인 전");
+    else if (arrived) hintText = "🛵 배달 도착 기록됨 · " + arrivalLocationBadgeInfo(order).text;
     if (hintText) box.appendChild(el("div", "tr-admin-hint", hintText));
     return box;
   }

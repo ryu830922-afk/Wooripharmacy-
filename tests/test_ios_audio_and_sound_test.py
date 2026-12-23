@@ -281,7 +281,7 @@ def test_status_popup_triggers_for_every_transition_with_sound(client):
 def test_status_popup_ack_button_sends_ack_arrival_and_syncs_cards(client):
     html = _chat_html(client)
     confirm = _block(html, "async function confirmStatusPopup() {", "async function handleSoundAlertClick() {")
-    assert "if (statusPopup.ackMode) { await confirmArrivalAckFromPopup(); return; }" in confirm
+    assert 'if (statusPopup.ackMode) { await confirmArrivalAckFromPopup(typeof arguments[0] === "string" ? arguments[0] : "confirmed"); return; }' in confirm
     assert "closeStatusPopup();" in confirm
     ack = _block(html, "async function confirmArrivalAckFromPopup() {", "// 🔔 '소리·알림 켜기' 버튼")
     assert '"/ack-arrival"' in ack

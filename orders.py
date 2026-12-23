@@ -462,6 +462,32 @@ def is_driver_arrived_chat_message(text: Any) -> bool:
     return str(text or "").strip().startswith(DRIVER_ARRIVED_CHAT_MESSAGE)
 
 
+# 📍 손님 도착 위치 확인 2버튼 — '주문장소가 맞습니다'(confirmed) / '주문 장소가 아니에요'(wrong)
+ARRIVAL_LOCATION_CONFIRMED = "confirmed"
+ARRIVAL_LOCATION_WRONG = "wrong"
+ARRIVAL_LOCATION_STATUSES = (ARRIVAL_LOCATION_CONFIRMED, ARRIVAL_LOCATION_WRONG)
+ARRIVAL_LOCATION_CONFIRMED_CHAT_MESSAGE = "✅ 주문 장소가 맞습니다. (기사님께 사진 장소에서 기다려 달라고 안내했습니다.)"
+ARRIVAL_LOCATION_WRONG_CHAT_MESSAGE = "⚠️ 주문 장소가 아니라고 알려 주셨습니다. (기사님께 주소를 다시 확인해 달라고 안내했습니다.)"
+ARRIVAL_LOCATION_WRONG_EVENT_LABEL = "⚠️ 주문 장소가 아니에요 (손님 응답)"
+
+
+def normalize_arrival_location_choice(value: Any) -> str:
+    """📍 도착 위치 확인 선택값 — 빈 값(기존 호출 포함)은 'confirmed', 그 외 잘못된 값은 400."""
+    raw = str(value or "").strip().lower()
+    if not raw:
+        return ARRIVAL_LOCATION_CONFIRMED
+    if raw in ARRIVAL_LOCATION_STATUSES:
+        return raw
+    raise OrderError("도착 위치 확인 선택값이 올바르지 않습니다.", code="invalid_choice", status_code=400)
+
+
+def arrival_location_chat_message(choice: Any) -> str:
+    """📍 손님 선택에 따라 손님 채팅 세션에 남기는 안내 말풍선 문구."""
+    if str(choice or "").strip().lower() == ARRIVAL_LOCATION_WRONG:
+        return ARRIVAL_LOCATION_WRONG_CHAT_MESSAGE
+    return ARRIVAL_LOCATION_CONFIRMED_CHAT_MESSAGE
+
+
 # 👋 기사 도착 후 손님 응답(확인) · 5분 미응답 경고
 CUSTOMER_ARRIVAL_ACK_EVENT_LABEL = "✅ 도착 확인"
 ARRIVAL_UNANSWERED_SECONDS = 300  # 기사 도착 후 5분 동안 손님 확인·메시지가 없으면 빨간 경고
@@ -1473,6 +1499,8 @@ CREATE TABLE IF NOT EXISTS orders (
     driver_arrival_photo_data_url TEXT NOT NULL DEFAULT '',
     driver_arrival_photo_at TEXT NOT NULL DEFAULT '',
     customer_arrival_ack_at TEXT NOT NULL DEFAULT '',
+    arrival_location_status TEXT NOT NULL DEFAULT '',
+    arrival_location_responded_at TEXT NOT NULL DEFAULT '',
     arrival_notice_5m_sent INTEGER NOT NULL DEFAULT 0,
     arrival_ping_7m_sent INTEGER NOT NULL DEFAULT 0,
     arrival_notice_10m_sent INTEGER NOT NULL DEFAULT 0,
@@ -1568,6 +1596,8 @@ _ORDER_EXTRA_COLUMNS: tuple[tuple[str, str], ...] = (
     ("driver_arrival_photo_data_url", "TEXT NOT NULL DEFAULT ''"),
     ("driver_arrival_photo_at", "TEXT NOT NULL DEFAULT ''"),
     ("customer_arrival_ack_at", "TEXT NOT NULL DEFAULT ''"),
+    ("arrival_location_status", "TEXT NOT NULL DEFAULT ''"),
+    ("arrival_location_responded_at", "TEXT NOT NULL DEFAULT ''"),
     ("arrival_notice_5m_sent", "INTEGER NOT NULL DEFAULT 0"),
     ("arrival_ping_7m_sent", "INTEGER NOT NULL DEFAULT 0"),
     ("arrival_notice_10m_sent", "INTEGER NOT NULL DEFAULT 0"),
@@ -1892,6 +1922,14 @@ class OrderStore:
             ),
             "customer_arrival_ack_at": (
                 (row["customer_arrival_ack_at"] or "") if "customer_arrival_ack_at" in row.keys() else ""
+            ),
+            "arrival_location_status": (
+                (row["arrival_location_status"] or "") if "arrival_location_status" in row.keys() else ""
+            ),
+            "arrival_location_responded_at": (
+                (row["arrival_location_responded_at"] or "")
+                if "arrival_location_responded_at" in row.keys()
+                else ""
             ),
             "arrival_elapsed_seconds": arrival_elapsed_seconds,
             "arrival_unanswered_5m": arrival_unanswered_5m,
@@ -2443,15 +2481,25 @@ class OrderStore:
     # -- 👋 기사 도착 확인 (손님 응답) ----------------------------------------
 
     def ack_arrival(
-        self, order_id: str, token: Any, *, now: datetime | None = None
+        self,
+        order_id: str,
+        token: Any,
+        choice: Any = ARRIVAL_LOCATION_CONFIRMED,
+        *,
+        now: datetime | None = None,
     ) -> tuple[dict, bool]:
-        """손님 '확인했어요' — customer_arrival_ack_at 기록 + 이력 1건.
+        """📍 손님 도착 위치 확인 — '주문장소가 맞습니다'(confirmed) / '주문 장소가 아니에요'(wrong).
 
+        - choice 를 생략하면(기존 호출) 'confirmed' 로 처리한다.
+        - 두 선택 모두 손님이 응답한 것이므로 customer_arrival_ack_at 을 기록한다 (10분 무응답 자동 취소 방지).
+        - arrival_location_status · arrival_location_responded_at 저장 + 이력 1건.
+        - 선택을 바꾸면(confirmed ↔ wrong) 상태·시각을 갱신하고 이력을 1건 남긴다.
         - token 은 주문 생성 시 받은 order_token 과 일치해야 한다 (없거나 틀리면 404).
         - 아직 기사 도착 기록이 없는 주문 → 409 arrival_not_recorded
-        - 이미 확인했으면 changed=False (중복 이력 없음)
+        - 같은 선택을 다시 눌렀으면 changed=False (중복 이력 없음)
         """
         order_id = str(order_id or "").strip()
+        choice_value = normalize_arrival_location_choice(choice)
         provided = str(token or "").encode("utf-8")
         with self._lock:
             conn = self._db()
@@ -2461,23 +2509,44 @@ class OrderStore:
             expected = str(row["token"]).encode("utf-8")
             if not hmac.compare_digest(provided, expected):
                 raise OrderError("주문을 찾을 수 없습니다.", code="not_found", status_code=404)
-            if (row["customer_arrival_ack_at"] or "").strip():
-                return self._row_to_order(conn, row, now=now), False
             if not (row["driver_arrived_at"] or "").strip():
                 raise OrderError(
                     "아직 배달기사님이 도착하지 않았습니다.",
                     code="arrival_not_recorded",
                     status_code=409,
                 )
+            keys = set(row.keys())
+            prev_ack = (row["customer_arrival_ack_at"] or "").strip()
+            prev_status = (row["arrival_location_status"] or "").strip() if "arrival_location_status" in keys else ""
+            prev_responded = (
+                (row["arrival_location_responded_at"] or "").strip()
+                if "arrival_location_responded_at" in keys
+                else ""
+            )
+            if prev_ack and prev_status == choice_value and prev_responded:
+                return self._row_to_order(conn, row, now=now), False
             at = now_vn(now)
+            event_label = (
+                CUSTOMER_ARRIVAL_ACK_EVENT_LABEL
+                if choice_value == ARRIVAL_LOCATION_CONFIRMED
+                else ARRIVAL_LOCATION_WRONG_EVENT_LABEL
+            )
             with conn:
-                conn.execute(
-                    "UPDATE orders SET customer_arrival_ack_at = ?, updated_at = ? WHERE order_id = ?",
-                    (at, at, order_id),
-                )
+                if prev_ack:
+                    conn.execute(
+                        "UPDATE orders SET arrival_location_status = ?, arrival_location_responded_at = ?, updated_at = ? "
+                        "WHERE order_id = ?",
+                        (choice_value, at, at, order_id),
+                    )
+                else:
+                    conn.execute(
+                        "UPDATE orders SET customer_arrival_ack_at = ?, arrival_location_status = ?, "
+                        "arrival_location_responded_at = ?, updated_at = ? WHERE order_id = ?",
+                        (at, choice_value, at, at, order_id),
+                    )
                 conn.execute(
                     "INSERT INTO order_events (order_id, status, at, label, note) VALUES (?, ?, ?, ?, ?)",
-                    (order_id, row["status"], at, CUSTOMER_ARRIVAL_ACK_EVENT_LABEL, ""),
+                    (order_id, row["status"], at, event_label, ""),
                 )
             updated = self._fetch(conn, order_id, now=now)
         assert updated is not None

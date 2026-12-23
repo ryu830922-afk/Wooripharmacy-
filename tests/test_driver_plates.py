@@ -389,7 +389,9 @@ def test_chat_html_has_arrival_ack_button_next_to_driver_arrived_bubble(client):
     # '배달기사가 도착했습니다' 말풍선 옆 [확인했습니다] 버튼 → ack-arrival 연동
     assert 'String(text || "").indexOf("배달기사가 도착했습니다") >= 0' in html
     assert "buildArrivalAckButton()" in html
-    assert '"msg-ack-btn", "확인했습니다"' in html
+    # 📍 말풍선 아래 2버튼 — 주문장소가 맞습니다 / 주문 장소가 아니에요
+    assert '"msg-ack-btn", "주문장소가 맞습니다"' in html
+    assert '"msg-ack-btn wrong", "주문 장소가 아니에요"' in html
     assert "✅ 확인 완료" in html
     assert "function arrivalAckState()" in html
     assert "function syncArrivalAckButton(btn)" in html
@@ -407,7 +409,7 @@ def test_chat_html_has_arrival_ack_button_next_to_driver_arrived_bubble(client):
     assert "syncArrivalAckButtons();" in html
     run = html[html.index("async function ackDriverArrivalFromBubble("):html.index("async function ackDriverArrival()")]
     assert 'fetch("/api/orders/" + encodeURIComponent(orderId) + "/ack-arrival"' in run
-    assert "JSON.stringify({ token: token })" in run
+    assert "JSON.stringify({ token: token, choice: pick })" in run
 
 
 # ---------------------------------------------------------------------------

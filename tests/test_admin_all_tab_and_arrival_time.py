@@ -305,18 +305,23 @@ def test_chat_popup_and_inline_card_show_ack_pending_and_done_states(client):
     assert "function arrivalAckStateText(order) {" in html
     assert 'pending: "⏳ 확인 전"' in html
     assert 'done: "✅ 확인 완료" + (ackHhmm ? " (" + ackHhmm + ")" : "")' in html
-    # 팝업 동기화 함수
+    # 팝업 동기화 함수 — 상태 배지가 선택(confirmed / wrong)에 따라 바뀐다
     assert "function syncStatusPopupAckState() {" in html
-    assert "stateBox.textContent = info.acked ? info.done : info.pending;" in html
-    assert 'btn.textContent = "✅ 확인 완료";' in html
+    assert "stateBox.textContent = info.statusText;" in html
+    assert 'stateBox.classList.toggle("wrong", info.choice === "wrong");' in html
+    assert '"주문장소가 맞습니다"' in html and '"주문 장소가 아니에요"' in html
+    # 📍 도착 위치 확인 2버튼 상태 문구
+    assert "function arrivalLocationStateText(order) {" in html
+    assert '"✅ 주문장소가 맞습니다"' in html
+    assert '"⚠️ 주문 장소가 아니에요"' in html
     # showStatusPopup · renderTracker 에서 즉시 동기화
     show = html[html.index("function showStatusPopup(opts) {"):html.index("function closeStatusPopup() {")]
     assert "syncStatusPopupAckState();" in show
     render = html[html.index("function renderTracker() {"):html.index("function updateOrderStatusBar(order) {")]
     assert "syncStatusPopupAckState();" in render
-    # 팝업 [확인했습니다] — 성공하면 팝업을 닫지 않고 '확인 완료'로 표시
+    # 팝업 [주문장소가 맞습니다/주문 장소가 아니에요] — 성공하면 팝업을 닫지 않고 선택 상태를 표시
     ack = html[html.index("async function confirmArrivalAckFromPopup() {"):html.index("// 🔔 '소리·알림 켜기' 버튼")]
-    assert "if (sentAck || alreadyAcked) {" in ack
+    assert "if (sentAck || alreadySame) {" in ack
     assert "syncStatusPopupAckState();" in ack
     # 인라인 카드 — 확인 전/완료 토글
     arrival_fn = html[html.index("function updateTrackerArrival(order) {"):html.index("// ---- 🔒 사장님 전용 상태 버튼")]
@@ -326,15 +331,19 @@ def test_chat_popup_and_inline_card_show_ack_pending_and_done_states(client):
 
 def test_admin_order_card_and_chat_modal_show_ack_pending_and_done_badge(client):
     html = client.get("/admin").text
-    # 주문 카드 도착 안내 줄 — ⏳ 손님 확인 전 / ✅ 손님 확인 완료 (HH:MM)
+    # 주문 카드 도착 안내 줄 — ⏳ 손님 확인 전 / ✅ 주문장소가 맞습니다 / ⚠️ 주문 장소가 아니에요
     assert "function arrivalAckBadgeNode(arrival) {" in html
-    assert 'ackRaw ? "✅ 확인 완료" + (ackHhmm ? " (" + ackHhmm + ")" : "") : "⏳ 확인 전"' in html
-    assert ".arrival-ack-badge.pending" in html and ".arrival-ack-badge.acked" in html
+    assert "function arrivalLocationBadgeInfo(src) {" in html
+    assert 'text: "✅ 주문장소가 맞습니다"' in html
+    assert 'text: "⚠️ 주문 장소가 아니에요"' in html
+    assert 'return { cls: "pending", text: "⏳ 손님 확인 전" };' in html
+    assert ".arrival-ack-badge.pending" in html and ".arrival-ack-badge.acked" in html and ".arrival-ack-badge.wrong" in html
     card = html[html.index("function buildOrderCard(order)"):html.index("function buildOrderSteps(order)")]
-    assert 'ackRaw ? "✅ 손님 확인 완료" + (ackAtText ? " (" + ackAtText + ")" : "") : "⏳ 손님 확인 전"' in card
+    assert "const locInfo = arrivalLocationBadgeInfo(order);" in card
+    assert 'el("span", "arrival-ack-badge " + locInfo.cls, locInfo.text)' in card
     assert 'card.appendChild(ackBox);' in card
-    # 사장님 전용 상태 바 안내도 확인 전/완료 반영
-    assert 'else if (arrived) hintText = "🛵 배달 도착 기록됨 · " + (String(order.customer_arrival_ack_at || "").trim() ? "✅ 손님 확인 완료" : "⏳ 손님 확인 전");' in html
+    # 사장님 전용 상태 바 안내도 도착 위치 확인 상태 반영
+    assert 'else if (arrived) hintText = "🛵 배달 도착 기록됨 · " + arrivalLocationBadgeInfo(order).text;' in html
     # 주문 카드 손님 채팅 모달 — '배달기사가 도착했습니다' 말풍선 옆 배지
     node = html[html.index("function chatMessageNode(m, arrival) {"):html.index("function arrivalAckBadgeNode(arrival) {")]
     assert 'if (role === "assistant" && String(m.text || "").indexOf("배달기사가 도착했습니다") >= 0) {' in node

@@ -1835,6 +1835,9 @@ def _driver_order(order: dict) -> dict:
         "driver_arrived_at": order.get("driver_arrived_at", ""),
         "driver_arrival_photo_data_url": order.get("driver_arrival_photo_data_url", ""),
         "driver_arrival_photo_at": order.get("driver_arrival_photo_at", ""),
+        # 📍 손님 도착 위치 확인 — '주문장소가 맞습니다'(confirmed) / '주문 장소가 아니에요'(wrong)
+        "arrival_location_status": order.get("arrival_location_status", ""),
+        "arrival_location_responded_at": order.get("arrival_location_responded_at", ""),
         "cancel_reason": order.get("cancel_reason", ""),
         "tracking_url": order.get("tracking_url", ""),
         "sharing": bool(order.get("driver_updated_at")),
@@ -2085,6 +2088,24 @@ async def _send_driver_arrived_notice(order: dict) -> bool:
             await run_in_threadpool(order_store.reset_arrival_chat_notice_sent, order_id)
         except Exception:  # noqa: BLE001
             pass
+        return False
+
+
+async def _send_arrival_location_chat_notice(order: dict, choice: str) -> bool:
+    """📍 도착 위치 확인 선택(confirmed/wrong)을 손님 채팅 세션에 안내 말풍선 1개로 남긴다."""
+    session_id = str(order.get("session_id") or "")
+    if not session_id:
+        return False
+    try:
+        await run_in_threadpool(
+            chat_session_store.append_message,
+            session_id,
+            "assistant",
+            orders.arrival_location_chat_message(choice),
+        )
+        return True
+    except Exception as exc:  # noqa: BLE001 - 채팅 안내 저장 실패로 도착 확인 응답을 막지 않는다
+        log.warning("도착 위치 확인 안내 채팅 저장 실패(무시): %s", exc)
         return False
 
 
@@ -3790,27 +3811,40 @@ async def api_order_push_subscribe(request: Request) -> Response:
 
 @mcp.custom_route("/api/orders/{order_id}/ack-arrival", methods=["POST"])
 async def api_ack_arrival(request: Request) -> Response:
-    """👋 손님 '확인했어요' — 기사 도착 확인 시각 기록 (5분 미응답 경고 해제).
+    """📍 손님 도착 위치 확인 — '주문장소가 맞습니다'(confirmed) / '주문 장소가 아니에요'(wrong).
 
-    입력: {token} (주문 생성 시 받은 order_token) 또는 ?token=...
+    입력: {token, choice?} (choice/status 생략 시 기존 호환 'confirmed') 또는 ?token=...
+    두 선택 모두 손님 응답이므로 customer_arrival_ack_at 을 기록하고(10분 무응답 자동 취소 방지),
+    선택에 따라 arrival_location_status · arrival_location_responded_at 저장 + 손님 채팅에 안내 말풍선 1개.
     """
     order_id = request.path_params.get("order_id", "")
     payload = await _read_json_object(request) or {}
     token = payload.get("token")
     if token is None:
         token = request.query_params.get("token", "")
+    raw_choice = payload.get("choice")
+    if raw_choice is None:
+        raw_choice = payload.get("status")
     try:
-        order, changed = await run_in_threadpool(order_store.ack_arrival, order_id, token)
+        order, changed = await run_in_threadpool(order_store.ack_arrival, order_id, token, raw_choice)
     except orders.OrderError as exc:
         return JSONResponse(
             {"ok": False, "code": exc.code, "error": exc.message, "message": exc.message},
             status_code=exc.status_code,
         )
+    choice_value = str(order.get("arrival_location_status") or "").strip() or orders.ARRIVAL_LOCATION_CONFIRMED
+    chat_notice_sent = False
+    if changed:
+        chat_notice_sent = await _send_arrival_location_chat_notice(order, choice_value)
     return JSONResponse({
         "ok": True,
         "order_id": order["order_id"],
         "changed": changed,
+        "choice": choice_value,
         "customer_arrival_ack_at": order.get("customer_arrival_ack_at", ""),
+        "arrival_location_status": order.get("arrival_location_status", ""),
+        "arrival_location_responded_at": order.get("arrival_location_responded_at", ""),
+        "chat_notice_sent": chat_notice_sent,
         "arrival_elapsed_seconds": order.get("arrival_elapsed_seconds"),
         "arrival_unanswered_5m": bool(order.get("arrival_unanswered_5m")),
         "order": _public_order(order),
@@ -5003,7 +5037,14 @@ async def admin_chat_detail(request: Request) -> Response:
     items = await run_in_threadpool(chat_session_store.messages, session_id, 0, 500)
     # 🛵 기사 도착 · 손님 확인 상태 — 채팅 모달의 '배달기사가 도착했습니다.' 말풍선 옆 '확인 전 / 확인 완료' 배지용
     #    (customer_arrival_ack_at 기준 · 주문의 가장 최근 도착 정보를 내려준다)
-    arrival = {"order_id": "", "driver_arrived_at": "", "customer_arrival_ack_at": "", "order_status": ""}
+    arrival = {
+        "order_id": "",
+        "driver_arrived_at": "",
+        "customer_arrival_ack_at": "",
+        "arrival_location_status": "",
+        "arrival_location_responded_at": "",
+        "order_status": "",
+    }
     try:
         latest_order = await run_in_threadpool(order_store.latest_order_for_session, session_id)
         if latest_order:
@@ -5011,6 +5052,10 @@ async def admin_chat_detail(request: Request) -> Response:
                 "order_id": str(latest_order.get("order_id") or ""),
                 "driver_arrived_at": str(latest_order.get("driver_arrived_at") or ""),
                 "customer_arrival_ack_at": str(latest_order.get("customer_arrival_ack_at") or ""),
+                "arrival_location_status": str(latest_order.get("arrival_location_status") or ""),
+                "arrival_location_responded_at": str(
+                    latest_order.get("arrival_location_responded_at") or ""
+                ),
                 "order_status": str(latest_order.get("status") or ""),
             }
     except Exception:  # noqa: BLE001 - 도착 정보 조회 실패로 대화 내역을 막지 않는다

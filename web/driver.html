@@ -61,6 +61,26 @@
   }
   .stop-btn:active { background: #f1f5f9; }
   .hint { margin-top: 10px; font-size: 12px; color: var(--muted); text-align: center; line-height: 1.5; }
+  /* 📍 손님 도착 위치 확인 알림 배너 — 한국어 + Tiếng Việt 실시간 (confirmed 초록 / wrong 빨강) */
+  .arrival-banner {
+    position: sticky; top: 8px; z-index: 50; margin: 0 0 12px; padding: 14px 14px;
+    border-radius: 16px; box-shadow: 0 10px 26px rgba(15,23,42,.22); text-align: center;
+  }
+  .arrival-banner.confirmed { background: var(--green-soft); border: 2px solid var(--green); color: #166534; }
+  .arrival-banner.wrong { background: var(--red-soft); border: 2px solid var(--red); color: #991b1b; }
+  .arrival-banner-main { font-size: 19px; font-weight: 900; line-height: 1.3; word-break: keep-all; }
+  .arrival-banner-vi { font-size: 15px; font-weight: 800; line-height: 1.35; margin-top: 4px; }
+  .arrival-banner-time { font-size: 12px; font-weight: 700; opacity: .8; margin-top: 4px; }
+  .arrival-banner.flash { animation: arrivalBannerFlash .45s ease-in-out 4; }
+  @keyframes arrivalBannerFlash {
+    0%, 100% { transform: scale(1); }
+    50% { transform: scale(1.025); box-shadow: 0 0 0 6px rgba(22,163,74,.35); }
+  }
+  .arrival-banner.wrong.flash { animation-name: arrivalBannerFlashWrong; }
+  @keyframes arrivalBannerFlashWrong {
+    0%, 100% { transform: scale(1); }
+    50% { transform: scale(1.025); box-shadow: 0 0 0 6px rgba(220,38,38,.35); }
+  }
   .error { background: var(--red-soft); color: #991b1b; font-weight: 700; font-size: 14px; }
   .done { text-align: center; padding: 22px 16px; }
   .done-icon { font-size: 40px; line-height: 1; margin-bottom: 8px; }
@@ -111,6 +131,9 @@
     <h1>🛵 배달 위치 공유 · Giao hàng</h1>
     <div class="sub">Chia sẻ vị trí giao hàng</div>
   </header>
+
+  <!-- 📍 손님 도착 위치 확인 — 한국어 + Tiếng Việt 실시간 알림 배너 -->
+  <section id="arrivalBanner" class="arrival-banner hidden" role="alert" aria-live="assertive"></section>
 
   <section id="loadingBox" class="card loading">주문 정보를 불러오는 중… · Đang tải thông tin đơn hàng…</section>
   <div id="errorBox" class="card error hidden" role="alert"></div>
@@ -171,7 +194,12 @@
   var ORDER_ID = decodeURIComponent(pathParts[pathParts.length - 1] || "");
   var TOKEN = new URLSearchParams(location.search).get("token") || "";
   var SEND_INTERVAL_MS = 10000;
-  var POLL_INTERVAL_MS = 10000;
+  // 📍 도착 위치 확인 알림 — 새 상태를 3~4초 안에 실시간으로 감지한다 (위치 전송은 10초 그대로)
+  var POLL_INTERVAL_MS = 4000;
+  var ARRIVAL_LOCATION_TEXT = {
+    confirmed: { ko: "✅ 사진 장소에서 기다려주세요", vi: "Vui lòng chờ tại vị trí trong ảnh" },
+    wrong: { ko: "⚠️ 주소를 다시 확인해 주세요", vi: "Vui lòng kiểm tra lại địa chỉ giao hàng" }
+  };
   // 📷 도착 위치 사진 — 손님 채팅의 사진 첨부와 같은 canvas 리사이즈·압축(긴 변 1280px, JPEG 0.82, ~350KB)
   var MAX_PHOTO_SIDE = 1280;
   var PHOTO_JPEG_QUALITY = 0.82;
@@ -187,6 +215,8 @@
   var finished = false;
   var windowCloseTried = false;
   var busy = { arrive: false, photo: false, complete: false };
+  var lastArrivalLocationStatus = null;   // 첫 로드에는 소리·진동 없이 배너만, 이후 새 상태가 들어오면 알림음·진동
+  var driverAudioCtx = null;
 
   function pad2(n) { return (n < 10 ? "0" : "") + n; }
   function hhmmss(d) {
@@ -217,6 +247,83 @@
     node.className = "step-badge" + (kind ? " " + kind : "");
   }
 
+  // 🔊 알림음 — 짧은 2음 차임 (두 번째 상태 변경부터 배너와 함께 울린다)
+  function unlockDriverAudio() {
+    try {
+      var Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      if (!driverAudioCtx) driverAudioCtx = new Ctx();
+      if (driverAudioCtx.state === "suspended" && typeof driverAudioCtx.resume === "function") driverAudioCtx.resume();
+    } catch (e) { /* ignore */ }
+  }
+  function playDriverAlertSound() {
+    try {
+      var Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      if (!driverAudioCtx) driverAudioCtx = new Ctx();
+      if (driverAudioCtx.state === "suspended" && typeof driverAudioCtx.resume === "function") driverAudioCtx.resume();
+      var base = driverAudioCtx.currentTime;
+      [880, 1174].forEach(function (freq, idx) {
+        var osc = driverAudioCtx.createOscillator();
+        var gain = driverAudioCtx.createGain();
+        osc.type = "sine";
+        osc.frequency.value = freq;
+        var start = base + idx * 0.22;
+        gain.gain.setValueAtTime(0.0001, start);
+        gain.gain.exponentialRampToValueAtTime(0.4, start + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.2);
+        osc.connect(gain);
+        gain.connect(driverAudioCtx.destination);
+        osc.start(start);
+        osc.stop(start + 0.22);
+      });
+    } catch (e) { /* 소리가 안 나도 배너·진동은 그대로 보여 준다 */ }
+  }
+
+  // 📍 손님 도착 위치 확인 알림 배너 — confirmed(초록) / wrong(빨강) · 한국어 + 베트남어 + 시각(HH:MM)
+  function renderArrivalBanner() {
+    var banner = $("arrivalBanner");
+    if (!banner) return;
+    var status = String((order && order.arrival_location_status) || "").trim();
+    var preset = ARRIVAL_LOCATION_TEXT[status];
+    if (!preset) {
+      banner.className = "arrival-banner hidden";
+      banner.textContent = "";
+      lastArrivalLocationStatus = "";
+      return;
+    }
+    var prev = lastArrivalLocationStatus;
+    var changed = prev !== null && prev !== status;
+    lastArrivalLocationStatus = status;
+    var respondedAt = String((order && (order.arrival_location_responded_at || order.customer_arrival_ack_at)) || "");
+    var hhmm = shortTime(respondedAt);
+    banner.className = "arrival-banner " + status;
+    banner.textContent = "";
+    var main = document.createElement("div");
+    main.className = "arrival-banner-main";
+    main.textContent = preset.ko;
+    var vi = document.createElement("div");
+    vi.className = "arrival-banner-vi";
+    vi.textContent = preset.vi;
+    banner.appendChild(main);
+    banner.appendChild(vi);
+    if (hhmm) {
+      var timeBox = document.createElement("div");
+      timeBox.className = "arrival-banner-time";
+      timeBox.textContent = (status === "confirmed" ? "손님 확인 " : "손님 요청 ") + hhmm;
+      banner.appendChild(timeBox);
+    }
+    if (changed) {
+      banner.classList.remove("flash");
+      try { void banner.offsetWidth; } catch (e) { /* ignore */ }
+      banner.classList.add("flash");
+      playDriverAlertSound();
+      if (navigator.vibrate) {
+        try { navigator.vibrate([250, 120, 250, 120, 400]); } catch (e) { /* ignore */ }
+      }
+    }
+  }
+
   function renderOrder() {
     if (!order) return;
     $("loadingBox").classList.add("hidden");
@@ -242,6 +349,7 @@
     } else {
       directions.classList.add("hidden");
     }
+    renderArrivalBanner();
     if (isFinalStatus(order.status)) {
       finishOrder();
       return;
@@ -319,6 +427,7 @@
     $("actionCard").classList.add("hidden");
     $("shareCard").classList.add("hidden");
     $("errorBox").classList.add("hidden");
+    $("arrivalBanner").classList.add("hidden");
     $("doneCard").classList.remove("hidden");
     if (order && order.status === "cancelled") {
       $("doneText").textContent = "주문이 취소되었습니다. · Đơn hàng đã bị hủy.";
@@ -614,6 +723,11 @@
       busy.complete = false;
     }
   }
+
+  // 🔊 기사 화면 아무 곳이나 한 번 누르면 오디오 잠금 해제 — 폴링으로 새 알림이 들어올 때 소리가 나게
+  ["pointerdown", "touchstart", "click"].forEach(function (evName) {
+    document.addEventListener(evName, unlockDriverAudio, { passive: true, capture: true });
+  });
 
   $("shareStartBtn").addEventListener("click", startSharing);
   $("shareStopBtn").addEventListener("click", function () {

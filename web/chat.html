@@ -847,6 +847,14 @@
   .msg-ack-btn:active { background: #115e59; }
   .msg-ack-btn:disabled { background: #94a3b8; border-color: #94a3b8; cursor: default; }
   .msg-ack-btn.done { background: #dcfce7; border-color: #86efac; color: #166534; }
+  /* 📍 도착 위치 확인 2버튼 — '주문장소가 맞습니다'(초록) / '주문 장소가 아니에요'(빨강) */
+  .msg-ack-row { display: flex; gap: 8px; margin-top: 8px; }
+  .msg-ack-row .msg-ack-btn { flex: 1 1 0; min-width: 0; margin-top: 0; }
+  .msg-ack-btn.wrong { border-color: #dc2626; background: #fff; color: #b91c1c; }
+  .msg-ack-btn.wrong:active { background: #fee2e2; }
+  .msg-ack-btn.selected { background: #0f766e; border-color: #0f766e; color: #fff; }
+  .msg-ack-btn.wrong.selected { background: #dc2626; border-color: #dc2626; color: #fff; }
+  .msg-ack-row.has-choice .msg-ack-btn:not(.selected) { opacity: .55; }
   /* 🛵 기사 오토바이 번호 선택 (배달 출발 모달 · 사장님 전용) */
   .plate-chips { display: flex; flex-wrap: wrap; gap: 7px; margin: 4px 0 8px; }
   .plate-chip { border: 1.5px solid #99d5cc; background: #fff; color: var(--teal-dark); border-radius: 999px; padding: 9px 13px; font-family: inherit; font-size: 13.5px; font-weight: 800; cursor: pointer; }
@@ -940,6 +948,14 @@
   }
   .arrival-popup-ack:active { background: #115e59; }
   .arrival-popup-ack:disabled { background: #94a3b8; }
+  /* 📍 도착 팝업 2버튼 — '주문장소가 맞습니다'(초록) / '주문 장소가 아니에요'(빨강) */
+  .arrival-popup-ack-row { display: flex; gap: 8px; }
+  .arrival-popup-ack-row .arrival-popup-ack { flex: 1 1 0; min-width: 0; font-size: 15.5px; padding: 15px 8px; }
+  .arrival-popup-ack.wrong { background: #dc2626; }
+  .arrival-popup-ack.wrong:active { background: #b91c1c; }
+  .arrival-popup-ack.selected { box-shadow: 0 0 0 3px rgba(15,23,42,.3); }
+  .arrival-popup-ack-row.has-choice .arrival-popup-ack:not(.selected) { opacity: .55; }
+  .arrival-popup-state.wrong { border-color: #fca5a5; background: #fee2e2; color: #991b1b; }
   .arrival-popup-close {
     margin-top: 8px; width: 100%; border: none; background: transparent; color: #64748b;
     font-size: 12.5px; font-weight: 700; padding: 7px;
@@ -1013,12 +1029,21 @@
   }
   .tr-ack-btn:active { background: #115e59; }
   .tr-ack-btn:disabled { background: #94a3b8; border-color: #94a3b8; cursor: default; }
+  /* 📍 인라인 도착 카드 2버튼 — '주문장소가 맞습니다'(초록) / '주문 장소가 아니에요'(빨강) */
+  .tr-ack-row { display: flex; gap: 8px; }
+  .tr-ack-row .tr-ack-btn { flex: 1 1 0; min-width: 0; }
+  .tr-ack-btn.wrong { border-color: #dc2626; background: #fff; color: #b91c1c; }
+  .tr-ack-btn.wrong:active { background: #fee2e2; }
+  .tr-ack-btn.selected { box-shadow: 0 0 0 3px rgba(15,118,110,.28); }
+  .tr-ack-btn.wrong.selected { background: #dc2626; border-color: #dc2626; color: #fff; box-shadow: 0 0 0 3px rgba(220,38,38,.25); }
+  .tr-ack-row.has-choice .tr-ack-btn:not(.selected) { opacity: .55; }
   .tr-ack-badge {
     text-align: center; font-size: 12.5px; font-weight: 800; color: #166534;
     background: #dcfce7; border: 1px solid #86efac; border-radius: 10px; padding: 8px 10px;
   }
-  /* 👋 도착 확인 전 대기 배지(주황) — '확인했습니다' 누르거나 채팅을 보내면 '확인 완료'(초록)로 바뀐다 */
+  /* 👋 도착 확인 전 대기 배지(주황) — 버튼을 누르거나 채팅을 보내면 결과 배지로 바뀐다 */
   .tr-ack-badge.pending { color: #92400e; background: #fef3c7; border-color: #fcd34d; }
+  .tr-ack-badge.wrong { color: #991b1b; background: #fee2e2; border-color: #fca5a5; }
   /* 🔔 사장님 주문판에서 보낸 도착 알림 — 손님 카드 안 도착 안내 표시 */
   .tr-manual-ping {
     margin-top: 8px; padding: 10px 11px; border-radius: 12px;
@@ -1312,7 +1337,10 @@
     <div id="trArrivalUrgent" class="tr-arrival-urgent hidden" role="alert">🚨 기사님 도착 후 5분이 지났어요! 바로 확인해 주세요.</div>
     <img id="trDriverArrivalPhoto" class="tr-arrival-photo hidden" alt="배달기사 도착 위치 사진">
     <div id="trDriverArrivalPhotoHint" class="tr-arrival-photo-hint hidden">📷 도착 위치 사진 (눌러서 크게 보기)</div>
-    <button id="trArrivalAckBtn" class="tr-ack-btn" type="button">확인했어요</button>
+    <div id="trArrivalAckRow" class="tr-ack-row" role="group" aria-label="주문 장소 확인">
+      <button id="trArrivalAckBtn" class="tr-ack-btn" type="button" data-choice="confirmed">주문장소가 맞습니다</button>
+      <button id="trArrivalWrongBtn" class="tr-ack-btn wrong" type="button" data-choice="wrong">주문 장소가 아니에요</button>
+    </div>
     <div id="trArrivalPendingBadge" class="tr-ack-badge pending hidden">⏳ 확인 전</div>
     <div id="trArrivalAckBadge" class="tr-ack-badge hidden">✅ 도착 확인 완료</div>
   </div>
@@ -1489,7 +1517,10 @@
     <div id="statusPopupDesc" class="arrival-popup-desc">기사님이 도착했어요 · 1층에서 받아 주세요</div>
     <img id="statusPopupPhoto" class="arrival-popup-photo hidden" alt="배달기사 도착 위치 사진">
     <div id="statusPopupPhotoHint" class="arrival-popup-photo-hint hidden">📷 도착 위치 사진 (눌러서 크게 보기)</div>
-    <button id="statusPopupAck" class="arrival-popup-ack" type="button">✅ 확인했습니다</button>
+    <div id="statusPopupAckRow" class="arrival-popup-ack-row" role="group" aria-label="주문 장소 확인">
+      <button id="statusPopupAck" class="arrival-popup-ack" type="button" data-choice="confirmed">주문장소가 맞습니다</button>
+      <button id="statusPopupWrong" class="arrival-popup-ack wrong" type="button" data-choice="wrong">주문 장소가 아니에요</button>
+    </div>
     <button id="statusPopupClose" class="arrival-popup-close" type="button">닫기</button>
   </div>
 </div>
@@ -6020,10 +6051,10 @@
   const STATUS_POPUP_TEXT = {
     preparing: { title: "📦 준비중입니다.", desc: "약을 준비하고 있어요 · 잠시만 기다려 주세요", ack: "확인" },
     delivering: { title: "🛵 배달이 출발했습니다!", desc: "기사님이 곧 출발해요 · 조금만 기다려 주세요", ack: "확인" },
-    arrived: { title: "🛵 배달기사가 도착했습니다!", desc: "기사님이 도착했어요 · 1층에서 받아 주세요", ack: "✅ 확인했습니다" },
-    manual: { title: "🛵 배달기사가 도착했습니다!", desc: "약국에서 도착 알림을 보냈어요 · 1층에서 받아 주세요", ack: "✅ 확인했습니다" },
-    "5m": { title: "🛵 배달기사가 도착했습니다!", desc: "기사님이 도착한 지 5분이 지났어요 — 10분 이상 지연 시 배달주문 취소됩니다", ack: "✅ 확인했습니다" },
-    "7m": { title: "🛵 배달기사가 도착했습니다!", desc: "기사님이 도착한 지 7분이 지났어요 — 10분째 무응답 시 배달주문이 취소됩니다", ack: "✅ 확인했습니다" },
+    arrived: { title: "🛵 배달기사가 도착했습니다!", desc: "기사님이 도착했어요 · 1층에서 받아 주세요", ack: "주문장소가 맞습니다" },
+    manual: { title: "🛵 배달기사가 도착했습니다!", desc: "약국에서 도착 알림을 보냈어요 · 1층에서 받아 주세요", ack: "주문장소가 맞습니다" },
+    "5m": { title: "🛵 배달기사가 도착했습니다!", desc: "기사님이 도착한 지 5분이 지났어요 — 10분 이상 지연 시 배달주문 취소됩니다", ack: "주문장소가 맞습니다" },
+    "7m": { title: "🛵 배달기사가 도착했습니다!", desc: "기사님이 도착한 지 7분이 지났어요 — 10분째 무응답 시 배달주문이 취소됩니다", ack: "주문장소가 맞습니다" },
     "10m": { title: "🚨 무응답으로 주문 취소합니다.", desc: "재주문 시 배달료 청구됩니다.", ack: "확인" },
     completed: { title: "🎉 배달이 완료되었습니다!", desc: "우리약국을 이용해주셔서 감사합니다", ack: "확인" }
   };
@@ -6075,7 +6106,22 @@
     if (title) title.textContent = titleText;
     if (desc) desc.textContent = descText;
     const ackBtn = $("statusPopupAck");
-    if (ackBtn) { ackBtn.disabled = false; ackBtn.textContent = preset.ack; }
+    const wrongBtn = $("statusPopupWrong");
+    if (ackBtn) {
+      ackBtn.disabled = false;
+      ackBtn.textContent = ackMode ? "주문장소가 맞습니다" : preset.ack;
+      ackBtn.classList.remove("selected");
+      delete ackBtn.dataset.busy;
+    }
+    if (wrongBtn) {
+      wrongBtn.disabled = false;
+      wrongBtn.textContent = "주문 장소가 아니에요";
+      wrongBtn.classList.remove("selected");
+      wrongBtn.classList.toggle("hidden", !ackMode);
+      delete wrongBtn.dataset.busy;
+    }
+    const ackRow = $("statusPopupAckRow");
+    if (ackRow) ackRow.classList.remove("has-choice");
     modal.setAttribute("data-kind", kind);
     modal.classList.remove("hidden");
     // 👋 팝업의 도착 확인 상태 배지 — 확인 전(주황) / 확인 완료(초록)
@@ -6130,31 +6176,33 @@
     if (mirror.active) return;
     resetToFreshSession();   // 🧹 오버레이 닫기 + 새 세션 · 첫 인사말로 깨끗하게 복귀 (장바구니·이전 대화·주문 정리)
   }
-  // 팝업 공통 버튼 — 도착 팝업이면 도착 확인(ack-arrival) 전송 + 카드·말풍선 '✅ 확인 완료' 동기화, 그 외에는 닫기만
+  // 팝업 공통 버튼 — 도착 팝업이면 선택한 도착 위치 확인(ack-arrival) 전송 + 카드·말풍선 상태 동기화, 그 외에는 닫기만
   async function confirmStatusPopup() {
-    if (statusPopup.ackMode) { await confirmArrivalAckFromPopup(); return; }
+    if (statusPopup.ackMode) { await confirmArrivalAckFromPopup(typeof arguments[0] === "string" ? arguments[0] : "confirmed"); return; }
     closeStatusPopup();
   }
   async function confirmArrivalAckFromPopup() {
     if (mirror.active) { closeStatusPopup(); return; }
-    stopUrgentAlarm();   // ✅ 확인했습니다 — 울고 있는 3초 긴급 알람을 즉시 멈춘다
-    const btn = $("statusPopupAck");
+    const pick = String(arguments[0] || "").trim() === "wrong" ? "wrong" : "confirmed";
+    stopUrgentAlarm();   // 📍 도착 위치 확인 — 울고 있는 3초 긴급 알람을 즉시 멈춘다
+    const btn = pick === "wrong" ? $("statusPopupWrong") : $("statusPopupAck");
     if (!btn || btn.disabled) return;
     btn.disabled = true;
-    btn.textContent = "확인 중…";
+    btn.textContent = "전송 중…";
     let sentAck = false;
-    let alreadyAcked = false;
+    let alreadySame = false;
     btn.dataset.busy = "1";
     try {
       const order = tracker.order || {};
       const arrivedAt = String(order.driver_arrived_at || "").trim();
-      alreadyAcked = !!String(order.customer_arrival_ack_at || "").trim();
-      if (tracker.orderId && tracker.token && arrivedAt && !alreadyAcked) {
+      alreadySame = !!String(order.customer_arrival_ack_at || "").trim()
+        && String(order.arrival_location_status || "").trim() === pick;
+      if (tracker.orderId && tracker.token && arrivedAt && !alreadySame) {
         try {
           const resp = await fetch("/api/orders/" + encodeURIComponent(tracker.orderId) + "/ack-arrival", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ token: tracker.token })
+            body: JSON.stringify({ token: tracker.token, choice: pick })
           });
           const data = await resp.json().catch(() => null);
           if (resp.ok && data && data.ok) {
@@ -6164,21 +6212,21 @@
         } catch (e) { /* 저장 실패해도 아래에서 상태를 다시 맞춘다 */ }
       }
       delete btn.dataset.busy;
-      renderTracker();          // 인라인 카드 '✅ 도착 확인 완료' 동기화
-      syncArrivalAckButtons();  // 말풍선 [확인했습니다] 버튼도 동기화
-      if (sentAck || alreadyAcked) {
-        // ✅ 확인 완료 — 팝업은 닫지 않고 상태 배지를 '✅ 확인 완료'로 바꿔 바로 보여 준다 (닫기는 [닫기])
+      renderTracker();          // 인라인 카드 상태 동기화
+      syncArrivalAckButtons();  // 말풍선 2버튼도 동기화
+      if (sentAck || alreadySame) {
+        // 📍 선택한 상태 — 팝업은 닫지 않고 상태 배지를 '주문장소가 맞습니다' / '주문 장소가 아니에요'로 바꿔 바로 보여 준다 (닫기는 [닫기])
         syncStatusPopupAckState();
-        toast(sentAck ? "✅ 도착 확인을 알렸어요" : "✅ 확인했습니다");
+        toast(pick === "wrong" ? "⚠️ 주소를 다시 확인해 달라고 알렸어요" : "✅ 도착 확인을 알렸어요");
         return;
       }
       closeStatusPopup();
       toast("✅ 확인했습니다");
     } finally {
       delete btn.dataset.busy;
-      if (!(sentAck || alreadyAcked)) {
+      if (!(sentAck || alreadySame)) {
         btn.disabled = false;
-        btn.textContent = "✅ 확인했습니다";
+        btn.textContent = pick === "wrong" ? "주문 장소가 아니에요" : "주문장소가 맞습니다";
       }
     }
   }
@@ -6431,16 +6479,46 @@
     pollOrder();
   }
 
+  // 📍 도착 위치 확인 2버튼 상태 — 미응답 '⏳ 확인 전' / confirmed '✅ 주문장소가 맞습니다 (확인 완료 HH:MM)' / wrong '⚠️ 주문 장소가 아니에요 (주소 재확인 요청 HH:MM)'
+  function arrivalLocationStateText(order) {
+    const o = order || tracker.order || null;
+    const choice = String((o && o.arrival_location_status) || "").trim();
+    const respondedRaw = String((o && (o.arrival_location_responded_at || o.customer_arrival_ack_at)) || "").trim();
+    const hhmm = respondedRaw ? respondedRaw.replace("T", " ").slice(11, 16) : "";
+    if (choice === "confirmed") {
+      return {
+        choice: "confirmed",
+        responded: true,
+        hhmm: hhmm,
+        text: "✅ 주문장소가 맞습니다" + (hhmm ? " (확인 완료 " + hhmm + ")" : " (확인 완료)")
+      };
+    }
+    if (choice === "wrong") {
+      return {
+        choice: "wrong",
+        responded: true,
+        hhmm: hhmm,
+        text: "⚠️ 주문 장소가 아니에요" + (hhmm ? " (주소 재확인 요청 " + hhmm + ")" : " (주소 재확인 요청)")
+      };
+    }
+    return { choice: "", responded: false, hhmm: "", text: "⏳ 확인 전" };
+  }
+
   // 👋 도착 확인 상태 문구 — 확인 완료(초록) / 확인 전(주황). 팝업·인라인 카드·말풍선 버튼이 같은 값을 쓴다.
   function arrivalAckStateText(order) {
     const o = order || tracker.order || null;
     const ackRaw = String((o && o.customer_arrival_ack_at) || "").trim();
     const ackHhmm = ackRaw ? ackRaw.replace("T", " ").slice(11, 16) : "";
+    const loc = arrivalLocationStateText(o);
+    let statusText = loc.text;
+    if (!loc.responded && ackRaw) statusText = "✅ 확인 완료" + (ackHhmm ? " (" + ackHhmm + ")" : "");
     return {
-      acked: !!ackRaw,
+      acked: !!(ackRaw || loc.responded),
       ackHhmm: ackHhmm,
       pending: "⏳ 확인 전",
-      done: "✅ 확인 완료" + (ackHhmm ? " (" + ackHhmm + ")" : "")
+      done: "✅ 확인 완료" + (ackHhmm ? " (" + ackHhmm + ")" : ""),
+      choice: loc.choice,
+      statusText: statusText
     };
   }
 
@@ -6501,32 +6579,43 @@
     if (img.getAttribute("src") !== photoUrl) img.src = photoUrl;
   }
 
-  // 🔔 #statusPopupModal 이 열려 있을 때 — 도착 확인 상태 배지(확인 전 / 확인 완료)와 [확인했습니다] 버튼을 즉시 맞춘다
-  //    (확인했습니다 누름 · 채팅 메시지 전송으로 customer_arrival_ack_at 이 기록되면 새로고침 없이 '확인 완료'로 바뀐다)
+  // 🔔 #statusPopupModal 이 열려 있을 때 — 도착 위치 확인 상태 배지(⏳ 확인 전 / ✅ 주문장소가 맞습니다 / ⚠️ 주문 장소가 아니에요)와 2버튼을 즉시 맞춘다
+  //    (버튼을 누르거나 채팅 메시지로 customer_arrival_ack_at 이 기록되면 새로고침 없이 상태가 바뀐다)
   function syncStatusPopupAckState() {
     const modal = $("statusPopupModal");
     if (!modal || modal.classList.contains("hidden")) return;
     const stateBox = $("statusPopupState");
+    const row = $("statusPopupAckRow");
     const btn = $("statusPopupAck");
+    const wrongBtn = $("statusPopupWrong");
     if (!statusPopup.ackMode) {
       if (stateBox) stateBox.classList.add("hidden");
+      if (wrongBtn) wrongBtn.classList.add("hidden");
+      if (btn && !btn.dataset.busy) {
+        btn.disabled = false;
+        btn.textContent = (STATUS_POPUP_TEXT[statusPopup.kind] || STATUS_POPUP_TEXT.arrived).ack;
+        btn.classList.remove("selected");
+      }
+      if (row) row.classList.remove("has-choice");
       return;
     }
     const info = arrivalAckStateText(tracker.order);
     if (stateBox) {
-      stateBox.textContent = info.acked ? info.done : info.pending;
-      stateBox.classList.toggle("acked", info.acked);
+      stateBox.textContent = info.statusText;
+      stateBox.classList.toggle("acked", info.choice === "confirmed" || (!info.choice && info.acked));
+      stateBox.classList.toggle("wrong", info.choice === "wrong");
       stateBox.classList.remove("hidden");
     }
-    if (btn && !btn.dataset.busy) {
-      if (info.acked) {
-        btn.disabled = true;
-        btn.textContent = "✅ 확인 완료";
-      } else {
-        btn.disabled = false;
-        btn.textContent = (STATUS_POPUP_TEXT[statusPopup.kind] || STATUS_POPUP_TEXT.arrived).ack;
-      }
-    }
+    if (wrongBtn) wrongBtn.classList.remove("hidden");
+    const canRespond = arrivalAckState().canAck;
+    [[btn, "confirmed"], [wrongBtn, "wrong"]].forEach((pair) => {
+      const b = pair[0];
+      if (!b) return;
+      b.classList.toggle("selected", info.choice === pair[1]);
+      b.disabled = b.dataset.busy ? true : !canRespond;
+      if (!b.dataset.busy) b.textContent = pair[1] === "wrong" ? "주문 장소가 아니에요" : "주문장소가 맞습니다";
+    });
+    if (row) row.classList.toggle("has-choice", !!info.choice);
   }
 
   // 👋 말풍선 속 '확인했습니다' 버튼 — 기사 도착 확인(ack-arrival) 상태를 현재 주문과 맞춘다
@@ -6535,22 +6624,22 @@
     const acked = !!(order && String(order.customer_arrival_ack_at || "").trim());
     const status = order ? String(order.status || "") : "";
     const finished = status === "completed" || status === "cancelled";
-    const canAck = !!(tracker.orderId && tracker.token && order && !acked && !finished);
-    return { acked: acked, finished: finished, canAck: canAck };
+    const arrived = !!(order && String(order.driver_arrived_at || "").trim());
+    const canAck = !!(tracker.orderId && tracker.token && order && arrived && !finished);
+    const loc = arrivalLocationStateText(order);
+    return { acked: acked, finished: finished, canAck: canAck, choice: loc.choice };
   }
 
   function syncArrivalAckButton(btn) {
     if (!btn || btn.dataset.busy) return;
     const st = arrivalAckState();
-    if (st.acked) {
-      btn.textContent = "✅ 확인 완료";
-      btn.classList.add("done");
-      btn.disabled = true;
-    } else {
-      btn.textContent = "확인했습니다";
-      btn.classList.remove("done");
-      btn.disabled = !st.canAck;
-    }
+    const choice = btn.dataset.choice || "confirmed";
+    btn.textContent = choice === "wrong" ? "주문 장소가 아니에요" : "주문장소가 맞습니다";
+    btn.classList.toggle("selected", st.choice === choice);
+    btn.classList.toggle("done", st.choice === choice);
+    btn.disabled = !st.canAck;
+    const row = btn.closest ? btn.closest(".msg-ack-row") : null;
+    if (row) row.classList.toggle("has-choice", !!st.choice);
   }
 
   function syncArrivalAckButtons() {
@@ -6558,29 +6647,42 @@
   }
 
   function buildArrivalAckButton() {
-    const btn = el("button", "msg-ack-btn", "확인했습니다");
-    btn.type = "button";
-    btn.setAttribute("aria-label", "배달기사 도착 확인");
-    btn.addEventListener("click", () => ackDriverArrivalFromBubble(btn));
-    syncArrivalAckButton(btn);
-    return btn;
+    const row = el("div", "msg-ack-row");
+    row.setAttribute("role", "group");
+    row.setAttribute("aria-label", "주문 장소 확인");
+    const okBtn = el("button", "msg-ack-btn", "주문장소가 맞습니다");
+    okBtn.type = "button";
+    okBtn.dataset.choice = "confirmed";
+    okBtn.setAttribute("aria-label", "주문장소가 맞습니다 — 배달기사 도착 확인");
+    okBtn.addEventListener("click", () => ackDriverArrivalFromBubble(okBtn, "confirmed"));
+    const wrongBtn = el("button", "msg-ack-btn wrong", "주문 장소가 아니에요");
+    wrongBtn.type = "button";
+    wrongBtn.dataset.choice = "wrong";
+    wrongBtn.setAttribute("aria-label", "주문 장소가 아니에요 — 기사님께 주소 재확인 요청");
+    wrongBtn.addEventListener("click", () => ackDriverArrivalFromBubble(wrongBtn, "wrong"));
+    syncArrivalAckButton(okBtn);
+    syncArrivalAckButton(wrongBtn);
+    row.appendChild(okBtn);
+    row.appendChild(wrongBtn);
+    return row;
   }
 
   async function ackDriverArrivalFromBubble(btn) {
     if (mirror.active) { toast("👁 손님 화면 미러 보기에서는 손님이 직접 확인합니다."); return; }
     if (!btn || btn.disabled || btn.dataset.busy) return;
     if (!arrivalAckState().canAck) return;
-    stopUrgentAlarm();   // 👋 확인했습니다 — 울고 있는 3초 긴급 알람을 즉시 멈춘다
+    stopUrgentAlarm();   // 📍 도착 위치 확인 — 울고 있는 3초 긴급 알람을 즉시 멈춘다
+    const pick = String(arguments[1] || btn.dataset.choice || "").trim() === "wrong" ? "wrong" : "confirmed";
     const orderId = tracker.orderId;
     const token = tracker.token;
     btn.dataset.busy = "1";
     btn.disabled = true;
-    btn.textContent = "확인 중…";
+    btn.textContent = "전송 중…";
     try {
       const resp = await fetch("/api/orders/" + encodeURIComponent(orderId) + "/ack-arrival", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token: token })
+        body: JSON.stringify({ token: token, choice: pick })
       });
       const data = await resp.json().catch(() => null);
       if (!resp.ok || !data || !data.ok) {
@@ -6595,7 +6697,7 @@
         renderTracker();
       }
       syncArrivalAckButtons();
-      toast("도착 확인이 전달되었어요!");
+      toast(pick === "wrong" ? "⚠️ 주소를 다시 확인해 달라고 알렸어요" : "도착 확인이 전달되었어요!");
     } catch (e) {
       delete btn.dataset.busy;
       syncArrivalAckButton(btn);
@@ -6603,28 +6705,29 @@
     }
   }
 
-  // 👋 기사 도착 확인 ('확인했어요') — 5분 미응답 경고를 바로 해제한다
+  // 👋 기사 도착 확인 ('확인했어요') — 2버튼(주문장소가 맞습니다 → confirmed / 주문 장소가 아니에요 → wrong)
   async function ackDriverArrival() {
     if (mirror.active) { toast("👁 손님 화면 미러 보기에서는 손님이 직접 확인합니다."); return; }
     if (!tracker.orderId || !tracker.token) return;
-    stopUrgentAlarm();   // 👋 확인했어요 — 울고 있는 3초 긴급 알람을 즉시 멈춘다
-    const btn = $("trArrivalAckBtn");
+    const choice = String(arguments[0] || "").trim() === "wrong" ? "wrong" : "confirmed";
+    stopUrgentAlarm();   // 📍 도착 위치 확인 — 울고 있는 3초 긴급 알람을 즉시 멈춘다
+    const btn = choice === "wrong" ? $("trArrivalWrongBtn") : $("trArrivalAckBtn");
     if (btn) {
       btn.dataset.busy = "1";
       btn.disabled = true;
-      btn.textContent = "확인 중…";
+      btn.textContent = "전송 중…";
     }
     const resetAckBtn = () => {
       if (!btn) return;
       delete btn.dataset.busy;
       btn.disabled = false;
-      btn.textContent = "확인했어요";
+      btn.textContent = choice === "wrong" ? "주문 장소가 아니에요" : "주문장소가 맞습니다";
     };
     try {
       const resp = await fetch("/api/orders/" + encodeURIComponent(tracker.orderId) + "/ack-arrival", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token: tracker.token })
+        body: JSON.stringify({ token: tracker.token, choice: choice })
       });
       const data = await resp.json().catch(() => null);
       if (!resp.ok || !data || !data.ok) {
@@ -6637,7 +6740,7 @@
         tracker.order = data.order;
         renderTracker();
       }
-      toast("✅ 도착 확인을 알렸어요");
+      toast(choice === "wrong" ? "⚠️ 주소를 다시 확인해 달라고 알렸어요" : "✅ 도착 확인을 알렸어요");
     } catch (e) {
       toast("네트워크 연결이 원활하지 않아요. 다시 시도해 주세요.");
       resetAckBtn();
@@ -7693,23 +7796,30 @@
         : "🚨 기사님 도착 후 5분이 지났어요! 바로 확인해 주세요.";
       urgentBox.classList.toggle("hidden", !urgent);
     }
+    const ackRow = $("trArrivalAckRow");
     const ackBtn = $("trArrivalAckBtn");
+    const wrongBtn = $("trArrivalWrongBtn");
     const ackBadge = $("trArrivalAckBadge");
     const pendingBadge = $("trArrivalPendingBadge");
     const ackInfo = arrivalAckStateText(order);
-    if (ackBtn) {
-      ackBtn.classList.toggle("hidden", ackInfo.acked);
-      if (!ackBtn.dataset.busy) {
-        ackBtn.disabled = false;
-        ackBtn.textContent = "확인했어요";
-      }
-    }
-    // 👋 확인 전(주황 배지) / 확인 완료(초록 배지) — 확인했습니다 버튼·채팅 메시지로 즉시 바뀐다
+    const locInfo = arrivalLocationStateText(order);
+    const finished = ["completed", "cancelled"].indexOf(String((order && order.status) || "")) >= 0;
+    const canRespond = !!((tracker.orderId || (order && order.order_id)) && tracker.token && arrivedAt && !finished);
+    if (ackRow) ackRow.classList.toggle("has-choice", !!locInfo.responded);
+    [[ackBtn, "confirmed"], [wrongBtn, "wrong"]].forEach((pair) => {
+      const b = pair[0];
+      if (!b) return;
+      b.classList.toggle("selected", locInfo.choice === pair[1]);
+      b.disabled = b.dataset.busy ? true : !canRespond;
+      if (!b.dataset.busy) b.textContent = pair[1] === "wrong" ? "주문 장소가 아니에요" : "주문장소가 맞습니다";
+    });
+    // 👋 확인 전(주황 배지) / 확인 완료·주소 확인 요청(초록·빨강 배지) — 버튼·채팅 메시지로 즉시 바뀐다
     if (pendingBadge) pendingBadge.classList.toggle("hidden", ackInfo.acked);
     if (ackBadge) {
       ackBadge.classList.toggle("hidden", !ackInfo.acked);
+      ackBadge.classList.toggle("wrong", locInfo.choice === "wrong");
       if (ackInfo.acked) {
-        ackBadge.textContent = "✅ 도착 확인 완료" + (ackInfo.ackHhmm ? " (" + ackInfo.ackHhmm + ")" : "");
+        ackBadge.textContent = ackInfo.statusText;
       }
     }
     if (urgent) {
@@ -8186,7 +8296,8 @@
   }
   // 🛡️ 화면 꺼짐 방지 토글 · 👋 도착 확인 · 📋 내 주문 찾기 · 진행 상태 보기(인라인 카드로 스크롤)
   $("wakeLockToggle").addEventListener("click", toggleWakeLock);
-  $("trArrivalAckBtn").addEventListener("click", ackDriverArrival);
+  $("trArrivalAckBtn").addEventListener("click", () => { ackDriverArrival("confirmed"); });
+  $("trArrivalWrongBtn").addEventListener("click", () => { ackDriverArrival("wrong"); });
   // 🔔 소리·알림 켜기 버튼 · 📲 도착·진행 잠금화면 알림 받기 버튼 · 🛵 주문 진행 상태 팝업 버튼들
   $("soundAlertBtn").addEventListener("click", handleSoundAlertClick);
   $("orderPushBtn").addEventListener("click", handleOrderPushClick);
@@ -8194,6 +8305,7 @@
   $("orderPushPromptLater").addEventListener("click", closeOrderPushPrompt);
   $("orderPushPromptModal").addEventListener("click", (ev) => { if (ev.target === $("orderPushPromptModal")) closeOrderPushPrompt(); });
   $("statusPopupAck").addEventListener("click", confirmStatusPopup);
+  $("statusPopupWrong").addEventListener("click", () => confirmStatusPopup("wrong"));
   $("statusPopupClose").addEventListener("click", closeStatusPopup);
   $("completedThanksNewOrder").addEventListener("click", handleCompletedThanksNewOrder);
   $("osbViewBtn").addEventListener("click", () => {
