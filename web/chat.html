@@ -939,6 +939,20 @@
     margin-top: 8px; width: 100%; border: none; background: transparent; color: #64748b;
     font-size: 12.5px; font-weight: 700; padding: 7px;
   }
+  /* 🎉 배달 완료 3초 뒤 감사 종료 화면 — 채팅창 위를 깔끔하게 덮는 오버레이 (미러 모드 제외) */
+  #completedThanksModal { z-index: 100; background: linear-gradient(165deg, #0f766e 0%, #115e59 55%, #0b3d3a 100%); }
+  .completed-thanks-card {
+    width: min(360px, 100%); text-align: center; padding: 30px 22px 22px;
+    border-radius: 24px; background: #fff; box-shadow: 0 24px 60px rgba(15,23,42,.45);
+  }
+  .completed-thanks-logo { width: 84px; height: 84px; display: block; margin: 0 auto 12px; border-radius: 20px; }
+  .completed-thanks-title { font-size: 22px; font-weight: 900; color: #0f766e; line-height: 1.3; margin-bottom: 8px; word-break: keep-all; }
+  .completed-thanks-desc { font-size: 16px; font-weight: 800; color: #1e293b; line-height: 1.45; margin-bottom: 22px; word-break: keep-all; }
+  .completed-thanks-btn {
+    width: 100%; border: none; border-radius: 14px; padding: 16px 12px;
+    background: #0f766e; color: #fff; font-size: 18px; font-weight: 900;
+  }
+  .completed-thanks-btn:active { background: #115e59; }
   /* 🔔 주문 접수 완료 직후 — 도착·진행 잠금화면 알림 받기 중앙 안내 팝업 */
   #orderPushPromptModal { z-index: 95; background: rgba(15,23,42,.62); }
   .order-push-prompt-card {
@@ -1473,6 +1487,16 @@
   </div>
 </div>
 
+<!-- 🎉 배달 완료 3초 뒤 감사 종료 화면 — 완료 팝업이 뜨고 3초 뒤 자동으로 전환된다 (미러 모드에서는 자동 전환하지 않는다) -->
+<div id="completedThanksModal" class="modal completed-thanks hidden" role="dialog" aria-modal="true" aria-labelledby="completedThanksTitle" aria-describedby="completedThanksDesc">
+  <div class="modal-card completed-thanks-card">
+    <img class="completed-thanks-logo" src="/icon-192.png?v=2" alt="우리약국 로고" width="84" height="84">
+    <div id="completedThanksTitle" class="completed-thanks-title">🎉 배달이 완료되었습니다!</div>
+    <div id="completedThanksDesc" class="completed-thanks-desc">우리약국을 이용해주셔서 감사합니다</div>
+    <button id="completedThanksNewOrder" class="completed-thanks-btn" type="button">새 주문하기</button>
+  </div>
+</div>
+
 <!-- 🔔 주문 접수 완료 직후 — 도착·진행 잠금화면 알림 받기 중앙 팝업 (미러 모드·이미 구독된 주문·같은 주문 1회만) -->
 <div id="orderPushPromptModal" class="modal order-push-prompt hidden" role="dialog" aria-modal="true" aria-labelledby="orderPushPromptTitle" aria-describedby="orderPushPromptDesc">
   <div class="modal-card order-push-prompt-card">
@@ -1659,6 +1683,8 @@
   // 🧹 배달 완료된 주문 뒤 /chat 에 다시 들어오면 — 서버 DB 기록은 그대로 두고 브라우저 화면만 새 세션으로 깨끗하게 시작한다.
   const RESET_SESSION_FLAG_KEY = "woori_reset_session_on_load";
   const COMPLETION_THANKS_TEXT = "우리약국을 이용해주셔서 감사합니다";
+  // 🎉 배달 완료('🎉 배달이 완료되었습니다!') 표시 후 감사 종료 화면으로 전환하기까지의 시간(ms)
+  const COMPLETED_THANKS_DELAY_MS = 3000;
   const STAFF_TAKEOVER_TEXT = "👨‍⚕️ 현재 약국 직원과 직접 상담 중입니다 — 메시지를 보내면 직원분이 확인 후 답변드립니다.";
   const STAFF_MESSAGE_LABEL = "👨‍⚕️ 약국 직원";
   const STAFF_HISTORY_PREFIX = "👨‍⚕️ 약국 직원: ";
@@ -2104,6 +2130,8 @@
   // 🧹 이전 주문(완료·취소)의 채팅·트래커·예약·장바구니 잔재를 브라우저 화면에서만 정리하고 새 세션으로 시작한다 (서버 DB 는 그대로 보관).
   function resetToFreshSession(opts) {
     if (mirror.active) return;   // 👁 미러 모드에서는 세션 회전·localStorage 정리를 하지 않는다
+    clearCompletedScreenTimer();
+    hideCompletedThanksScreen();
     const options = opts || {};
     if (tracker.timer) clearInterval(tracker.timer);
     tracker.timer = null;
@@ -6055,6 +6083,43 @@
     if (modal) modal.classList.add("hidden");
     stopUrgentAlarm();   // 🔕 팝업을 닫으면(닫기 버튼·바깥 탭·Esc) 울고 있던 3초 긴급 알람도 즉시 멈춘다
   }
+  // 🎉 배달 완료 3초 뒤 감사 종료 화면 — 타이머 · 표시 · 숨김 · 새 주문하기
+  let completedScreenTimer = null;
+  function clearCompletedScreenTimer() {
+    if (completedScreenTimer) {
+      clearTimeout(completedScreenTimer);
+      completedScreenTimer = null;
+    }
+  }
+  function hideCompletedThanksScreen() {
+    const modal = $("completedThanksModal");
+    if (modal) modal.classList.add("hidden");
+  }
+  function scheduleCompletedThanksScreen(orderId) {
+    if (MIRROR_MODE || mirror.active) return;   // 👁 미러 모드에서는 사장님이 주문 기록을 봐야 하므로 자동 전환하지 않는다
+    if (!customerDingArmed) return;
+    clearCompletedScreenTimer();   // 🔁 중복 타이머 방지 — 새로 걸 때 이전 타이머를 취소한다
+    const targetOrderId = String(orderId || tracker.orderId || "");
+    completedScreenTimer = setTimeout(() => {
+      completedScreenTimer = null;
+      showCompletedThanksScreen(targetOrderId);
+    }, COMPLETED_THANKS_DELAY_MS);
+  }
+  function showCompletedThanksScreen(orderId) {
+    if (MIRROR_MODE || mirror.active) return;   // 👁 미러 모드에서는 자동 전환하지 않는다
+    if (!orderId) return;
+    const modal = $("completedThanksModal");
+    if (!modal) return;
+    // 완료 팝업이 떠 있으면 감사 종료 화면으로 대체한다
+    if (statusPopup.open && statusPopup.kind === "completed") closeStatusPopup();
+    releaseWakeLock();   // 🛡️ 화면 꺼짐 방지 즉시 해제
+    modal.dataset.orderId = String(orderId);
+    modal.classList.remove("hidden");
+  }
+  function handleCompletedThanksNewOrder() {
+    if (mirror.active) return;
+    resetToFreshSession();   // 🧹 오버레이 닫기 + 새 세션 · 첫 인사말로 깨끗하게 복귀 (장바구니·이전 대화·주문 정리)
+  }
   // 팝업 공통 버튼 — 도착 팝업이면 도착 확인(ack-arrival) 전송 + 카드·말풍선 '✅ 확인 완료' 동기화, 그 외에는 닫기만
   async function confirmStatusPopup() {
     if (statusPopup.ackMode) { await confirmArrivalAckFromPopup(); return; }
@@ -6293,6 +6358,8 @@
         playDingSound();
         // ✅ 배달 완료 — 팝업("🎉 배달이 완료되었습니다! · 우리약국을 이용해주셔서 감사합니다")과 같은 제목·본문으로 브라우저 알림도 showStatusPopup 안에서 함께 띄운다
         showStatusPopup({ kind: "completed" });
+        // 🎉 완료 표시 3초 뒤 — 화면 꺼짐 방지 해제 + 감사 종료 화면으로 전환 (미러 모드 제외 · 취소(cancelled)에는 적용하지 않는다)
+        scheduleCompletedThanksScreen(orderId);
       }
     } else if (status && status !== "completed") {
       tracker.lastNotifiedStatus = status;
@@ -6643,6 +6710,8 @@
       tracker.watchStartedServerMs = 0;
       tracker.firstSnapshot = !order;   // 🕒 order 없이(복원·주문 링크·내 주문 찾기) 시작하면 첫 관측은 팝업·소리 없이 기준값만 저장
       closeStatusPopup();
+      clearCompletedScreenTimer();
+      hideCompletedThanksScreen();
     }
     tracker.orderId = orderId;
     tracker.token = token;
@@ -8027,6 +8096,7 @@
   $("orderPushPromptModal").addEventListener("click", (ev) => { if (ev.target === $("orderPushPromptModal")) closeOrderPushPrompt(); });
   $("statusPopupAck").addEventListener("click", confirmStatusPopup);
   $("statusPopupClose").addEventListener("click", closeStatusPopup);
+  $("completedThanksNewOrder").addEventListener("click", handleCompletedThanksNewOrder);
   $("osbViewBtn").addEventListener("click", () => {
     if (isTrackerCardShown()) scrollToTrackerCard(true);
     else openMyOrder();
