@@ -2282,7 +2282,7 @@ NATURAL_SYMPTOM_SENTENCE_CASES = [
     ("메스꺼", "stomach_inflammation_sentence", STOMACH_INFLAMMATION_CATEGORY),
     ("토할 것 같아요", "stomach_inflammation_sentence", STOMACH_INFLAMMATION_CATEGORY),
     ("감기 기운", "comprehensive_cold_sentence", COMPREHENSIVE_COLD_CATEGORY),
-    ("몸살", "comprehensive_cold_sentence", COMPREHENSIVE_COLD_CATEGORY),
+    # '몸살' → 종합감기약 + 진통해열/소염제 두 카테고리 (별도 테스트: test_momsal_guides_comprehensive_and_pain_fever_together)
     ("몸이 으슬으슬", "comprehensive_cold_sentence", COMPREHENSIVE_COLD_CATEGORY),
     ("으슬으슬", "comprehensive_cold_sentence", COMPREHENSIVE_COLD_CATEGORY),
     ("오한", "comprehensive_cold_sentence", COMPREHENSIVE_COLD_CATEGORY),
@@ -2315,6 +2315,38 @@ def test_natural_symptom_sentence_guides_single_category(text, expected_source, 
     )
 
 
+@pytest.mark.parametrize("text", ["몸살", "몸살약", "몸살이 나요", "몸살, 두통", "두통, 몸살", "두통,몸살"])
+def test_momsal_guides_comprehensive_and_pain_fever_together(text):
+    """'몸살'·'몸살약'·'몸살, 두통' 등 → 종합감기약 + 진통해열/소염제 두 카테고리를 함께 안내한다."""
+    dk = _CategoryDescriptionDeliveryK()
+    medicine_lookup.reset_menu_index()
+    result = medicine_lookup.lookup_medicine_message(text, dk)
+    assert result is not None and result["found"] is True, text
+    assert result["code"] == "medicine_lookup_found"
+    assert result["categories"] == [COMPREHENSIVE_COLD_CATEGORY, PAIN_FEVER_CATEGORY], text
+    assert [g["category"] for g in result["category_products"]] == [
+        COMPREHENSIVE_COLD_CATEGORY, PAIN_FEVER_CATEGORY
+    ]
+    assert result["reply"] == (
+        "전체메뉴에 아래 카테고리 클릭하시면 해당 증상/약 및 가격 확인이 가능합니다.\n"
+        f"• {COMPREHENSIVE_COLD_CATEGORY}\n"
+        f"• {PAIN_FEVER_CATEGORY}"
+    )
+
+
+@pytest.mark.parametrize("text", ["두통", "두통약", "두통이 있어요", "머리가 아파요"])
+def test_headache_alone_stays_pain_fever_single_category(text):
+    """두통·두통약 단독 문의는 진통해열/소염제 단일 카테고리만 안내한다."""
+    dk = _CategoryDescriptionDeliveryK()
+    medicine_lookup.reset_menu_index()
+    result = medicine_lookup.lookup_medicine_message(text, dk)
+    assert result is not None and result["found"] is True, text
+    assert result["categories"] == [PAIN_FEVER_CATEGORY], text
+    assert result["reply"] == (
+        f"전체메뉴에 카테고리 {PAIN_FEVER_CATEGORY} 클릭하시면 해당 증상/약 및 가격 확인이 가능합니다."
+    )
+
+
 @pytest.mark.parametrize(
     "text, expected_category",
     [
@@ -2324,7 +2356,7 @@ def test_natural_symptom_sentence_guides_single_category(text, expected_source, 
         ("목이 칼칼해요", THROAT_COUGH_CATEGORY),
         ("콧물이 나요", NOSE_COLD_CATEGORY),
         ("머리가 아파요", PAIN_FEVER_CATEGORY),
-        ("몸살", COMPREHENSIVE_COLD_CATEGORY),
+        ("오한", COMPREHENSIVE_COLD_CATEGORY),
     ],
 )
 def test_natural_symptom_sentence_uses_live_category_name(text, expected_category):
@@ -2398,7 +2430,7 @@ def test_natural_symptom_narrative_http_stays_staff(client, ai_off_default, inst
         ("머리가 아파요", PAIN_FEVER_CATEGORY),
         ("콧물이 나요", NOSE_COLD_CATEGORY),
         ("배가 아파요", STOMACH_PAIN_CATEGORY),
-        ("몸살", COMPREHENSIVE_COLD_CATEGORY),
+        ("오한", COMPREHENSIVE_COLD_CATEGORY),
     ],
 )
 def test_natural_symptom_sentence_http_single_category(
@@ -2420,6 +2452,27 @@ def test_natural_symptom_sentence_http_single_category(
     assert any(call[0] == "get_categories" for call in dk.calls)
     session = server.chat_session_store.get_session(sid)
     assert session["needs_staff"] is False
+
+
+@pytest.mark.parametrize("text", ["몸살", "몸살약", "몸살이 나요", "몸살, 두통", "두통, 몸살"])
+def test_natural_symptom_sentence_http_momsal_guides_two_categories(
+    client, ai_off_default, install_fake, monkeypatch, text
+):
+    """HTTP /api/chat — 몸살·몸살, 두통 → 종합감기약 + 진통해열/소염제 두 카테고리 안내(Claude 0회)."""
+    fake = install_fake([])
+    dk = _CurrentLiveCategoryDeliveryK()
+    monkeypatch.setattr(server, "client", dk)
+    sid = "med-momsal-two-cat-http"
+    data = _post(client, text, sid)
+    assert data["code"] == "medicine_lookup_found", f"{text!r} → {data.get('code')}"
+    assert data["categories"] == [COMPREHENSIVE_COLD_CATEGORY, PAIN_FEVER_CATEGORY]
+    assert data["reply"] == (
+        "전체메뉴에 아래 카테고리 클릭하시면 해당 증상/약 및 가격 확인이 가능합니다.\n"
+        f"• {COMPREHENSIVE_COLD_CATEGORY}\n"
+        f"• {PAIN_FEVER_CATEGORY}"
+    )
+    assert data["needs_staff"] is False
+    assert fake.messages.calls == []
 
 
 def test_staff_reply_takeover_skips_lookup_and_leaves_guest_message_for_staff(

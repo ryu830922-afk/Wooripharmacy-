@@ -600,6 +600,12 @@
   .tr-map-fallback { padding: 14px 10px; font-size: 12px; color: #475569; line-height: 1.5; text-align: center; }
   .tr-pin { background: transparent; border: none; }
   .tr-pin span { display: flex; align-items: center; justify-content: center; width: 30px; height: 30px; font-size: 22px; line-height: 1; filter: drop-shadow(0 2px 3px rgba(15,23,42,.35)); }
+  /* 🛵 배달기사 도착 알림 · 도착 위치 사진 · 완료 감사 문구 (주문 진행 상태 모달) */
+  .tr-arrival { margin-top: 10px; padding: 10px; border: 1px solid #99d5cc; background: var(--teal-soft); border-radius: 12px; display: flex; flex-direction: column; gap: 8px; }
+  .tr-arrival-text { font-size: 13px; font-weight: 800; color: var(--teal-dark); }
+  .tr-arrival-photo { width: 100%; max-height: 210px; object-fit: cover; border-radius: 10px; border: 1px solid #99d5cc; cursor: zoom-in; background: #fff; }
+  .tr-arrival-photo-hint { font-size: 11.5px; color: var(--teal-dark); font-weight: 700; text-align: center; }
+  .tr-thank { margin-top: 12px; padding: 12px 10px; border-radius: 12px; background: var(--green-soft, #dcfce7); color: #166534; font-size: 14.5px; font-weight: 900; text-align: center; }
   .modal-actions { display: flex; gap: 8px; margin-top: 12px; }
   .ghost-btn { border: 1px solid var(--line); background: #fff; color: #334155; border-radius: 12px; padding: 11px 12px; font-size: 14px; font-weight: 700; flex: 1 1 auto; }
   .primary-btn.slim { padding: 11px 12px; font-size: 14px; flex: 1 1 auto; }
@@ -905,6 +911,11 @@
     <div id="trStatus" class="status-current">불러오는 중…</div>
     <div id="trKoreanPhoneNotice" class="korean-phone-notice hidden" role="note" aria-live="polite"></div>
     <div id="trSteps" class="steps"></div>
+    <div id="trDriverArrival" class="tr-arrival hidden" role="status" aria-live="polite">
+      <div id="trDriverArrivalText" class="tr-arrival-text"></div>
+      <img id="trDriverArrivalPhoto" class="tr-arrival-photo hidden" alt="배달기사 도착 위치 사진">
+      <div id="trDriverArrivalPhotoHint" class="tr-arrival-photo-hint hidden">📷 도착 위치 사진 (눌러서 크게 보기)</div>
+    </div>
     <div id="trSummary" class="tracker-summary"></div>
     <div id="trMeta" class="tracker-meta"></div>
     <div id="trTracking" class="tr-tracking hidden" aria-live="polite">
@@ -915,6 +926,7 @@
       <div id="trTrackingEmpty" class="tr-tracking-empty hidden">🛵 기사님이 위치 공유를 시작하면 여기에 표시돼요.</div>
     </div>
     <div id="trAddNotice" class="tracker-add-notice" aria-live="polite"></div>
+    <div id="trThankYou" class="tr-thank hidden" role="note">우리약국을 이용해주셔서 감사합니다</div>
     <div class="modal-actions">
       <button id="trAddBtn" class="primary-btn slim" type="button" disabled>약 추가</button>
     </div>
@@ -4448,10 +4460,21 @@
     if (trBox) trBox.classList.add("hidden");
     if ($("tracker").classList.contains("hidden")) return;
     const text = status === "completed" ? "🎉 배달이 완료되었습니다!" : "주문이 취소되었습니다.";
-    addMessage("assistant", text);
-    history.push({ role: "assistant", content: text });
-    toast(text);
-    stopTracker(true);
+    // 🚫 취소 사유(무응답 / 재고소진)가 있으면 채팅 말풍선에도 함께 안내한다.
+    const finishedText = (status === "cancelled" && order && order.cancel_reason)
+      ? (text + " (사유: " + String(order.cancel_reason) + ")")
+      : text;
+    addMessage("assistant", finishedText);
+    history.push({ role: "assistant", content: finishedText });
+    toast(finishedText);
+    if (status === "completed") {
+      // 완료 상태 모달에 '우리약국을 이용해주셔서 감사합니다' 안내를 잠깐 보여 준 뒤 자동으로 닫는다
+      setTimeout(() => {
+        if (tracker.orderId && tracker.orderId === String((order && order.order_id) || tracker.orderId)) stopTracker(true);
+      }, 1800);
+    } else {
+      stopTracker(true);
+    }
   }
 
   let trackerCheckedAt = "";
@@ -4728,14 +4751,17 @@
     if (!order) return;
     const status = order.status || "pending";
     const isPickup = order.order_type === "pickup";
+    const cancelReason = String(order.cancel_reason || "").trim();
     const statusBox = $("trStatus");
     if (status === "cancelled") {
       statusBox.className = "status-cancelled";
-      statusBox.textContent = "주문이 취소되었습니다. 궁금한 점은 약국으로 연락해 주세요 (" + ((shopInfo && shopInfo.shop && shopInfo.shop.phone) || "+84 366 551 106") + ")";
+      statusBox.textContent = "주문이 취소되었습니다." + (cancelReason ? " (사유: " + cancelReason + ")" : "") + " 궁금한 점은 약국으로 연락해 주세요 (" + ((shopInfo && shopInfo.shop && shopInfo.shop.phone) || "+84 366 551 106") + ")";
     } else {
       statusBox.className = "status-current";
       statusBox.textContent = "현재 상태: " + (order.status_label || orderStatusLabel(status, order));
     }
+    const thankBox = $("trThankYou");
+    if (thankBox) thankBox.classList.toggle("hidden", status !== "completed");
 
     const koreanNotice = $("trKoreanPhoneNotice");
     if (koreanNotice) {
@@ -4753,7 +4779,7 @@
       const step = el("div", "step cancelled");
       step.appendChild(el("div", "sdot", "✕"));
       const txt = el("div");
-      txt.appendChild(el("div", "slabel", "취소"));
+      txt.appendChild(el("div", "slabel", "취소" + (cancelReason ? " · " + cancelReason : "")));
       if (times.cancelled) txt.appendChild(el("div", "stime", String(times.cancelled).replace("T", " ").slice(0, 16)));
       step.appendChild(txt);
       stepsBox.appendChild(step);
@@ -4815,7 +4841,36 @@
     }
 
     $("trMeta").textContent = "5초마다 자동으로 새로고침돼요" + (trackerCheckedAt ? " · 마지막 확인 " + trackerCheckedAt.slice(11) : "") + " · 주문 시각 " + String(order.created_at || "").replace("T", " ").slice(0, 16);
+    updateTrackerArrival(order);
     updateTrackerTracking(order);
+  }
+
+  // 🛵 배달기사 도착 알림 + 📷 도착 위치 사진 (주문 진행 상태 모달)
+  function updateTrackerArrival(order) {
+    const box = $("trDriverArrival");
+    if (!box) return;
+    const arrivedAt = String((order && order.driver_arrived_at) || "").trim();
+    const rawPhoto = String((order && order.driver_arrival_photo_data_url) || "").trim();
+    const photoUrl = /^data:image\/(jpeg|png|webp|gif);base64,/i.test(rawPhoto) ? rawPhoto : "";
+    if (!arrivedAt && !photoUrl) {
+      box.classList.add("hidden");
+      return;
+    }
+    box.classList.remove("hidden");
+    const textBox = $("trDriverArrivalText");
+    const hhmm = arrivedAt ? arrivedAt.replace("T", " ").slice(11, 16) : "";
+    textBox.textContent = "🛵 배달기사가 도착했습니다." + (hhmm ? " (도착 " + hhmm + ")" : "");
+    const img = $("trDriverArrivalPhoto");
+    const photoHint = $("trDriverArrivalPhotoHint");
+    if (photoUrl) {
+      if (img.getAttribute("src") !== photoUrl) img.src = photoUrl;
+      img.classList.remove("hidden");
+      if (photoHint) photoHint.classList.remove("hidden");
+    } else {
+      img.classList.add("hidden");
+      img.removeAttribute("src");
+      if (photoHint) photoHint.classList.add("hidden");
+    }
   }
 
   function restoreTracker() {
@@ -4885,6 +4940,11 @@
   });
   $("photoModalClose").addEventListener("click", closePhotoModal);
   $("photoModal").addEventListener("click", (ev) => { if (ev.target === $("photoModal")) closePhotoModal(); });
+  // 🛵 도착 위치 사진을 누르면 크게 보기
+  $("trDriverArrivalPhoto").addEventListener("click", () => {
+    const img = $("trDriverArrivalPhoto");
+    openPhotoModal(img ? img.getAttribute("src") || "" : "");
+  });
   $("quickChips").addEventListener("click", (ev) => {
     const chip = ev.target.closest(".chip");
     if (chip) sendMessage(chip.textContent, { quickReply: true });

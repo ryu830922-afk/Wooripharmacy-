@@ -202,6 +202,52 @@ SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,80}$")
 MAX_TRACKING_URL = 500
 _TRACKING_URL_RE = re.compile(r"^https?://[^\s<>\"']+$", re.IGNORECASE)
 
+# 🛵 배달기사 도착·위치 사진·완료 + 손님 알림 문구
+DRIVER_ARRIVED_EVENT_LABEL = "🛵 배달기사 도착"
+DRIVER_ARRIVED_PHOTO_EVENT_LABEL = "📷 도착 위치 사진"
+DRIVER_ARRIVED_CHAT_MESSAGE = "배달기사가 도착했습니다."
+COMPLETION_THANKS_CHAT_MESSAGE = "우리약국을 이용해주셔서 감사합니다"
+
+# 🚫 주문 취소 사유 (사장님 주문판 [주문 취소] — 무응답 / 재고소진)
+CANCEL_REASONS = ("무응답", "재고소진")
+MAX_CANCEL_REASON = 20
+INVALID_CANCEL_REASON_MESSAGE = "주문 취소 사유는 '무응답' 또는 '재고소진' 중 하나를 선택해 주세요."
+
+# 🚫 주문 차단 손님 (이름·전화번호·차단 이유만 별도 보관 — 주소 등 다른 개인정보는 저장하지 않는다)
+BLOCKED_CUSTOMER_MESSAGE = "주문이 제한된 연락처입니다. 약국에 직접 문의해 주세요."
+MAX_BLOCKED_NAME = 60
+MAX_BLOCKED_REASON = 300
+
+
+def normalize_phone_key(value: Any) -> str:
+    """전화번호 비교 키 — 숫자만 남기고 베트남 +84/84/0084 시작은 0 으로 맞춘다.
+
+    예: '+84 366 551 106' → '0366551106', '090 123 4567' → '0901234567'.
+    숫자가 없으면 빈 문자열.
+    """
+    digits = re.sub(r"\D", "", str(value or ""))
+    if not digits:
+        return ""
+    if digits.startswith("0084"):
+        digits = "0" + digits[4:]
+    elif digits.startswith("84") and len(digits) >= 10:
+        digits = "0" + digits[2:]
+    return digits
+
+
+def clean_cancel_reason(raw: Any) -> str:
+    """주문 취소 사유 검증 — 비어 있으면 '', '무응답'/'재고소진' 만 허용."""
+    if raw is None:
+        return ""
+    if not isinstance(raw, str):
+        raise OrderError(INVALID_CANCEL_REASON_MESSAGE, code="invalid_cancel_reason", status_code=400)
+    text = raw.strip()
+    if not text:
+        return ""
+    if len(text) > MAX_CANCEL_REASON or text not in CANCEL_REASONS:
+        raise OrderError(INVALID_CANCEL_REASON_MESSAGE, code="invalid_cancel_reason", status_code=400)
+    return text
+
 
 class OrderError(ValueError):
     """주문 입력/상태 오류."""
@@ -872,6 +918,11 @@ CREATE TABLE IF NOT EXISTS orders (
     driver_lat REAL,
     driver_lng REAL,
     driver_updated_at TEXT NOT NULL DEFAULT '',
+    driver_arrived_at TEXT NOT NULL DEFAULT '',
+    driver_arrival_photo_data_url TEXT NOT NULL DEFAULT '',
+    driver_arrival_photo_at TEXT NOT NULL DEFAULT '',
+    cancel_reason TEXT NOT NULL DEFAULT '',
+    thanks_notice_sent INTEGER NOT NULL DEFAULT 0,
     tracking_url TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -884,8 +935,18 @@ CREATE TABLE IF NOT EXISTS order_events (
     label TEXT NOT NULL DEFAULT '',
     note TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS blocked_customers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    customer_name TEXT NOT NULL DEFAULT '',
+    phone_raw TEXT NOT NULL DEFAULT '',
+    phone_norm TEXT NOT NULL UNIQUE,
+    reason TEXT NOT NULL DEFAULT '',
+    blocked_at TEXT NOT NULL,
+    order_id TEXT NOT NULL DEFAULT ''
+);
 CREATE INDEX IF NOT EXISTS idx_orders_created ON orders(created_at);
 CREATE INDEX IF NOT EXISTS idx_events_order ON order_events(order_id);
+CREATE INDEX IF NOT EXISTS idx_blocked_phone ON blocked_customers(phone_norm);
 """
 
 # 이미 있던 orders.db 에도 배달 위치·거리·사유 열을 더한다 (ALTER TABLE 마이그레이션).
@@ -908,6 +969,17 @@ _ORDER_EXTRA_COLUMNS: tuple[tuple[str, str], ...] = (
     ("handoff_type", "TEXT NOT NULL DEFAULT ''"),
     ("room_number", "TEXT NOT NULL DEFAULT ''"),
     ("added_note", "TEXT NOT NULL DEFAULT ''"),
+    ("driver_arrived_at", "TEXT NOT NULL DEFAULT ''"),
+    ("driver_arrival_photo_data_url", "TEXT NOT NULL DEFAULT ''"),
+    ("driver_arrival_photo_at", "TEXT NOT NULL DEFAULT ''"),
+    ("cancel_reason", "TEXT NOT NULL DEFAULT ''"),
+    ("thanks_notice_sent", "INTEGER NOT NULL DEFAULT 0"),
+)
+
+# blocked_customers 표에 차단 이유 메모(reason) 열이 없는 예전 DB 도 안전하게 올린다.
+_BLOCKED_EXTRA_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("reason", "TEXT NOT NULL DEFAULT ''"),
+    ("order_id", "TEXT NOT NULL DEFAULT ''"),
 )
 
 # 기존 order_events 표에도 이력 라벨·메모 열을 더한다 (금액 수정 이력용).
@@ -954,6 +1026,24 @@ class OrderStore:
         for column, ddl in _ORDER_EVENT_EXTRA_COLUMNS:
             if column not in event_existing:
                 conn.execute(f"ALTER TABLE order_events ADD COLUMN {column} {ddl}")
+        # blocked_customers 표는 이 기능이 생기기 전 DB 에는 없다 — 없으면 만들고, reason 열이 없으면 더한다.
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS blocked_customers (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                customer_name TEXT NOT NULL DEFAULT '',
+                phone_raw TEXT NOT NULL DEFAULT '',
+                phone_norm TEXT NOT NULL UNIQUE,
+                reason TEXT NOT NULL DEFAULT '',
+                blocked_at TEXT NOT NULL,
+                order_id TEXT NOT NULL DEFAULT ''
+            )
+            """
+        )
+        blocked_existing = {str(row["name"]) for row in conn.execute("PRAGMA table_info(blocked_customers)").fetchall()}
+        for column, ddl in _BLOCKED_EXTRA_COLUMNS:
+            if column not in blocked_existing:
+                conn.execute(f"ALTER TABLE blocked_customers ADD COLUMN {column} {ddl}")
         # 기사 위치 공유 토큰이 비어 있는 기존 주문에도 토큰을 발급해 둔다.
         legacy_rows = conn.execute(
             "SELECT order_id FROM orders WHERE driver_token IS NULL OR driver_token = ''"
@@ -1147,6 +1237,15 @@ class OrderStore:
             "driver_lat": row["driver_lat"] if "driver_lat" in row.keys() else None,
             "driver_lng": row["driver_lng"] if "driver_lng" in row.keys() else None,
             "driver_updated_at": (row["driver_updated_at"] or "") if "driver_updated_at" in row.keys() else "",
+            "driver_arrived_at": (row["driver_arrived_at"] or "") if "driver_arrived_at" in row.keys() else "",
+            "driver_arrival_photo_data_url": (
+                (row["driver_arrival_photo_data_url"] or "") if "driver_arrival_photo_data_url" in row.keys() else ""
+            ),
+            "driver_arrival_photo_at": (
+                (row["driver_arrival_photo_at"] or "") if "driver_arrival_photo_at" in row.keys() else ""
+            ),
+            "cancel_reason": (row["cancel_reason"] or "") if "cancel_reason" in row.keys() else "",
+            "thanks_notice_sent": bool(row["thanks_notice_sent"]) if "thanks_notice_sent" in row.keys() else False,
             "tracking_url": (row["tracking_url"] or "") if "tracking_url" in row.keys() else "",
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
@@ -1258,6 +1357,158 @@ class OrderStore:
             updated = self._fetch(conn, order_id)
         assert updated is not None
         return updated
+
+    # -- 🛵 배달기사 도착 · 위치 사진 · 완료 -------------------------------
+
+    def _require_driver_order(self, conn: sqlite3.Connection, order_id: str, driver_token: Any) -> sqlite3.Row:
+        """기사 토큰 검증 후 주문 행을 돌려준다 (없음 404 · 불일치 403)."""
+        row = conn.execute("SELECT * FROM orders WHERE order_id = ?", (order_id,)).fetchone()
+        if row is None:
+            raise OrderError("주문을 찾을 수 없습니다.", code="not_found", status_code=404)
+        expected = (row["driver_token"] or "").strip()
+        provided = driver_token.strip() if isinstance(driver_token, str) else ""
+        if not expected or not provided or not hmac.compare_digest(
+            provided.encode("utf-8"), expected.encode("utf-8")
+        ):
+            raise OrderError(
+                "기사님 위치 공유 링크가 올바르지 않습니다.",
+                code="invalid_driver_token",
+                status_code=403,
+            )
+        return row
+
+    def mark_driver_arrived(
+        self, order_id: str, driver_token: Any, *, now: datetime | None = None
+    ) -> tuple[dict, bool]:
+        """기사가 '배달기사 도착했습니다'를 누름 — 도착 시각 기록 + 이력 1건.
+
+        - driver_token 불일치 → 403 invalid_driver_token · 없는 주문 404
+        - completed / cancelled 주문 → 409 invalid_status_transition
+        - 이미 도착 기록이 있으면 changed=False (중복 이력·중복 알림 없음)
+        """
+        order_id = str(order_id or "").strip()
+        with self._lock:
+            conn = self._db()
+            row = self._require_driver_order(conn, order_id, driver_token)
+            status = row["status"]
+            if status in ("completed", "cancelled"):
+                raise OrderError(
+                    "이미 완료되거나 취소된 주문입니다.",
+                    code="invalid_status_transition",
+                    status_code=409,
+                )
+            if (row["driver_arrived_at"] or "").strip():
+                return self._row_to_order(conn, row), False
+            at = now_vn(now)
+            with conn:
+                conn.execute(
+                    "UPDATE orders SET driver_arrived_at = ?, updated_at = ? WHERE order_id = ?",
+                    (at, at, order_id),
+                )
+                conn.execute(
+                    "INSERT INTO order_events (order_id, status, at, label, note) VALUES (?, ?, ?, ?, ?)",
+                    (order_id, status, at, DRIVER_ARRIVED_EVENT_LABEL, ""),
+                )
+            updated = self._fetch(conn, order_id)
+        assert updated is not None
+        return updated, True
+
+    def save_driver_arrival_photo(
+        self, order_id: str, driver_token: Any, photo_data_url: Any, *, now: datetime | None = None
+    ) -> dict:
+        """기사가 찍은 도착 위치 사진(data URL)을 저장한다 — 기존 주문 사진과 같은 검증/저장 방식."""
+        order_id = str(order_id or "").strip()
+        try:
+            clean = _clean_photo_data_url(photo_data_url)
+        except OrderError:
+            raise
+        if not clean:
+            raise OrderError("도착 위치 사진이 필요합니다.", code="invalid_photo", status_code=400)
+        with self._lock:
+            conn = self._db()
+            row = self._require_driver_order(conn, order_id, driver_token)
+            status = row["status"]
+            if status in ("completed", "cancelled"):
+                raise OrderError(
+                    "이미 완료되거나 취소된 주문입니다.",
+                    code="invalid_status_transition",
+                    status_code=409,
+                )
+            at = now_vn(now)
+            with conn:
+                conn.execute(
+                    """
+                    UPDATE orders
+                       SET driver_arrival_photo_data_url = ?, driver_arrival_photo_at = ?, updated_at = ?
+                     WHERE order_id = ?
+                    """,
+                    (clean, at, at, order_id),
+                )
+                conn.execute(
+                    "INSERT INTO order_events (order_id, status, at, label, note) VALUES (?, ?, ?, ?, ?)",
+                    (order_id, status, at, DRIVER_ARRIVED_PHOTO_EVENT_LABEL, ""),
+                )
+            updated = self._fetch(conn, order_id)
+        assert updated is not None
+        return updated
+
+    def complete_by_driver(
+        self, order_id: str, driver_token: Any, *, now: datetime | None = None
+    ) -> tuple[dict, bool]:
+        """기사가 '배달 완료'를 누름 — 주문 상태를 completed(배달 완료)로 바꾸고 이력을 남긴다.
+
+        - driver_token 불일치 → 403 · 없는 주문 404
+        - cancelled 주문 → 409 invalid_status_transition
+        - 이미 completed 이면 changed=False (중복 완료 처리 없음)
+        """
+        order_id = str(order_id or "").strip()
+        with self._lock:
+            conn = self._db()
+            row = self._require_driver_order(conn, order_id, driver_token)
+            status = row["status"]
+            if status == "completed":
+                return self._row_to_order(conn, row), False
+            if status == "cancelled":
+                raise OrderError(
+                    "'취소' 주문은 '배달 완료'(으)로 바꿀 수 없습니다.",
+                    code="invalid_status_transition",
+                    status_code=409,
+                )
+            at = now_vn(now)
+            with conn:
+                conn.execute(
+                    "UPDATE orders SET status = 'completed', updated_at = ? WHERE order_id = ?",
+                    (at, order_id),
+                )
+                conn.execute(
+                    "INSERT INTO order_events (order_id, status, at) VALUES (?, 'completed', ?)",
+                    (order_id, at),
+                )
+            updated = self._fetch(conn, order_id)
+        assert updated is not None
+        return updated, True
+
+    # -- 💌 완료 감사 문구 1회 발송 표시 ----------------------------------
+
+    def mark_thanks_notice_sent(self, order_id: str) -> bool:
+        """완료 감사 문구를 채팅 세션에 보낼 차례인지 원자적으로 표시한다 (처음 1회만 True)."""
+        order_id = str(order_id or "").strip()
+        with self._lock:
+            conn = self._db()
+            cur = conn.execute(
+                "UPDATE orders SET thanks_notice_sent = 1 WHERE order_id = ? AND COALESCE(thanks_notice_sent, 0) = 0",
+                (order_id,),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
+    def reset_thanks_notice_sent(self, order_id: str) -> None:
+        """감사 문구 저장이 실패했을 때 다시 보낼 수 있게 표시를 되돌린다."""
+        order_id = str(order_id or "").strip()
+        with self._lock:
+            conn = self._db()
+            with conn:
+                conn.execute("UPDATE orders SET thanks_notice_sent = 0 WHERE order_id = ?", (order_id,))
 
     def update_tracking_url(self, order_id: str, tracking_url: Any) -> dict:
         """그랩 등 외부 배달 추적 링크를 저장한다. 빈 문자열이면 삭제."""
@@ -1440,9 +1691,23 @@ class OrderStore:
 
     # -- 상태 변경 ----------------------------------------------------------
 
-    def update_status(self, order_id: str, new_status: Any, *, now: datetime | None = None) -> tuple[dict, bool]:
-        """상태를 바꾸고 (주문 dict, 실제로 바뀌었는지)를 돌려준다."""
+    def update_status(
+        self,
+        order_id: str,
+        new_status: Any,
+        *,
+        reason: Any = None,
+        now: datetime | None = None,
+    ) -> tuple[dict, bool]:
+        """상태를 바꾸고 (주문 dict, 실제로 바뀌었는지)를 돌려준다.
+
+        cancelled 로 바꿀 때 reason('무응답' / '재고소진')을 주면 orders.cancel_reason 과
+        order_events.note 에 함께 저장하고 이력 라벨을 '취소 (사유)'로 남긴다.
+        """
         code = normalize_status(new_status)
+        cancel_reason = ""
+        if code == "cancelled":
+            cancel_reason = clean_cancel_reason(reason)
         order_id = str(order_id or "").strip()
         with self._lock:
             conn = self._db()
@@ -1464,14 +1729,30 @@ class OrderStore:
                 )
             at = now_vn(now)
             with conn:
-                conn.execute(
-                    "UPDATE orders SET status = ?, updated_at = ? WHERE order_id = ?",
-                    (code, at, order_id),
-                )
-                conn.execute(
-                    "INSERT INTO order_events (order_id, status, at) VALUES (?, ?, ?)",
-                    (order_id, code, at),
-                )
+                if code == "cancelled":
+                    conn.execute(
+                        "UPDATE orders SET status = ?, updated_at = ?, cancel_reason = ? WHERE order_id = ?",
+                        (code, at, cancel_reason, order_id),
+                    )
+                    if cancel_reason:
+                        conn.execute(
+                            "INSERT INTO order_events (order_id, status, at, label, note) VALUES (?, ?, ?, ?, ?)",
+                            (order_id, code, at, f"취소 ({cancel_reason})", cancel_reason),
+                        )
+                    else:
+                        conn.execute(
+                            "INSERT INTO order_events (order_id, status, at) VALUES (?, ?, ?)",
+                            (order_id, code, at),
+                        )
+                else:
+                    conn.execute(
+                        "UPDATE orders SET status = ?, updated_at = ? WHERE order_id = ?",
+                        (code, at, order_id),
+                    )
+                    conn.execute(
+                        "INSERT INTO order_events (order_id, status, at) VALUES (?, ?, ?)",
+                        (order_id, code, at),
+                    )
             updated = self._fetch(conn, order_id)
         assert updated is not None
         return updated, True
@@ -1536,4 +1817,138 @@ class OrderStore:
             updated = self._fetch(conn, order_id)
         assert updated is not None
         return updated
+
+    # -- 🚫 주문 차단 손님 (이름·전화번호·차단 이유만 별도 보관) ---------------
+
+    @staticmethod
+    def _blocked_row(row: sqlite3.Row) -> dict:
+        return {
+            "id": int(row["id"]),
+            "customer_name": row["customer_name"] or "",
+            "phone_raw": row["phone_raw"] or "",
+            "phone_norm": row["phone_norm"] or "",
+            "reason": (row["reason"] or "") if "reason" in row.keys() else "",
+            "blocked_at": row["blocked_at"] or "",
+            "order_id": (row["order_id"] or "") if "order_id" in row.keys() else "",
+        }
+
+    def list_blocked_customers(self) -> list[dict]:
+        """차단된 손님 목록 (최신순) — 이름·전화번호·차단 이유·차단 시각만 있다."""
+        with self._lock:
+            conn = self._db()
+            rows = conn.execute("SELECT * FROM blocked_customers ORDER BY id DESC").fetchall()
+            return [self._blocked_row(row) for row in rows]
+
+    def blocked_phone_norms(self) -> set[str]:
+        """차단된 전화번호 비교 키(phone_norm) 집합."""
+        with self._lock:
+            conn = self._db()
+            rows = conn.execute("SELECT phone_norm FROM blocked_customers").fetchall()
+            return {str(row["phone_norm"] or "") for row in rows if row["phone_norm"]}
+
+    def find_blocked_customer(self, phone: Any) -> dict | None:
+        """전화번호(어떤 표기든)로 차단된 손님을 찾는다 — 없으면 None."""
+        key = normalize_phone_key(phone)
+        if not key:
+            return None
+        with self._lock:
+            conn = self._db()
+            row = conn.execute("SELECT * FROM blocked_customers WHERE phone_norm = ?", (key,)).fetchone()
+            return self._blocked_row(row) if row is not None else None
+
+    def is_customer_blocked(self, phone: Any) -> bool:
+        return self.find_blocked_customer(phone) is not None
+
+    def add_blocked_customer(
+        self, name: Any, phone: Any, reason: Any = "", order_id: Any = "", *, now: datetime | None = None
+    ) -> tuple[dict, bool]:
+        """주문 차단 손님을 저장한다 — (저장된 항목, 새로 추가됐는지).
+
+        - 이름·전화번호 필수, 차단 이유는 선택 메모(최대 300자).
+        - 이미 차단된 번호(하이픈·+84 변형 포함)면 새 행을 만들지 않고 이름·메모를 갱신한다.
+        - 전화번호는 phone_raw(원본)와 phone_norm(비교 키)만 보관하며 주소 등은 저장하지 않는다.
+        """
+        if not isinstance(name, str) or not name.strip():
+            raise OrderError("차단할 손님 이름을 입력해 주세요.", code="invalid_name", status_code=400)
+        clean_name = re.sub(r"\s+", " ", name.strip())
+        if len(clean_name) > MAX_BLOCKED_NAME:
+            raise OrderError(f"이름은 {MAX_BLOCKED_NAME}자까지 입력할 수 있습니다.", code="invalid_name", status_code=400)
+        if not isinstance(phone, str) or not phone.strip():
+            raise OrderError("차단할 손님 전화번호를 입력해 주세요.", code="invalid_phone", status_code=400)
+        raw_phone = re.sub(r"\s+", " ", phone.strip())[:40]
+        norm = normalize_phone_key(raw_phone)
+        if not (8 <= len(norm) <= 15):
+            raise OrderError("전화번호를 정확히 입력해 주세요. (예: 090 123 4567)", code="invalid_phone", status_code=400)
+        if reason is None:
+            reason = ""
+        if not isinstance(reason, str):
+            raise OrderError("차단 이유 형식이 올바르지 않습니다.", code="invalid_reason", status_code=400)
+        clean_reason = reason.strip()
+        if len(clean_reason) > MAX_BLOCKED_REASON:
+            raise OrderError(f"차단 이유는 {MAX_BLOCKED_REASON}자까지 입력할 수 있습니다.", code="invalid_reason", status_code=400)
+        clean_order_id = str(order_id or "").strip()[:40]
+        at = now_vn(now)
+        with self._lock:
+            conn = self._db()
+            existing = conn.execute("SELECT * FROM blocked_customers WHERE phone_norm = ?", (norm,)).fetchone()
+            if existing is not None:
+                new_reason = clean_reason if clean_reason else (existing["reason"] or "")
+                new_order_id = clean_order_id or ((existing["order_id"] or "") if "order_id" in existing.keys() else "")
+                with conn:
+                    conn.execute(
+                        """
+                        UPDATE blocked_customers
+                           SET customer_name = ?, phone_raw = ?, reason = ?, order_id = ?
+                         WHERE id = ?
+                        """,
+                        (clean_name, raw_phone, new_reason, new_order_id, existing["id"]),
+                    )
+                row = conn.execute("SELECT * FROM blocked_customers WHERE id = ?", (existing["id"],)).fetchone()
+                return self._blocked_row(row), False
+            with conn:
+                cur = conn.execute(
+                    """
+                    INSERT INTO blocked_customers (customer_name, phone_raw, phone_norm, reason, blocked_at, order_id)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (clean_name, raw_phone, norm, clean_reason, at, clean_order_id),
+                )
+            row = conn.execute("SELECT * FROM blocked_customers WHERE id = ?", (cur.lastrowid,)).fetchone()
+            return self._blocked_row(row), True
+
+    def update_blocked_customer_reason(self, blocked_id: Any, reason: Any) -> dict:
+        """차단 손님의 차단 이유 메모를 수정한다 (빈 문자열이면 메모 삭제)."""
+        try:
+            bid = int(blocked_id)
+        except (TypeError, ValueError):
+            raise OrderError("차단 손님 번호가 올바르지 않습니다.", code="invalid_id", status_code=400) from None
+        if reason is None:
+            reason = ""
+        if not isinstance(reason, str):
+            raise OrderError("차단 이유 형식이 올바르지 않습니다.", code="invalid_reason", status_code=400)
+        clean_reason = reason.strip()
+        if len(clean_reason) > MAX_BLOCKED_REASON:
+            raise OrderError(f"차단 이유는 {MAX_BLOCKED_REASON}자까지 입력할 수 있습니다.", code="invalid_reason", status_code=400)
+        with self._lock:
+            conn = self._db()
+            row = conn.execute("SELECT id FROM blocked_customers WHERE id = ?", (bid,)).fetchone()
+            if row is None:
+                raise OrderError("차단 손님을 찾을 수 없습니다.", code="not_found", status_code=404)
+            with conn:
+                conn.execute("UPDATE blocked_customers SET reason = ? WHERE id = ?", (clean_reason, bid))
+            updated = conn.execute("SELECT * FROM blocked_customers WHERE id = ?", (bid,)).fetchone()
+            return self._blocked_row(updated)
+
+    def remove_blocked_customer(self, blocked_id: Any) -> None:
+        """주문 차단을 해제한다 (없는 번호는 404)."""
+        try:
+            bid = int(blocked_id)
+        except (TypeError, ValueError):
+            raise OrderError("차단 손님 번호가 올바르지 않습니다.", code="invalid_id", status_code=400) from None
+        with self._lock:
+            conn = self._db()
+            with conn:
+                cur = conn.execute("DELETE FROM blocked_customers WHERE id = ?", (bid,))
+            if cur.rowcount == 0:
+                raise OrderError("차단 손님을 찾을 수 없습니다.", code="not_found", status_code=404)
 

@@ -371,6 +371,37 @@
   @media (max-width: 520px) {
     .stats { grid-template-columns: repeat(3, 1fr); }
   }
+
+  /* 🚫 주문 취소 사유 선택 · 주문 차단 모달 · 차단 리스트 */
+  .bm-modal { position: fixed; inset: 0; z-index: 98; background: rgba(15, 23, 42, .64); display: flex; align-items: center; justify-content: center; padding: 12px; }
+  .bm-card { width: min(440px, 100%); max-height: 90dvh; overflow-y: auto; background: #fff; border-radius: 18px; padding: 16px; box-shadow: 0 20px 50px rgba(15, 23, 42, .35); }
+  .bm-card.wide { width: min(560px, 100%); }
+  .bm-card h2 { margin: 0 0 4px; font-size: 17px; font-weight: 900; }
+  .bm-sub { font-size: 12.5px; color: var(--muted); font-weight: 700; margin-bottom: 10px; word-break: break-word; }
+  .bm-label { font-size: 13px; font-weight: 800; margin: 10px 0 5px; }
+  .bm-input { width: 100%; border: 1px solid #cbd5e1; border-radius: 11px; padding: 10px 11px; font-family: inherit; font-size: 14.5px; }
+  .bm-input:focus { outline: none; border-color: var(--teal); box-shadow: 0 0 0 3px rgba(15,118,110,.14); }
+  .bm-reason-btn { display: block; width: 100%; margin-top: 8px; padding: 15px 12px; font-size: 16px; font-weight: 900; border-radius: 13px; }
+  .bm-actions { display: flex; gap: 8px; margin-top: 12px; }
+  .bm-actions .act { flex: 1 1 auto; padding: 12px; font-size: 14.5px; }
+  .bm-close { background: #f1f5f9; color: #334155; border: 1px solid var(--line); }
+  .bm-head-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+  .bm-close-x { width: 34px; height: 34px; border: none; border-radius: 50%; background: #e2e8f0; color: #0f172a; font-size: 15px; font-weight: 800; }
+  .blocked-item { border: 1px solid var(--line); border-radius: 12px; padding: 10px 11px; margin-top: 8px; background: #f8fafc; }
+  .blocked-item .bi-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .blocked-item .bi-name { font-size: 14.5px; font-weight: 800; }
+  .blocked-item .bi-phone { font-size: 13px; font-weight: 700; color: #334155; }
+  .blocked-item .bi-date { font-size: 11.5px; color: var(--muted); margin-left: auto; }
+  .blocked-item .bi-reason { margin-top: 4px; font-size: 13px; color: #7c2d12; background: #fff7ed; border: 1px solid #fed7aa; border-radius: 9px; padding: 6px 8px; white-space: pre-wrap; word-break: break-word; }
+  .blocked-item .bi-reason.empty { color: var(--muted); background: #f1f5f9; border-color: var(--line); }
+  .blocked-item .bi-actions { display: flex; gap: 6px; margin-top: 7px; }
+  .blocked-item .bi-actions .act { flex: 0 0 auto; padding: 7px 10px; font-size: 12.5px; border-radius: 9px; min-width: 0; }
+  .blocked-edit-row { display: flex; gap: 6px; margin-top: 6px; }
+  .blocked-edit-row .bm-input { flex: 1 1 auto; min-width: 0; padding: 8px 9px; font-size: 13.5px; }
+  .blocked-edit-row .act { flex: 0 0 auto; padding: 8px 10px; font-size: 12.5px; border-radius: 9px; min-width: 0; }
+  .act.block-act { background: #fff7ed; color: #9a3412; border: 1px solid #fdba74; }
+  .blocked-badge { display: inline-block; font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 999px; margin-left: 5px; vertical-align: middle; background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
+  .cancel-reason-badge { display: inline-block; font-size: 12px; font-weight: 800; padding: 4px 10px; border-radius: 999px; background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; margin: 0 0 8px; }
 </style>
 </head>
 <body>
@@ -404,6 +435,7 @@
       <button id="chatsBtn" class="ctrl-btn" type="button" aria-pressed="false">💬 손님 실시간 채팅<span id="chatsBtnBadge" class="ctrl-badge hidden"></span></button>
       <button id="settingsBtn" class="ctrl-btn" type="button" aria-pressed="false">⚙️ AI 답변 설정</button>
       <button id="zonesBtn" class="ctrl-btn" type="button" aria-pressed="false">🗺️ 배달 구역 설정</button>
+      <button id="blockedBtn" class="ctrl-btn" type="button" aria-pressed="false">🚫 주문 차단 리스트<span id="blockedBtnBadge" class="ctrl-badge hidden">0</span></button>
       <button id="refreshBtn" class="ctrl-btn" type="button">↻ 새로고침</button>
       <button id="logoutBtn" class="ctrl-btn muted" type="button">로그아웃</button>
     </div>
@@ -596,6 +628,59 @@
   <button id="photoModalClose" class="photo-close" type="button" aria-label="사진 닫기">✕</button>
 </div>
 
+<!-- 🚫 주문 취소 사유 선택 모달 -->
+<div id="cancelModal" class="bm-modal hidden" role="dialog" aria-modal="true" aria-labelledby="cancelModalTitle">
+  <div class="bm-card">
+    <h2 id="cancelModalTitle">🚫 주문 취소</h2>
+    <div id="cancelModalOrder" class="bm-sub"></div>
+    <div class="bm-label">어떤 사유로 취소할까요?</div>
+    <button id="cancelReasonNoResponse" class="act danger bm-reason-btn" type="button">무응답</button>
+    <button id="cancelReasonOutOfStock" class="act danger bm-reason-btn" type="button">재고소진</button>
+    <div class="bm-actions">
+      <button id="cancelModalClose" class="act bm-close" type="button">닫기</button>
+    </div>
+  </div>
+</div>
+
+<!-- 🚫 주문 차단 확인 · 차단 이유 메모 입력 모달 -->
+<div id="blockModal" class="bm-modal hidden" role="dialog" aria-modal="true" aria-labelledby="blockModalTitle">
+  <div class="bm-card">
+    <h2 id="blockModalTitle">🚫 주문 차단</h2>
+    <div id="blockModalSub" class="bm-sub"></div>
+    <div class="bm-label">이름</div>
+    <input id="blockNameInput" class="bm-input" type="text" maxlength="60" placeholder="손님 이름">
+    <div class="bm-label">전화번호</div>
+    <input id="blockPhoneInput" class="bm-input" type="text" maxlength="40" inputmode="tel" placeholder="예: 090 123 4567 / +84 366 551 106">
+    <div class="bm-label">차단 이유 메모 (선택 · 최대 300자)</div>
+    <input id="blockReasonInput" class="bm-input" type="text" maxlength="300" placeholder="예: 무응답 · 욕설·항의 · 반복 취소">
+    <div id="blockModalHelp" class="bm-sub" style="margin-top:8px">이름·전화번호·차단 이유만 차단 리스트에 따로 보관되며 재주문이 막힙니다. 주소 등 다른 정보는 저장하지 않아요.</div>
+    <div class="bm-actions">
+      <button id="blockModalClose" class="act bm-close" type="button">닫기</button>
+      <button id="blockModalSubmit" class="act danger" type="button">차단하기</button>
+    </div>
+  </div>
+</div>
+
+<!-- 🚫 주문 차단 리스트 모달 -->
+<div id="blockedModal" class="bm-modal hidden" role="dialog" aria-modal="true" aria-labelledby="blockedModalTitle">
+  <div class="bm-card wide">
+    <div class="bm-head-row">
+      <h2 id="blockedModalTitle">🚫 주문 차단 리스트</h2>
+      <button id="blockedModalClose" class="bm-close-x" type="button" aria-label="닫기">✕</button>
+    </div>
+    <div class="bm-sub">주문 차단된 손님의 <b>이름 · 전화번호 · 차단 이유</b>만 따로 보관합니다. 차단된 전화번호로는 재주문이 막혀요.</div>
+    <div class="bm-label">차단 손님 직접 추가</div>
+    <input id="blockAddName" class="bm-input" type="text" maxlength="60" placeholder="이름">
+    <input id="blockAddPhone" class="bm-input" type="text" maxlength="40" inputmode="tel" placeholder="전화번호 (예: 090 123 4567)" style="margin-top:6px">
+    <input id="blockAddReason" class="bm-input" type="text" maxlength="300" placeholder="차단 이유 메모 (선택)" style="margin-top:6px">
+    <div class="bm-actions">
+      <button id="blockAddBtn" class="act primary" type="button">차단 추가</button>
+    </div>
+    <div class="bm-label" style="margin-top:14px">차단된 손님 <span id="blockedCount" class="bm-sub" style="display:inline"></span></div>
+    <div id="blockedList"></div>
+  </div>
+</div>
+
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
 <script>
 (function () {
@@ -608,11 +693,11 @@
   const ACTIONS = {
     pending: [
       { status: "preparing", label: "접수 확인", cls: "primary" },
-      { status: "cancelled", label: "취소", cls: "danger" }
+      { status: "cancelled", label: "주문 취소", cls: "danger" }
     ],
     preparing: [
       { status: "delivering", label: "배달 출발", cls: "blue" },
-      { status: "cancelled", label: "취소", cls: "danger" }
+      { status: "cancelled", label: "주문 취소", cls: "danger" }
     ],
     delivering: [
       { status: "completed", label: "완료", cls: "green" }
@@ -625,19 +710,21 @@
   const PICKUP_ACTIONS = {
     pending: [
       { status: "preparing", label: "접수 확인", cls: "primary" },
-      { status: "cancelled", label: "취소", cls: "danger" }
+      { status: "cancelled", label: "주문 취소", cls: "danger" }
     ],
     preparing: [
       { status: "ready_for_pickup", label: "📦 포장 완료", cls: "blue" },
-      { status: "cancelled", label: "취소", cls: "danger" }
+      { status: "cancelled", label: "주문 취소", cls: "danger" }
     ],
     ready_for_pickup: [
       { status: "completed", label: "✅ 수령 완료", cls: "green" },
-      { status: "cancelled", label: "취소", cls: "danger" }
+      { status: "cancelled", label: "주문 취소", cls: "danger" }
     ],
     completed: [],
     cancelled: []
   };
+  // 🚫 주문 취소 사유 — 사장님 [주문 취소] 모달에서 둘 중 하나를 고른다.
+  const CANCEL_REASONS = ["무응답", "재고소진"];
   function actionsFor(order) {
     const status = (order && order.status) || "pending";
     const map = order && order.order_type === "pickup" ? PICKUP_ACTIONS : ACTIONS;
@@ -729,6 +816,10 @@
       if (mapQuery) lines.push("📍 지도: https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(mapQuery));
       const hLabel = handoffLabel(order);
       if (hLabel) lines.push((order.handoff_type === "leave_at_door" ? "📦 수령 방법: " : "🏠 수령 방법: ") + hLabel);
+      // 🛵 배달기사 전용 링크 — 기사가 도착·위치 사진·배달 완료 버튼을 누를 수 있는 링크를 공유 문구에 포함한다
+      if (order.driver_share_path) {
+        lines.push("🛵 배달기사 전용 링크: " + location.origin + order.driver_share_path);
+      }
     }
     lines.push("");
     lines.push("📦 주문 품목");
@@ -831,8 +922,21 @@
     showAiChats: false,
     selectedChatId: null, chatDetail: null, chatMessages: [],
     // 💬 주문 카드 내 손님 바로 채팅 모달
-    orderChat: { open: false, orderId: "", sessionId: "", customerName: "", detail: null, messages: [], timer: null, loading: false }
+    orderChat: { open: false, orderId: "", sessionId: "", customerName: "", detail: null, messages: [], timer: null, loading: false },
+    // 🚫 주문 취소 사유 모달 · 주문 차단 모달 · 차단 리스트
+    cancelModal: { orderId: "", saving: false, reason: "" },
+    blockModal: { orderId: "", name: "", phone: "", reason: "", saving: false },
+    blocked: { open: false, items: [], loading: false, adding: false, editingId: null, editReason: "" }
   };
+
+  // 전화번호 비교 키 — DB(orders.normalize_phone_key)와 같은 규칙(숫자만 · 베트남 +84/84 → 0)
+  function normalizePhoneKey(value) {
+    var digits = String(value || "").replace(/\D/g, "");
+    if (!digits) return "";
+    if (digits.indexOf("0084") === 0) return "0" + digits.slice(4);
+    if (digits.indexOf("84") === 0 && digits.length >= 10) return "0" + digits.slice(2);
+    return digits;
+  }
 
   async function api(url, options) {
     const opts = Object.assign({ headers: { "Content-Type": "application/json" } }, options || {});
@@ -990,6 +1094,7 @@
     loadAISettings();
     loadOrders(true);
     loadChats(false);
+    loadBlockedCustomers(false);
     if (state.timer) clearInterval(state.timer);
     state.timer = setInterval(() => loadOrders(false), 5000);
     if (state.chatTimer) clearInterval(state.chatTimer);
@@ -2370,9 +2475,16 @@
     headLeft.appendChild(el("span", "oid", order.order_id));
     headLeft.appendChild(el("span", "pill " + status, order.status_label || orderStatusLabel(order, status)));
     if (isPickup) headLeft.appendChild(el("span", "otype-badge pickup", "🛍️ 포장·방문예약"));
+    if (order.customer_blocked) headLeft.appendChild(el("span", "blocked-badge", "🚫 차단됨"));
     head.appendChild(headLeft);
     head.appendChild(el("span", "otime", shortTime(order.created_at) + " · " + relativeTime(order.created_at)));
     card.appendChild(head);
+
+    // 🚫 취소된 주문 — 취소 사유(무응답 / 재고소진)를 카드에 명확하게 표시
+    if (status === "cancelled") {
+      const reasonText = String(order.cancel_reason || "").trim();
+      card.appendChild(el("div", "cancel-reason-badge", "🚫 취소 사유: " + (reasonText || "사유 미지정")));
+    }
 
     // 🛍️ 포장·방문예약 — 방문 예정 날짜·시간을 카드 맨 위에 크게 강조
     if (isPickup) {
@@ -2454,6 +2566,26 @@
       thumb.addEventListener("click", () => openPhotoModal(photoUrl));
       photoBox.appendChild(thumb);
       card.appendChild(photoBox);
+    }
+
+    // 🛵 배달기사 도착 위치 사진 — 기사가 찍어 올린 도착 위치 사진 (클릭 시 크게 보기)
+    const arrivalPhotoUrl = safePhotoUrl(order.driver_arrival_photo_data_url);
+    if (arrivalPhotoUrl) {
+      const arrivalPhotoBox = el("div", "order-photo driver-arrival-photo");
+      const arrivalAt = String(order.driver_arrived_at || "").replace("T", " ").slice(11, 16);
+      arrivalPhotoBox.appendChild(el("span", "order-photo-label", "🛵 배달기사 도착 위치 사진" + (arrivalAt ? " (도착 " + arrivalAt + ")" : "") + " (클릭해서 크게 보기)"));
+      const arrivalThumb = el("img", "order-photo-thumb");
+      arrivalThumb.src = arrivalPhotoUrl;
+      arrivalThumb.alt = order.order_id + " 배달기사 도착 위치 사진";
+      arrivalThumb.loading = "lazy";
+      arrivalThumb.addEventListener("click", () => openPhotoModal(arrivalPhotoUrl));
+      arrivalPhotoBox.appendChild(arrivalThumb);
+      card.appendChild(arrivalPhotoBox);
+    }
+    // 🛵 배달기사 도착 시각만 있고 사진을 아직 안 올렸으면 도착 시각 안내
+    if (String(order.driver_arrived_at || "").trim() && !arrivalPhotoUrl) {
+      const arrivedAtText = String(order.driver_arrived_at || "").replace("T", " ").slice(11, 16);
+      card.appendChild(el("div", "amount-adj", "🛵 배달기사 도착 " + arrivedAtText + " · 사진 미촬영"));
     }
 
     // items
@@ -2607,7 +2739,8 @@
       hist.appendChild(el("span", null, "진행: "));
       order.history.forEach((h, idx) => {
         if (idx > 0) hist.appendChild(document.createTextNode(" → "));
-        const span = el("span", null, (h.label || orderStatusLabel(order, h.status)) + " " + String(h.at || "").replace("T", " ").slice(11, 16));
+        const noteText = h.note ? " (" + h.note + ")" : "";
+        const span = el("span", null, (h.label || orderStatusLabel(order, h.status)) + noteText + " " + String(h.at || "").replace("T", " ").slice(11, 16));
         hist.appendChild(span);
       });
       card.appendChild(hist);
@@ -2627,7 +2760,11 @@
         btn.type = "button";
         const key = order.order_id + ":" + act.status;
         if (state.updating.has(key)) btn.disabled = true;
-        btn.addEventListener("click", () => updateStatus(order, act.status, act.label, btn));
+        if (act.status === "cancelled") {
+          btn.addEventListener("click", () => openCancelModal(order));
+        } else {
+          btn.addEventListener("click", () => updateStatus(order, act.status, act.label, btn));
+        }
         actions.appendChild(btn);
       });
     }
@@ -2656,6 +2793,15 @@
     shareBtn.title = "이 주문 내용을 직원에게 Zalo로 공유하거나 복사합니다";
     shareBtn.addEventListener("click", () => shareOrderToZalo(order));
     actions.appendChild(shareBtn);
+    // 🚫 주문 차단 — 이름·전화번호·차단 이유만 따로 보관해 재주문을 막는다
+    const blockBtn = el("button", "act block-act", order.customer_blocked ? "🚫 차단됨 (메모)" : "🚫 주문 차단");
+    blockBtn.type = "button";
+    blockBtn.dataset.orderId = order.order_id;
+    blockBtn.title = order.customer_blocked
+      ? "이 손님은 주문 차단된 상태입니다. 눌러서 차단 이유 메모를 바꿀 수 있어요."
+      : "이 손님의 이름·전화번호를 차단 리스트에 보관해 재주문을 막습니다.";
+    blockBtn.addEventListener("click", () => openBlockModal(order));
+    actions.appendChild(blockBtn);
     return card;
   }
 
@@ -2802,17 +2948,20 @@
   }
 
   async function updateStatus(order, newStatus, label, btn) {
-    if (newStatus === "cancelled") {
-      if (!confirm(order.order_id + " 주문을 취소할까요?\n고객 화면에도 바로 '취소'로 표시됩니다.")) return;
-    }
+    // 🚫 주문 취소 사유 모달에서 고른 사유(무응답/재고소진)를 함께 보낸다
+    const cancelReason = (newStatus === "cancelled" && state.cancelModal && state.cancelModal.orderId === order.order_id)
+      ? state.cancelModal.reason
+      : "";
     const key = order.order_id + ":" + newStatus;
     if (state.updating.has(key)) return;
     state.updating.add(key);
     if (btn) { btn.disabled = true; btn.textContent = "처리 중…"; }
     try {
+      const body = { status: newStatus };
+      if (newStatus === "cancelled" && cancelReason) body.reason = cancelReason;
       const res = await api("/api/admin/orders/" + encodeURIComponent(order.order_id) + "/status", {
         method: "POST",
-        body: JSON.stringify({ status: newStatus })
+        body: JSON.stringify(body)
       });
       if (res.status === 401) { showLogin("세션이 만료되었습니다. 다시 로그인해 주세요."); return; }
       if (res.status === 200 && res.data && res.data.ok) {
@@ -2829,6 +2978,264 @@
       }
     } finally {
       state.updating.delete(key);
+    }
+  }
+
+  // ---- 🚫 주문 취소 사유 선택 모달 (무응답 / 재고소진) ----
+  function openCancelModal(order) {
+    state.cancelModal = { orderId: order.order_id, saving: false, reason: "" };
+    $("cancelModalOrder").textContent = order.order_id + " · " + (order.customer_name || "-") + " (" + (order.phone || "-") + ")";
+    $("cancelModal").classList.remove("hidden");
+  }
+
+  function closeCancelModal() {
+    state.cancelModal = { orderId: "", saving: false, reason: "" };
+    $("cancelModal").classList.add("hidden");
+  }
+
+  async function submitCancelReason(reason) {
+    if (!state.cancelModal.orderId || state.cancelModal.saving) return;
+    if (CANCEL_REASONS.indexOf(reason) < 0) return;
+    const orderId = state.cancelModal.orderId;
+    const order = state.orders.find((o) => o.order_id === orderId);
+    if (!order) { closeCancelModal(); return; }
+    state.cancelModal.saving = true;
+    state.cancelModal.reason = reason;
+    $("cancelReasonNoResponse").disabled = true;
+    $("cancelReasonOutOfStock").disabled = true;
+    try {
+      await updateStatus(order, "cancelled", "주문 취소 (사유: " + reason + ")", null);
+    } finally {
+      $("cancelReasonNoResponse").disabled = false;
+      $("cancelReasonOutOfStock").disabled = false;
+      closeCancelModal();
+    }
+  }
+
+  // ---- 🚫 주문 차단 모달 (이름·전화번호 확인 + 차단 이유 메모) ----
+  function findBlockedByPhone(phone) {
+    const key = normalizePhoneKey(phone);
+    if (!key) return null;
+    return (state.blocked.items || []).find((b) => b.phone_norm === key) || null;
+  }
+
+  function openBlockModal(order) {
+    const existing = findBlockedByPhone(order.phone);
+    state.blockModal = {
+      orderId: order.order_id,
+      name: order.customer_name || "",
+      phone: order.phone || "",
+      reason: existing ? (existing.reason || "") : "",
+      saving: false
+    };
+    $("blockModalSub").textContent = "주문 " + order.order_id + (existing ? " · 이미 차단된 손님입니다 (전화번호로 재주문 차단 중)" : "· 아래 이름·전화번호로 주문을 차단합니다.");
+    $("blockNameInput").value = state.blockModal.name;
+    $("blockPhoneInput").value = state.blockModal.phone;
+    $("blockReasonInput").value = state.blockModal.reason;
+    $("blockModalSubmit").textContent = existing ? "메모 저장" : "차단하기";
+    $("blockModal").classList.remove("hidden");
+    setTimeout(() => { try { $("blockReasonInput").focus(); } catch (e) { /* ignore */ } }, 30);
+  }
+
+  function closeBlockModal() {
+    state.blockModal = { orderId: "", name: "", phone: "", reason: "", saving: false };
+    $("blockModal").classList.add("hidden");
+  }
+
+  async function submitBlockModal() {
+    if (state.blockModal.saving) return;
+    const name = String($("blockNameInput").value || "").trim();
+    const phone = String($("blockPhoneInput").value || "").trim();
+    const reason = String($("blockReasonInput").value || "").trim();
+    if (!name) { toast("차단할 손님 이름을 입력해 주세요."); return; }
+    if (!phone) { toast("차단할 손님 전화번호를 입력해 주세요."); return; }
+    state.blockModal.saving = true;
+    $("blockModalSubmit").disabled = true;
+    $("blockModalSubmit").textContent = "저장 중…";
+    try {
+      const res = await api("/api/admin/blocked-customers", {
+        method: "POST",
+        body: JSON.stringify({ name: name, phone: phone, reason: reason, order_id: state.blockModal.orderId || "" })
+      });
+      if (res.status === 401) { showLogin("세션이 만료되었습니다. 다시 로그인해 주세요."); return; }
+      if (res.status === 200 && res.data && res.data.ok) {
+        applyBlockedList(res.data.blocked_customers);
+        const orderId = state.blockModal.orderId;
+        if (orderId) {
+          const idx = state.orders.findIndex((o) => o.order_id === orderId);
+          if (idx >= 0) state.orders[idx].customer_blocked = true;
+        }
+        toast(res.data.created ? (name + " 손님을 주문 차단했어요") : (name + " 손님 차단 정보를 업데이트했어요"));
+        closeBlockModal();
+        renderOrders();
+      } else {
+        toast((res.data && res.data.error) || "주문 차단에 실패했어요.");
+      }
+    } finally {
+      state.blockModal.saving = false;
+      $("blockModalSubmit").disabled = false;
+      $("blockModalSubmit").textContent = "차단하기";
+    }
+  }
+
+  // ---- 🚫 주문 차단 리스트 모달 (조회 · 직접 추가 · 메모 수정 · 차단 해제) ----
+  function applyBlockedList(items) {
+    state.blocked.items = Array.isArray(items) ? items : [];
+    const badge = $("blockedBtnBadge");
+    if (badge) {
+      if (state.blocked.items.length > 0) {
+        badge.textContent = String(state.blocked.items.length);
+        badge.classList.remove("hidden");
+      } else {
+        badge.textContent = "0";
+        badge.classList.add("hidden");
+      }
+    }
+    renderBlockedList();
+  }
+
+  async function loadBlockedCustomers(showModal) {
+    const res = await api("/api/admin/blocked-customers");
+    if (res.status === 401) return;
+    if (res.status === 200 && res.data && res.data.ok) {
+      applyBlockedList(res.data.blocked_customers);
+    } else if (showModal) {
+      toast((res.data && res.data.error) || "주문 차단 리스트를 불러오지 못했어요.");
+    }
+  }
+
+  function openBlockedModal() {
+    state.blocked.open = true;
+    state.blocked.editingId = null;
+    state.blocked.editReason = "";
+    $("blockedModal").classList.remove("hidden");
+    renderBlockedList();
+    loadBlockedCustomers(true);
+  }
+
+  function closeBlockedModal() {
+    state.blocked.open = false;
+    state.blocked.editingId = null;
+    state.blocked.editReason = "";
+    $("blockedModal").classList.add("hidden");
+  }
+
+  function renderBlockedList() {
+    const box = $("blockedList");
+    if (!box) return;
+    const items = state.blocked.items || [];
+    $("blockedCount").textContent = "(" + items.length + "명)";
+    box.innerHTML = "";
+    if (!items.length) {
+      box.appendChild(el("div", "empty", "아직 차단된 손님이 없어요. 주문 카드의 [🚫 주문 차단] 버튼으로 바로 차단할 수 있어요."));
+      return;
+    }
+    items.forEach((item) => {
+      const row = el("div", "blocked-item");
+      const top = el("div", "bi-top");
+      top.appendChild(el("span", "bi-name", item.customer_name || "(이름 없음)"));
+      top.appendChild(el("span", "bi-phone", item.phone_raw || item.phone_norm || "-"));
+      const date = String(item.blocked_at || "").replace("T", " ").slice(0, 16);
+      top.appendChild(el("span", "bi-date", date ? "차단 " + date : ""));
+      row.appendChild(top);
+      const reasonText = String(item.reason || "").trim();
+      if (state.blocked.editingId === item.id) {
+        const editRow = el("div", "blocked-edit-row");
+        const input = el("input", "bm-input");
+        input.type = "text";
+        input.maxLength = 300;
+        input.placeholder = "차단 이유 메모 (선택)";
+        input.value = state.blocked.editReason;
+        input.addEventListener("input", () => { state.blocked.editReason = input.value; });
+        const save = el("button", "act primary", "저장");
+        save.type = "button";
+        save.addEventListener("click", () => saveBlockedReason(item.id));
+        const cancel = el("button", "act bm-close", "취소");
+        cancel.type = "button";
+        cancel.addEventListener("click", () => { state.blocked.editingId = null; state.blocked.editReason = ""; renderBlockedList(); });
+        editRow.appendChild(input);
+        editRow.appendChild(save);
+        editRow.appendChild(cancel);
+        row.appendChild(editRow);
+      } else {
+        row.appendChild(el("div", "bi-reason" + (reasonText ? "" : " empty"), reasonText || "차단 이유 메모 없음"));
+        const acts = el("div", "bi-actions");
+        const editBtn = el("button", "act", "✏️ 메모 수정");
+        editBtn.type = "button";
+        editBtn.addEventListener("click", () => {
+          state.blocked.editingId = item.id;
+          state.blocked.editReason = reasonText;
+          renderBlockedList();
+        });
+        const unblockBtn = el("button", "act danger", "차단 해제");
+        unblockBtn.type = "button";
+        unblockBtn.addEventListener("click", () => unblockCustomer(item));
+        acts.appendChild(editBtn);
+        acts.appendChild(unblockBtn);
+        row.appendChild(acts);
+      }
+      box.appendChild(row);
+    });
+  }
+
+  async function saveBlockedReason(blockedId) {
+    const reason = String(state.blocked.editReason || "").trim();
+    const res = await api("/api/admin/blocked-customers/" + encodeURIComponent(String(blockedId)), {
+      method: "PATCH",
+      body: JSON.stringify({ reason: reason })
+    });
+    if (res.status === 401) { showLogin("세션이 만료되었습니다. 다시 로그인해 주세요."); return; }
+    if (res.status === 200 && res.data && res.data.ok) {
+      state.blocked.editingId = null;
+      state.blocked.editReason = "";
+      applyBlockedList(res.data.blocked_customers);
+      toast("차단 이유 메모를 저장했어요");
+    } else {
+      toast((res.data && res.data.error) || "메모를 저장하지 못했어요.");
+    }
+  }
+
+  async function unblockCustomer(item) {
+    if (!confirm((item.customer_name || "이 손님") + "(" + (item.phone_raw || item.phone_norm) + ")의 주문 차단을 해제할까요?")) return;
+    const res = await api("/api/admin/blocked-customers/" + encodeURIComponent(String(item.id)), { method: "DELETE" });
+    if (res.status === 401) { showLogin("세션이 만료되었습니다. 다시 로그인해 주세요."); return; }
+    if (res.status === 200 && res.data && res.data.ok) {
+      applyBlockedList(res.data.blocked_customers);
+      toast("주문 차단을 해제했어요");
+      loadOrders(false);
+    } else {
+      toast((res.data && res.data.error) || "차단을 해제하지 못했어요.");
+    }
+  }
+
+  async function addBlockedFromForm() {
+    if (state.blocked.adding) return;
+    const name = String($("blockAddName").value || "").trim();
+    const phone = String($("blockAddPhone").value || "").trim();
+    const reason = String($("blockAddReason").value || "").trim();
+    if (!name) { toast("차단할 손님 이름을 입력해 주세요."); return; }
+    if (!phone) { toast("차단할 손님 전화번호를 입력해 주세요."); return; }
+    state.blocked.adding = true;
+    $("blockAddBtn").disabled = true;
+    try {
+      const res = await api("/api/admin/blocked-customers", {
+        method: "POST",
+        body: JSON.stringify({ name: name, phone: phone, reason: reason })
+      });
+      if (res.status === 401) { showLogin("세션이 만료되었습니다. 다시 로그인해 주세요."); return; }
+      if (res.status === 200 && res.data && res.data.ok) {
+        applyBlockedList(res.data.blocked_customers);
+        $("blockAddName").value = "";
+        $("blockAddPhone").value = "";
+        $("blockAddReason").value = "";
+        toast(name + " 손님을 주문 차단 리스트에 추가했어요");
+        loadOrders(false);
+      } else {
+        toast((res.data && res.data.error) || "주문 차단 추가에 실패했어요.");
+      }
+    } finally {
+      state.blocked.adding = false;
+      $("blockAddBtn").disabled = false;
     }
   }
 
@@ -2850,9 +3257,27 @@
   }
 
   // ---- controls ----
+  $("cancelReasonNoResponse").addEventListener("click", () => submitCancelReason("무응답"));
+  $("cancelReasonOutOfStock").addEventListener("click", () => submitCancelReason("재고소진"));
+  $("cancelModalClose").addEventListener("click", closeCancelModal);
+  $("cancelModal").addEventListener("click", (ev) => { if (ev.target === $("cancelModal")) closeCancelModal(); });
+  $("blockModalClose").addEventListener("click", closeBlockModal);
+  $("blockModalSubmit").addEventListener("click", submitBlockModal);
+  $("blockModal").addEventListener("click", (ev) => { if (ev.target === $("blockModal")) closeBlockModal(); });
+  $("blockedBtn").addEventListener("click", openBlockedModal);
+  $("blockedModalClose").addEventListener("click", closeBlockedModal);
+  $("blockedModal").addEventListener("click", (ev) => { if (ev.target === $("blockedModal")) closeBlockedModal(); });
+  $("blockAddBtn").addEventListener("click", addBlockedFromForm);
   $("photoModalClose").addEventListener("click", closePhotoModal);
   $("photoModal").addEventListener("click", (ev) => { if (ev.target === $("photoModal")) closePhotoModal(); });
-  document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && !$("photoModal").classList.contains("hidden")) closePhotoModal(); else if (ev.key === "Escape" && state.orderChat.open) closeOrderChat(); });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Escape") return;
+    if (!$("photoModal").classList.contains("hidden")) closePhotoModal();
+    else if (!$("cancelModal").classList.contains("hidden")) closeCancelModal();
+    else if (!$("blockModal").classList.contains("hidden")) closeBlockModal();
+    else if (!$("blockedModal").classList.contains("hidden")) closeBlockedModal();
+    else if (state.orderChat.open) closeOrderChat();
+  });
   $("tabs").addEventListener("click", (ev) => {
     const tab = ev.target.closest(".tab");
     if (tab) setFilter(tab.dataset.filter);

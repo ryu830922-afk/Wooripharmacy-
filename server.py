@@ -1730,6 +1730,7 @@ def _public_order(order: dict) -> dict:
     """
     public = dict(order)
     public.pop("driver_token", None)
+    public.pop("thanks_notice_sent", None)
     if public.get("status") in ("completed", "cancelled"):
         public["driver_lat"] = None
         public["driver_lng"] = None
@@ -1738,16 +1739,20 @@ def _public_order(order: dict) -> dict:
 
 
 def _admin_order(order: dict) -> dict:
-    """약사 주문판용 주문 — 기사 위치 공유 링크 경로(driver_share_path)를 붙인다."""
+    """약사 주문판용 주문 — 기사 위치 공유 링크 경로(driver_share_path)·차단 여부를 붙인다."""
     item = dict(order)
     token = str(item.get("driver_token") or "")
     order_id = str(item.get("order_id") or "")
     item["driver_share_path"] = f"/driver/{order_id}?token={token}" if token else ""
+    try:
+        item["customer_blocked"] = bool(order_store.is_customer_blocked(item.get("phone")))
+    except Exception:  # noqa: BLE001 - 차단 조회를 못 해도 주문 목록은 내려준다
+        item["customer_blocked"] = False
     return item
 
 
 def _driver_order(order: dict) -> dict:
-    """기사님 모바일 화면용 주문 요약 — 주문번호·배달주소·목적지 좌표·연락처·상태·현재 공유 여부."""
+    """기사님 모바일 화면용 주문 요약 — 주문번호·배달주소·목적지 좌표·연락처·상태·도착/사진·현재 공유 여부."""
     return {
         "order_id": order.get("order_id", ""),
         "customer_name": order.get("customer_name", ""),
@@ -1760,6 +1765,10 @@ def _driver_order(order: dict) -> dict:
         "driver_lat": order.get("driver_lat"),
         "driver_lng": order.get("driver_lng"),
         "driver_updated_at": order.get("driver_updated_at", ""),
+        "driver_arrived_at": order.get("driver_arrived_at", ""),
+        "driver_arrival_photo_data_url": order.get("driver_arrival_photo_data_url", ""),
+        "driver_arrival_photo_at": order.get("driver_arrival_photo_at", ""),
+        "cancel_reason": order.get("cancel_reason", ""),
         "tracking_url": order.get("tracking_url", ""),
         "sharing": bool(order.get("driver_updated_at")),
         "shop": {
@@ -1810,6 +1819,64 @@ def _unauthorized() -> JSONResponse:
     return JSONResponse(
         {"ok": False, "code": "unauthorized", "error": "관리자 로그인이 필요합니다."},
         status_code=401,
+    )
+
+
+async def _send_driver_arrived_notice(order: dict) -> bool:
+    """기사 도착 알림('배달기사가 도착했습니다.')을 주문의 손님 채팅 세션에 assistant 메시지로 저장한다."""
+    session_id = str(order.get("session_id") or "")
+    if not session_id:
+        return False
+    try:
+        await run_in_threadpool(
+            chat_session_store.append_message, session_id, "assistant", orders.DRIVER_ARRIVED_CHAT_MESSAGE
+        )
+        return True
+    except Exception as exc:  # noqa: BLE001 - 채팅 알림 저장 실패로 도착 기록을 막지 않는다
+        log.warning("기사 도착 채팅 알림 저장 실패(무시): %s", exc)
+        return False
+
+
+async def _send_order_completion_thanks(order: dict) -> bool:
+    """배달 완료 감사 문구('우리약국을 이용해주셔서 감사합니다')를 손님 채팅 세션에 1회만 저장한다.
+
+    orders.thanks_notice_sent 플래그로 원자적으로 1회만 발송한다 (기사 완료·관리자 완료 어느 쪽이든 중복 없음).
+    """
+    session_id = str(order.get("session_id") or "")
+    order_id = str(order.get("order_id") or "")
+    if not session_id or not order_id:
+        return False
+    try:
+        first = await run_in_threadpool(order_store.mark_thanks_notice_sent, order_id)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("완료 감사 문구 발송 표시 실패(무시): %s", exc)
+        return False
+    if not first:
+        return False
+    try:
+        await run_in_threadpool(
+            chat_session_store.append_message, session_id, "assistant", orders.COMPLETION_THANKS_CHAT_MESSAGE
+        )
+        return True
+    except Exception as exc:  # noqa: BLE001 - 저장 실패 시 표시를 되돌려 다음에 다시 보낼 수 있게 한다
+        log.warning("완료 감사 문구 채팅 저장 실패(무시): %s", exc)
+        try:
+            await run_in_threadpool(order_store.reset_thanks_notice_sent, order_id)
+        except Exception:  # noqa: BLE001
+            pass
+        return False
+
+
+def _blocked_customer_response() -> JSONResponse:
+    """주문 차단 손님의 재주문 거부 응답 — 403 customer_blocked."""
+    return JSONResponse(
+        {
+            "ok": False,
+            "code": "customer_blocked",
+            "error": orders.BLOCKED_CUSTOMER_MESSAGE,
+            "message": orders.BLOCKED_CUSTOMER_MESSAGE,
+        },
+        status_code=403,
     )
 
 
@@ -2918,6 +2985,15 @@ async def api_create_order(request: Request) -> Response:
     except orders.OrderError as exc:
         return JSONResponse({"ok": False, "code": exc.code, "error": exc.message, "message": exc.message}, status_code=exc.status_code)
 
+    # 🚫 주문 차단 리스트에 있는 전화번호(하이픈·+84 변형 포함)는 재주문을 받지 않는다.
+    try:
+        blocked = await run_in_threadpool(order_store.is_customer_blocked, clean.get("phone"))
+    except Exception as exc:  # noqa: BLE001 - 차단 조회 실패로 정상 주문을 막지 않는다
+        log.warning("주문 차단 여부 조회 실패(무시): %s", exc)
+        blocked = False
+    if blocked:
+        return _blocked_customer_response()
+
     allowed, retry_after = order_limiter.allow(_client_ip(request))
     if not allowed:
         return JSONResponse(
@@ -3048,6 +3124,14 @@ async def api_add_order_items(request: Request) -> Response:
             {"ok": False, "code": "not_found", "error": "주문을 찾을 수 없습니다. 주문번호와 토큰을 확인해 주세요."},
             status_code=404,
         )
+    # 🚫 주문 차단된 전화번호의 주문에는 약을 추가할 수 없다.
+    try:
+        blocked = await run_in_threadpool(order_store.is_customer_blocked, order.get("phone"))
+    except Exception as exc:  # noqa: BLE001
+        log.warning("주문 차단 여부 조회 실패(무시): %s", exc)
+        blocked = False
+    if blocked:
+        return _blocked_customer_response()
     try:
         clean = orders.validate_add_items_payload(payload)
     except orders.OrderError as exc:
@@ -3192,6 +3276,115 @@ async def api_driver_location(request: Request) -> Response:
     )
 
 
+def _driver_request_token(request: Request, payload: dict | None) -> Any:
+    """기사 API 토큰 — JSON 본문의 token, 없으면 ?token= 쿼리에서 읽는다."""
+    if isinstance(payload, dict) and "token" in payload:
+        return payload.get("token")
+    return request.query_params.get("token", "")
+
+
+@mcp.custom_route("/api/driver/{order_id}/arrive", methods=["POST"])
+async def api_driver_arrive(request: Request) -> Response:
+    """🛵 기사 '배달기사 도착했습니다' — 도착 시각 기록 + 손님 채팅창에 '배달기사가 도착했습니다.' 1회 저장."""
+    order_id = request.path_params.get("order_id", "")
+    payload = await _read_json_object(request) or {}
+    token = _driver_request_token(request, payload)
+    try:
+        order, changed = await run_in_threadpool(order_store.mark_driver_arrived, order_id, token)
+    except orders.OrderError as exc:
+        return JSONResponse(
+            {"ok": False, "code": exc.code, "error": exc.message},
+            status_code=exc.status_code,
+            headers={"Cache-Control": "no-store"},
+        )
+    chat_notice_sent = False
+    if changed:
+        chat_notice_sent = await _send_driver_arrived_notice(order)
+    return JSONResponse(
+        {
+            "ok": True,
+            "order_id": order["order_id"],
+            "changed": changed,
+            "status": order["status"],
+            "status_label": order["status_label"],
+            "driver_arrived_at": order.get("driver_arrived_at", ""),
+            "chat_notice_sent": chat_notice_sent,
+            "order": _driver_order(order),
+            "server_time": now_iso(),
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@mcp.custom_route("/api/driver/{order_id}/photo", methods=["POST"])
+async def api_driver_photo(request: Request) -> Response:
+    """📷 기사 도착 위치 사진 업로드 — {"token": ..., "photo_data_url": "data:image/jpeg;base64,..."}."""
+    order_id = request.path_params.get("order_id", "")
+    payload = await _read_json_object(request)
+    if payload is None:
+        return JSONResponse(
+            {"ok": False, "code": "bad_json", "error": "요청 형식이 올바르지 않습니다."},
+            status_code=400,
+            headers={"Cache-Control": "no-store"},
+        )
+    token = _driver_request_token(request, payload)
+    photo = payload.get("photo_data_url")
+    if photo is None:
+        photo = payload.get("photo")
+    try:
+        order = await run_in_threadpool(order_store.save_driver_arrival_photo, order_id, token, photo)
+    except orders.OrderError as exc:
+        return JSONResponse(
+            {"ok": False, "code": exc.code, "error": exc.message},
+            status_code=exc.status_code,
+            headers={"Cache-Control": "no-store"},
+        )
+    return JSONResponse(
+        {
+            "ok": True,
+            "order_id": order["order_id"],
+            "driver_arrived_at": order.get("driver_arrived_at", ""),
+            "driver_arrival_photo_at": order.get("driver_arrival_photo_at", ""),
+            "driver_arrival_photo_data_url": order.get("driver_arrival_photo_data_url", ""),
+            "order": _driver_order(order),
+            "server_time": now_iso(),
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@mcp.custom_route("/api/driver/{order_id}/complete", methods=["POST"])
+async def api_driver_complete(request: Request) -> Response:
+    """✅ 기사 '배달 완료' — 주문을 completed 로 바꾸고 손님 채팅창에 감사 문구를 1회 저장."""
+    order_id = request.path_params.get("order_id", "")
+    payload = await _read_json_object(request) or {}
+    token = _driver_request_token(request, payload)
+    try:
+        order, changed = await run_in_threadpool(order_store.complete_by_driver, order_id, token)
+    except orders.OrderError as exc:
+        return JSONResponse(
+            {"ok": False, "code": exc.code, "error": exc.message},
+            status_code=exc.status_code,
+            headers={"Cache-Control": "no-store"},
+        )
+    thanks_sent = False
+    if changed:
+        thanks_sent = await _send_order_completion_thanks(order)
+    return JSONResponse(
+        {
+            "ok": True,
+            "order_id": order["order_id"],
+            "changed": changed,
+            "status": order["status"],
+            "status_label": order["status_label"],
+            "thanks_notice_sent": thanks_sent,
+            "order": _driver_order(order),
+            "server_time": now_iso(),
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 # -- 약사 관리자 API -------------------------------------------------------
 
 @mcp.custom_route("/api/admin/login", methods=["POST"])
@@ -3296,11 +3489,29 @@ async def admin_order_status(request: Request) -> Response:
     except Exception:  # noqa: BLE001
         payload = {}
     new_status = payload.get("status") if isinstance(payload, dict) else None
+    # 🚫 주문 취소 사유 — reason(또는 cancel_reason/note) 을 함께 받아 기록한다.
+    cancel_reason = None
+    if isinstance(payload, dict):
+        for key in ("reason", "cancel_reason", "note"):
+            if payload.get(key) not in (None, ""):
+                cancel_reason = payload.get(key)
+                break
     try:
-        order, changed = order_store.update_status(order_id, new_status)
+        order, changed = order_store.update_status(order_id, new_status, reason=cancel_reason)
     except orders.OrderError as exc:
         return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
-    return JSONResponse({"ok": True, "changed": changed, "order": _admin_order(order), "server_time": now_iso()})
+    thanks_sent = False
+    if changed and order.get("status") == "completed":
+        thanks_sent = await _send_order_completion_thanks(order)
+    return JSONResponse(
+        {
+            "ok": True,
+            "changed": changed,
+            "thanks_notice_sent": thanks_sent,
+            "order": _admin_order(order),
+            "server_time": now_iso(),
+        }
+    )
 
 
 @mcp.custom_route("/api/admin/orders/{order_id}/amount", methods=["POST"])
@@ -3348,6 +3559,98 @@ async def admin_order_tracking(request: Request) -> Response:
     except orders.OrderError as exc:
         return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
     return JSONResponse({"ok": True, "order": _admin_order(order), "server_time": now_iso()})
+
+
+# -- 🚫 주문 차단 손님 관리자 API (관리자 세션 인증 필수) -----------------------
+
+@mcp.custom_route("/api/admin/blocked-customers", methods=["GET", "POST"])
+async def admin_blocked_customers(request: Request) -> Response:
+    """차단 손님 목록 조회(GET) · 차단 추가(POST) — 이름·전화번호·차단 이유만 보관한다."""
+    if not _admin_authed(request):
+        return _unauthorized()
+    if request.method == "GET":
+        items = await run_in_threadpool(order_store.list_blocked_customers)
+        return JSONResponse(
+            {"ok": True, "blocked_customers": items, "count": len(items), "server_time": now_iso()}
+        )
+    payload = await _read_json_object(request)
+    if payload is None:
+        return JSONResponse(
+            {"ok": False, "code": "bad_json", "error": "요청 형식이 올바르지 않습니다."},
+            status_code=400,
+        )
+    name = payload.get("name")
+    if name is None:
+        name = payload.get("customer_name")
+    phone = payload.get("phone")
+    if phone is None:
+        phone = payload.get("phone_raw")
+    try:
+        item, created = await run_in_threadpool(
+            order_store.add_blocked_customer,
+            name,
+            phone,
+            payload.get("reason", ""),
+            payload.get("order_id", ""),
+        )
+    except orders.OrderError as exc:
+        return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
+    items = await run_in_threadpool(order_store.list_blocked_customers)
+    return JSONResponse(
+        {
+            "ok": True,
+            "created": created,
+            "customer": item,
+            "blocked_customers": items,
+            "count": len(items),
+            "server_time": now_iso(),
+        }
+    )
+
+
+@mcp.custom_route("/api/admin/blocked-customers/{blocked_id}", methods=["PATCH", "DELETE"])
+async def admin_blocked_customer_item(request: Request) -> Response:
+    """차단 손님 메모 수정(PATCH — {reason}) · 차단 해제(DELETE)."""
+    if not _admin_authed(request):
+        return _unauthorized()
+    blocked_id = request.path_params.get("blocked_id", "")
+    if request.method == "PATCH":
+        payload = await _read_json_object(request)
+        if payload is None:
+            return JSONResponse(
+                {"ok": False, "code": "bad_json", "error": "요청 형식이 올바르지 않습니다."},
+                status_code=400,
+            )
+        try:
+            item = await run_in_threadpool(
+                order_store.update_blocked_customer_reason, blocked_id, payload.get("reason", "")
+            )
+        except orders.OrderError as exc:
+            return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
+        items = await run_in_threadpool(order_store.list_blocked_customers)
+        return JSONResponse(
+            {
+                "ok": True,
+                "customer": item,
+                "blocked_customers": items,
+                "count": len(items),
+                "server_time": now_iso(),
+            }
+        )
+    try:
+        await run_in_threadpool(order_store.remove_blocked_customer, blocked_id)
+    except orders.OrderError as exc:
+        return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
+    items = await run_in_threadpool(order_store.list_blocked_customers)
+    return JSONResponse(
+        {
+            "ok": True,
+            "removed": True,
+            "blocked_customers": items,
+            "count": len(items),
+            "server_time": now_iso(),
+        }
+    )
 
 
 @mcp.custom_route("/api/admin/ai-settings", methods=["GET", "PUT"])

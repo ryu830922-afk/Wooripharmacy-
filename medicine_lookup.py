@@ -111,14 +111,19 @@ _STOMACH_INFLAMMATION_KEYWORD_BASES = (
 #   - 코 그룹만(콧물, 코막힘, 재채기) → 기존 코감기 규칙 그대로
 COMPREHENSIVE_COLD_CATEGORY_FALLBACK = "종합감기약/에키나포스(감기증상치료제)"
 THROAT_COUGH_CATEGORY_FALLBACK = "기침,가래 목 감기약"
+# 🤧 몸살·두통은 증상 카테고리 두 곳을 함께 안내한다 (2026-12-23 연욱님 요청)
+#   "몸살, 두통 진통해열/소염제 카테고리도 같이 추천해줘야지"
+#   몸살·몸살약·몸살이 나요·몸살, 두통·두통, 몸살 → 종합감기약 + 진통해열/소염제
+#   두통·두통약 단독 → 진통해열/소염제 1개
+_MOMSAL_HEADACHE_CORE_KEYWORDS = ("몸살", "두통")
 COLD_SYMPTOM_GROUP_KEYWORDS = (
     ("nose", ("콧물", "코막힘", "재채기", "코감기")),
-    ("throat", ("기침", "가래", "목아픔", "목아파", "목감기", "목통증", "인후통")),
+    ("throat", ("기침", "가래", "목아픔", "목아파", "목감기", "목통증", "목통", "인후통")),
     ("systemic", ("열", "발열", "몸살", "오한", "으슬", "두통", "근육통", "감기몸살")),
 )
 NOSE_SYMPTOM_KEYWORDS = COLD_SYMPTOM_GROUP_KEYWORDS[0][1]
 # 카테고리명('기침,가래 목 감기약')에 글자 그대로는 없어 단독 입력이 카테고리명 매칭에 안 걸리는 목 증상 키워드
-_THROAT_ONLY_KEYWORDS = ("목아픔", "목아파", "목통증", "인후통")
+_THROAT_ONLY_KEYWORDS = ("목아픔", "목아파", "목통증", "목통", "인후통")
 
 CODE_FOUND = "medicine_lookup_found"
 CODE_NOT_FOUND = "medicine_lookup_not_found"
@@ -1142,14 +1147,25 @@ def _find_cold_category(dk_client: Any, keywords: tuple[str, ...], fallback: str
 
 
 def _lookup_comprehensive_cold(parsed: dict, dk_client: Any) -> dict:
-    """복합 감기 증상(2개 이상 그룹) — '종합감기약/에키나포스(감기증상치료제)' 카테고리 1개만 안내."""
+    """종합감기 카테고리 안내 — '몸살' 문의면 '진통해열/소염제' 카테고리도 함께 안내한다."""
     category = _find_cold_category(dk_client, ("종합감기",), COMPREHENSIVE_COLD_CATEGORY_FALLBACK)
+    compact = str(parsed.get("compact") or "") or _compact(parsed.get("query") or parsed.get("raw") or "")
+    categories = [category]
+    if "몸살" in compact:
+        pain_category = _find_cold_category(dk_client, ("진통해열", "소염제"), PAIN_FEVER_CATEGORY_FALLBACK)
+        if pain_category and pain_category not in categories:
+            categories.append(pain_category)
+    reply = (
+        build_found_reply(categories)
+        if len(categories) > 1
+        else MEDICINE_FOUND_SINGLE_TEMPLATE.format(category=category)
+    )
     return {
         "found": True,
         "code": CODE_FOUND,
-        "reply": MEDICINE_FOUND_SINGLE_TEMPLATE.format(category=category),
-        "categories": [category],
-        "category_products": [{"category": category, "products": []}],
+        "reply": reply,
+        "categories": categories,
+        "category_products": [{"category": name, "products": []} for name in categories],
         "matched_products": [],
         "ingredient_family": "종합감기",
         "query": parsed["query"],
@@ -1369,7 +1385,7 @@ _SYMPTOM_SENTENCE_GROUPS: tuple[tuple[str, tuple[re.Pattern[str], ...]], ...] = 
         "comprehensive_cold",
         _symptom_sentence_patterns(
             r"감기기운(?:이있어요|이있어|이있는것같아요|이있는것같아|있는것같아요|이|을)?",
-            r"몸살(?:이나요|이나|나요|났어요|났어|이|을)?",
+            r"몸살(?:이나요|이나|나요|났어요|났어|이|을)?(?:약)?",
             r"(?:몸이)?으슬으슬(?:해요|해|하다|하고|하네요)?",
             r"오한(?:이나요|이나|나요|이들어요|들어요|이)?",
         ),
@@ -1381,8 +1397,11 @@ _SYMPTOM_SENTENCE_GROUPS: tuple[tuple[str, tuple[re.Pattern[str], ...]], ...] = 
             r"열(?:이|을)?나(?:요|네요|네)?",
             r"미열(?:이나요|이나|이)?",
             r"고열(?:이나요|이나|이에요|이)?",
-            r"생리통(?:이심해요|심해요|이있어요|있어요|이)?",
-            r"치통(?:이심해요|심해요|이있어요|있어요|이)?",
+            # '생리통'·'두통'·'치통'·'관절통' + '약'이 붙은 형태까지 같은 진통해열/소염제로 안내 (2026-12-23)
+            r"생리통(?:이심해요|심해요|이있어요|있어요|이)?(?:약)?",
+            r"두통(?:이심해요|심해요|이있어요|있어요|이)?(?:약)?",
+            r"치통(?:이심해요|심해요|이있어요|있어요|이)?(?:약)?",
+            r"관절통(?:이심해요|심해요|이있어요|있어요|이)?(?:약)?",
             r"이(?:가|를)?(?:아파(?:요)?|아프(?:다|네요|네)?)",
             r"관절(?:이|을)?(?:아파(?:요)?|아프(?:다|네요|네)?|시려요|시려|시큼해요)?",
         ),
@@ -1425,6 +1444,62 @@ def _parse_symptom_sentence(text: Any) -> dict | None:
             if pattern.fullmatch(compact):
                 return {"group": group, "raw": raw, "query": raw, "compact": compact}
     return None
+
+
+def _momsal_headache_cores(tokens: list[str]) -> list[str]:
+    """'몸살약'·'두통약'·'몸살'·'두통'에서 끝의 '약'·'제'·'증상'을 떼고 기본 키워드만 남긴다."""
+    cores: list[str] = []
+    for token in tokens or []:
+        tok = str(token or "").strip()
+        if not tok:
+            continue
+        stripped = True
+        while stripped and len(tok) > 2:
+            stripped = False
+            for suffix in ("증상", "약", "제"):
+                if tok.endswith(suffix) and len(tok) - len(suffix) >= 2:
+                    tok = tok[: -len(suffix)]
+                    stripped = True
+                    break
+        if tok:
+            cores.append(tok)
+    return cores
+
+
+def _parse_momsal_headache_query(text: Any) -> dict | None:
+    """'몸살, 두통'·'두통, 몸살'·'몸살약 두통약'처럼 몸살(+두통) 키워드 조합인지 판별한다."""
+    parsed = _parse_category_terms(text)
+    if parsed is None:
+        return None
+    cores = _momsal_headache_cores(parsed["tokens"])
+    if not cores or "몸살" not in cores:
+        return None
+    if not all(core in _MOMSAL_HEADACHE_CORE_KEYWORDS for core in cores):
+        return None
+    return parsed
+
+
+def _lookup_momsal_headache(parsed: dict, dk_client: Any) -> dict:
+    """몸살(+두통) 키워드 — 종합감기약과 진통해열/소염제 카테고리를 함께 안내한다 (2026-12-23 연욱님 요청)."""
+    categories: list[str] = []
+    for keyword_tuple, fallback in (
+        (("종합감기",), COMPREHENSIVE_COLD_CATEGORY_FALLBACK),
+        (("진통해열", "소염제"), PAIN_FEVER_CATEGORY_FALLBACK),
+    ):
+        category = _find_cold_category(dk_client, keyword_tuple, fallback)
+        if category and category not in categories:
+            categories.append(category)
+    return {
+        "found": True,
+        "code": CODE_FOUND,
+        "reply": build_found_reply(categories),
+        "categories": categories,
+        "category_products": [{"category": name, "products": []} for name in categories],
+        "matched_products": [],
+        "ingredient_family": "몸살·두통",
+        "query": parsed["query"],
+        "match_source": "momsal_headache_keyword",
+    }
 
 
 def _lookup_pain_fever(parsed: dict, dk_client: Any) -> dict:
@@ -2030,6 +2105,12 @@ def lookup_medicine_message(text: Any, dk_client: Any) -> dict | None:
     symptom_sentence = _parse_symptom_sentence(text)
     if symptom_sentence is not None:
         return _lookup_symptom_sentence(symptom_sentence, dk_client)
+
+    # ① 몸살 + 두통 키워드 조합('몸살, 두통'·'두통, 몸살' 등) → 종합감기약 + 진통해열/소염제 함께 안내
+    #    (몸살 단독은 위 symptom_sentence 의 comprehensive_cold 규칙이 두 카테고리를 함께 안내한다)
+    momsal_headache = _parse_momsal_headache_query(text)
+    if momsal_headache is not None:
+        return _lookup_momsal_headache(momsal_headache, dk_client)
 
     # ① 성분·계열 동의어(이부펜·부르펜·이부프로펜 등)는 일반 약 이름 검색보다 먼저 계열 안내로 처리한다.
     # (배달K 검색에서 '이부펜'은 엉뚱한 상품이 걸리므로 계열 검색어로 다시 모아 성분을 확인한다)
