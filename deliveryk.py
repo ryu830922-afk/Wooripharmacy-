@@ -645,6 +645,29 @@ class DeliveryKClient:
         item["fetched_at"] = epoch_to_iso(ts)
         return item
 
+    def get_menu_description(self, product_id: str) -> str:
+        """상품의 메뉴 설명글 전체 길이 — 전체메뉴 설명 인덱스 스캔용.
+
+        get_product_detail 과 같은 캐시 키(`product:{shop_id}:{id}`)를 써서 이미 받아둔 상세를 재사용한다.
+        설명이 없거나 상품이 없으면 빈 문자열.
+        """
+        pid = str(product_id or "").strip()
+        if not pid:
+            return ""
+        try:
+            detail, _ts, _cached = self._cached(
+                f"product:{self.shop_id}:{pid}",
+                PRODUCT_DETAIL_TTL,
+                lambda: self._request_json(f"/product-display-v2/{pid}"),
+            )
+        except DeliveryKError as exc:
+            if "HTTP 404" in str(exc) or "HTTP 422" in str(exc):
+                return ""
+            raise
+        if not isinstance(detail, dict):
+            return ""
+        return html_to_text(detail.get("description"))
+
     def _fetch_details(self, ids: list[str]) -> dict[str, dict | None]:
         """상품 상세(product-display-v2)를 동시에 조회해 캐시한다. 실패한 상품은 None."""
         if not ids:

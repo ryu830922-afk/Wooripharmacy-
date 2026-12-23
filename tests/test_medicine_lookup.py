@@ -352,9 +352,10 @@ GENERAL_INQUIRIES = [
     "설사해요",
     "눈이 건조해요",
     "두통약 추천해줘",
-    "감기약 있어요",
-    "수면제 있나요",
 ]
+
+
+# '감기약 있어요'·'수면제 있나요'는 2026-12-23부터 배달K 실시간 카테고리명 매칭으로 안내한다(아래 ⑪ 참고)
 
 
 # 조제약·제조약 문의는 2026-12-23부터 직원 대기 대신 카테고리 안내를 먼저 응답한다 (아래 ⑩ 참고)
@@ -982,8 +983,11 @@ def test_chat_html_has_lookup_emphasis_css_and_safe_renderer(client):
     assert "if (menuLink) openMenu();" in html
     # 약 이름 조회 응답 형태(첫 줄 '전체메뉴에 아래 카테고리...' / '전체메뉴에 카테고리...')에만 카테고리 강조
     assert "isLookupReply = allowLookupEmphasis && /^전체메뉴에\\s*(?:아래\\s*카테고리|카테고리)/.test(raw);" in html
-    # 한 줄 안내는 '... 클릭하시면'과 '... 에서 보시고'(조제약 안내) 둘 다 카테고리명을 강조한다
-    assert "(?:클릭하시면|에서\\s*보시고)" in html
+    # 한 줄 안내는 '... 클릭하시면'과 '... 에서 보시고'(조제약 안내)·'... 에서 확인하시면' 둘 다 카테고리명을 강조한다
+    assert "(?:클릭하시면|에서\\s*보시고|에서\\s*확인하시면)" in html
+    # '• 카테고리명' (콜론 없이 카테고리명만 있는 목록 줄) → 줄 전체를 진한 검은 볼드로
+    assert "if (out.trim() && out.indexOf(\"<button\") === -1) {" in html
+    assert "return '<strong class=\"lookup-cat-emph\">' + out + \"</strong>\";" in html
 
 
 LOOKUP_MENU_BTN = (
@@ -1011,9 +1015,12 @@ def _render_lookup_line_js_port(line: str, is_bullet: bool) -> str:
                 '<strong class="lookup-cat-emph">' + plain.group(1).strip() + "</strong>"
                 + plain.group(2) + out[plain.end():]
             )
+        # '• 카테고리명' (콜론 없이 카테고리명만 있는 목록 줄) → 줄 전체를 진한 검은 볼드로
+        if out.strip() and "<button" not in out:
+            return '<strong class="lookup-cat-emph">' + out + "</strong>"
         return out
     return re.sub(
-        r"(카테고리\s+)(.+?)(\s*(?:클릭하시면|에서\s*보시고))",
+        r"(카테고리\s+)(.+?)(\s*(?:클릭하시면|에서\s*보시고|에서\s*확인하시면))",
         lambda m: m.group(1) + '<strong class="lookup-cat-emph">' + m.group(2).strip() + "</strong>" + m.group(3),
         out,
     )
@@ -1212,3 +1219,291 @@ def test_off_compounded_query_falls_back_to_default_category_name(monkeypatch):
 def test_off_negated_compounded_query_is_not_compounded_guidance():
     assert medicine_lookup._parse_compounded_query("조제약 말고 알약으로 주세요") is None
     assert medicine_lookup._parse_compounded_query("두통약 추천해줘") is None
+
+
+# ---------------------------------------------------------------------------
+# ⑪ 배달K 실시간 카테고리명 · 메뉴 설명 매칭 (2026-12-23 연욱님 요청)
+#   "카테고리에 있는 문구 손님이 치면 바로 안내해줘야지"
+#   "전체메뉴 상품, 메뉴설명글씨 다 스캔해놔 콧물약하면 전체메뉴에 카테고리 코감기로 안내해야지"
+# ---------------------------------------------------------------------------
+
+# 실제 배달K 카테고리 목록 (2026-12-23 배포 /api/menu 실시간 확인 · 31개 · 순서 그대로)
+LIVE_DELIVERYK_CATEGORIES = [
+    ("52616", "증상별15세이상성인조제약(전문의약품)"),
+    ("92026", "감기/장염약 combo(일반의약품)"),
+    ("52909", "어린이조제약(만3세이상~만15세미만)"),
+    ("52605", "어린이 일반의약품/어린이 제품"),
+    ("75742", "진통해열/소염제"),
+    ("52608", "코로나독감 / 독감/코로나 키트"),
+    ("75746", "종합감기약/에키나포스(감기증상치료제)"),
+    ("75755", "기침,가래 목 감기약"),
+    ("52593", "코감기약/알러지비염/알러지약/코세척제"),
+    ("52589", "제산제/역류성식도염/소화제"),
+    ("75769", "설사 지사제/위경련 및 복통약"),
+    ("52598", "약성분연고및크림/무좀약/비판텐제품"),
+    ("52609", "치질약/변비약"),
+    ("52596", "잇몸질환보조제/ 구내염약"),
+    ("52599", "근육이완제/파스류"),
+    ("52597", "상처치료용/멸균생리식염수/소독용알코올"),
+    ("52603", "피로회복제"),
+    ("52615", "숙취해소제/아티소"),
+    ("52613", "벌레물렸을때바르는약/모기기피제/개미약"),
+    ("52604", "건강기능식품/마시는수액"),
+    ("52706", "안약/안연고/안대(렌즈세척제포함)"),
+    ("112727", "다이어트주사제/마운자로,위고비한국제품"),
+    ("52767", "멀미/구충제/피지조절/다이어트약/치약"),
+    ("66134", "선크림/로션/립밤/피부미용제품"),
+    ("53239", "체온계,혈압기,혈당기,네블라이져,바늘"),
+    ("52707", "수면유도보조제/우황청심원"),
+    ("52610", "남성전용/ 탈모약/금연패치"),
+    ("52611", "여성전용/임신테스트기"),
+    ("52620", "통증보호대"),
+    ("52606", "어린이영양제"),
+    ("79591", "마스크 (성인용)"),
+]
+
+
+class _CategoryListDeliveryK:
+    """배달K 실시간 카테고리 목록(31개) 스텁 — 외부 HTTP 없음."""
+
+    shop_id = "7537"
+    cache_ttl = 45.0
+
+    def __init__(self) -> None:
+        self.calls: list[tuple] = []
+        self.products: list[dict] = []
+        self.categories = [
+            {"id": cid, "name": name, "is_hidden": False} for cid, name in LIVE_DELIVERYK_CATEGORIES
+        ]
+
+    def get_categories(self):
+        self.calls.append(("get_categories",))
+        return {"shop_id": self.shop_id, "categories": [dict(c) for c in self.categories]}
+
+    def search_products(self, query, limit=10, *, with_description=True):
+        self.calls.append(("search_products", query))
+        return {"items": []}
+
+    def get_all_products(self):
+        self.calls.append(("get_all_products",))
+        return {"products": [dict(p) for p in self.products]}, 0.0, False
+
+    def get_product_detail(self, product_id):
+        self.calls.append(("get_product_detail", product_id))
+        for product in self.products:
+            if str(product.get("id")) == str(product_id):
+                return dict(product)
+        return None
+
+
+@pytest.mark.parametrize(
+    "text, expected_categories",
+    [
+        ("지사제", ["설사 지사제/위경련 및 복통약"]),
+        ("지사제 있나요?", ["설사 지사제/위경련 및 복통약"]),
+        ("지사제있나요", ["설사 지사제/위경련 및 복통약"]),
+        ("설사약", ["설사 지사제/위경련 및 복통약"]),
+        ("설사약 있나요", ["설사 지사제/위경련 및 복통약"]),
+        ("설사약있나요", ["설사 지사제/위경련 및 복통약"]),
+        ("설사지사제", ["설사 지사제/위경련 및 복통약"]),
+        ("지사제약", ["설사 지사제/위경련 및 복통약"]),
+        ("소화제", ["제산제/역류성식도염/소화제"]),
+        ("변비약", ["치질약/변비약"]),
+        ("진통제", ["진통해열/소염제"]),
+        ("진통제 있어요", ["진통해열/소염제"]),
+        ("해열제", ["진통해열/소염제"]),
+        ("진통해열/소염제 있어요?", ["진통해열/소염제"]),
+        ("안약", ["안약/안연고/안대(렌즈세척제포함)"]),
+        ("파스", ["근육이완제/파스류"]),
+        ("구내염약", ["잇몸질환보조제/ 구내염약"]),
+        ("코세척제", ["코감기약/알러지비염/알러지약/코세척제"]),
+        ("수면제 있나요", ["수면유도보조제/우황청심원"]),
+        ("연고", ["약성분연고및크림/무좀약/비판텐제품", "안약/안연고/안대(렌즈세척제포함)"]),
+        (
+            "감기약",
+            [
+                "종합감기약/에키나포스(감기증상치료제)",
+                "기침,가래 목 감기약",
+                "코감기약/알러지비염/알러지약/코세척제",
+            ],
+        ),
+        (
+            "감기약 있어요",
+            [
+                "종합감기약/에키나포스(감기증상치료제)",
+                "기침,가래 목 감기약",
+                "코감기약/알러지비염/알러지약/코세척제",
+            ],
+        ),
+    ],
+)
+def test_category_name_matching_guides_live_deliveryk_categories(text, expected_categories):
+    """배달K 실시간 카테고리명에 있는 문구(지사제·설사약·감기약·소화제·변비약·파스…) → 바로 카테고리 안내."""
+    dk = _CategoryListDeliveryK()
+    result = medicine_lookup.lookup_medicine_message(text, dk)
+    assert result is not None and result["found"] is True
+    assert result["code"] == "medicine_lookup_found"
+    assert result["categories"] == expected_categories
+    assert result.get("match_source") == "category_name"
+    assert any(call[0] == "get_categories" for call in dk.calls)
+    if len(expected_categories) == 1:
+        assert result["reply"] == (
+            f"전체메뉴에 카테고리 {expected_categories[0]} 클릭하시면 해당 약 및 가격 확인 가능합니다."
+        )
+    else:
+        assert result["reply"] == "\n".join(
+            ["전체메뉴에 아래 카테고리 클릭하시면 해당 약 및 가격 확인 가능합니다."]
+            + [f"• {name}" for name in expected_categories]
+        )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "설사가 멈추지 않아요",
+        "배가 너무 아프고 설사해요",
+        "배가 너무 아파요",
+        "머리가 아파요",
+        "열이 나요",
+        "설사해요",
+        "온몸에 두드러기가 나고 간지러워요",
+        "눈이 가려워요",
+        "영업시간 알려주세요",
+        "카드 되나요?",
+        "주차 되나요",
+        "직원 상담",
+    ],
+)
+def test_symptom_sentences_and_service_questions_stay_staff(client, ai_off_default, install_fake, stub_dk, text):
+    """문장형 증상 설명·서비스 문의는 카테고리명/설명 매칭으로 보내지 않고 기존 직원 대기로."""
+    fake = install_fake([])
+    data = _post(client, text, "med-cat-symptom")
+    assert data["code"] == "staff_reply_off", f"{text!r} → {data.get('code')}"
+    assert data["needs_staff"] is True
+    assert fake.messages.calls == []
+    assert stub_dk.calls == []
+
+
+def test_category_name_matching_skips_generic_fragments():
+    """너무 포괄적인 조각 단어 1개(약·성인·어린이·시간·제품·추천 등)는 카테고리 안내 대상이 아니다."""
+    for text in ("약", "성인", "어린이", "시간", "제품", "추천", "증상", "일반", "기타", "포함", "전용", "세"):
+        assert medicine_lookup._parse_category_terms(text) is None, text
+    # 아이(어린이) 관련 문의는 기존 어린이 규칙으로
+    assert medicine_lookup._parse_category_terms("어린이 감기약") is None
+
+
+class _DescriptionIndexDeliveryK(_CategoryListDeliveryK):
+    """메뉴 설명글 인덱스 테스트용 — 실제 카테고리명 + 상품 설명 스텁."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.products = [
+            # 코감기약/알러지비염/알러지약/코세척제 — 설명에 '콧물' 3개
+            {"id": "1", "name": "노즈클리어 1박스 10정", "category_id": "52593", "description": "콧물, 재채기, 코막힘에 효과", "tags": ""},
+            {"id": "2", "name": "콘택 600 노즈 1박스 10정", "category_id": "52593", "description": "콧물과 재채기를 동반한 감기에", "tags": ""},
+            {"id": "3", "name": "코앤쿨 스프레이", "category_id": "52593", "description": "콧물·코막힘 완화", "tags": ""},
+            # 종합감기약 — 설명에 '콧물' 1개
+            {"id": "4", "name": "종합감기 콜드에스", "category_id": "75746", "description": "콧물, 재채기, 기침에", "tags": ""},
+            # 조제약 코너 — '콧물' 1개지만 일반약 카테고리보다 뒤로
+            {"id": "5", "name": "콧물 조제약 1일 3회 1일분 (L3)", "category_id": "52616", "description": "콧물, 재채기 조제", "tags": ""},
+            # 제산제/역류성식도염/소화제 — '속쓰림' 2개
+            {"id": "6", "name": "개비스콘더블액션 1박스", "category_id": "52589", "description": "속쓰림, 위산 과다, 역류성 식도염", "tags": ""},
+            {"id": "7", "name": "겔포스엠 1박스", "category_id": "52589", "description": "속쓰림과 위산 과다에", "tags": ""},
+            # 기침,가래 목 감기약 — '가래' 2개
+            {"id": "8", "name": "목감기 시럽", "category_id": "75755", "description": "가래, 기침, 목 통증에", "tags": ""},
+            {"id": "9", "name": "가래크린 1박스", "category_id": "75755", "description": "가래 삭히는 데 도움", "tags": ""},
+            # 진통해열/소염제 · 근육이완제/파스류 — '근육통'
+            {"id": "10", "name": "타이레놀 500mg", "category_id": "75742", "description": "두통, 근육통, 관절통", "tags": ""},
+            {"id": "11", "name": "케토톱 7매", "category_id": "52599", "description": "근육통, 관절통에 붙이는 파스", "tags": ""},
+            # 숙취해소제/아티소
+            {"id": "12", "name": "숙취해소제 1박스", "category_id": "52615", "description": "숙취 해소에 도움", "tags": ""},
+            # 판매중지 상품은 인덱스에서 제외
+            {"id": "13", "name": "콧물 판매중지약", "category_id": "75746", "description": "콧물 콧물 콧물", "tags": "", "is_display": False},
+        ]
+
+
+def test_menu_description_index_matches_konmul_and_ranks_normal_categories_first(client, ai_off_default, install_fake, monkeypatch):
+    """'콧물약' → 메뉴 설명글 인덱스에서 '콧물' 상품이 많은 코감기약 카테고리가 1순위로 안내된다."""
+    fake = install_fake([])
+    dk = _DescriptionIndexDeliveryK()
+    monkeypatch.setattr(server, "client", dk)
+    # 인덱스가 아직 없을 때 첫 요청: 백그라운드 워밍만 트리거 목록에 없고 이번 요청은 직원 대기(폴백)
+    first = _post(client, "콧물약", "med-desc-cold-0")
+    assert first["code"] == "staff_reply_off"
+    # 인덱스 준비(동기 워밍 — 실제로는 백그라운드 데몬 스레드가 15분마다 준비)
+    assert medicine_lookup.warm_menu_description_index(dk, background=False) is True
+
+    data = _post(client, "콧물약", "med-desc-cold-1")
+    assert data["code"] == "medicine_lookup_found"
+    assert data["categories"][0] == "코감기약/알러지비염/알러지약/코세척제"
+    assert "코감기약/알러지비염/알러지약/코세척제" in data["reply"]
+    assert data["reply"].startswith("전체메뉴에 아래 카테고리 클릭하시면 해당 약 및 가격 확인 가능합니다.")
+    assert "• 코감기약/알러지비염/알러지약/코세척제: 노즈클리어, 콘택 600 노즈, 코앤쿨 스프레이" in data["reply"]
+    # 조제약 코너는 일반약 카테고리보다 뒤로 정렬 (콧물 1개뿐인 종합감기약보다 뒤)
+    assert data["categories"].index("코감기약/알러지비염/알러지약/코세척제") == 0
+    if "증상별15세이상성인조제약(전문의약품)" in data["categories"]:
+        assert data["categories"].index("증상별15세이상성인조제약(전문의약품)") > data["categories"].index(
+            "종합감기약/에키나포스(감기증상치료제)"
+        )
+    # 판매중지 상품(콧물 3개)은 인덱스에서 빠진다
+    assert "콧물 판매중지약" not in data["reply"]
+    assert data["needs_staff"] is False
+    assert fake.messages.calls == []
+
+
+@pytest.mark.parametrize(
+    "text, expected_first_category, expected_source",
+    [
+        ("콧물", "코감기약/알러지비염/알러지약/코세척제", "menu_description"),
+        ("재채기", "코감기약/알러지비염/알러지약/코세척제", "menu_description"),
+        ("속쓰림", "제산제/역류성식도염/소화제", "menu_description"),
+        # '가래약'·'숙취'는 카테고리명에 이미 들어 있어 카테고리명 매칭(3순위)이 먼저 잡는다 — 결과 카테고리는 같다
+        ("가래약", "기침,가래 목 감기약", "category_name"),
+        ("숙취", "숙취해소제/아티소", "category_name"),
+        ("근육통", "진통해열/소염제", "menu_description"),
+    ],
+)
+def test_menu_description_index_matches_description_keywords(text, expected_first_category, expected_source):
+    dk = _DescriptionIndexDeliveryK()
+    assert medicine_lookup.warm_menu_description_index(dk, background=False) is True
+    result = medicine_lookup.lookup_medicine_message(text, dk)
+    assert result is not None and result["found"] is True
+    assert result.get("match_source") == expected_source
+    assert result["categories"][0] == expected_first_category
+    assert expected_first_category in result["reply"]
+    assert "전체메뉴에" in result["reply"] and "카테고리" in result["reply"]
+
+
+def test_menu_description_index_ttl_reset_and_background_warm(monkeypatch):
+    dk = _DescriptionIndexDeliveryK()
+    assert medicine_lookup._menu_index_is_ready(dk) is False
+    # 백그라운드 데몬 스레드 워밍 → 잠시 후 준비 완료
+    assert medicine_lookup.warm_menu_description_index(dk, background=True) is False
+    import time as _time
+
+    for _ in range(100):
+        if medicine_lookup._menu_index_is_ready(dk):
+            break
+        _time.sleep(0.02)
+    assert medicine_lookup._menu_index_is_ready(dk) is True
+    # TTL 지나면 다시 준비 필요
+    assert medicine_lookup.MENU_INDEX_TTL == 900.0
+    with medicine_lookup._MENU_INDEX_LOCK:
+        medicine_lookup._MENU_INDEX["built_at"] -= (medicine_lookup.MENU_INDEX_TTL + 1)
+    assert medicine_lookup._menu_index_is_ready(dk) is False
+    medicine_lookup.reset_menu_index()
+    assert medicine_lookup._menu_index_is_ready(dk) is False
+
+
+def test_category_bullet_without_colon_gets_dark_bold_style():
+    """'• 설사 지사제/위경련 및 복통약'처럼 콜론 없는 카테고리 목록 줄도 진한 검은 볼드로 강조."""
+    assert _render_lookup_line_js_port("설사 지사제/위경련 및 복통약", True) == (
+        '<strong class="lookup-cat-emph">설사 지사제/위경련 및 복통약</strong>'
+    )
+    assert _render_lookup_line_js_port(
+        "전체메뉴에 카테고리 설사 지사제/위경련 및 복통약 클릭하시면 해당 약 및 가격 확인 가능합니다.", False
+    ) == (
+        LOOKUP_MENU_BTN + "에 카테고리 "
+        '<strong class="lookup-cat-emph">설사 지사제/위경련 및 복통약</strong> '
+        "클릭하시면 해당 약 및 가격 확인 가능합니다."
+    )

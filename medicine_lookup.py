@@ -43,6 +43,8 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
+import time
 from typing import Any
 
 import ai_chat
@@ -949,29 +951,430 @@ def _lookup_compounded(parsed: dict, dk_client: Any) -> dict:
     }
 
 
-def _is_category_question(categories: list[str], compact_query: str) -> bool:
-    """'진통해열/소염제 있어요?'처럼 카테고리 이름 자체를 물은 것은 약 이름 조회가 아니다."""
-    if not compact_query:
+# ---------------------------------------------------------------------------
+# ⑪ 배달K 실시간 카테고리명 · 메뉴 설명 매칭 (2026-12-23 연욱님 요청)
+#   "카테고리에 있는 문구 손님이 치면 바로 안내" · "전체메뉴 상품, 메뉴설명글씨 다 스캔해놔"
+#   - 카테고리명: get_categories() 실시간 목록에서 자동 매칭(수동 등록 없음)
+#   - 메뉴 설명: 전체 상품 설명글을 15분 TTL 인메모리 인덱스로 스캔(저부하 · 백그라운드 워밍)
+# ---------------------------------------------------------------------------
+
+# 문장형 증상 설명으로 보이는 표현 — 카테고리명/설명 매칭으로 보내지 않고 직원 대기로 넘긴다.
+#   예: "머리가 아파요", "설사가 멈추지 않아요", "배가 너무 아프고 설사해요", "설사해요"
+_CATEGORY_SENTENCE_HINTS = (
+    "아파", "아프", "아픈", "나요", "해요", "해여", "멈추", "계속", "심해", "불편", "때문",
+    "같아", "같은", "싶어", "싶은", "했어", "했는데", "냈어", "났어", "먹었", "먹고", "발라",
+    "바르", "붙이", "붙여", "뿌리", "뿌려", "생겼", "있는데", "없는데", "는데", "네요", "더라",
+    "던데", "잖아", "하면", "하니까", "해서", "인데", "요즘", "어제",
+    "어요", "아요", "워요", "고요", "나고", "러워", "가려", "두드러", "간지러", "아니라",
+)
+
+# 카테고리명·설명 매칭 후보가 되면 안 되는 너무 포괄적인 조각 단어 (1개만 있는 입력은 오탐 위험)
+_CATEGORY_STOPWORDS = (
+    "영업", "배달", "시간", "카드", "주차", "직원", "약사", "상담", "제품", "성인", "어린이",
+    "일반", "약", "기타", "증상", "추천", "이상", "이하", "포함", "전용", "세", "약국",
+    "주문", "결제", "현금", "배송", "도착", "취소", "환불", "포장", "할인", "영수증", "계좌",
+    "입금", "주소", "위치", "지도", "전화", "번호", "예약", "사진", "문의", "질문", "답변",
+    "안녕", "감사", "네", "예", "아니요", "오늘", "내일", "지금", "어디", "언제", "얼마",
+    "어떻게", "뭐", "무엇", "가능", "되나요", "돼요", "진료", "병원", "처방",
+)
+
+# 카테고리명·설명 매칭에서 검색어 정리 시 떼어 내는 요청·구어 표현 (길이 긴 것부터)
+_CATEGORY_IGNORABLE_TOKENS = tuple(sorted({
+    "주세요", "주실수있나요", "주시겠어요", "원해요", "원해", "부탁드려요", "부탁해요", "부탁",
+    "줘", "해줘", "해주세요", "하나요", "한가요", "인가요", "일까요", "일까", "입니다", "이요",
+    "은요", "는요", "인데요", "이에요", "예요", "사고싶어요", "사고싶어", "필요해요", "필요한데", "필요",
+    "알려주세요", "알려줘", "알려주실수있나요", "알려", "어떤게", "뭐가",
+}, key=len, reverse=True))
+
+
+def _category_match_tokens(raw: str) -> list[str]:
+    """카테고리명·메뉴 설명 매칭용 검색 토큰 — 질문 어미·요청 표현만 떼고 서술형 어미('해요')는 남긴다."""
+    spaced = re.sub(r"[^0-9a-z가-힣]+", " ", str(raw or "").lower())
+    tokens: list[str] = []
+    for token in spaced.split():
+        if token in _FILLER_WORDS or token in _CATEGORY_IGNORABLE_TOKENS:
+            continue
+        tok = token
+        changed = True
+        while tok and changed:
+            changed = False
+            for marker in _MARKER_TOKENS_SORTED:
+                if tok == marker:
+                    tok = ""
+                    changed = True
+                    break
+                if tok.endswith(marker):
+                    tok = tok[: -len(marker)]
+                    changed = True
+                    break
+            if changed:
+                continue
+            for ignorable in _CATEGORY_IGNORABLE_TOKENS:
+                if tok == ignorable:
+                    tok = ""
+                    changed = True
+                    break
+                if tok.endswith(ignorable) and len(tok) - len(ignorable) >= 2:
+                    tok = tok[: -len(ignorable)]
+                    changed = True
+                    break
+        if not tok or tok in _FILLER_WORDS or tok in _CATEGORY_IGNORABLE_TOKENS:
+            continue
+        for particle in _TRAILING_PARTICLES:
+            if len(tok) >= 3 and tok.endswith(particle) and len(tok) - len(particle) >= 2:
+                tok = tok[: -len(particle)]
+                break
+        if not tok or tok in _FILLER_WORDS or tok in _CATEGORY_IGNORABLE_TOKENS:
+            continue
+        tokens.append(tok)
+    return tokens
+
+
+def _parse_category_terms(text: Any) -> dict | None:
+    """카테고리명·메뉴 설명 매칭에 쓸 검색어를 뽑는다. 대상이 아니면 None (직원 대기·기존 규칙으로)."""
+    raw = str(text or "").strip()
+    if not raw:
+        return None
+    # 직원 연결·배달비·조제약·병원 추천·어린이 문의는 기존 규칙이 우선
+    if ai_chat.is_pharmacist_connect_request(raw) or ai_chat.is_delivery_fee_question(raw):
+        return None
+    if ai_chat.is_compounded_request(raw) or ai_chat.is_hospital_recommendation_question(raw):
+        return None
+    if ai_chat.mentions_child_keyword(raw) or ai_chat.has_child_age(raw) or ai_chat.is_under3_child_inquiry(raw):
+        return None
+    compact_raw = _compact(raw)
+    if any(word in compact_raw for word in _NON_MEDICINE_WORDS):
+        return None
+    tokens = _category_match_tokens(raw)
+    if not tokens:
+        return None
+    query = " ".join(tokens)
+    compact = "".join(tokens)
+    if len(compact) < 2 or len(compact) > MAX_QUERY_LENGTH or len(tokens) > MAX_QUERY_TOKENS:
+        return None
+    if not re.search(r"[a-z가-힣]", compact):
+        return None
+    if any(word in compact for word in _INTENT_WORDS):
+        return None
+    if compact in _CATEGORY_STOPWORDS:
+        return None
+    if any(hint in compact for hint in _CATEGORY_SENTENCE_HINTS):
+        return None
+    if all(tok in _CATEGORY_STOPWORDS for tok in tokens):
+        return None
+    return {"raw": raw, "tokens": tokens, "query": query, "compact": compact}
+
+
+def _match_terms(compact: str) -> list[str]:
+    """검색어 후보: 전체 → '~약/~제'를 뗀 어간 (예: 콧물약→콧물, 진통제→진통, 설사약→설사, 수면제→수면)."""
+    terms = [compact]
+    for suffix in ("약", "제"):
+        if compact.endswith(suffix) and len(compact) - len(suffix) >= 2:
+            stem = compact[: -len(suffix)]
+            if stem not in _CATEGORY_STOPWORDS and stem not in terms:
+                terms.append(stem)
+    return terms
+
+
+def _visible_categories(dk_client: Any) -> list[dict]:
+    """배달K 실시간 카테고리 목록(숨김 제외)."""
+    getter = getattr(dk_client, "get_categories", None)
+    if not callable(getter):
+        return []
+    try:
+        data = getter()
+    except Exception:  # noqa: BLE001 - 카테고리 조회 실패는 기존 이름/상품 조회로 폴백
+        log.warning("배달K 카테고리 목록 조회 실패 — 카테고리명 안내 생략")
+        return []
+    categories = data.get("categories") if isinstance(data, dict) else None
+    result: list[dict] = []
+    for category in categories or []:
+        if not isinstance(category, dict) or category.get("is_hidden"):
+            continue
+        name = str(category.get("name") or "").strip()
+        if name:
+            result.append({"id": str(category.get("id") or ""), "name": name})
+    return result
+
+
+def _match_categories_by_terms(terms: list[str], category_names: list[str]) -> list[str]:
+    """정규화한 카테고리명에 검색어가 포함되는 카테고리를 배달K 순서대로 돌려준다."""
+    for term in terms:
+        if not term:
+            continue
+        matched = [name for name in category_names if term in _normalize_name(name)]
+        if matched:
+            return matched
+    return []
+
+
+def _category_name_result(matched: list[str], query: str, *, source: str = "") -> dict:
+    """카테고리명만 안내하는 응답 (단일: 한 줄 / 복수: '• 카테고리명' 목록)."""
+    category_products = [{"category": name, "products": []} for name in matched]
+    result = {
+        "found": True,
+        "code": CODE_FOUND,
+        "reply": build_found_reply(matched),
+        "categories": list(matched),
+        "category_products": category_products,
+        "matched_products": [],
+        "ingredient_family": "카테고리",
+        "query": query,
+    }
+    if source:
+        result["match_source"] = source
+    return result
+
+
+def _lookup_category_name(parsed: dict, dk_client: Any) -> dict | None:
+    """배달K 실시간 카테고리명 문구 매칭 — '지사제'·'감기약'·'소화제'·'변비약'·'파스' 등."""
+    names = [category["name"] for category in _visible_categories(dk_client)]
+    if not names:
+        return None
+    matched = _match_categories_by_terms(_match_terms(parsed["compact"]), names)
+    if not matched:
+        return None
+    return _category_name_result(matched, parsed["query"], source="category_name")
+
+
+# ---- 전체메뉴 설명 인덱스 (15분 TTL · 백그라운드 데몬 스레드 워밍) -----------------------------
+
+MENU_INDEX_TTL = 900.0            # 15분
+MENU_INDEX_SCAN_DELAY = 0.02      # 상품 상세 요청 사이 간격(초) — 배달K 부하 최소화
+MENU_INDEX_MAX_PRODUCTS = 1500
+MENU_INDEX_TOP_CATEGORIES = 3
+MENU_INDEX_TOP_PRODUCTS = 4
+MENU_INDEX_AUTO_WARM = True       # 요청 시 인덱스가 없으면 백그라운드 데몬 스레드로 워밍(테스트에서는 끈다)
+
+_MENU_INDEX_LOCK = threading.Lock()
+_MENU_INDEX: dict[str, Any] = {
+    "shop_id": "",
+    "built_at": 0.0,
+    "entries": [],
+    "loading": False,
+}
+
+
+def reset_menu_index() -> None:
+    """메뉴 설명 인덱스를 비운다 (테스트·매장 변경 시)."""
+    with _MENU_INDEX_LOCK:
+        _MENU_INDEX.update(shop_id="", built_at=0.0, entries=[], loading=False)
+
+
+def _menu_index_is_ready(dk_client: Any) -> bool:
+    shop_id = str(getattr(dk_client, "shop_id", "") or "")
+    with _MENU_INDEX_LOCK:
+        entries = _MENU_INDEX["entries"]
+        if not entries or _MENU_INDEX["shop_id"] != shop_id:
+            return False
+        return (time.monotonic() - float(_MENU_INDEX["built_at"])) < MENU_INDEX_TTL
+
+
+def _collect_menu_products(dk_client: Any, category_names: list[str]) -> list[dict]:
+    """배달K 메뉴 노출 상품 목록(상품 상세 없이 id·이름·카테고리만)."""
+    getter = getattr(dk_client, "get_all_products", None)
+    if callable(getter):
+        try:
+            snapshot = getter()
+            if isinstance(snapshot, tuple):
+                snapshot = snapshot[0]
+            products = list((snapshot or {}).get("products") or [])
+            if products:
+                return products
+        except Exception:  # noqa: BLE001
+            log.warning("전체 상품 스냅샷 조회 실패 — 카테고리별 상품 목록으로 대체")
+    products: list[dict] = []
+    items_getter = getattr(dk_client, "get_category_items", None)
+    if callable(items_getter):
+        for name in category_names:
+            try:
+                data = items_getter(name)
+            except Exception:  # noqa: BLE001
+                continue
+            if not isinstance(data, dict):
+                continue
+            for item in data.get("items") or []:
+                if isinstance(item, dict):
+                    entry = dict(item)
+                    entry.setdefault("category_name", name)
+                    products.append(entry)
+    return products
+
+
+def _build_menu_index(dk_client: Any) -> list[dict]:
+    """전체메뉴 상품 이름·카테고리·메뉴 설명글을 순차 스캔해 인덱스 항목을 만든다."""
+    categories = _visible_categories(dk_client)
+    category_names = [category["name"] for category in categories]
+    name_by_id = {category["id"]: category["name"] for category in categories if category["id"]}
+    products = _collect_menu_products(dk_client, category_names)
+    desc_getter = getattr(dk_client, "get_menu_description", None)
+    detail_getter = getattr(dk_client, "get_product_detail", None)
+    entries: list[dict] = []
+    seen: set[str] = set()
+    for product in products[:MENU_INDEX_MAX_PRODUCTS]:
+        if not isinstance(product, dict):
+            continue
+        if product.get("is_display") is False:
+            continue  # 판매중지 상품은 메뉴에 노출되지 않는다
+        pid = str(product.get("id") or "").strip()
+        name = str(product.get("name") or "").strip()
+        if not pid or not name or pid in seen:
+            continue
+        seen.add(pid)
+        category_id = str(product.get("category_id") or "").strip()
+        category_name = str(product.get("category_name") or name_by_id.get(category_id) or "").strip()
+        description = str(product.get("description") or "")
+        if not description:
+            try:
+                if callable(desc_getter):
+                    description = str(desc_getter(pid) or "")
+                elif callable(detail_getter):
+                    detail = detail_getter(pid)
+                    if isinstance(detail, dict):
+                        description = str(detail.get("description") or "")
+            except Exception:  # noqa: BLE001 - 상세 1개 실패는 건너뛰고 계속
+                description = ""
+            if MENU_INDEX_SCAN_DELAY and (callable(desc_getter) or callable(detail_getter)):
+                time.sleep(MENU_INDEX_SCAN_DELAY)
+        tags = str(product.get("tags") or "")
+        name_norm = _normalize_name(name)
+        desc_norm = _normalize_name(" ".join([tags, description]))
+        entries.append({
+            "id": pid,
+            "name": name,
+            "category_id": category_id,
+            "category_name": category_name,
+            "name_norm": name_norm,
+            "desc_norm": desc_norm,
+            "text_norm": name_norm + desc_norm,
+        })
+    return entries
+
+
+def _menu_index_warm_worker(dk_client: Any) -> None:
+    try:
+        entries = _build_menu_index(dk_client)
+        if entries:
+            with _MENU_INDEX_LOCK:
+                _MENU_INDEX.update(
+                    shop_id=str(getattr(dk_client, "shop_id", "") or ""),
+                    built_at=time.monotonic(),
+                    entries=entries,
+                )
+    except Exception:  # noqa: BLE001 - 스캔 실패 시 기존 이름/카테고리 검색으로 폴백
+        log.warning("전체메뉴 설명 인덱스 스캔 실패 — 기존 이름/카테고리 검색으로 폴백")
+    finally:
+        with _MENU_INDEX_LOCK:
+            _MENU_INDEX["loading"] = False
+
+
+def warm_menu_description_index(dk_client: Any, *, background: bool = True) -> bool:
+    """전체메뉴 설명 인덱스를 준비한다(이미 최신이면 재사용).
+
+    background=True → 데몬 스레드로 스캔하고 바로 반환(서버·요청 지연 없음).
+    background=False → 동기 스캔(테스트·수동 검증).
+    """
+    if _menu_index_is_ready(dk_client):
+        return True
+    with _MENU_INDEX_LOCK:
+        if _MENU_INDEX["loading"]:
+            return False
+        _MENU_INDEX["loading"] = True
+    if background:
+        threading.Thread(
+            target=_menu_index_warm_worker,
+            args=(dk_client,),
+            name="woori-menu-desc-index",
+            daemon=True,
+        ).start()
         return False
-    for category in categories:
-        normalized = _normalize_name(category)
-        if normalized and (compact_query in normalized or normalized in compact_query):
-            return True
-    return False
+    _menu_index_warm_worker(dk_client)
+    return _menu_index_is_ready(dk_client)
+
+
+def _rank_description_matches(entries: list[dict], term: str, query_tokens: list[str]) -> list[dict]:
+    """메뉴 설명에 검색어가 있는 상품이 많이 모인 카테고리 상위 1~3개 (일반약 카테고리 우선)."""
+    counts: dict[str, int] = {}
+    products: dict[str, list[str]] = {}
+    order: dict[str, int] = {}
+    for entry in entries:
+        if not term or term not in entry["text_norm"]:
+            continue
+        category = entry["category_name"]
+        if not category:
+            continue
+        if category not in order:
+            order[category] = len(order)
+        counts[category] = counts.get(category, 0) + 1
+        bucket = products.setdefault(category, [])
+        if len(bucket) < MENU_INDEX_TOP_PRODUCTS:
+            display = _clean_display_name(entry["name"], query_tokens) or entry["name"]
+            if display and display not in bucket:
+                bucket.append(display)
+    if not counts:
+        return []
+    top_count = max(counts.values())
+    # 설명에 우연히 한 번 스친 카테고리(예: 부작용 설명)는 빼고, 상위 빈도에 준하는 카테고리만
+    min_count = min(top_count, max(2, top_count // 4))
+    ranked: list[tuple[float, int, int, str]] = []
+    for category, count in counts.items():
+        if count < min_count:
+            continue
+        score = count * (0.5 if "조제약" in category else 1.0)
+        ranked.append((score, count, order[category], category))
+    ranked.sort(key=lambda item: (-item[0], -item[1], item[2]))
+    return [
+        {"category": category, "products": products.get(category, [])}
+        for _score, _count, _order, category in ranked[:MENU_INDEX_TOP_CATEGORIES]
+    ]
+
+
+def _lookup_menu_description(parsed: dict, dk_client: Any) -> dict | None:
+    """메뉴 설명글 인덱스 매칭 — '콧물약'·'재채기'·'속쓰림'·'숙취'·'근육통'·'가래약' 등."""
+    if not _menu_index_is_ready(dk_client):
+        # 인덱스가 없으면 백그라운드에서 스캔만 시작하고 이번 요청은 기존 검색 결과로 답한다.
+        if MENU_INDEX_AUTO_WARM:
+            warm_menu_description_index(dk_client, background=True)
+        return None
+    with _MENU_INDEX_LOCK:
+        entries = list(_MENU_INDEX["entries"])
+    for term in _match_terms(parsed["compact"]):
+        category_products = _rank_description_matches(entries, term, parsed["tokens"])
+        if category_products:
+            result = {
+                "found": True,
+                "code": CODE_FOUND,
+                "reply": build_found_reply(category_products),
+                "categories": [group["category"] for group in category_products],
+                "category_products": category_products,
+                "matched_products": [
+                    product for group in category_products for product in group["products"]
+                ],
+                "ingredient_family": term,
+                "query": parsed["query"],
+                "match_source": "menu_description",
+            }
+            return result
+    return None
 
 
 def lookup_medicine_message(text: Any, dk_client: Any) -> dict | None:
     """약 이름 조회 — 배달K 실시간 메뉴 기준 카테고리 안내 또는 미보유 안내.
 
-    약 이름 조회 대상이 아니면 None (호출부가 기존 직원 답변 대기로 넘긴다).
+    우선순위
+      1) 맞춤 규칙 (조제약·제조약 / 덱시부프로펜·나프록센·이부프로펜·알러지약)
+      2) 배달K 실시간 상품명 검색
+      3) 배달K 실시간 카테고리명 문구 매칭 (지사제·감기약·소화제·변비약·파스 등)
+      4) 배달K 전체메뉴 설명글 인덱스 매칭 (콧물약·재채기·속쓰림·숙취·근육통 등)
+      5) 미보유 약 이름 안내 / 그 밖의 문의는 None(호출부가 직원 답변 대기로 넘긴다)
     배달K 조회 오류(DeliveryKError 등)는 호출부에서 잡아 직원 답변 대기로 처리한다.
     """
-    # 조제약·제조약 문의는 '전체메뉴 > 조제약 카테고리' 위치 안내로 처리한다 (Claude 0회 · 직원 대기 아님).
+    # ① 조제약·제조약 문의는 '전체메뉴 > 조제약 카테고리' 위치 안내로 처리한다 (Claude 0회 · 직원 대기 아님).
     compounded_parsed = _parse_compounded_query(text)
     if compounded_parsed is not None:
         return _lookup_compounded(compounded_parsed, dk_client)
 
-    # 성분·계열 동의어(이부펜·부르펜·이부프로펜 등)는 일반 약 이름 검색보다 먼저 계열 안내로 처리한다.
+    # ① 성분·계열 동의어(이부펜·부르펜·이부프로펜 등)는 일반 약 이름 검색보다 먼저 계열 안내로 처리한다.
     # (배달K 검색에서 '이부펜'은 엉뚱한 상품이 걸리므로 계열 검색어로 다시 모아 성분을 확인한다)
     if _detect_ingredient_family(text) is not None:
         family_parsed = _parse_family_query(text)
@@ -979,40 +1382,49 @@ def lookup_medicine_message(text: Any, dk_client: Any) -> dict | None:
             return None
         return _lookup_family(family_parsed, dk_client)
 
+    # ② 배달K 실시간 상품명 검색
     parsed = parse_medicine_query(text)
+    if parsed is not None:
+        tokens = parsed["tokens"]
+        matched = _match_products(_search_items(dk_client, parsed["query"]), tokens)
+
+        # '타이레놀정'·'타이레놀 시럽'처럼 제형 접미사가 붙어 검색이 안 되면 접미사를 떼고 한 번 더 찾는다.
+        if not matched and parsed["dosage_suffix"] and parsed["base_query"]:
+            matched = _match_products(_search_items(dk_client, parsed["base_query"]), parsed["base_tokens"])
+
+        if matched:
+            # 제형 접미사('정'·'시럽')를 뗀 검색어로 찾았으면 이름 정리 기준도 그 기본 이름으로 맞춘다.
+            display_tokens = parsed["base_tokens"] if parsed["dosage_suffix"] else tokens
+            category_products = _group_category_products(matched, display_tokens)
+            return {
+                "found": True,
+                "code": CODE_FOUND,
+                "reply": build_found_reply(category_products),
+                "categories": [group["category"] for group in category_products],
+                "category_products": category_products,
+                "matched_products": [str(item.get("name") or "") for item in matched],
+                "query": parsed["query"],
+            }
+
+    # ③ 배달K 실시간 카테고리명 문구 매칭 · ④ 전체메뉴 설명글 인덱스 매칭
+    category_terms = _parse_category_terms(text)
+    if category_terms is not None:
+        category_result = _lookup_category_name(category_terms, dk_client)
+        if category_result is not None:
+            return category_result
+        description_result = _lookup_menu_description(category_terms, dk_client)
+        if description_result is not None:
+            return description_result
+
     if parsed is None:
         return None
-    compact = parsed["compact"]
-    tokens = parsed["tokens"]
 
-    matched = _match_products(_search_items(dk_client, parsed["query"]), tokens)
-
-    # '타이레놀정'·'타이레놀 시럽'처럼 제형 접미사가 붙어 검색이 안 되면 접미사를 떼고 한 번 더 찾는다.
-    if not matched and parsed["dosage_suffix"] and parsed["base_query"]:
-        matched = _match_products(_search_items(dk_client, parsed["base_query"]), parsed["base_tokens"])
-
-    categories = _ordered_categories(matched)
-    if categories and _is_category_question(categories, compact):
-        return None  # 카테고리 자체를 물은 질문은 직원 답변 대기로
-    if categories:
-        # 제형 접미사('정'·'시럽')를 뗀 검색어로 찾았으면 이름 정리 기준도 그 기본 이름으로 맞춘다.
-        display_tokens = parsed["base_tokens"] if parsed["dosage_suffix"] else tokens
-        category_products = _group_category_products(matched, display_tokens)
-        return {
-            "found": True,
-            "code": CODE_FOUND,
-            "reply": build_found_reply(category_products),
-            "categories": [group["category"] for group in category_products],
-            "category_products": category_products,
-            "matched_products": [str(item.get("name") or "") for item in matched],
-            "query": parsed["query"],
-        }
-
-    # 배달K 에서 찾지 못했다 — 미보유로 단정해도 되는 경우에만 '없습니다'로 답한다.
+    # ⑤ 배달K 에서 찾지 못했다 — 미보유로 단정해도 되는 경우에만 '없습니다'로 답한다.
     #  1) 상품 문의 표현(있나요/있어요/파나요/취급/재고/가격/얼마 등)이 있는 경우
     #  2) 제형 접미사로 끝나는 약 이름(예: '없는신약정')
     #  3) 알려진 미보유 약 이름(졸피뎀 등)
     # 그 밖의 짧은 단어는 직원 답변 대기로 넘긴다 (오탐 방지).
+    compact = parsed["compact"]
     known_unavailable = any(name in compact for name in _KNOWN_UNAVAILABLE_NAMES)
     if parsed["has_marker"] or parsed["dosage_suffix"] or known_unavailable:
         return {

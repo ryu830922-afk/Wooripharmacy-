@@ -1322,10 +1322,14 @@
       if (plain) {
         return '<strong class="lookup-cat-emph">' + plain[1].trim() + "</strong>" + plain[2] + out.slice(plain[0].length);
       }
+      // '• 카테고리명' (콜론 없이 카테고리명만 있는 목록 줄) → 줄 전체를 진한 검은 볼드로
+      if (out.trim() && out.indexOf("<button") === -1) {
+        return '<strong class="lookup-cat-emph">' + out + "</strong>";
+      }
       return out;
     }
-    // 한 줄 안내: '전체메뉴에 카테고리 {카테고리명} 클릭하시면 ...' / '... 에서 보시고 ...' (조제약 안내)
-    return out.replace(/(카테고리\s+)(.+?)(\s*(?:클릭하시면|에서\s*보시고))/, function (_m, pre, cat, post) {
+    // 한 줄 안내: '전체메뉴에 카테고리 {카테고리명} 클릭하시면 ...' / '... 에서 보시고 ...' / '... 에서 확인하시면 ...' (조제약·카테고리 안내)
+    return out.replace(/(카테고리\s+)(.+?)(\s*(?:클릭하시면|에서\s*보시고|에서\s*확인하시면))/, function (_m, pre, cat, post) {
       return pre + '<strong class="lookup-cat-emph">' + cat.trim() + "</strong>" + post;
     });
   }
@@ -4187,7 +4191,7 @@
 
   // ---- welcome ----
   function addWelcome() {
-    let text = "안녕하세요! 우리약국(호치민) 주문 도우미입니다. 💊\n\n" +
+    let text = "안녕하세요! 우리약국(호치민)은 한국인이 운영하고 있는 약국입니다 💊\n\n" +
       "✌️주문방법✌️\n" +
       "- 전체메뉴에서 필요한 약 주문\n" +
       "- 약국 직원 상담 통해 주문 (상담요청이 많을 시 답변이 다소 늦어질수 있는점 참고 부탁드립니다)\n" +

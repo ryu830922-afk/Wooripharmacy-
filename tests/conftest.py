@@ -37,6 +37,7 @@ import ai_chat  # noqa: E402
 import ai_settings  # noqa: E402
 import chat_sessions  # noqa: E402
 import delivery_fee  # noqa: E402
+import medicine_lookup  # noqa: E402
 import orders as orders_mod  # noqa: E402
 import server  # noqa: E402
 import shop_policy  # noqa: E402
@@ -2533,7 +2534,16 @@ def _clean_state(client):
     server._PRODUCT_GUIDE_CACHE.clear()
     delivery_fee.clear_geocode_cache()
     delivery_fee.clear_road_distance_cache()
+    # 전체메뉴 설명 인덱스: 테스트에서는 자동 백그라운드 스캔(새 스레드) 없이 깨끗하게 시작
+    medicine_lookup.reset_menu_index()
+    _old_auto_warm = medicine_lookup.MENU_INDEX_AUTO_WARM
+    _old_scan_delay = medicine_lookup.MENU_INDEX_SCAN_DELAY
+    medicine_lookup.MENU_INDEX_AUTO_WARM = False
+    medicine_lookup.MENU_INDEX_SCAN_DELAY = 0.0
     yield
+    medicine_lookup.MENU_INDEX_AUTO_WARM = _old_auto_warm
+    medicine_lookup.MENU_INDEX_SCAN_DELAY = _old_scan_delay
+    medicine_lookup.reset_menu_index()
     server.ai_settings_store.reset()
     server.delivery_zones_store.reset()
     server.chat_session_store.reset()

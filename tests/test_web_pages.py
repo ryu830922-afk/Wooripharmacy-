@@ -428,8 +428,9 @@ def test_chat_welcome_message_shows_order_method_guide(client):
     start = html.index("function addWelcome()")
     end = html.index("// ---- events ----", start)
     welcome = html[start:end]
-    # 맨 위 인사는 유지
-    assert 'let text = "안녕하세요! 우리약국(호치민) 주문 도우미입니다. 💊\\n\\n" +' in welcome
+    # 맨 위 인사 — 2026-12-23 연욱님 요청으로 첫 줄 변경 (한국인이 운영하는 약국 안내)
+    assert 'let text = "안녕하세요! 우리약국(호치민)은 한국인이 운영하고 있는 약국입니다 💊\\n\\n" +' in welcome
+    assert "주문 도우미입니다" not in welcome
     # 빨간 동그라미에 있던 이전 중간 안내 문구는 빠졌다
     assert "약 이름이나 증상을 말해 주시면" not in welcome
     assert "실시간 가격·재고를 확인해 드려요" not in welcome
