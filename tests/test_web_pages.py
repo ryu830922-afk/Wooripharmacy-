@@ -496,10 +496,10 @@ def test_chat_add_to_order_mode_banner_preview_and_api(client):
     assert 'id="menuAddBanner"' in html and 'id="drawerAddBanner"' in html
     assert 'id="addOrderPreview"' in html and 'id="addOrderError"' in html
     assert 'class="add-order-preview hidden"' in html
-    # 배너 문구·남은 시간
+    # 배너 문구 — 🕒 카운트다운은 숨기고 '추가 약 구매 진행 중 (고르는 동안 주문 가능)' 만 표시
     banner = html[html.index("function renderAddModeBanner(box, remaining)"):html.index("function updateAddModeBanners(remainingOverride)")]
-    assert '"에 추가 약 구매 중 · 남은 시간 "' in banner
-    assert "formatTrackerRemaining(remaining)" in banner
+    assert '"➕ 주문번호 " + addToOrder.orderNo + "에 추가 약 구매 진행 중 (고르는 동안 주문 가능)"' in banner
+    assert "남은 시간" not in banner
     # 모드 해제·만료
     clear = html[html.index("function clearAddToOrderMode(msg)"):html.index("function cancelAddToOrder()")]
     assert "addToOrder = null;" in clear

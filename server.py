@@ -3520,6 +3520,93 @@ async def api_ack_arrival(request: Request) -> Response:
     })
 
 
+@mcp.custom_route("/api/orders/{order_id}/start-add-items", methods=["POST"])
+async def api_start_add_order_items(request: Request) -> Response:
+    """🕒 '추가 약 구매' 버튼을 누른 순간 — 고르는 동안(유예 5분)에는 10분 창이 지나도 계속 주문할 수 있게 마감을 연장한다.
+
+    입력: {token} (또는 ?token=...). token 은 주문 생성 시 받은 order_token.
+    접수 대기(pending)·준비 중(preparing)이고 현재 마감이 아직 남아 있을 때만 허용 —
+    이미 배달 출발·포장 완료·완료·취소 상태면 409 invalid_status_transition, 이미 마감했으면 409 add_window_expired.
+    응답: {ok: true, grace_until, remaining_seconds, order: _public_order(order)}
+    """
+    order_id = request.path_params.get("order_id", "")
+    payload = await _read_json_object(request) or {}
+    token = str(payload.get("token") or "").strip() or request.query_params.get("token", "")
+    order = await run_in_threadpool(order_store.get_order, order_id, token=token)
+    if order is None:
+        return JSONResponse(
+            {"ok": False, "code": "not_found", "error": "주문을 찾을 수 없습니다. 주문번호와 토큰을 확인해 주세요."},
+            status_code=404,
+        )
+    # 🚫 주문 차단된 전화번호의 주문에는 약을 추가할 수 없다.
+    try:
+        blocked = await run_in_threadpool(order_store.is_customer_blocked, order.get("phone"))
+    except Exception as exc:  # noqa: BLE001
+        log.warning("주문 차단 여부 조회 실패(무시): %s", exc)
+        blocked = False
+    if blocked:
+        return _blocked_customer_response()
+    try:
+        out = await run_in_threadpool(order_store.start_add_items, order_id, token)
+    except orders.OrderError as exc:
+        return JSONResponse(
+            {"ok": False, "code": exc.code, "error": exc.message, "message": exc.message},
+            status_code=exc.status_code,
+        )
+    updated = out["order"]
+    return JSONResponse(
+        {
+            "ok": True,
+            "order_id": order_id,
+            "grace_until": out["grace_until"],
+            "remaining_seconds": out["remaining_seconds"],
+            "order": _public_order(updated),
+            "server_time": now_iso(),
+        }
+    )
+
+
+@mcp.custom_route("/api/orders/{order_id}/close-add-items", methods=["POST"])
+async def api_close_add_order_items(request: Request) -> Response:
+    """✕ 추가 약 구매 종료 — 구매를 마쳤거나(add-items 성공) 구매하지 않고 메뉴/장바구니에서 나올 때 add_items_closed=1 로 기록한다.
+
+    입력: {token} (또는 ?token=...). token 은 주문 생성 시 받은 order_token.
+    이후 add_items·start_add_items 는 409 add_items_closed 로 차단된다. 응답: {ok: true, add_items_closed: true, order: _public_order(order)}
+    """
+    order_id = request.path_params.get("order_id", "")
+    payload = await _read_json_object(request) or {}
+    token = str(payload.get("token") or "").strip() or request.query_params.get("token", "")
+    order = await run_in_threadpool(order_store.get_order, order_id, token=token)
+    if order is None:
+        return JSONResponse(
+            {"ok": False, "code": "not_found", "error": "주문을 찾을 수 없습니다. 주문번호와 토큰을 확인해 주세요."},
+            status_code=404,
+        )
+    try:
+        blocked = await run_in_threadpool(order_store.is_customer_blocked, order.get("phone"))
+    except Exception as exc:  # noqa: BLE001
+        log.warning("주문 차단 여부 조회 실패(무시): %s", exc)
+        blocked = False
+    if blocked:
+        return _blocked_customer_response()
+    try:
+        updated = await run_in_threadpool(order_store.close_add_items, order_id, token)
+    except orders.OrderError as exc:
+        return JSONResponse(
+            {"ok": False, "code": exc.code, "error": exc.message, "message": exc.message},
+            status_code=exc.status_code,
+        )
+    return JSONResponse(
+        {
+            "ok": True,
+            "order_id": order_id,
+            "add_items_closed": True,
+            "order": _public_order(updated),
+            "server_time": now_iso(),
+        }
+    )
+
+
 @mcp.custom_route("/api/orders/{order_id}/add-items", methods=["POST"])
 async def api_add_order_items(request: Request) -> Response:
     """➕ 약 추가 — 주문 후 10분 이내에 기존 주문에 약을 합산하고 배달비를 자동 재계산한다.
@@ -4095,6 +4182,60 @@ async def admin_order_estimate_eta(request: Request) -> Response:
             "eta_minutes": result.get("eta_minutes"),
             "distance_km": result.get("distance_km"),
             "source": result.get("source") or "none",
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@mcp.custom_route("/api/admin/orders/{order_id}/mirror", methods=["GET"])
+async def admin_order_mirror(request: Request) -> Response:
+    """👁 사장님 '손님 화면 보기' — 주문에 연결된 손님 /chat 세션의 실제 화면 데이터(주문 + 채팅 내역).
+
+    관리자 세션 필수(무인증 401 · 없는 주문 404).
+    반환: {"ok": true, "order": _admin_order(...), "session_id": ..., "messages": [...], "staff_takeover": bool}
+    messages 는 손님이 실제로 보고 있는 /chat 세션의 대화(user/assistant/staff) 그대로이고,
+    ?after_id=N 이면 id > N 인 새 메시지만 돌려준다(3초 폴링용).
+    """
+    if not _admin_authed(request):
+        return _unauthorized()
+    order_id = request.path_params.get("order_id", "")
+    try:
+        order = await run_in_threadpool(order_store.get_order, order_id)
+    except Exception:  # noqa: BLE001 - 조회 실패도 없는 주문(404)으로 안내
+        order = None
+    if order is None:
+        return JSONResponse(
+            {"ok": False, "code": "not_found", "error": "주문을 찾을 수 없습니다."},
+            status_code=404,
+        )
+    raw_after = request.query_params.get("after_id") or "0"
+    try:
+        after_id = max(0, int(raw_after))
+    except (TypeError, ValueError):
+        return JSONResponse(
+            {"ok": False, "code": "invalid_after_id", "error": "after_id 형식이 올바르지 않습니다."},
+            status_code=400,
+        )
+    session_id = str(order.get("session_id") or "").strip()
+    messages: list = []
+    staff_takeover = False
+    if session_id:
+        try:
+            session = await run_in_threadpool(chat_session_store.get_session, session_id)
+            staff_takeover = bool(session and session["staff_takeover"])
+            messages = await run_in_threadpool(chat_session_store.messages, session_id, after_id)
+        except Exception as exc:  # noqa: BLE001 - 채팅 세션 조회 실패가 주문 미러를 막지 않는다
+            log.warning("미러 채팅 세션 조회 실패(무시): %s", exc)
+    return JSONResponse(
+        {
+            "ok": True,
+            "order_id": order_id,
+            "order": _admin_order(order),
+            "session_id": session_id,
+            "staff_takeover": staff_takeover,
+            "messages": messages,
+            "last_message_id": messages[-1]["id"] if messages else after_id,
+            "server_time": now_iso(),
         },
         headers={"Cache-Control": "no-store"},
     )

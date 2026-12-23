@@ -347,6 +347,12 @@
     transform: translateY(2px) scale(.99);
     box-shadow: 0 1px 4px rgba(15,118,110,.3); animation: none;
   }
+  /* 🚚 배달 출발·포장 완료 상태 — [📋 전체메뉴보기] 비활성화(회색) + 반짝임·맥박 정지 */
+  .menu-open-btn:disabled, .menu-open-btn.menu-blocked {
+    background: #cbd5e1; color: #64748b; cursor: default;
+    box-shadow: none; animation: none;
+  }
+  .menu-open-btn:disabled::after, .menu-open-btn.menu-blocked::after { display: none; }
   @media (prefers-reduced-motion: reduce) {
     .menu-open-btn, .menu-open-btn::after, .menu-hint-badge { animation: none !important; }
   }
@@ -931,6 +937,23 @@
   .lookup-field input:focus { border-color: var(--teal); box-shadow: 0 0 0 3px rgba(15,118,110,.12); }
   .lookup-error { color: var(--red); font-size: 12.5px; font-weight: 700; margin-top: 6px; }
 
+  /* 👁 사장님 '손님 화면 보기' 미러 모드 (/chat?admin_order=WR-...) — 손님 화면 그대로 + 상단 배지·주문판 돌아가기 */
+  .mirror-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 8px 12px; background: #fef3c7; border-bottom: 1.5px solid #f59e0b; color: #92400e;
+    font-size: 12.5px; font-weight: 800; line-height: 1.35;
+  }
+  .mirror-badge { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mirror-back {
+    flex: 0 0 auto; text-decoration: none; color: #92400e; background: #fff;
+    border: 1px solid #f59e0b; border-radius: 8px; padding: 5px 9px; font-weight: 800; font-size: 12px; white-space: nowrap;
+  }
+  /* 미러 모드에서는 손님 전용 주문 UI(전체메뉴·빠른질문·장바구니·사진첨부)를 숨긴다 — 하단 입력창은 사장님 직원 답장용 */
+  body.mirror-mode .menu-bar,
+  body.mirror-mode #quickChips,
+  body.mirror-mode #cartBtn,
+  body.mirror-mode #chatPhotoBtn { display: none !important; }
+
   @media (min-width: 720px) {
     .brand h1 { font-size: 17px; }
   }
@@ -952,6 +975,12 @@
       </button>
     </div>
   </header>
+
+  <!-- 👁 사장님 '손님 화면 보기' 미러 배지 — /chat?admin_order=WR-... 로 열었을 때만 보인다 -->
+  <div id="mirrorBar" class="mirror-bar hidden" role="status" aria-live="polite">
+    <span class="mirror-badge">👁 사장님 미러 보기 · <b id="mirrorOrderId">-</b> (손님 화면과 동일)</span>
+    <a id="mirrorBackLink" class="mirror-back" href="/admin">← 주문판</a>
+  </div>
 
   <div id="apiBanner" class="banner warn hidden" role="status">
     ⚠️ AI 상담이 아직 설정되지 않았어요 — 운영자가 <b>Render → Environment</b>에 <code>ANTHROPIC_API_KEY</code>를 등록하면 바로 대화할 수 있습니다.
@@ -1403,6 +1432,12 @@
 (function () {
   "use strict";
 
+  // 👁 사장님 '손님 화면 보기' 미러 모드 — /chat?admin_order=WR-... (관리자 세션 쿠키로만 허용 · 무인증은 일반 /chat 으로)
+  const MIRROR_ORDER_ID = (function () {
+    try { return String(new URLSearchParams(location.search || "").get("admin_order") || "").trim(); } catch (e) { return ""; }
+  })();
+  const MIRROR_MODE = !!MIRROR_ORDER_ID;
+
   const STATUS_LABELS = {
     pending: "접수 대기",
     preparing: "준비 중",
@@ -1570,6 +1605,10 @@
   let tracker = { orderId: null, token: null, order: null, timer: null, addTimer: null, finishedNotified: new Set(), lastArrivedAt: "", lastNotifiedStatus: "", notifiedKeys: new Set(), lastManualPingCount: null, lastArrivalNotice5m: null, lastArrivalPing7m: null, lastArrivalNotice10m: null };
   // 🔒 사장님 전용 상태 버튼 — /api/admin/me 의 authenticated 가 true 일 때만 노출 (일반 손님은 hidden 그대로)
   let adminSession = { isAdmin: false, checked: false, busy: false, driverPlates: [], driverPlatesLoaded: false, driverPlateSaving: "" };
+  // 👁 사장님 '손님 화면 보기' 미러 모드 상태 — 손님 화면과 동일한 카드·말풍선을 3초마다 미러링한다 (손님 localStorage 비오염)
+  let mirror = { active: false, orderId: "", sessionId: "", pollBusy: false, sending: false, timer: null };
+  // 🕒 '추가 약 구매' 버튼을 누른 순간 서버 유예(5분)를 요청하는 중인지
+  let addStartBusy = false;
   // 🛵 배달 출발 — 도착 예정 시간(분) 확인 모달 상태 (사장님 전용)
   const deliverEta = { orderId: "", busy: false, seq: 0, plate: "" };
   // 🛡️ 화면 꺼짐 방지(Screen Wake Lock) · 🔔 도착 알림(Notification+차임+진동) 상태
@@ -1892,6 +1931,7 @@
   }
   // 🧹 배달 완료 순간 — 다음 /chat 접속 때 새 세션으로 시작하도록 플래그를 남긴다.
   function setResetSessionOnLoad() {
+    if (mirror.active) return;   // 👁 미러 모드에서는 손님 브라우저의 리셋 플래그(localStorage)를 건드리지 않는다
     try { localStorage.setItem(RESET_SESSION_FLAG_KEY, "1"); } catch (e) { /* ignore */ }
   }
   function takeResetSessionFlag() {
@@ -1903,6 +1943,7 @@
   }
   // 🧹 이전 주문의 채팅·트래커·예약·장바구니 잔재를 브라우저 화면에서만 정리하고 새 세션으로 시작한다 (서버 DB 는 그대로 보관).
   function resetToFreshSession(opts) {
+    if (mirror.active) return;   // 👁 미러 모드에서는 세션 회전·localStorage 정리를 하지 않는다
     const options = opts || {};
     if (tracker.timer) clearInterval(tracker.timer);
     tracker.timer = null;
@@ -2022,11 +2063,38 @@
       btn.classList.toggle("locked", busy);
       btn.setAttribute("aria-disabled", busy ? "true" : "false");
     });
+    // 🚚 배달 출발·포장 완료 상태면 [📋 전체메뉴보기] 비활성화 + '여기를 눌러 주문하세요 ↓' 배지 숨김
+    syncMenuOrderButton();
+  }
+
+  // 🚚 배달 출발·포장 완료 상태 — 전체메뉴보기 버튼을 회색으로 비활성화하고 말풍선 배지도 숨긴다.
+  // 완료·취소로 종료되거나 활성 주문이 없으면 즉시 다시 활성화 (pending·preparing 은 '추가 약 구매'가 가능하므로 열어 둔다)
+  function isMenuBlockedByOrder() {
+    if (mirror.active) return false;
+    if (!tracker.orderId || !tracker.order) return false;
+    const status = String(tracker.order.status || "");
+    return status === "delivering" || status === "ready_for_pickup";
+  }
+  function syncMenuOrderButton() {
+    const btn = $("openMenuBtn");
+    if (!btn) return;
+    const blocked = isMenuBlockedByOrder();
+    btn.disabled = blocked;
+    btn.classList.toggle("menu-blocked", blocked);
+    btn.title = blocked ? "배달 출발 후에는 메뉴 주문을 이용할 수 없어요" : "";
+    btn.setAttribute("aria-disabled", blocked ? "true" : "false");
+    const badge = $("menuHintBadge");
+    if (blocked) {
+      if (badge) badge.classList.add("hidden");
+    } else if (!mirror.active) {
+      applyMenuHintState();   // 주문 종료·취소·없음 — 세션에 이미 숨겼으면 그대로 숨김
+    }
   }
 
   // 🛒 [지금 주문할게요] — 장바구니에 약이 있으면 바로 주문서(장바구니)를 열고,
   // 비어 있으면 안내한 뒤 [📋 전체메뉴보기] 모달을 연다. (예약 모드가 켜져 있으면 해제)
   function handleOrderNow() {
+    if (mirror.active) return;
     if (isOrderInProgress()) return;
     if (scheduledFor) clearSchedule(true);
     if (cart.length) { openDrawer(); return; }
@@ -2038,6 +2106,7 @@
   // 📅 [예약주문] — 예약 날짜·시간 선택 모달을 연다.
   // (영업·배달 가능 시간 외에는 예약주문도 받지 않으므로 안내만 띄우고 모달을 열지 않는다)
   function openScheduleModal() {
+    if (mirror.active) return;
     if (isOrderInProgress()) return;
     const modal = $("scheduleOrderModal");
     if (!modal) return;
@@ -2167,6 +2236,7 @@
   // 👋 [다음에 주문할게요] — 주문 없이 나가면 세션을 종료(closed=1)하고 채팅창에 '주문 종료' 안내를 띄운다.
   // (나중에 다시 메시지를 보내면 서버가 세션을 다시 열어 새 문의로 이어진다)
   async function leaveChat() {
+    if (mirror.active) return;
     if (leavingChat) return;
     if (isOrderInProgress()) return;
     if (scheduledFor) clearSchedule(true);
@@ -2983,6 +3053,12 @@
   }
 
   function openMenu() {
+    if (mirror.active) return;
+    // 🚚 배달 출발·포장 완료 상태면 전체메뉴보기 비활성화 — 클릭해도 열리지 않는다
+    if (isMenuBlockedByOrder()) {
+      toast("배달 출발 후에는 메뉴 주문을 이용할 수 없어요");
+      return;
+    }
     hideMenuHint();
     $("menuModal").classList.remove("hidden");
     document.body.style.overflow = "hidden";
@@ -2993,10 +3069,18 @@
   }
 
   function closeMenu() {
+    // ✕ 구매하지 않고 전체메뉴에서 나오면 추가 약 구매 종료 — 단, 바로 이어서 장바구니를 여는 이동(메뉴→장바구니)은 예외
     menuView.token++;
     menuJumpSeq++;
     $("menuModal").classList.add("hidden");
     document.body.style.overflow = "";
+    if (addToOrder) {
+      setTimeout(() => {
+        if (!addToOrder) return;
+        if (!$("cartDrawer").classList.contains("hidden")) return;   // 메뉴 → 장바구니로 이동한 경우
+        exitAddToOrderWithoutPurchase();
+      }, 0);
+    }
   }
 
   function setMenuSub(text) { $("menuSub").textContent = text || ""; }
@@ -3139,6 +3223,12 @@
 
   // 말풍선 속 카테고리명 클릭 → 전체메뉴 모달을 열고 그 카테고리 상품 목록으로 바로 진입
   async function openMenuCategoryByName(rawName) {
+    if (mirror.active) return;
+    // 🚚 배달 출발·포장 완료 상태면 전체메뉴보기 비활성화 — 말풍선 속 카테고리 버튼도 열지 않는다
+    if (isMenuBlockedByOrder()) {
+      toast("배달 출발 후에는 메뉴 주문을 이용할 수 없어요");
+      return;
+    }
     const name = String(rawName || "").trim();
     const seq = ++menuJumpSeq;
     openMenu();                       // 툴팁 배지 숨김 + 모달 열기 + 카테고리 목록 최신화
@@ -3449,6 +3539,10 @@
   }
 
   async function sendMessage(text, options) {
+    if (mirror.active) {
+      toast("👁 손님 화면 미러 보기에서는 손님 대신 메시지를 보낼 수 없어요. 아래 입력창에서 직원 답장을 보내세요.");
+      return;
+    }
     const message = String(text || "").trim();
     const photo = chatPhoto;
     const isQuickReply = !!(options && options.quickReply) && !photo;
@@ -3657,6 +3751,7 @@
     } catch (e) { cart = []; }
   }
   function saveCart() {
+    if (mirror.active) return;   // 👁 미러 모드에서는 사장님 브라우저의 장바구니(localStorage)를 건드리지 않는다
     try { localStorage.setItem(CART_KEY, JSON.stringify(cart)); } catch (e) { /* ignore */ }
   }
   // 🏢 건물명 또는 동/호수 — 새로고침해도 유지되도록 localStorage 에 저장·복원한다.
@@ -3679,6 +3774,7 @@
   function cartSubtotal() { return cart.reduce((s, it) => s + unitPriceOf(it) * Number(it.qty || 0), 0); }
 
   function addToCart(item) {
+    if (mirror.active) { toast("👁 손님 화면 미러 보기에서는 장바구니를 바꿀 수 없어요."); return; }
     const key = cartKey(item);
     const existing = cart.find((it) => cartKey(it) === key);
     if (existing) {
@@ -3857,6 +3953,8 @@
     $("drawerBackdrop").classList.add("hidden");
     $("cartDrawer").classList.add("hidden");
     document.body.style.overflow = "";
+    // ✕ 구매하지 않고 장바구니(주문서)를 닫으면 추가 약 구매 종료
+    if (addToOrder) exitAddToOrderWithoutPurchase();
   }
 
   // ---- 배달비 자동 계산 (주소 지오코딩 · 지도 핀) ----
@@ -5026,12 +5124,14 @@
         const code = data && data.code;
         const msg = (data && (data.message || data.error)) || "추가 약 구매에 실패했어요. 잠시 후 다시 시도해 주세요.";
         if (code === "add_window_expired") { expireAddToOrder(); return; }
+        // ✕ 이미 종료된 추가 약 구매 — 서버 409 안내를 보여 주고 추가 약 구매 모드를 끝낸다
+        if (code === "add_items_closed") { expireAddToOrder(msg); return; }
         // 🚚 배달 출발·포장 완료 등으로 마감된 주문 — 서버 409 안내를 보여 주고 추가 약 구매 모드를 끝낸다
         if (code === "invalid_status_transition") { expireAddToOrder(msg); return; }
         showAddOrderError(msg);
         return;
       }
-      const updatedOrder = data.order || null;
+      let updatedOrder = data.order || null;
       const bd = data.breakdown || {};
       cart = [];
       saveCart();
@@ -5042,6 +5142,11 @@
       resetAddOrderUI();
       renderCart();
       closeDrawer();
+      // ✕ 구매 완료 — 서버에 '추가 약 구매 종료'(add_items_closed=1)를 기록하고 카운트다운을 끄다
+      const closedOrder = await closeAddItemsOnServer(mode.orderNo, mode.token);
+      if (closedOrder) updatedOrder = closedOrder;
+      else if (updatedOrder) updatedOrder = Object.assign({}, updatedOrder, { add_items_closed: true });
+      stopTrackerAddTimer();
       const fee = Number(bd.delivery_fee || 0);
       const isPickup = !!updatedOrder && updatedOrder.order_type === "pickup";
       const feeText = fee > 0 ? fmtVnd(fee) : (isPickup ? "0동 (포장·방문예약)" : "0동 (무료 적용!)");
@@ -5100,7 +5205,7 @@
   function updateWakeLockBadge() {
     const badge = $("wakeLockBadge");
     if (!badge) return;
-    if (!wakeLockSupported() || !hasActiveTrackedOrder()) {
+    if (mirror.active || !wakeLockSupported() || !hasActiveTrackedOrder()) {
       badge.classList.add("hidden");
       return;
     }
@@ -5141,6 +5246,7 @@
     updateWakeLockBadge();
   }
   function updateWakeLock() {
+    if (mirror.active) { releaseWakeLock(); return; }   // 👁 미러 모드에서는 화면 꺼짐 방지를 켜지 않는다
     if (shouldKeepScreenOn()) requestWakeLock();
     else releaseWakeLock();
     updateWakeLockBadge();
@@ -5237,6 +5343,7 @@
     }
   }
   function fireOrderAlert(title, body, tag) {
+    if (mirror.active) return;   // 👁 미러 모드에서는 알림음·진동 없이 손님 화면만 보여 준다
     const key = String(tag || title);
     if (tracker.notifiedKeys.has(key)) return;   // 중복 울림 방지 — 같은 알림은 1회만
     tracker.notifiedKeys.add(key);
@@ -5246,6 +5353,7 @@
   }
   // 🔔 사장님이 주문판에서 보낸 도착 알림(manual_arrival_ping_count 증가) — 소리·진동·카드 안내로 알린다
   function fireManualArrivalPing(orderId, count, pingAt) {
+    if (mirror.active) return;   // 👁 미러 모드에서는 소리·진동 없이 화면만 갱신한다
     playPingChime();
     vibratePing();
     showBrowserNotification("🔔 약국에서 도착 알림을 보냈어요!", "주문번호 " + orderId + " — 지금 확인해 주세요.", orderId + ":manual-ping:" + count);
@@ -5261,6 +5369,7 @@
   const ARRIVAL_7M_TOAST = "🔔 배달기사 도착 후 7분이 지났습니다 — 10분째 무응답 시 배달주문이 취소됩니다. 지금 확인해 주세요!";
   const ARRIVAL_10M_TOAST = "🚨 10분째 무응답으로 인해 배달 주문 취소하겠습니다. 재주문 시 배달료 추가 청구됩니다.";
   function fireArrivalAutoAlert(orderId, stage) {
+    if (mirror.active) return;   // 👁 미러 모드에서는 알림음 없이 화면만 보여 준다
     const key = orderId + ":arrival-auto:" + stage;
     if (tracker.notifiedKeys.has(key)) return;
     tracker.notifiedKeys.add(key);
@@ -5307,7 +5416,7 @@
     box.classList.add("ringing");
   }
   function checkOrderAlertTransitions(order) {
-    if (!order) return;
+    if (mirror.active || !order) return;   // 👁 미러 모드에서는 사장님 쪽 알림음을 울리지 않는다
     const orderId = String(order.order_id || tracker.orderId || "");
     const arrivedAt = String(order.driver_arrived_at || "").trim();
     if (arrivedAt && arrivedAt !== tracker.lastArrivedAt) {
@@ -5401,6 +5510,7 @@
   }
 
   async function ackDriverArrivalFromBubble(btn) {
+    if (mirror.active) { toast("👁 손님 화면 미러 보기에서는 손님이 직접 확인합니다."); return; }
     if (!btn || btn.disabled || btn.dataset.busy) return;
     if (!arrivalAckState().canAck) return;
     const orderId = tracker.orderId;
@@ -5437,6 +5547,7 @@
 
   // 👋 기사 도착 확인 ('확인했어요') — 5분 미응답 경고를 바로 해제한다
   async function ackDriverArrival() {
+    if (mirror.active) { toast("👁 손님 화면 미러 보기에서는 손님이 직접 확인합니다."); return; }
     if (!tracker.orderId || !tracker.token) return;
     const btn = $("trArrivalAckBtn");
     if (btn) {
@@ -5476,6 +5587,7 @@
 
   // 📋 내 주문 — 진행 중 주문이 있으면 채팅창 안 인라인 진행 상태 카드로 스크롤(필요하면 다시 붙임), 없으면 전화번호로 내 주문 찾기 모달
   function openMyOrder() {
+    if (mirror.active) return;
     if (tracker.orderId && tracker.token && tracker.order && isActiveOrderStatus(tracker.order.status)) {
       mountTrackerCard({ silentScroll: true });
       renderTracker();
@@ -5553,6 +5665,7 @@
 
   // ---- order tracker ----
   function saveTracker() {
+    if (mirror.active) return;   // 👁 미러 모드에서는 사장님 브라우저의 주문 추적(localStorage)을 건드리지 않는다
     try {
       if (tracker.orderId && tracker.token) {
         localStorage.setItem(ORDER_KEY, JSON.stringify({ order_id: tracker.orderId, token: tracker.token }));
@@ -5872,12 +5985,37 @@
 
   // ⏱️ 약 추가 가능 시간 — 서버가 준 주문 시각(order.created_at) 기준으로 남은 시간(ms)을 계산한다.
   //    created_at 은 "2026-12-23T13:29:00+07:00" 형식이라 새로고침해도 남은 시간이 초기화되지 않는다.
+  //    🕒 add_items_grace_until(추가 약 구매 버튼을 누른 순간 서버가 연장한 5분 유예)이 있으면 그 시각까지가 마감이다.
+  function orderAddBaseDeadlineMs(order) {
+    const raw = order && order.created_at ? String(order.created_at).trim() : "";
+    if (!raw) return null;
+    const createdMs = Date.parse(raw.indexOf("T") >= 0 ? raw : raw.replace(" ", "T"));
+    if (!isFinite(createdMs)) return null;
+    return createdMs + ADD_MEDICINE_WINDOW_MS;
+  }
+  function orderAddGraceDeadlineMs(order) {
+    const raw = order && order.add_items_grace_until ? String(order.add_items_grace_until).trim() : "";
+    if (!raw) return null;
+    const graceMs = Date.parse(raw.indexOf("T") >= 0 ? raw : raw.replace(" ", "T"));
+    return isFinite(graceMs) ? graceMs : null;
+  }
+  function orderAddGraceActive(order) {
+    // [🕒 유예 진행 중] — 원래 10분 마감보다 뒤로 연장된 서버 유예가 아직 남아 있는 상태
+    const base = orderAddBaseDeadlineMs(order);
+    const grace = orderAddGraceDeadlineMs(order);
+    if (base == null || grace == null || grace <= base) return false;
+    return grace - (Date.now() + trackerServerOffsetMs) > 0;
+  }
   function orderAddRemainingMs(order) {
     const raw = order && order.created_at ? String(order.created_at).trim() : "";
     if (!raw) return null;
     const createdMs = Date.parse(raw.indexOf("T") >= 0 ? raw : raw.replace(" ", "T"));
     if (!isFinite(createdMs)) return null;
-    return createdMs + ADD_MEDICINE_WINDOW_MS - (Date.now() + trackerServerOffsetMs);
+    const base = createdMs + ADD_MEDICINE_WINDOW_MS;
+    // 🕒 add_items_grace_until(추가 약 구매 버튼을 누른 순간 서버가 연장한 5분 유예)이 있으면 그 시각까지가 마감이다.
+    const grace = orderAddGraceDeadlineMs(order);
+    const deadline = grace != null && grace > base ? grace : base;
+    return deadline - (Date.now() + trackerServerOffsetMs);
   }
 
   function trackerAddRemainingMs() {
@@ -5898,6 +6036,9 @@
 
   function startTrackerAddTimer() {
     stopTrackerAddTimer();
+    // ✕ 추가 약 구매 종료(또는 고르는 중) — 카운트다운을 다시 켜지 않는다 (새로고침·재접속 포함)
+    if (tracker.order && tracker.order.add_items_closed) { updateTrackerAddWindow(); return; }
+    if (addToOrder && addToOrder.orderNo === tracker.orderId) { updateTrackerAddWindow(); return; }
     tracker.addTimer = setInterval(updateTrackerAddWindow, 1000);
   }
 
@@ -5919,6 +6060,24 @@
       btn.textContent = "추가 약 구매";
       notice.textContent = addMedicineBlockedMessage(order);
       notice.classList.add("closed");
+      stopTrackerAddTimer();
+      return;
+    }
+    // ✕ 추가 약 구매 종료(구매 완료 · 구매하지 않고 나감) — 카운트다운 꺼짐 + 버튼 비활성화
+    if (order.add_items_closed) {
+      btn.disabled = true;
+      btn.textContent = "추가 약 구매가 종료되었어요";
+      notice.textContent = "";
+      notice.classList.remove("closed");
+      stopTrackerAddTimer();
+      return;
+    }
+    // 🕒 추가 약 구매 중(전체메뉴·장바구니에서 고르는 중) — 카운트다운 숨김 + '추가 약 구매 진행 중'
+    if (addToOrder && addToOrder.orderNo === tracker.orderId) {
+      btn.disabled = true;
+      btn.textContent = "추가 약 구매 진행 중";
+      notice.textContent = "";
+      notice.classList.remove("closed");
       stopTrackerAddTimer();
       return;
     }
@@ -5944,9 +6103,18 @@
     stopTrackerAddTimer();
   }
 
-  // '추가 약 구매' 클릭 — 상태·남은 시간을 한 번 더 확인한 뒤, 접수 대기·준비 중이고 10분 이내면 추가 약 구매 모드로 전체메뉴를 연다.
-  function handleTrackerAddMedicine() {
+  // '추가 약 구매' 클릭 — 카운트다운 즉시 숨김/중지 + 서버에 유예(5분)를 요청한 뒤, 접수 대기·준비 중이고 창이 남아 있으면 추가 약 구매 모드로 전체메뉴를 연다.
+  // 🕒 1분만 남았을 때 버튼을 눌러도 고르는 동안(5분 유예)에는 10분이 지나도 계속 주문할 수 있다.
+  async function handleTrackerAddMedicine() {
+    if (mirror.active) {
+      toast("👁 손님 화면 미러 보기에서는 주문을 바꿀 수 없어요. 사장님 주문판에서 처리해 주세요.");
+      return;
+    }
     if (!tracker.order || !addMedicineAllowedForStatus(tracker.order.status)) {
+      updateTrackerAddWindow();
+      return;
+    }
+    if (tracker.order.add_items_closed) {
       updateTrackerAddWindow();
       return;
     }
@@ -5955,7 +6123,39 @@
       updateTrackerAddWindow();
       return;
     }
-    enterAddToOrder();
+    if (addStartBusy) return;
+    addStartBusy = true;
+    // 🕒 버튼을 누른 순간 카운트다운 즉시 숨김/중지 + '추가 약 구매 진행 중'
+    stopTrackerAddTimer();
+    const startBtn = $("trAddBtn");
+    if (startBtn) { startBtn.disabled = true; startBtn.textContent = "추가 약 구매 진행 중"; }
+    try {
+      const resp = await fetch("/api/orders/" + encodeURIComponent(tracker.orderId) + "/start-add-items", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: tracker.token })
+      });
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok || !data || !data.ok) {
+        const code = data && data.code;
+        const msg = (data && (data.message || data.error)) || "추가 약 구매를 시작하지 못했어요. 잠시 후 다시 시도해 주세요.";
+        if (code === "add_window_expired" || code === "add_items_closed") { expireAddToOrder(msg); }
+        toast(msg);
+        return;
+      }
+      if (data.order) {
+        tracker.order = data.order;
+        if (addToOrder && addToOrder.orderNo === tracker.orderId) addToOrder.order = data.order;
+      }
+      applyTrackerTime(data.server_time);
+      renderTracker();
+      enterAddToOrder();
+    } catch (e) {
+      toast("네트워크 연결이 원활하지 않아요. 다시 시도해 주세요.");
+    } finally {
+      addStartBusy = false;
+      updateTrackerAddWindow();
+    }
   }
 
   // ---- ➕ 약 추가 모드 (주문 후 10분 이내) ----
@@ -5978,7 +6178,13 @@
         return;
       }
       const remaining = addToOrderRemainingMs();
-      if (remaining == null || remaining <= 0) { expireAddToOrder(); return; }
+      if (remaining == null) { expireAddToOrder(); return; }
+      if (remaining <= 0) {
+        // 🕒 서버 유예(add_items_grace_until)가 아직 유효하면 10분이 되어도 계속 고를 수 있다 — 유예까지 끝났을 때만 종료
+        if (orderAddGraceActive(addToOrder.order)) { updateAddModeBanners(0); return; }
+        expireAddToOrder();
+        return;
+      }
       updateAddModeBanners(remaining);
     }, 1000);
   }
@@ -5988,7 +6194,8 @@
     box.innerHTML = "";
     if (!addToOrder) { box.classList.add("hidden"); return; }
     box.classList.remove("hidden");
-    box.appendChild(el("span", "add-mode-text", "➕ 주문번호 " + addToOrder.orderNo + "에 추가 약 구매 중 · 남은 시간 " + formatTrackerRemaining(remaining)));
+    // 🕒 카운트다운은 숨기고 — 고르는 동안(서버 유예 5분) 계속 주문할 수 있는 '진행 중' 상태만 보여 준다
+    box.appendChild(el("span", "add-mode-text", "➕ 주문번호 " + addToOrder.orderNo + "에 추가 약 구매 진행 중 (고르는 동안 주문 가능)"));
     const cancel = el("button", "add-mode-cancel", "취소");
     cancel.type = "button";
     cancel.addEventListener("click", cancelAddToOrder);
@@ -6022,6 +6229,7 @@
   function enterAddToOrder() {
     if (!tracker.orderId || !tracker.token) return false;
     if (tracker.order && !addMedicineAllowedForStatus(tracker.order.status)) { updateTrackerAddWindow(); return false; }
+    if (tracker.order && tracker.order.add_items_closed) { updateTrackerAddWindow(); return false; }
     const remaining = trackerAddRemainingMs();
     if (remaining == null || remaining <= 0) { updateTrackerAddWindow(); return false; }
     addToOrder = {
@@ -6060,11 +6268,49 @@
   }
 
   function cancelAddToOrder() {
-    clearAddToOrderMode("");
+    // ✕ 구매하지 않고 취소 — 서버에 종료(add_items_closed=1)를 기록하고 카운트다운을 끈다
+    exitAddToOrderWithoutPurchase();
   }
 
   function expireAddToOrder(msg) {
     clearAddToOrderMode(msg || "주문 후 10분이 지나 추가 약 구매가 마감되었습니다.");
+  }
+
+  // ✕ 서버에 '추가 약 구매 종료' 기록 — add_items_closed=1. 카운트다운 즉시 종료 + 버튼 비활성화("추가 약 구매가 종료되었어요")
+  async function closeAddItemsOnServer(orderNo, token) {
+    if (!orderNo || !token) return null;
+    try {
+      const resp = await fetch("/api/orders/" + encodeURIComponent(orderNo) + "/close-add-items", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: token })
+      });
+      const data = await resp.json().catch(() => null);
+      if (resp.ok && data && data.ok) {
+        if (data.order && tracker.orderId === orderNo) {
+          tracker.order = data.order;
+          if (addToOrder && addToOrder.orderNo === orderNo) addToOrder.order = data.order;
+        }
+        return data.order || null;
+      }
+    } catch (e) { /* 종료 기록 실패해도 화면 정리는 계속한다 */ }
+    return null;
+  }
+
+  // ✕ 구매하지 않고 전체메뉴·장바구니에서 나오는 경우 — 카운트다운 즉시 종료 + 버튼 비활성화 + 서버 종료 기록
+  function exitAddToOrderWithoutPurchase(msg) {
+    if (!addToOrder) return false;
+    const mode = addToOrder;
+    clearAddToOrderMode(msg || "");
+    stopTrackerAddTimer();
+    if (tracker.order && tracker.orderId === mode.orderNo) {
+      tracker.order = Object.assign({}, tracker.order, { add_items_closed: true });
+      updateTrackerAddWindow();
+    }
+    closeAddItemsOnServer(mode.orderNo, mode.token).then(() => {
+      if (tracker.order && tracker.orderId === mode.orderNo) updateTrackerAddWindow();
+    });
+    return true;
   }
 
   function addOrderCombinedSubtotal() {
@@ -6273,7 +6519,7 @@
       summary.appendChild(el("div", "t-opt", "원래 금액: " + fmtVnd(order.original_total_vnd)));
     }
 
-    $("trMeta").textContent = "5초마다 자동으로 새로고침돼요" + (trackerCheckedAt ? " · 마지막 확인 " + trackerCheckedAt.slice(11) : "") + " · 주문 시각 " + String(order.created_at || "").replace("T", " ").slice(0, 16);
+    $("trMeta").textContent = (mirror.active ? "👁 사장님 미러 보기 · 3초마다 자동으로 새로고침" : "5초마다 자동으로 새로고침돼요") + (trackerCheckedAt ? " · 마지막 확인 " + trackerCheckedAt.slice(11) : "") + " · 주문 시각 " + String(order.created_at || "").replace("T", " ").slice(0, 16);
     updateTrackerArrival(order);
     updateTrackerTracking(order);
     updateAdminControls(order);
@@ -6740,11 +6986,14 @@
   // ---- events ----
   $("chatForm").addEventListener("submit", (ev) => {
     ev.preventDefault();
+    // 👁 미러 모드에서는 손님 메시지가 아니라 사장님(약국 직원) 답장으로 전송한다
+    if (mirror.active) { sendMirrorReply(); return; }
     sendMessage($("chatInput").value);
   });
   $("chatInput").addEventListener("keydown", (ev) => {
     if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
       ev.preventDefault();
+      if (mirror.active) { sendMirrorReply(); return; }
       sendMessage($("chatInput").value);
     }
   });
@@ -6780,10 +7029,11 @@
     openPhotoModal(img ? img.getAttribute("src") || "" : "");
   });
   $("quickChips").addEventListener("click", (ev) => {
+    if (mirror.active) return;
     const chip = ev.target.closest(".chip");
     if (chip) sendMessage(chip.textContent, { quickReply: true });
   });
-  $("cartBtn").addEventListener("click", openDrawer);
+  $("cartBtn").addEventListener("click", () => { if (mirror.active) return; openDrawer(); });
   $("drawerClose").addEventListener("click", closeDrawer);
   $("drawerBackdrop").addEventListener("click", closeDrawer);
   $("orderSubmit").addEventListener("click", submitOrder);
@@ -6824,6 +7074,7 @@
   });
   // 🚪 진행 중인 주문이 있으면 실수로 창을 닫거나 새로고침할 때 브라우저 기본 확인 창을 띄운다.
   window.addEventListener("beforeunload", (ev) => {
+    if (mirror.active) return;   // 👁 미러 모드에서는 창 닫기 경고를 띄우지 않는다
     if (!hasActiveTrackedOrder()) return;
     ev.preventDefault();
     ev.returnValue = "";
@@ -6846,6 +7097,7 @@
   $("openMenuBtn").addEventListener("click", openMenu);
   // 💬 안내 말풍선 안 빨간 [전체메뉴]·[📋 전체메뉴보기] 버튼을 눌러도 바로 전체메뉴 모달이 열린다 (button 이라 키보드 Enter/Space 도 기본 클릭)
   $("chatList").addEventListener("click", (ev) => {
+    if (mirror.active) return;   // 👁 미러 모드에서는 말풍선 안 메뉴 버튼으로 손님 주문 UI 를 열지 않는다
     const menuLink = ev.target && ev.target.closest ? ev.target.closest(".lookup-menu-emph, .menu-inline-btn") : null;
     if (menuLink) openMenu();
     // 말풍선 속 카테고리명을 누르면 전체메뉴 모달에서 그 카테고리 상품 목록으로 바로 이동
@@ -6854,6 +7106,7 @@
   });
   // ⌨️ 카테고리명(role="button") — Enter/Space 로도 해당 카테고리 상품 목록으로 이동
   $("chatList").addEventListener("keydown", (ev) => {
+    if (mirror.active) return;
     if (ev.key !== "Enter" && ev.key !== " ") return;
     if (ev.isComposing) return;
     const catLink = ev.target && ev.target.closest ? ev.target.closest(".lookup-cat-emph[data-cat]") : null;
@@ -6933,6 +7186,166 @@
     else if (!$("menuModal").classList.contains("hidden")) closeMenu();
   });
 
+  // ---- 👁 사장님 '손님 화면 보기' 미러 모드 (/chat?admin_order=WR-...) ----
+  // 관리자 세션 쿠키(GET /api/admin/me)로 확인된 사장님만 볼 수 있다. 미인증이면 주문·채팅을 전혀 불러오지 않고
+  // 즉시 일반 /chat 으로 보낸다. 손님 브라우저 상태(localStorage session_id·장바구니·주문 추적·리셋 플래그)는 건드리지 않는다.
+  function showMirrorBar(orderId) {
+    const bar = $("mirrorBar");
+    if (bar) bar.classList.remove("hidden");
+    const idNode = $("mirrorOrderId");
+    if (idNode) idNode.textContent = orderId || "-";
+    document.body.classList.add("mirror-mode");
+    applyMirrorComposer(false);
+  }
+
+  function applyMirrorComposer(noSession) {
+    const input = $("chatInput");
+    const send = $("sendBtn");
+    if (noSession) {
+      if (input) { input.disabled = true; input.placeholder = "이 주문에는 손님 채팅 세션이 연결되어 있지 않아요"; }
+      if (send) send.disabled = true;
+      return;
+    }
+    if (input) { input.disabled = false; input.placeholder = "손님에게 보낼 답장을 입력하세요 (약국 직원 · 사장님)"; }
+    if (send) { send.disabled = false; send.textContent = "답장"; }
+  }
+
+  function rememberMirrorMessage(m) {
+    if (!m || typeof m.id !== "number" || renderedIds.has(m.id)) return false;
+    rememberServerMessage(m);
+    if (m.role === "user") {
+      addMessage("user", m.text);
+    } else if (m.role === "staff") {
+      addMessage("staff", m.text);
+    } else if (m.role === "assistant") {
+      addMessage("assistant", m.text, m.products || [], null, !!m.show_delivery_fee_button, !!m.show_severe_symptom_button);
+      if (m.show_child_info_button) attachChildInfoButton();
+    }
+    return true;
+  }
+
+  function applyMirrorPayload(data, opts) {
+    const options = opts || {};
+    mirror.sessionId = String(data.session_id || "");
+    applyTrackerTime(data.server_time);
+    updateStaffTakeover(!!data.staff_takeover);
+    // 손님 화면과 동일한 말풍선을 먼저 그리고, 주문 진행 상태 카드를 채팅창 맨 아래에 붙인다
+    const msgs = Array.isArray(data.messages) ? data.messages : [];
+    let added = false;
+    msgs.forEach((m) => { if (rememberMirrorMessage(m)) added = true; });
+    if (data.order) {
+      tracker.orderId = String(data.order.order_id || mirror.orderId);
+      tracker.token = "";   // 손님 토큰 없음 — 손님 전용 동작(주문 추가·도착 확인·추적 폴링)은 차단된다
+      tracker.order = data.order;
+      mountTrackerCard({ silentScroll: true });
+      renderTracker();
+    }
+    if (options.scroll !== false && (added || options.initial)) scrollToBottom();
+    applyMirrorComposer(!mirror.sessionId);
+  }
+
+  async function loadMirrorOnce(initial) {
+    const url = "/api/admin/orders/" + encodeURIComponent(mirror.orderId) + "/mirror?after_id=" + encodeURIComponent(String(initial ? 0 : lastMessageId));
+    let resp;
+    try {
+      resp = await fetch(url, { credentials: "same-origin", cache: "no-store" });
+    } catch (e) { return; }
+    if (resp.status === 401) {
+      // 세션이 만료됐으면 더 이상 내용을 보여 주지 않고 일반 /chat 으로 보낸다
+      mirror.active = false;
+      if (mirror.timer) { clearInterval(mirror.timer); mirror.timer = null; }
+      try { location.replace("/chat"); } catch (e) { location.href = "/chat"; }
+      return;
+    }
+    if (resp.status === 404) {
+      if (mirror.timer) { clearInterval(mirror.timer); mirror.timer = null; }
+      const statusBox = $("trStatus");
+      if (statusBox) { statusBox.className = "status-cancelled"; statusBox.textContent = "주문을 찾을 수 없습니다."; }
+      return;
+    }
+    const data = await resp.json().catch(() => null);
+    if (!data || !data.ok) return;
+    applyMirrorPayload(data, { initial: !!initial });
+    if (initial) startTrackerAddTimer();
+  }
+
+  async function pollMirror() {
+    if (!mirror.active || mirror.pollBusy || document.hidden) return;
+    mirror.pollBusy = true;
+    try { await loadMirrorOnce(false); } finally { mirror.pollBusy = false; }
+  }
+
+  async function startMirrorMode() {
+    mirror.active = true;
+    mirror.orderId = MIRROR_ORDER_ID;
+    // 1) 관리자 인증 확인 — 미인증(일반 손님)이 URL 을 추측해 열어도 어떤 주문·채팅 내용도 불러오지 않는다
+    let authed = false;
+    try {
+      const resp = await fetch("/api/admin/me", { credentials: "same-origin", cache: "no-store" });
+      const data = resp.ok ? await resp.json().catch(() => null) : null;
+      authed = !!(data && data.ok && data.authenticated);
+    } catch (e) { authed = false; }
+    if (!authed) {
+      mirror.active = false;
+      try { location.replace("/chat"); } catch (e) { location.href = "/chat"; }
+      return;
+    }
+    adminSession.isAdmin = true;
+    adminSession.checked = true;
+    showMirrorBar(mirror.orderId);
+    loadAdminDriverPlates();
+    loadShop().catch(() => { /* ignore */ }).then(() => { if (mirror.active) applyMirrorComposer(!mirror.sessionId); });
+    // 2) 손님 화면과 동일한 주문 카드 + 채팅 내역을 불러온다
+    await loadMirrorOnce(true);
+    if (!mirror.active) return;
+    if (mirror.timer) clearInterval(mirror.timer);
+    mirror.timer = setInterval(pollMirror, 3000);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") pollMirror();
+    });
+  }
+
+  async function sendMirrorReply() {
+    if (!mirror.active || mirror.sending) return;
+    const input = $("chatInput");
+    const text = String(input ? input.value : "").trim();
+    if (!text) return;
+    if (!mirror.sessionId) { toast("이 주문에는 손님 채팅 세션이 연결되어 있지 않아요."); return; }
+    mirror.sending = true;
+    const btn = $("sendBtn");
+    if (btn) btn.disabled = true;
+    try {
+      // staff 메시지로 저장 + staff_takeover=True(AI 일시정지) — 손님 화면에는 '약' 말풍선(약국 직원)으로 도착한다
+      const resp = await fetch("/api/admin/chats/" + encodeURIComponent(mirror.sessionId) + "/reply", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: text })
+      });
+      const data = await resp.json().catch(() => null);
+      if (resp.status === 401) {
+        adminSession.isAdmin = false;
+        toast("🔒 사장님 로그인이 필요합니다. /admin 에서 다시 로그인해 주세요.");
+        return;
+      }
+      if (!resp.ok || !data || !data.ok) {
+        toast((data && (data.error || data.message)) || "답장을 보내지 못했어요.");
+        return;
+      }
+      if (input) { input.value = ""; autoGrow(); }
+      updateStaffTakeover(!!data.staff_takeover);
+      if (data.message) {
+        if (rememberMirrorMessage(Object.assign({ role: "staff" }, data.message))) scrollToBottom();
+      }
+      toast("👨‍⚕️ 손님에게 답장을 보냈어요 · AI 자동응대가 멈췄습니다.");
+    } catch (e) {
+      toast("네트워크 연결이 원활하지 않아요. 다시 시도해 주세요.");
+    } finally {
+      mirror.sending = false;
+      if (btn) btn.disabled = false;
+    }
+  }
+
   // ---- init ----
   // 🔔 경량 Service Worker 등록 — 도착 알림을 showNotification 으로 띄우는 데 쓴다 (실패해도 new Notification 폴백)
   if ("serviceWorker" in navigator) {
@@ -6944,6 +7357,12 @@
     } catch (e) { /* ignore */ }
   }
   try { wakeLock.userDisabled = localStorage.getItem(WAKE_LOCK_OPT_OUT_KEY) === "1"; } catch (e) { /* ignore */ }
+  if (MIRROR_MODE) {
+    // 👁 사장님 '손님 화면 보기' 미러 모드 — 손님 브라우저의 localStorage(session_id·장바구니·주문·리셋 플래그)를
+    //    전혀 건드리지 않고, 관리자 인증을 확인한 뒤 그 주문의 손님 화면만 미러링한다.
+    startMirrorMode();
+    return;
+  }
   setPaymentMethod("bank_transfer");
   loadCart();
   loadSchedule();

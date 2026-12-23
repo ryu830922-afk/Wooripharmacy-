@@ -359,7 +359,11 @@ INVALID_DRIVER_PLATE_MESSAGE = f"기사 오토바이 번호는 {MAX_DRIVER_PLATE
 INVALID_DRIVER_PLATES_MESSAGE = "기사 오토바이 번호는 목록(plates)으로 보내 주세요."
 # ➕ 약 추가 — 주문 시각(created_at) 기준 10분 이내 + 접수 대기/준비 중 상태에서만 가능
 ADD_ITEMS_WINDOW_SECONDS = 10 * 60
+# 🕒 '추가 약 구매' 버튼을 누른 순간 주는 유예(5분) — 고르는 동안에는 10분이 다 돼도 계속 주문할 수 있다
+ADD_ITEMS_GRACE_SECONDS = 5 * 60
 ADD_ITEMS_EXPIRED_MESSAGE = "주문 후 10분이 지나 약 추가가 마감되었습니다."
+# ✕ 추가 약 구매를 하지 않고 메뉴/장바구니에서 나왔거나 구매를 마쳤을 때 — add_items_closed=1 로 종료
+ADD_ITEMS_CLOSED_MESSAGE = "추가 약 구매가 종료되었어요."
 # 접수 대기(pending)·준비 중(preparing)만 허용 — 배달 출발·포장 완료·완료·취소는 10분이 남아 있어도 즉시 차단
 ADD_ITEMS_ALLOWED_STATUSES = ("pending", "preparing")
 ADD_ITEMS_BLOCKED_STATUSES = ("delivering", "ready_for_pickup", "completed", "cancelled")
@@ -624,16 +628,36 @@ def _parse_iso_dt(value: Any) -> datetime | None:
     return dt.astimezone(VN_TZ)
 
 
-def add_items_window_remaining_seconds(created_at: Any, now: datetime | None = None) -> int | None:
-    """주문 시각 기준 약 추가 가능 긴로 남은 시간(초). created_at 을 해석할 수 없으면 None."""
+def add_items_deadline(created_at: Any, grace_until: Any = "") -> datetime | None:
+    """추가 약 구매 마감 시각 = max(주문 시각 + 10분, add_items_grace_until).
+
+    add_items_grace_until 은 손님이 '추가 약 구매' 버튼을 누른 순간의 5분 유예 마감 시각이다.
+    비어 있거나 주문 시각 + 10분보다 이르면 기존과 똑같이 주문 시각 + 10분이 마감이다.
+    """
     created = _parse_iso_dt(created_at)
     if created is None:
+        return None
+    deadline = created + timedelta(seconds=ADD_ITEMS_WINDOW_SECONDS)
+    grace = _parse_iso_dt(grace_until)
+    if grace is not None and grace > deadline:
+        deadline = grace
+    return deadline
+
+
+def add_items_window_remaining_seconds(
+    created_at: Any, now: datetime | None = None, grace_until: Any = ""
+) -> int | None:
+    """주문 시각 기준 약 추가 가능 긴로 남은 시간(초). created_at 을 해석할 수 없으면 None.
+
+    grace_until(추가 약 구매 버튼을 누른 순간 연장된 마감 시각)이 있으면 그 시각까지를 마감으로 본다.
+    """
+    deadline = add_items_deadline(created_at, grace_until)
+    if deadline is None:
         return None
     current = now or datetime.now(VN_TZ)
     if current.tzinfo is None:
         current = current.replace(tzinfo=VN_TZ)
-    elapsed = (current.astimezone(VN_TZ) - created).total_seconds()
-    return max(0, int(ADD_ITEMS_WINDOW_SECONDS - elapsed))
+    return max(0, int((deadline - current.astimezone(VN_TZ)).total_seconds()))
 
 
 def _default_db_path() -> str:
@@ -1440,6 +1464,8 @@ _ORDER_EXTRA_COLUMNS: tuple[tuple[str, str], ...] = (
     ("handoff_type", "TEXT NOT NULL DEFAULT ''"),
     ("room_number", "TEXT NOT NULL DEFAULT ''"),
     ("added_note", "TEXT NOT NULL DEFAULT ''"),
+    ("add_items_grace_until", "TEXT NOT NULL DEFAULT ''"),
+    ("add_items_closed", "INTEGER NOT NULL DEFAULT 0"),
     ("driver_arrived_at", "TEXT NOT NULL DEFAULT ''"),
     ("driver_arrival_photo_data_url", "TEXT NOT NULL DEFAULT ''"),
     ("driver_arrival_photo_at", "TEXT NOT NULL DEFAULT ''"),
@@ -1743,6 +1769,10 @@ class OrderStore:
             "original_total_vnd": int(original_total) if original_total is not None else None,
             "amount_adjustment_reason": (row["amount_adjustment_reason"] or "") if "amount_adjustment_reason" in row.keys() else "",
             "added_note": (row["added_note"] or "") if "added_note" in row.keys() else "",
+            "add_items_grace_until": (
+                (row["add_items_grace_until"] or "") if "add_items_grace_until" in row.keys() else ""
+            ),
+            "add_items_closed": bool(row["add_items_closed"]) if "add_items_closed" in row.keys() else False,
             "status": status,
             "status_label": status_label(status, order_type),
             "driver_token": (row["driver_token"] or "") if "driver_token" in row.keys() else "",
@@ -2636,11 +2666,16 @@ class OrderStore:
                     code="invalid_status_transition",
                     status_code=409,
                 )
-            created = _parse_iso_dt(row["created_at"])
-            if created is None:
+            # ✕ 추가 약 구매 종료(add_items_closed=1)된 주문에는 약을 더할 수 없다
+            if "add_items_closed" in row.keys() and bool(row["add_items_closed"]):
+                raise OrderError(ADD_ITEMS_CLOSED_MESSAGE, code="add_items_closed", status_code=409)
+            grace_until_raw = (
+                (row["add_items_grace_until"] or "") if "add_items_grace_until" in row.keys() else ""
+            )
+            deadline = add_items_deadline(row["created_at"], grace_until_raw)
+            if deadline is None:
                 raise OrderError(ADD_ITEMS_EXPIRED_MESSAGE, code="add_window_expired", status_code=409)
-            elapsed = (now_dt - created).total_seconds()
-            if elapsed > ADD_ITEMS_WINDOW_SECONDS:
+            if now_dt > deadline:
                 raise OrderError(ADD_ITEMS_EXPIRED_MESSAGE, code="add_window_expired", status_code=409)
             try:
                 existing_items = json.loads(row["items_json"] or "[]")
@@ -2719,9 +2754,111 @@ class OrderStore:
             "previous_delivery_fee": previous_fee,
             "delivery_fee": new_fee,
             "total": total,
-            "remaining_add_seconds": max(0, int(ADD_ITEMS_WINDOW_SECONDS - elapsed)),
+            "remaining_add_seconds": max(0, int((deadline - now_dt).total_seconds())),
+            "add_items_grace_until": grace_until_raw if grace_until_raw else "",
         }
         return updated, breakdown
+
+    def start_add_items(
+        self,
+        order_id: str,
+        token: Any,
+        *,
+        now: datetime | None = None,
+    ) -> dict:
+        """🕒 손님이 '추가 약 구매' 버튼을 누른 순간 — 고르는 동안(5분 유예)에는 10분 창이 지나도 계속 주문할 수 있게 마감을 연장한다.
+
+        - token 은 주문 생성 시 받은 order_token 과 일치해야 한다 (없는 주문·다른 토큰은 404).
+        - 접수 대기(pending)·준비 중(preparing)이 아니면 409 invalid_status_transition.
+        - 지금 마감(주문 시각 + 10분 또는 이미 연장된 유예)이 아직 남아 있을 때만 허용 — 지났으면 409 add_window_expired.
+        - 새 유예 마감 = max(기존 마감, 지금 + 5분) — 더 늦을 때만 연장한다.
+        """
+        order_id = str(order_id or "").strip()
+        provided = str(token or "").encode("utf-8")
+        now_dt = now or datetime.now(VN_TZ)
+        if now_dt.tzinfo is None:
+            now_dt = now_dt.replace(tzinfo=VN_TZ)
+        now_dt = now_dt.astimezone(VN_TZ)
+        at = now_vn(now_dt)
+        with self._lock:
+            conn = self._db()
+            row = conn.execute("SELECT * FROM orders WHERE order_id = ?", (order_id,)).fetchone()
+            if row is None:
+                raise OrderError("주문을 찾을 수 없습니다.", code="not_found", status_code=404)
+            expected = str(row["token"]).encode("utf-8")
+            if not hmac.compare_digest(provided, expected):
+                raise OrderError("주문을 찾을 수 없습니다.", code="not_found", status_code=404)
+            order_type = (
+                (row["order_type"] or ORDER_TYPE_DELIVERY) if "order_type" in row.keys() else ORDER_TYPE_DELIVERY
+            )
+            if order_type not in ORDER_TYPE_LABELS:
+                order_type = ORDER_TYPE_DELIVERY
+            current_status = row["status"]
+            if current_status not in ADD_ITEMS_ALLOWED_STATUSES:
+                raise OrderError(
+                    add_items_blocked_message(current_status, order_type),
+                    code="invalid_status_transition",
+                    status_code=409,
+                )
+            if "add_items_closed" in row.keys() and bool(row["add_items_closed"]):
+                raise OrderError(ADD_ITEMS_CLOSED_MESSAGE, code="add_items_closed", status_code=409)
+            grace_raw = (
+                (row["add_items_grace_until"] or "") if "add_items_grace_until" in row.keys() else ""
+            )
+            deadline = add_items_deadline(row["created_at"], grace_raw)
+            if deadline is None or now_dt > deadline:
+                raise OrderError(ADD_ITEMS_EXPIRED_MESSAGE, code="add_window_expired", status_code=409)
+            extended = now_dt + timedelta(seconds=ADD_ITEMS_GRACE_SECONDS)
+            new_deadline = extended if extended > deadline else deadline
+            grace_until = new_deadline.isoformat(timespec="seconds")
+            with conn:
+                conn.execute(
+                    "UPDATE orders SET add_items_grace_until = ?, updated_at = ? WHERE order_id = ?",
+                    (grace_until, at, order_id),
+                )
+            updated = self._fetch(conn, order_id)
+        assert updated is not None
+        return {
+            "order": updated,
+            "grace_until": grace_until,
+            "remaining_seconds": max(0, int((new_deadline - now_dt).total_seconds())),
+        }
+
+    def close_add_items(
+        self,
+        order_id: str,
+        token: Any,
+        *,
+        now: datetime | None = None,
+    ) -> dict:
+        """✕ 추가 약 구매 종료 — 구매 완료(add-items 성공) 또는 구매하지 않고 메뉴/장바구니에서 나올 때 add_items_closed=1 로 기록한다.
+
+        - token 은 주문 생성 시 받은 order_token 과 일치해야 한다 (없는 주문·다른 토큰 404).
+        - 이미 종료된 주문에 다시 호출해도 200 으로 성공한다(멱등). 상태와 무관하게 종료 표시만 남긴다.
+        - 종료된 주문은 add_items·start_add_items 모두 409 add_items_closed 로 차단된다.
+        """
+        order_id = str(order_id or "").strip()
+        provided = str(token or "").encode("utf-8")
+        now_dt = now or datetime.now(VN_TZ)
+        if now_dt.tzinfo is None:
+            now_dt = now_dt.replace(tzinfo=VN_TZ)
+        now_dt = now_dt.astimezone(VN_TZ)
+        with self._lock:
+            conn = self._db()
+            row = conn.execute("SELECT * FROM orders WHERE order_id = ?", (order_id,)).fetchone()
+            if row is None:
+                raise OrderError("주문을 찾을 수 없습니다.", code="not_found", status_code=404)
+            expected = str(row["token"]).encode("utf-8")
+            if not hmac.compare_digest(provided, expected):
+                raise OrderError("주문을 찾을 수 없습니다.", code="not_found", status_code=404)
+            with conn:
+                conn.execute(
+                    "UPDATE orders SET add_items_closed = 1 WHERE order_id = ?",
+                    (order_id,),
+                )
+            updated = self._fetch(conn, order_id)
+        assert updated is not None
+        return updated
 
     def list_orders(self, status: str | None = None, limit: int = 200) -> list[dict]:
         status_filter: str | None = None

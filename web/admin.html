@@ -167,6 +167,8 @@
   /* ---- 주문 카드 [💬 손님 채팅] 버튼 + 주문 카드 위에서 바로 열리는 채팅 모달 ---- */
   .act.chat-act { background: #eef2ff; color: #3730a3; border: 1px solid #c7d2fe; }
   .act.chat-act:disabled { background: #f1f5f9; color: #94a3b8; border-color: var(--line); }
+  /* 👁 손님 화면 보기 — 실제 손님이 보고 있는 /chat 화면 그대로를 새 탭에서 연다 (/chat?admin_order=...) */
+  .act.mirror-act { background: #fff7ed; color: #9a3412; border: 1px solid #fdba74; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
   .act.share-act { background: #e0f2fe; color: #075985; border: 1px solid #7dd3fc; }
   /* 🔔 도착 알림 — 누르면 손님 /chat 카드에서 알림음·진동이 울린다 */
   .act.ping-act { background: #fff7e6; color: #92400e; border: 1px solid #f59e0b; font-weight: 800; }
@@ -3203,6 +3205,15 @@
       chatBtn.title = "이 주문은 손님 채팅 세션이 연결되지 않은 주문이에요.";
     }
     actions.appendChild(chatBtn);
+    // 👁 손님 화면 보기 — 실제 손님이 보고 있는 /chat 화면 그대로(인라인 주문 진행 카드 + 말풍선 + 🔒 사장님 전용 버튼)를
+    //    새 탭에서 연다. 관리자 세션 쿠키가 같은 origin 이라 자동 인증된다 (무인증이면 일반 /chat 으로 보내진다).
+    const mirrorLink = el("a", "act mirror-act", "👁 손님 화면 보기");
+    mirrorLink.href = "/chat?admin_order=" + encodeURIComponent(order.order_id);
+    mirrorLink.target = "_blank";
+    mirrorLink.rel = "noopener";
+    mirrorLink.dataset.orderId = order.order_id;
+    mirrorLink.title = "실제 손님이 보고 있는 /chat 화면 그대로를 새 탭에서 엽니다 (실시간 미러 · 하단 입력창에서 보내는 답장은 약국 직원 말풍선으로 손님에게 도착)";
+    actions.appendChild(mirrorLink);
     // 📤 직원 공유(Zalo) — 최신 주문 내용(수정된 총액·사유 포함)을 공유 시트 또는 클립보드로
     const shareBtn = el("button", "act share-act", "📤 직원 공유(Zalo)");
     shareBtn.type = "button";
