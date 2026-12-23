@@ -1031,8 +1031,9 @@ def test_chat_order_countdown_after_validation_and_before_fetch(client):
     assert 'showFormError(msg);\n        return;' in submit
     assert "finishOrderCountdownUI();" in submit
     assert submit.index("finishOrderCountdownUI();") > submit.index("finally {")
-    # 기존 기능 유지 — 계좌이체 안내(chat_notice)·한국번호 안내·포장 안내·주문번호 토스트
+    # 기존 기능 유지 — 주문 접수 안내(chat_notice 1개만)·한국번호 안내·포장 안내·주문번호 토스트
     assert 'toast("주문이 접수되었어요 · " + data.order_id);' in submit
-    assert "if (data.chat_notice && data.chat_notice.text) {" in submit
+    assert "data.chat_notice && data.chat_notice.text" in submit
+    assert "rememberServerMessage(data.chat_notice);" in submit
     assert 'addMessage("assistant", KOREAN_PHONE_NOTICE_TEXT);' in submit
     assert "🛍️ 포장·방문예약 주문이 접수되었어요 · " in submit

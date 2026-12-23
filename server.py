@@ -1926,6 +1926,40 @@ async def _send_order_completion_thanks(order: dict) -> bool:
         return False
 
 
+async def _send_preparing_notice(order: dict) -> bool:
+    """'준비 중'(preparing) 전환 안내를 손님 채팅 세션에 1회만 저장한다.
+
+    계좌이체(bank_transfer) 주문이면 "계좌이체 선택하셨으므로 이체 후 캡쳐본 보내주세요." 줄을 함께,
+    현금결제 등은 "📦 준비중입니다."만 보낸다. orders.preparing_notice_sent 플래그로 원자적으로 1회만 발송한다.
+    """
+    session_id = str(order.get("session_id") or "")
+    order_id = str(order.get("order_id") or "")
+    if not session_id or not order_id:
+        return False
+    try:
+        first = await run_in_threadpool(order_store.mark_preparing_notice_sent, order_id)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("준비 중 안내 발송 표시 실패(무시): %s", exc)
+        return False
+    if not first:
+        return False
+    try:
+        await run_in_threadpool(
+            chat_session_store.append_message,
+            session_id,
+            "assistant",
+            orders.preparing_chat_notice(order.get("payment_method")),
+        )
+        return True
+    except Exception as exc:  # noqa: BLE001 - 저장 실패 시 표시를 되돌려 다음에 다시 보낼 수 있게 한다
+        log.warning("준비 중 안내 채팅 저장 실패(무시): %s", exc)
+        try:
+            await run_in_threadpool(order_store.reset_preparing_notice_sent, order_id)
+        except Exception:  # noqa: BLE001
+            pass
+        return False
+
+
 def _blocked_customer_response() -> JSONResponse:
     """주문 차단 손님의 재주문 거부 응답 — 403 customer_blocked."""
     return JSONResponse(
@@ -3232,19 +3266,21 @@ async def api_create_order(request: Request) -> Response:
             await run_in_threadpool(chat_session_store.ensure_session, order_session_id)
         except Exception as exc:  # noqa: BLE001 - 채팅 세션 연결 실패로 주문을 막지 않는다
             log.warning("주문의 채팅 세션 연결 실패(무시): %s", exc)
-    # 💳 계좌이체 주문이면 "입금 후 캡쳐본 보내주세요" 자동 안내를 채팅 세션에 저장한다.
-    # (손님 /chat 은 응답의 chat_notice 를 즉시 말풍선으로 보여 주고, /admin 채팅 내역에도 남는다)
+    # ✅ 주문 접수 안내 말풍선은 주문당 딱 1개 — 세션이 있으면 지금 1회 저장하고 응답의 chat_notice 로 돌려준다.
+    #    예약주문(scheduled_for)이면 "📅 예약주문되었습니다. · 주문번호 … / 예약 일시: …",
+    #    일반 주문이면 "✅ 주문접수되었습니다. · 주문번호 …".
+    #    계좌이체 캡쳐본 안내는 접수 시점이 아니라 사장님이 '준비 중'으로 바꿀 때 따로 보낸다(_send_preparing_notice).
     chat_notice = None
-    if order.get("payment_method") == "bank_transfer" and order_session_id:
+    if order_session_id:
         try:
             chat_notice = await run_in_threadpool(
                 chat_session_store.append_message,
                 order_session_id,
                 "assistant",
-                orders.bank_transfer_chat_notice(order.get("order_id")),
+                orders.order_received_chat_notice(order.get("order_id"), order.get("scheduled_for")),
             )
         except Exception as exc:  # noqa: BLE001 - 채팅 안내 저장 실패로 주문을 막지 않는다
-            log.warning("계좌이체 주문 채팅 안내 저장 실패(무시): %s", exc)
+            log.warning("주문 접수 채팅 안내 저장 실패(무시): %s", exc)
     if telegram_configured():
         try:
             await run_in_threadpool(send_telegram, new_order_message(order))
@@ -3899,11 +3935,16 @@ async def admin_order_status(request: Request) -> Response:
     thanks_sent = False
     if changed and order.get("status") == "completed":
         thanks_sent = await _send_order_completion_thanks(order)
+    # 📦 사장님이 '준비 중'(preparing)으로 바꿀 때 손님 채팅창에 1회 자동 안내(계좌이체면 캡쳐본 안내 포함)
+    preparing_notice_sent = False
+    if changed and order.get("status") == "preparing":
+        preparing_notice_sent = await _send_preparing_notice(order)
     return JSONResponse(
         {
             "ok": True,
             "changed": changed,
             "thanks_notice_sent": thanks_sent,
+            "preparing_notice_sent": preparing_notice_sent,
             "order": _admin_order(order),
             "server_time": now_iso(),
         }

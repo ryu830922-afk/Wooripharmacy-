@@ -4863,19 +4863,18 @@
       clearOrderPhoto();
       closeDrawer();
       toast("주문이 접수되었어요 · " + data.order_id);
-      // ✅ 3초 유예 후 주문이 실제 접수됐음을 채팅창에 명확히 안내한다.
-      const receivedText = "✅ 주문접수되었습니다. · 주문번호 " + data.order_id
-        + (data.order && data.order.scheduled_for ? "\n📅 예약주문: " + formatVisitTime(data.order.scheduled_for) : "");
-      addMessage("assistant", receivedText);
-      history.push({ role: "assistant", content: receivedText });
-      // 💳 계좌이체 주문 자동 안내 — 서버가 채팅 세션에 저장한 메시지(chat_notice)를 즉시 말풍선으로 보여 준다.
-      if (data.chat_notice && data.chat_notice.text) {
-        if (!(typeof data.chat_notice.id === "number" && renderedIds.has(data.chat_notice.id))) {
-          addMessage("assistant", data.chat_notice.text);
-          history.push({ role: "assistant", content: data.chat_notice.text });
-        }
-        rememberServerMessage(data.chat_notice);
+      // ✅ 주문 접수 안내 말풍선은 딱 1개 — 서버가 채팅 세션에 저장한 chat_notice 를 그대로 보여 준다.
+      //    (세션이 없어 chat_notice 가 없을 때만 같은 문구를 화면에서 직접 만든다 · 중복 말풍선 금지)
+      const receivedText = (data.chat_notice && data.chat_notice.text)
+        ? data.chat_notice.text
+        : (data.order && data.order.scheduled_for
+            ? "📅 예약주문되었습니다. · 주문번호 " + data.order_id + "\n예약 일시: " + formatVisitTime(data.order.scheduled_for)
+            : "✅ 주문접수되었습니다. · 주문번호 " + data.order_id);
+      if (!(data.chat_notice && typeof data.chat_notice.id === "number" && renderedIds.has(data.chat_notice.id))) {
+        addMessage("assistant", receivedText);
+        history.push({ role: "assistant", content: receivedText });
       }
+      if (data.chat_notice) rememberServerMessage(data.chat_notice);
       if (koreanPhone) {
         addMessage("assistant", KOREAN_PHONE_NOTICE_TEXT);
         history.push({ role: "assistant", content: KOREAN_PHONE_NOTICE_TEXT });

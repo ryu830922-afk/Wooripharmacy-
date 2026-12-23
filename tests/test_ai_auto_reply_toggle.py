@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """전역 AI 자동 답변 스위치(ai_auto_reply_enabled, 기본 OFF = 빠른질문만 AI 답변)
-· 계좌이체 주문 '입금 후 캡쳐본 보내주세요' 자동 안내 검증.
+· 주문 접수 1회 말풍선·예약주문 문구·준비 중 전환 시 계좌이체 캡쳐본 안내 검증.
 """
 
 from __future__ import annotations
@@ -543,7 +543,7 @@ def test_admin_html_has_ai_auto_reply_switch(client):
 
 
 # ---------------------------------------------------------------------------
-# ⑦ 💳 계좌이체 주문 접수 자동 안내 ("입금 후 캡쳐본 보내주세요")
+# ⑦ 주문 접수/준비 중 자동 채팅 안내 — 접수 말풍선 1개 · 예약주문 전용 문구 · 준비 중 전환 시 계좌이체 캡쳐본 안내
 # ---------------------------------------------------------------------------
 
 def _order_payload(**overrides):
@@ -563,7 +563,18 @@ def _order_payload(**overrides):
     return payload
 
 
-def test_bank_transfer_order_saves_chat_notice_and_admin_sees_it(client, tmp_store, stub_dk):
+def _session_msgs(client, sid):
+    resp = client.get(f"/api/chat/session/{sid}/messages", params={"after_id": 0})
+    assert resp.status_code == 200, resp.text
+    return resp.json()["messages"]
+
+
+PREPARING_BANK_TEXT = "📦 준비중입니다.\n계좌이체 선택하셨으므로 이체 후 캡쳐본 보내주세요."
+PREPARING_TEXT = "📦 준비중입니다."
+
+
+def test_general_order_saves_single_received_chat_notice_and_admin_sees_it(client, tmp_store, stub_dk):
+    """일반 주문(계좌이체) 접수 — '주문접수되었습니다.' 말풍선 딱 1개만 저장·반환(계좌이체 캡쳐본 문구는 아직 없음)."""
     sid = "order-bank-transfer-0001"
     resp = client.post("/api/orders", json=_order_payload(session_id=sid))
     assert resp.status_code == 201, resp.text
@@ -573,49 +584,149 @@ def test_bank_transfer_order_saves_chat_notice_and_admin_sees_it(client, tmp_sto
     assert isinstance(notice, dict)
     assert notice["role"] == "assistant"
     assert isinstance(notice["id"], int)
-    assert "입금 후 캡쳐본 보내주세요" in notice["text"]
-    assert order_id in notice["text"]
+    assert notice["text"] == f"✅ 주문접수되었습니다. · 주문번호 {order_id}"
+    assert "캡쳐본" not in notice["text"]
 
-    # 채팅 세션에도 저장 → 손님 폴링·재접속 복원에 보이고 /admin 에서도 보인다
-    polled = client.get(f"/api/chat/session/{sid}/messages", params={"after_id": 0}).json()
-    assert [(m["role"], m["text"]) for m in polled["messages"]] == [("assistant", notice["text"])]
-    assert polled["messages"][0]["id"] == notice["id"]
+    # 채팅 세션에도 딱 1개만 저장 → 손님 폴링·재접속 복원에 보이고 /admin 에서도 보인다
+    polled = _session_msgs(client, sid)
+    assert [(m["role"], m["text"]) for m in polled] == [("assistant", notice["text"])]
+    assert polled[0]["id"] == notice["id"]
 
     login(client)
     detail = client.get(f"/api/admin/chats/{sid}").json()
     assert detail["ok"] is True
-    assert any(m["role"] == "assistant" and "입금 후 캡쳐본 보내주세요" in m["text"] for m in detail["messages"])
+    assert [m["text"] for m in detail["messages"] if m["role"] == "assistant"] == [notice["text"]]
 
 
-def test_cash_order_does_not_send_bank_transfer_notice(client, tmp_store, stub_dk):
+def test_scheduled_order_saves_single_scheduled_received_chat_notice(client, tmp_store, stub_dk):
+    """예약주문(scheduled_for) 접수 — '예약주문되었습니다.' + 예약 일시 말풍선 딱 1개만 저장·반환."""
+    sid = "order-scheduled-0001"
+    resp = client.post(
+        "/api/orders", json=_order_payload(session_id=sid, scheduled_for="2026-12-22 10:00")
+    )
+    assert resp.status_code == 201, resp.text
+    data = resp.json()
+    order_id = data["order_id"]
+    notice = data.get("chat_notice")
+    assert isinstance(notice, dict) and isinstance(notice["id"], int)
+    assert notice["text"] == (
+        f"📅 예약주문되었습니다. · 주문번호 {order_id}\n예약 일시: 2026-12-22 10:00"
+    )
+    assert "캡쳐본" not in notice["text"]
+    assert "주문접수되었습니다" not in notice["text"]
+
+    polled = _session_msgs(client, sid)
+    assert [(m["role"], m["text"]) for m in polled] == [("assistant", notice["text"])]
+
+
+def test_cash_order_gets_only_received_notice_without_bank_transfer_line(client, tmp_store, stub_dk):
     sid = "order-cash-0002"
     resp = client.post("/api/orders", json=_order_payload(session_id=sid, payment_method="cash"))
     assert resp.status_code == 201, resp.text
     data = resp.json()
-    assert data.get("chat_notice") is None
-    polled = client.get(f"/api/chat/session/{sid}/messages", params={"after_id": 0}).json()
-    assert polled["messages"] == []
-    assert all("캡쳐본" not in m["text"] for m in polled["messages"])
+    order_id = data["order_id"]
+    notice = data.get("chat_notice")
+    assert isinstance(notice, dict)
+    assert notice["text"] == f"✅ 주문접수되었습니다. · 주문번호 {order_id}"
+    polled = _session_msgs(client, sid)
+    assert [m["text"] for m in polled] == [notice["text"]]
+    assert all("캡쳐본" not in m["text"] for m in polled)
 
 
-def test_bank_transfer_order_without_session_has_no_chat_notice(client, tmp_store, stub_dk):
+def test_order_without_session_has_no_chat_notice(client, tmp_store, stub_dk):
     resp = client.post("/api/orders", json=_order_payload(payment_method="bank_transfer"))
     assert resp.status_code == 201, resp.text
     assert resp.json().get("chat_notice") is None
 
 
-def test_bank_transfer_chat_notice_text_helper():
-    text = orders_mod.bank_transfer_chat_notice("WR-20261223-001")
-    assert "WR-20261223-001" in text
-    assert "입금 후 캡쳐본 보내주세요" in text
-    assert "계좌이체" in text
+def test_order_received_and_preparing_chat_notice_helpers():
+    assert orders_mod.order_received_chat_notice("WR-20261223-001") == (
+        "✅ 주문접수되었습니다. · 주문번호 WR-20261223-001"
+    )
+    assert orders_mod.order_received_chat_notice("WR-20261223-002", "2026-12-23 18:55") == (
+        "📅 예약주문되었습니다. · 주문번호 WR-20261223-002\n예약 일시: 2026-12-23 18:55"
+    )
+    # T 구분자·초가 와도 'YYYY-MM-DD HH:MM' 으로 맞춘다
+    assert orders_mod.order_received_chat_notice("WR-20261223-003", "2026-12-23T18:55:00") == (
+        "📅 예약주문되었습니다. · 주문번호 WR-20261223-003\n예약 일시: 2026-12-23 18:55"
+    )
+    assert orders_mod.preparing_chat_notice("bank_transfer") == PREPARING_BANK_TEXT
+    assert orders_mod.preparing_chat_notice("cash") == PREPARING_TEXT
+    assert orders_mod.preparing_chat_notice("pay_on_delivery") == PREPARING_TEXT
+    assert orders_mod.preparing_chat_notice("") == PREPARING_TEXT
 
 
-def test_chat_html_shows_order_chat_notice(client):
+def test_preparing_status_sends_bank_transfer_capture_notice_once(client, tmp_store, stub_dk):
+    """사장님이 '준비 중'으로 바꿀 때 — 계좌이체는 준비중입니다. + 이체 후 캡쳐본 안내 1회 자동 발송."""
+    sid = "prep-bank-transfer-0001"
+    data = client.post("/api/orders", json=_order_payload(session_id=sid)).json()
+    order_id = data["order_id"]
+    login(client)
+
+    r = client.post(f"/api/admin/orders/{order_id}/status", json={"status": "preparing"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["changed"] is True
+    assert body["order"]["status"] == "preparing"
+    assert body["preparing_notice_sent"] is True
+
+    msgs = _session_msgs(client, sid)
+    assert [(m["role"], m["text"]) for m in msgs] == [
+        ("assistant", f"✅ 주문접수되었습니다. · 주문번호 {order_id}"),
+        ("assistant", PREPARING_BANK_TEXT),
+    ]
+    assert tmp_store.get_order(order_id)["preparing_notice_sent"] is True
+
+    # 같은 주문에 다시 '준비 중'을 눌러도(이미 준비 중) 중복 발송 없음
+    again = client.post(f"/api/admin/orders/{order_id}/status", json={"status": "preparing"})
+    assert again.status_code == 200
+    assert again.json()["changed"] is False
+    assert again.json()["preparing_notice_sent"] is False
+    assert len(_session_msgs(client, sid)) == 2
+
+
+def test_preparing_status_sends_only_preparing_notice_for_cash(client, tmp_store, stub_dk):
+    sid = "prep-cash-0001"
+    data = client.post(
+        "/api/orders", json=_order_payload(session_id=sid, payment_method="cash")
+    ).json()
+    order_id = data["order_id"]
+    login(client)
+    r = client.post(f"/api/admin/orders/{order_id}/status", json={"status": "preparing"})
+    assert r.status_code == 200, r.text
+    assert r.json()["preparing_notice_sent"] is True
+    msgs = _session_msgs(client, sid)
+    assert [(m["role"], m["text"]) for m in msgs] == [
+        ("assistant", f"✅ 주문접수되었습니다. · 주문번호 {order_id}"),
+        ("assistant", PREPARING_TEXT),
+    ]
+    assert all("캡쳐본" not in m["text"] for m in msgs)
+
+
+def test_preparing_status_without_session_changes_status_without_notice(client, tmp_store, stub_dk):
+    data = client.post("/api/orders", json=_order_payload(payment_method="bank_transfer")).json()
+    order_id = data["order_id"]
+    login(client)
+    r = client.post(f"/api/admin/orders/{order_id}/status", json={"status": "preparing"})
+    assert r.status_code == 200, r.text
+    assert r.json()["changed"] is True
+    assert r.json()["preparing_notice_sent"] is False
+    assert tmp_store.get_order(order_id)["status"] == "preparing"
+    assert tmp_store.get_order(order_id)["preparing_notice_sent"] is False
+
+
+def test_chat_html_shows_single_order_received_chat_notice(client):
     html = client.get("/chat").text
-    assert "data.chat_notice && data.chat_notice.text" in html
-    assert "rememberServerMessage(data.chat_notice);" in html
-    assert "addMessage(\"assistant\", data.chat_notice.text);" in html
+    submit = html[html.index("async function submitOrder()"):html.index("// ---- order tracker ----")]
+    # 서버 chat_notice 를 그대로 보여 주고 기억한다 — 세션이 없을 때만 같은 문구를 화면에서 직접 만든다
+    assert "data.chat_notice && data.chat_notice.text" in submit
+    assert "rememberServerMessage(data.chat_notice);" in submit
+    assert 'addMessage("assistant", receivedText);' in submit
+    assert '"📅 예약주문되었습니다. · 주문번호 "' in submit
+    assert '"✅ 주문접수되었습니다. · 주문번호 "' in submit
+    # 접수 말풍선은 1개만 — chat_notice 를 별도 말풍선으로 또 그리지 않는다
+    assert 'addMessage("assistant", data.chat_notice.text);' not in html
+    assert submit.count('addMessage("assistant", receivedText);') == 1
 
 
 # ---------------------------------------------------------------------------

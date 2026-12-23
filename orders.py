@@ -125,17 +125,38 @@ PAYMENT_METHODS: dict[str, str] = {
     "pay_on_delivery": "배달 시 결제",
 }
 
-# 💳 계좌이체 주문 접수 직후 손님 채팅창에 자동으로 보여 주는 안내 멘트
-# (현금결제 주문에는 나오지 않는다 · /api/orders 성공 시 채팅 세션에도 assistant 메시지로 저장)
-BANK_TRANSFER_CHAT_NOTICE_TEMPLATE = (
-    "✅ 주문이 접수되었습니다 ({order_id}).\n"
-    "💳 계좌이체 선택하셨으므로 입금 후 캡쳐본 보내주세요."
+# ✅ 주문 접수 직후 손님 채팅창에 1개만 뜨는 안내 말풍선 — 예약주문(scheduled_for)이면 예약주문 문구
+# (/api/orders 성공 시 세션이 있으면 채팅 세션에 assistant 메시지로 1회 저장하고 응답의 chat_notice 로 돌려준다)
+ORDER_RECEIVED_CHAT_NOTICE_TEMPLATE = "✅ 주문접수되었습니다. · 주문번호 {order_id}"
+SCHEDULED_ORDER_RECEIVED_CHAT_NOTICE_TEMPLATE = (
+    "📅 예약주문되었습니다. · 주문번호 {order_id}\n"
+    "예약 일시: {scheduled_for}"
 )
 
 
-def bank_transfer_chat_notice(order_id: Any) -> str:
-    """계좌이체 주문 자동 안내 멘트 — 주문번호를 붙여 돌려준다."""
-    return BANK_TRANSFER_CHAT_NOTICE_TEMPLATE.format(order_id=str(order_id or "").strip())
+def order_received_chat_notice(order_id: Any, scheduled_for: Any = "") -> str:
+    """주문 접수 안내 말풍선 문구 — 예약 일시가 있으면 예약주문되었습니다, 없으면 주문접수되었습니다."""
+    oid = str(order_id or "").strip()
+    when = str(scheduled_for or "").strip().replace("T", " ")[:16]
+    if when:
+        return SCHEDULED_ORDER_RECEIVED_CHAT_NOTICE_TEMPLATE.format(order_id=oid, scheduled_for=when)
+    return ORDER_RECEIVED_CHAT_NOTICE_TEMPLATE.format(order_id=oid)
+
+
+# 📦 사장님이 '준비 중'(preparing)으로 바꿀 때 손님 채팅창에 1회 자동 발송하는 안내
+# (계좌이체 주문이면 이체 후 캡쳐본 안내 줄을 덧붙인다 · 현금결제 등은 준비중입니다.만)
+PREPARING_CHAT_NOTICE = "📦 준비중입니다."
+PREPARING_BANK_TRANSFER_CHAT_NOTICE = (
+    "📦 준비중입니다.\n"
+    "계좌이체 선택하셨으므로 이체 후 캡쳐본 보내주세요."
+)
+
+
+def preparing_chat_notice(payment_method: Any) -> str:
+    """'준비 중' 전환 시 자동 안내 문구 — 계좌이체(bank_transfer)만 캡쳐본 안내를 함께 보낸다."""
+    if str(payment_method or "").strip() == "bank_transfer":
+        return PREPARING_BANK_TRANSFER_CHAT_NOTICE
+    return PREPARING_CHAT_NOTICE
 
 
 def add_items_bank_account_notice(payment_method: Any) -> str:
@@ -1201,6 +1222,7 @@ CREATE TABLE IF NOT EXISTS orders (
     manual_arrival_ping_count INTEGER NOT NULL DEFAULT 0,
     cancel_reason TEXT NOT NULL DEFAULT '',
     thanks_notice_sent INTEGER NOT NULL DEFAULT 0,
+    preparing_notice_sent INTEGER NOT NULL DEFAULT 0,
     tracking_url TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -1257,6 +1279,7 @@ _ORDER_EXTRA_COLUMNS: tuple[tuple[str, str], ...] = (
     ("manual_arrival_ping_count", "INTEGER NOT NULL DEFAULT 0"),
     ("cancel_reason", "TEXT NOT NULL DEFAULT ''"),
     ("thanks_notice_sent", "INTEGER NOT NULL DEFAULT 0"),
+    ("preparing_notice_sent", "INTEGER NOT NULL DEFAULT 0"),
 )
 
 # blocked_customers 표에 차단 이유 메모(reason) 열이 없는 예전 DB 도 안전하게 올린다.
@@ -1556,6 +1579,9 @@ class OrderStore:
             ),
             "cancel_reason": (row["cancel_reason"] or "") if "cancel_reason" in row.keys() else "",
             "thanks_notice_sent": bool(row["thanks_notice_sent"]) if "thanks_notice_sent" in row.keys() else False,
+            "preparing_notice_sent": (
+                bool(row["preparing_notice_sent"]) if "preparing_notice_sent" in row.keys() else False
+            ),
             "tracking_url": (row["tracking_url"] or "") if "tracking_url" in row.keys() else "",
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
@@ -1857,6 +1883,28 @@ class OrderStore:
             conn = self._db()
             with conn:
                 conn.execute("UPDATE orders SET thanks_notice_sent = 0 WHERE order_id = ?", (order_id,))
+
+    # -- 📦 준비 중 안내 1회 발송 표시 --------------------------------------
+
+    def mark_preparing_notice_sent(self, order_id: str) -> bool:
+        """'준비 중' 안내를 채팅 세션에 보낼 차례인지 원자적으로 표시한다 (처음 1회만 True)."""
+        order_id = str(order_id or "").strip()
+        with self._lock:
+            conn = self._db()
+            cur = conn.execute(
+                "UPDATE orders SET preparing_notice_sent = 1 WHERE order_id = ? AND COALESCE(preparing_notice_sent, 0) = 0",
+                (order_id,),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
+    def reset_preparing_notice_sent(self, order_id: str) -> None:
+        """준비 중 안내 저장이 실패했을 때 다시 보낼 수 있게 표시를 되돌린다."""
+        order_id = str(order_id or "").strip()
+        with self._lock:
+            conn = self._db()
+            with conn:
+                conn.execute("UPDATE orders SET preparing_notice_sent = 0 WHERE order_id = ?", (order_id,))
 
     # -- 📋 내 주문 찾기 (전화번호 조회) ------------------------------------
 
