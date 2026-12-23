@@ -65,6 +65,48 @@ def test_order_push_prompt_modal_html_css_and_buttons(client):
 
 
 # ---------------------------------------------------------------------------
+# 1-b. ⚠️ 주문창 임의 닫기 금지 — 빨간 강조 경고 박스 (설명 아래, 버튼 위)
+# ---------------------------------------------------------------------------
+
+def test_order_push_prompt_red_warning_box_html_order_and_styles(client):
+    html = _chat_html(client)
+    modal = _block(html, '<div id="orderPushPromptModal"', '<!-- 🔔 iOS 사파리 오디오 백업용 인라인 WAV')
+
+    # 경고 박스 마크업 — 강한 빨간 강조 문구
+    assert (
+        '<div class="order-push-warn">\n'
+        "      <strong>⚠️ 주문창을 임의로 닫지 마세요!</strong>\n"
+        "      <span>주문창을 닫을 시 주문 진행 상황을 확인 할 수 없습니다.</span>\n"
+        "    </div>"
+    ) in modal
+    assert "<span>주문창을 닫을 시 주문 진행 상황을 확인 할 수 없습니다.</span>" in modal
+    assert "확인 할 수 없습니다" in modal
+    assert "<span>주문창을 닫을 시 주문 진행 상황을 알 수 없습니다.</span>" not in html
+
+    # 배치: 설명 바로 아래, [🔔 알림 받기] 버튼 바로 위 (어느 모드든 같은 정적 마크업 = 동일하게 표시)
+    assert modal.index('id="orderPushPromptDesc"') < modal.index('class="order-push-warn"') < modal.index('id="orderPushPromptAllow"')
+    assert modal.index('class="order-push-warn"') < modal.index('id="orderPushPromptLater"')
+
+    # CSS — 연빨간 배경 · 빨간 테두리 · 좌측 강조 바 · 진한 빨간 글씨 · 굵은 strong
+    css = _block(html, ".order-push-warn {", ".order-push-prompt-allow {")
+    assert "background: #fef2f2;" in css
+    assert "border: 1.5px solid #dc2626;" in css
+    assert "border-left: 4px solid #dc2626;" in css
+    assert "border-radius:" in css
+    assert "color: #991b1b;" in css
+    assert ".order-push-warn strong" in css
+    assert "color: #b91c1c;" in css
+    assert "font-weight: 800;" in css
+    assert "padding: 12px" in css
+    assert "line-height: 1.5;" in css
+
+    # 두 모드 모두에서 경고 박스를 숨기거나 문구를 바꾸지 않는다 (Push/iOS 분기 코드에 손대지 않음)
+    fn = _block(html, "function showOrderPushPrompt(orderId) {", "function closeOrderPushPrompt() {")
+    assert "orderPushWarn" not in fn
+    assert "order-push-warn" not in fn
+
+
+# ---------------------------------------------------------------------------
 # 2. 모드 분기 · 제외/1회 가드
 # ---------------------------------------------------------------------------
 

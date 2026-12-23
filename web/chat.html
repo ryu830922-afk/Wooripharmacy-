@@ -934,6 +934,16 @@
   }
   .order-push-prompt-title { font-size: 21px; font-weight: 900; color: #166534; line-height: 1.3; margin-bottom: 10px; word-break: keep-all; }
   .order-push-prompt-desc { font-size: 14.5px; font-weight: 700; color: #1e293b; line-height: 1.5; margin-bottom: 18px; word-break: keep-all; }
+  /* ⚠️ 주문 직후 알림 팝업 — 주문창 임의 닫기 금지 빨간 강조 경고 */
+  .order-push-warn {
+    display: flex; flex-direction: column; gap: 4px;
+    margin: 0 0 16px; padding: 12px 14px 12px 13px;
+    background: #fef2f2; border: 1.5px solid #dc2626; border-left: 4px solid #dc2626;
+    border-radius: 12px; text-align: left; color: #991b1b;
+    font-size: 13.5px; font-weight: 700; line-height: 1.5; word-break: keep-all;
+  }
+  .order-push-warn strong { display: block; color: #b91c1c; font-size: 16px; font-weight: 800; line-height: 1.35; }
+  .order-push-warn span { display: block; }
   .order-push-prompt-allow {
     width: 100%; border: none; border-radius: 14px; padding: 16px 12px;
     background: #16a34a; color: #fff; font-size: 18px; font-weight: 900;
@@ -1451,6 +1461,10 @@
   <div class="modal-card order-push-prompt-card">
     <div id="orderPushPromptTitle" class="order-push-prompt-title">🔔 배달 도착·진행 알림 받기</div>
     <div id="orderPushPromptDesc" class="order-push-prompt-desc">화면이 꺼져 있어도 준비중 · 배달 출발 · 기사 도착 알림을 바로 보내드려요!</div>
+    <div class="order-push-warn">
+      <strong>⚠️ 주문창을 임의로 닫지 마세요!</strong>
+      <span>주문창을 닫을 시 주문 진행 상황을 확인 할 수 없습니다.</span>
+    </div>
     <button id="orderPushPromptAllow" class="order-push-prompt-allow" type="button">🔔 알림 받기</button>
     <button id="orderPushPromptLater" class="order-push-prompt-later" type="button">나중에</button>
   </div>
