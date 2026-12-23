@@ -119,6 +119,7 @@
     <div class="row"><span class="k">주문번호 · Mã đơn</span><b id="orderId">-</b></div>
     <div class="row"><span class="k">상태 · Trạng thái</span><span id="orderStatus" class="pill">-</span></div>
     <div class="row col"><span class="k">배달 주소 · Địa chỉ giao hàng</span><b id="address">-</b></div>
+    <div class="row col"><span class="k">건물명 · 동/호수 · Toà nhà / Số phòng</span><b id="addressDetail">-</b></div>
     <div class="row"><span class="k">고객 연락처 · SĐT khách</span><a id="phoneLink" href="#">-</a></div>
     <a id="directionsBtn" class="map-btn hidden" target="_blank" rel="noopener noreferrer">🗺️ 구글지도 길찾기 · Chỉ đường Google Maps</a>
   </section>
@@ -225,6 +226,7 @@
     pill.textContent = statusLabel(order);
     pill.className = "pill " + (order.status || "");
     $("address").textContent = order.address || "-";
+    if ($("addressDetail")) $("addressDetail").textContent = order.address_detail || "-";
     var phone = String(order.phone || "").trim();
     var phoneLink = $("phoneLink");
     phoneLink.textContent = phone || "-";

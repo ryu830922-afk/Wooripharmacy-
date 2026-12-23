@@ -238,6 +238,10 @@ HANDOFF_TYPE_ALIASES = {
     "문 앞": "leave_at_door",
 }
 MAX_ROOM_NUMBER = 100
+# 🏢 건물명 또는 동/호수 — 배달 주문이면 누구나 필수로 적어야 하는 상세 주소(2026-12-23 연욱님 요청).
+# 기존 주문·포장·방문예약 주문은 빈 문자열이다.
+MAX_ADDRESS_DETAIL = 120
+ADDRESS_DETAIL_REQUIRED_MESSAGE = "건물명 또는 동/호수를 입력해 주세요."
 HANDOFF_NOTE_PREFIX = "[수령:"
 ROOM_NUMBER_REQUIRED_MESSAGE = "맡겨주세요를 선택하시면 방·호실을 꼭 입력해 주세요. (예: 101동 1204호 / I동 502호)"
 HANDOFF_PAYMENT_REQUIRED_MESSAGE = "맡겨주세요는 계좌이체 주문에서만 선택할 수 있습니다."
@@ -458,6 +462,23 @@ def status_label(status: str, order_type: str = ORDER_TYPE_DELIVERY) -> str:
 def allowed_next_statuses(current: str, order_type: str = ORDER_TYPE_DELIVERY) -> list[str]:
     flow = PICKUP_STATUS_FLOW if order_type == ORDER_TYPE_PICKUP else STATUS_FLOW
     return list((flow.get(current) or {}).get("next", []))
+
+
+def completed_local_date(order: dict) -> str:
+    """📦 completed 주문이 완료된 베트남 날짜(YYYY-MM-DD) — 완료 이력(completed_at) 우선, 없으면 updated_at 기준.
+
+    /admin [배달 종료건] 탭은 영업일(베트남 시간)이 지나면 탭에서만 숨기고 DB 는 보관한다.
+    """
+    if not isinstance(order, dict):
+        return ""
+    raw = ""
+    for h in order.get("history") or []:
+        if isinstance(h, dict) and h.get("status") == "completed" and h.get("at"):
+            raw = str(h.get("at"))
+    if not raw:
+        raw = str(order.get("updated_at") or order.get("created_at") or "")
+    dt = _parse_iso_dt(raw)
+    return dt.date().isoformat() if dt is not None else ""
 
 
 def normalize_status(value: Any) -> str:
@@ -1063,6 +1084,14 @@ def validate_order_payload(payload: Any) -> dict:
     else:
         address = _text(payload.get("address"), field="배달 주소", min_len=5, max_len=300)
         visit_time = ""
+    # 🏢 건물명 또는 동/호수 — 배달 주문은 필수(누락 시 400 address_detail_required), 포장·방문예약은 숨김·빈 값.
+    address_detail = _text(
+        payload.get("address_detail"), field="건물명 또는 동/호수", max_len=MAX_ADDRESS_DETAIL, required=False
+    )
+    if order_type == ORDER_TYPE_PICKUP:
+        address_detail = ""
+    elif not address_detail:
+        raise OrderError(ADDRESS_DETAIL_REQUIRED_MESSAGE, code="address_detail_required")
     # 📅 예약주문 일시(선택) — 비어 있으면 지금 주문.
     scheduled_for = clean_scheduled_for(payload.get("scheduled_for"), order_type)
     payment_method = normalize_payment(payload.get("payment_method"))
@@ -1095,6 +1124,7 @@ def validate_order_payload(payload: Any) -> dict:
         "visit_time": visit_time,
         "scheduled_for": scheduled_for,
         "address": address,
+        "address_detail": address_detail,
         "payment_method": payment_method,
         "handoff_type": handoff_type,
         "handoff_type_label": HANDOFF_TYPE_LABELS.get(handoff_type, ""),
@@ -1122,6 +1152,7 @@ CREATE TABLE IF NOT EXISTS orders (
     visit_time TEXT NOT NULL DEFAULT '',
     scheduled_for TEXT NOT NULL DEFAULT '',
     address TEXT NOT NULL,
+    address_detail TEXT NOT NULL DEFAULT '',
     payment_method TEXT NOT NULL,
     handoff_type TEXT NOT NULL DEFAULT '',
     room_number TEXT NOT NULL DEFAULT '',
@@ -1195,6 +1226,7 @@ _ORDER_EXTRA_COLUMNS: tuple[tuple[str, str], ...] = (
     ("order_type", "TEXT NOT NULL DEFAULT 'delivery'"),
     ("visit_time", "TEXT NOT NULL DEFAULT ''"),
     ("scheduled_for", "TEXT NOT NULL DEFAULT ''"),
+    ("address_detail", "TEXT NOT NULL DEFAULT ''"),
     ("handoff_type", "TEXT NOT NULL DEFAULT ''"),
     ("room_number", "TEXT NOT NULL DEFAULT ''"),
     ("added_note", "TEXT NOT NULL DEFAULT ''"),
@@ -1319,6 +1351,10 @@ class OrderStore:
         if handoff_type not in HANDOFF_TYPE_LABELS:
             handoff_type = ""
         room_number = (validated.get("room_number") or "") if handoff_type == HANDOFF_TYPE_LEAVE else ""
+        address_detail = (
+            str(validated.get("address_detail") or "").strip()[:MAX_ADDRESS_DETAIL]
+            if order_type != ORDER_TYPE_PICKUP else ""
+        )
         fee = max(0, int(delivery_fee_vnd or 0))
         # 포장·방문예약 주문은 배달비 0동 · 배달 위치 없음.
         geo = delivery if (isinstance(delivery, dict) and order_type != ORDER_TYPE_PICKUP) else {}
@@ -1363,11 +1399,11 @@ class OrderStore:
                     """
                     INSERT INTO orders (
                         order_id, token, driver_token, customer_name, phone, order_type, visit_time, scheduled_for,
-                        address, payment_method, note, photo_data_url,
+                        address, address_detail, payment_method, note, photo_data_url,
                         handoff_type, room_number,
                         session_id, items_json, subtotal_vnd, delivery_fee_vnd, delivery_lat, delivery_lng,
                         delivery_distance_km, delivery_fee_reason, total_vnd, status, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
                     """,
                     (
                         order_id,
@@ -1379,6 +1415,7 @@ class OrderStore:
                         visit_time,
                         scheduled_for,
                         validated["address"],
+                        address_detail,
                         validated["payment_method"],
                         validated.get("note") or "",
                         validated.get("photo_data_url") or "",
@@ -1422,6 +1459,7 @@ class OrderStore:
         if handoff_type not in HANDOFF_TYPE_LABELS:
             handoff_type = ""
         room_number = ((row["room_number"] or "") if "room_number" in row.keys() else "") if handoff_type == HANDOFF_TYPE_LEAVE else ""
+        address_detail = ((row["address_detail"] or "") if "address_detail" in row.keys() else "") if order_type != ORDER_TYPE_PICKUP else ""
         try:
             items = json.loads(row["items_json"] or "[]")
         except json.JSONDecodeError:
@@ -1453,6 +1491,7 @@ class OrderStore:
             "visit_time": visit_time,
             "scheduled_for": scheduled_for,
             "address": row["address"],
+            "address_detail": address_detail,
             "payment_method": row["payment_method"],
             "payment_label": PAYMENT_METHODS.get(row["payment_method"], row["payment_method"]),
             "handoff_type": handoff_type,
@@ -2236,6 +2275,16 @@ class OrderStore:
                 counts[row["status"]] = int(row["c"])
         return counts
 
+    def completed_count_for_date(self, date_key: str) -> int:
+        """📦 [배달 종료건] 탭·건수용 — 베트남 날짜(YYYY-MM-DD)에 완료된 completed 주문 수."""
+        key = str(date_key or "").strip()
+        if not key:
+            return 0
+        with self._lock:
+            conn = self._db()
+            rows = conn.execute("SELECT * FROM orders WHERE status = 'completed'").fetchall()
+            return sum(1 for row in rows if completed_local_date(self._row_to_order(conn, row)) == key)
+
     def active_scheduled_count(self) -> int:
         """📅 예약주문건 — scheduled_for 가 있고 아직 완료·취소되지 않은 주문 수."""
         with self._lock:
@@ -2244,6 +2293,18 @@ class OrderStore:
                 "SELECT COUNT(*) AS c FROM orders WHERE scheduled_for != '' AND status NOT IN ('completed', 'cancelled')"
             ).fetchone()
             return int(row["c"]) if row is not None else 0
+
+    def latest_order_for_session(self, session_id: str) -> dict | None:
+        """💬 손님 채팅 세션(session_id)에 연결된 가장 최근 주문 1건 — 세션 종료(완료) 여부 판단용."""
+        sid = str(session_id or "").strip()
+        if not sid:
+            return None
+        with self._lock:
+            conn = self._db()
+            row = conn.execute(
+                "SELECT * FROM orders WHERE session_id = ? ORDER BY seq DESC LIMIT 1", (sid,)
+            ).fetchone()
+            return self._row_to_order(conn, row) if row is not None else None
 
     # -- 상태 변경 ----------------------------------------------------------
 

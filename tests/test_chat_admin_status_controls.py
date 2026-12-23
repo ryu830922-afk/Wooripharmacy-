@@ -17,6 +17,7 @@ def order_payload(**overrides):
         "customer_name": "홍길동",
         "phone": "090 123 4567",
         "address": "푸미흥 Happy Valley Block I, B-12-05, Quận 7",
+        "address_detail": "B-12-05",
         "payment_method": "bank_transfer",
         "note": "문 앞에 놔주세요",
         "items": [{"id": "101", "name": "타이레놀 500mg", "price_vnd": 15000, "qty": 7}],

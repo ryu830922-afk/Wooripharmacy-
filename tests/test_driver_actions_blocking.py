@@ -20,6 +20,7 @@ def order_payload(**overrides):
         "customer_name": "홍길동",
         "phone": "090 123 4567",
         "address": "푸미흥 Happy Valley Block I, B-12-05, Quận 7",
+        "address_detail": "B-12-05",
         "payment_method": "bank_transfer",
         "note": "문 앞에 놔주세요",
         "items": [{"id": "101", "name": "타이레놀 500mg", "price_vnd": 15000, "qty": 7}],
@@ -199,7 +200,9 @@ def test_driver_photo_requires_token_and_open_order(client, tmp_store, stub_dk):
 # 3. ✅ 배달 완료 — completed 전환 + 손님 채팅창 감사 문구 1회 저장 (중복 방지)
 # ---------------------------------------------------------------------------
 
-def test_driver_complete_sets_completed_and_sends_thanks_once(client, tmp_store, stub_dk):
+def test_driver_complete_sets_completed_and_sends_thanks_once(client, tmp_store, stub_dk, monkeypatch):
+    # 📦 [배달 종료건] 탭은 베트남 ‘오늘’ 완료된 주문만 보여 준다 — 테스트의 고정 시각(2026-12-21 12:00 월)과 완료 시각을 맞춘다.
+    monkeypatch.setattr(orders_mod, "now_vn", lambda now=None: "2026-12-21T12:00:00+07:00")
     sid = "drv-complete-session-0001"
     data = _create(client, session_id=sid)
     order_id = data["order_id"]

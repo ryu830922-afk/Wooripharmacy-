@@ -46,6 +46,7 @@ def order_payload(**overrides):
         "customer_name": "홍길동",
         "phone": "090 123 4567",
         "address": "푸미흥 Happy Valley Block I, B-12-05, Quận 7",
+        "address_detail": "B-12-05",
         "payment_method": "bank_transfer",
         "note": "예약주문 테스트",
         "items": [
@@ -344,7 +345,9 @@ def test_orders_db_migration_adds_scheduled_for_column(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def test_admin_orders_api_exposes_scheduled_for_and_scheduled_count(client, tmp_store, stub_dk):
+def test_admin_orders_api_exposes_scheduled_for_and_scheduled_count(client, tmp_store, stub_dk, monkeypatch):
+    # 📦 [배달 종료건] 탭은 베트남 ‘오늘’ 완료된 주문만 보여 준다 — 테스트의 고정 시각(2026-12-21 12:00 월)과 완료 시각을 맞춘다.
+    monkeypatch.setattr(orders_mod, "now_vn", lambda now=None: "2026-12-21T12:00:00+07:00")
     admin_login(client)
     a = client.post("/api/orders", json=order_payload(scheduled_for="2026-12-22 10:00")).json()
     b = client.post("/api/orders", json=order_payload(phone="090 999 0001", scheduled_for="2026-12-23 09:00")).json()
@@ -516,6 +519,32 @@ def test_admin_has_scheduled_tab_with_count_badge_and_sorting(client):
     # 기존 탭·통계는 그대로
     assert '<button class="tab active" data-filter="all" type="button">전체</button>' in html
     assert '<button class="tab" data-filter="completed" type="button">배달 종료건</button>' in html
+    # 탭 순서: 📅 예약주문건은 💬 손님 실시간 채팅 바로 오른쪽(마지막) — 2026-12-23 연욱님 요청
+    tabs_start = html.index('<div class="tabs" id="tabs"')
+    tabs_html = html[tabs_start:html.index("</div>", tabs_start)]
+    order = [
+        'data-filter="all"',
+        'data-filter="pending"',
+        'data-filter="preparing"',
+        'data-filter="delivering"',
+        'data-filter="ready_for_pickup"',
+        'data-filter="completed"',
+        'data-filter="cancelled"',
+        'id="chatsTab"',
+        'data-filter="scheduled"',
+    ]
+    positions = [tabs_html.index(marker) for marker in order]
+    assert positions == sorted(positions)
+    assert tabs_html.rstrip().endswith(
+        '<button class="tab" data-filter="scheduled" type="button">📅 예약주문건'
+        '<span id="scheduledBadge" class="tab-badge hidden"></span></button>'
+    )
+    # 손님 실시간 채팅 버튼 바로 다음 버튼이 예약주문건(사이에 다른 버튼 없음)
+    assert re.search(
+        r'id="chatsTab".*?</button>\s*<button class="tab" data-filter="scheduled"',
+        tabs_html,
+        flags=re.S,
+    )
     # 예약주문건 탭: scheduled_for 가 있고 미완료·미취소만, 예약 일시 빠른 순 정렬
     assert "function isActiveScheduledOrder(o) {" in html
     assert 'o.status !== "completed" && o.status !== "cancelled"' in html

@@ -286,6 +286,7 @@
   .kv a { color: var(--teal-dark); font-weight: 700; text-decoration: none; }
   .kv .addr-link { text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 2px; }
   .kv .dir-link { display: inline-block; margin-left: 6px; padding: 1px 8px; border: 1px solid #99d5cc; border-radius: 999px; background: var(--teal-soft); font-size: 11.5px; font-weight: 700; white-space: nowrap; text-decoration: none; }
+  .kv .addr-detail { margin-top: 3px; font-weight: 700; color: #0f766e; word-break: break-word; }
   .note-box { background: var(--amber-soft); color: #78350f; border-radius: 10px; padding: 8px 10px; font-size: 13px; white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; }
   .note-box b { display: block; font-size: 11.5px; margin-bottom: 2px; color: #92400e; }
   /* 🏠 수령 방법 (직접 받을게요 / 맡겨주세요 + 방·호실) — 주문 카드에 바로 보이게 */
@@ -520,7 +521,6 @@
 
     <div class="tabs" id="tabs" role="tablist" aria-label="주문 상태 필터">
       <button class="tab active" data-filter="all" type="button">전체</button>
-      <button class="tab" data-filter="scheduled" type="button">📅 예약주문건<span id="scheduledBadge" class="tab-badge hidden"></span></button>
       <button class="tab" data-filter="pending" type="button">접수 대기</button>
       <button class="tab" data-filter="preparing" type="button">준비 중</button>
       <button class="tab" data-filter="delivering" type="button">배달 출발</button>
@@ -528,6 +528,7 @@
       <button class="tab" data-filter="completed" type="button">배달 종료건</button>
       <button class="tab" data-filter="cancelled" type="button">취소</button>
       <button class="tab chat-tab" id="chatsTab" type="button">💬 손님 실시간 채팅<span id="chatsBadge" class="tab-badge hidden"></span></button>
+      <button class="tab" data-filter="scheduled" type="button">📅 예약주문건<span id="scheduledBadge" class="tab-badge hidden"></span></button>
     </div>
 
     <div id="ordersGrid" class="grid" aria-live="polite"></div>
@@ -867,7 +868,9 @@
   function orderMapQuery(order) {
     const hasCoords = order.delivery_lat != null && order.delivery_lng != null
       && order.delivery_lat !== "" && order.delivery_lng !== "";
-    return hasCoords ? (order.delivery_lat + "," + order.delivery_lng) : String(order.address || "").trim();
+    const base = String(order.address || "").trim();
+    const detail = String(order.address_detail || "").trim();
+    return hasCoords ? (order.delivery_lat + "," + order.delivery_lng) : (base + (detail ? " " + detail : "")).trim();
   }
 
   // 주문 카드의 최신 정보(수정된 총액·사유 포함)로 직원 Zalo 공유용 텍스트를 만든다.
@@ -898,8 +901,10 @@
       lines.push("🕒 방문 예정 시간: " + formatVisitTime(order.visit_time));
     } else {
       const address = String(order.address || "").trim();
+      const addressDetail = String(order.address_detail || "").trim();
       const mapQuery = orderMapQuery(order);
       if (address) lines.push("배달 주소: " + address);
+      if (addressDetail) lines.push("🏢 건물명·동/호수: " + addressDetail);
       if (mapQuery) lines.push("📍 지도: https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(mapQuery));
       const hLabel = handoffLabel(order);
       if (hLabel) lines.push((order.handoff_type === "leave_at_door" ? "📦 수령 방법: " : "🏠 수령 방법: ") + hLabel);
@@ -992,6 +997,7 @@
   // ---- state ----
   const state = {
     orders: [], counts: {}, scheduledCount: 0, filter: "all", soundOn: true,
+    completedTab: null,
     knownIds: new Set(), firstLoad: true, timer: null, updating: new Set(),
     amountEdit: { orderId: "", total: "", reason: "", saving: false },
     trackingFocus: "", trackingSaving: false, trackingDraft: { orderId: "", value: "" },
@@ -2575,6 +2581,7 @@
 
     state.orders = orders;
     state.counts = counts;
+    state.completedTab = res.data.completed_tab || null;
     state.scheduledCount = res.data.scheduled_count !== undefined
       ? Number(res.data.scheduled_count || 0)
       : orders.filter((o) => isActiveScheduledOrder(o)).length;
@@ -2659,9 +2666,20 @@
       let text = state.orders.length === 0 ? "아직 들어온 주문이 없어요. 고객이 주문하면 5초 안에 여기에 표시됩니다." : "이 상태의 주문이 없어요.";
       if (state.filter === "all" && state.orders.some((o) => o.status === "completed")) {
         text = "진행 중인 주문이 없어요. 배달 완료된 주문은 [배달 종료건] 탭에서 볼 수 있어요.";
+      } else if (state.filter === "all" && state.completedTab && Number(state.completedTab.hidden || 0) > 0) {
+        text = "진행 중인 주문이 없어요. 완료된 주문은 영업 종료 후 탭에서 비워지며 🔍 주문 내역 검색에서 볼 수 있어요.";
       }
       if (state.filter === "scheduled") {
         text = "예약주문건이 없어요. 고객이 예약주문하면 여기에 예약 일시 빠른 순으로 표시됩니다.";
+      }
+      // 📦 [배달 종료건] — 영업 종료(22:00) 후·일요일에는 탭에서만 비워진다(DB 보관·검색에서 계속 조회 가능).
+      if (state.filter === "completed") {
+        const ct = state.completedTab;
+        if (ct && ct.show === false) {
+          text = "영업시간이 끝나 배달 종료건 탭이 비워졌어요" + (ct.reason ? " (" + ct.reason + ")" : "") + ". 지난 완료 주문은 🔍 주문 내역 검색에서 볼 수 있어요.";
+        } else if (ct && Number(ct.hidden || 0) > 0) {
+          text = "오늘 완료된 배달 종료건이 없어요. 어제 이전 완료 주문은 🔍 주문 내역 검색에서 볼 수 있어요.";
+        }
       }
       grid.appendChild(el("div", "empty", text));
       return;
@@ -2746,6 +2764,7 @@
     phoneLink.href = "tel:" + String(order.phone || "").replace(/\s+/g, "");
     addKv("전화", phoneLink);
     const address = String(order.address || "").trim();
+    const addressDetail = String(order.address_detail || "").trim();
     // 주문에 배달 좌표(delivery_lat·delivery_lng)가 있으면 Google Maps 에 주소 문자열 대신 좌표를 넘겨
     // 찍어 둔 정확한 동 위치로 연다. (좌표가 없을 때만 o.address 텍스트 검색)
     const hasDeliveryCoords = order.delivery_lat != null && order.delivery_lng != null
@@ -2756,7 +2775,7 @@
       pickupWrap.appendChild(el("b", null, "🛍️ 약국 방문 포장 (배달 없음)"));
       pickupWrap.appendChild(document.createTextNode(" · 방문 예정 " + formatVisitTime(order.visit_time)));
       addKv("수령", pickupWrap);
-    } else if (address || hasDeliveryCoords) {
+    } else if (address || addressDetail || hasDeliveryCoords) {
       const addrWrap = el("span");
       // 주소를 누르면 구글지도에서 바로 위치를 보여준다
       const mapsLink = el("a", "addr-link", address || "지도에서 배달 위치 보기");
@@ -2770,6 +2789,8 @@
       dirLink.target = "_blank";
       dirLink.rel = "noopener noreferrer";
       addrWrap.appendChild(dirLink);
+      // 🏢 건물명 또는 동/호수 — 배달기사님이 찾아갈 상세 주소를 주소 밑에 분명하게 보여준다.
+      if (addressDetail) addrWrap.appendChild(el("div", "addr-detail", "🏢 건물명·동/호수: " + addressDetail));
       addKv("주소", addrWrap);
     } else {
       addKv("주소", document.createTextNode("-"));
@@ -3573,7 +3594,9 @@
     const payment = raw.payment_label || raw.payment_method || "-";
     box.appendChild(el("div", "prev-order-meta", "🕒 " + (created || "-") + " · " + kind + " · " + payment));
     const addrText = String(raw.address || "").trim();
+    const addrDetailText = String(raw.address_detail || "").trim();
     if (addrText) box.appendChild(el("div", "prev-order-addr", "📍 " + addrText));
+    if (addrDetailText) box.appendChild(el("div", "prev-order-addr", "🏢 건물명·동/호수: " + addrDetailText));
     const handoff = handoffLabel(raw);
     if (handoff) box.appendChild(el("div", "prev-order-addr", (raw.handoff_type === "leave_at_door" ? "📦 수령: " : "🏠 수령: ") + handoff));
     if (raw.order_type === "pickup" && raw.visit_time) {

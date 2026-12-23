@@ -486,6 +486,7 @@
   }
   .field input:focus, .field select:focus, .field textarea:focus { border-color: var(--teal); box-shadow: 0 0 0 3px rgba(15,118,110,.12); }
   .field textarea { resize: vertical; min-height: 58px; }
+  .addr-detail-wrap { margin: 8px 0 2px; }
   .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
   .form-note { font-size: 11.5px; color: var(--muted); line-height: 1.45; margin-top: 4px; }
   /* 한국 번호 주문 안내 — 주문서 전화번호 아래·주문 진행 상태 강조 박스 */
@@ -1033,6 +1034,11 @@
           <textarea id="fAddress" name="address" maxlength="300" placeholder="예: 996 Đường Nguyễn Văn Linh, Phú Mỹ Hưng (또는 Happy Valley Block I, B-12-05)" autocomplete="off"></textarea>
           <div id="addressSuggestions" class="addr-suggestions hidden" role="listbox" aria-label="주소·아파트 후보"></div>
         </div>
+        <div class="addr-detail-wrap" id="addressDetailWrap">
+          <label for="fAddressDetail">건물명 또는 동/호수 *</label>
+          <input id="fAddressDetail" name="address_detail" type="text" maxlength="120" placeholder="예: Happy Valley Block I 1203호 / 건물명·동·호수" autocomplete="off">
+          <div class="form-note">배달기사님이 찾아갈 수 있게 건물명과 동·호수를 꼭 적어 주세요. (배달 주문 필수)</div>
+        </div>
         <button type="button" id="openPinMap" class="fee-btn">📍 지도에서 위치 찍기 / 배달비 계산</button>
         <div id="feeResult" class="fee-result hidden" role="status" aria-live="polite"></div>
         <div class="form-note" id="feePolicyNote">호치민 전역 배달 가능 · 약국(996 Nguyễn Văn Linh)에서 도로거리 2.5km 이내 무료 · 지정 구역 안이면서 상품 합계 500,000동 이상이면 무료 · 그 외 도로거리 2.5km 초과 시 기본 30,000동 + 추가 2km당 10,000동 · 빈홈 그랜드파크 80,000동 · 지정 무료구역 500,000동 미만 시 최대 100,000동 · 최소 주문금액은 배달 주문 100,000동 이상입니다(포장·방문예약은 제한 없음).</div>
@@ -1395,6 +1401,9 @@
   }
   const CART_KEY = "woori_cart_v1";
   const ORDER_KEY = "woori_order_v1";
+  // 🏢 건물명 또는 동/호수 — 배달 주문 필수 상세 주소(새로고침해도 유지)
+  const ADDRESS_DETAIL_KEY = "woori_address_detail_v1";
+  const ADDRESS_DETAIL_REQUIRED_MESSAGE = "건물명 또는 동/호수를 입력해 주세요.";
   // ⏱️ 주문 시각(created_at)으로부터 10분 이내에만 '약 추가' 가능
   const ADD_MEDICINE_WINDOW_MS = 10 * 60 * 1000;
   // 우리약국 자체 주문 정책 (서버 shop_policy.py 와 같은 내용 — 매장 정보를 못 불러와도 안내한다)
@@ -1422,6 +1431,9 @@
   const PHARMACIST_CONNECT_MESSAGE = "잠시만 기다려주세요. 직원분을 연결해 드리겠습니다.";
   // 손님 세션 ID (localStorage 에 생성·유지) — /admin 손님 실시간 채팅 · 직원 직접 답변 모드(AI 일시정지)
   const SESSION_KEY = "woori_chat_session_v1";
+  // 🧹 배달 완료된 주문 뒤 /chat 에 다시 들어오면 — 서버 DB 기록은 그대로 두고 브라우저 화면만 새 세션으로 깨끗하게 시작한다.
+  const RESET_SESSION_FLAG_KEY = "woori_reset_session_on_load";
+  const COMPLETION_THANKS_TEXT = "우리약국을 이용해주셔서 감사합니다";
   const STAFF_TAKEOVER_TEXT = "👨‍⚕️ 현재 약국 직원과 직접 상담 중입니다 — 메시지를 보내면 직원분이 확인 후 답변드립니다.";
   const STAFF_MESSAGE_LABEL = "👨‍⚕️ 약국 직원";
   const STAFF_HISTORY_PREFIX = "👨‍⚕️ 약국 직원: ";
@@ -1784,6 +1796,21 @@
       document.cookie = SESSION_COOKIE + "=" + encodeURIComponent(value) + "; max-age=31536000; path=/; SameSite=Lax";
     } catch (e) { /* ignore */ }
   }
+  function generateSessionId() {
+    let fresh = "";
+    try {
+      if (window.crypto && typeof window.crypto.randomUUID === "function") fresh = window.crypto.randomUUID();
+    } catch (e) { fresh = ""; }
+    if (!fresh) fresh = "s-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 12);
+    return fresh;
+  }
+  function rotateSessionId() {
+    const fresh = generateSessionId();
+    try { localStorage.setItem(SESSION_KEY, fresh); } catch (e) { /* ignore */ }
+    writeSessionCookie(fresh);
+    sessionId = fresh;
+    return fresh;
+  }
   function getOrCreateSessionId() {
     try {
       const saved = localStorage.getItem(SESSION_KEY);
@@ -1794,14 +1821,75 @@
       try { localStorage.setItem(SESSION_KEY, fromCookie); } catch (e) { /* ignore */ }
       return fromCookie;
     }
-    let fresh = "";
-    try {
-      if (window.crypto && typeof window.crypto.randomUUID === "function") fresh = window.crypto.randomUUID();
-    } catch (e) { fresh = ""; }
-    if (!fresh) fresh = "s-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 12);
+    const fresh = generateSessionId();
     try { localStorage.setItem(SESSION_KEY, fresh); } catch (e) { /* ignore */ }
     writeSessionCookie(fresh);
     return fresh;
+  }
+  // 🧹 배달 완료 순간 — 다음 /chat 접속 때 새 세션으로 시작하도록 플래그를 남긴다.
+  function setResetSessionOnLoad() {
+    try { localStorage.setItem(RESET_SESSION_FLAG_KEY, "1"); } catch (e) { /* ignore */ }
+  }
+  function takeResetSessionFlag() {
+    try {
+      const on = localStorage.getItem(RESET_SESSION_FLAG_KEY) === "1";
+      if (on) localStorage.removeItem(RESET_SESSION_FLAG_KEY);
+      return on;
+    } catch (e) { return false; }
+  }
+  // 🧹 이전 주문의 채팅·트래커·예약·장바구니 잔재를 브라우저 화면에서만 정리하고 새 세션으로 시작한다 (서버 DB 는 그대로 보관).
+  function resetToFreshSession(opts) {
+    const options = opts || {};
+    if (tracker.timer) clearInterval(tracker.timer);
+    tracker.timer = null;
+    stopTrackerAddTimer();
+    destroyTrackerMap();
+    tracker.orderId = null;
+    tracker.token = null;
+    tracker.order = null;
+    tracker.lastArrivedAt = "";
+    tracker.lastNotifiedStatus = "";
+    tracker.lastManualPingCount = null;
+    tracker.notifiedKeys = new Set();
+    tracker.finishedNotified = new Set();
+    try {
+      localStorage.removeItem(ORDER_KEY);
+      localStorage.removeItem(SCHEDULE_KEY);
+      localStorage.removeItem(CART_KEY);
+      localStorage.removeItem(RESET_SESSION_FLAG_KEY);
+    } catch (e) { /* ignore */ }
+    cart = [];
+    scheduledFor = "";
+    renderScheduleBadges();
+    // 진행 상태 카드(#tracker) 요소는 남기고 말풍선만 지운다.
+    const card = $("tracker");
+    const list = $("chatList");
+    if (list) {
+      Array.from(list.children).forEach((child) => { if (child !== card) list.removeChild(child); });
+    }
+    renderedIds.clear();
+    lastMessageId = 0;
+    history = [];
+    updateStaffTakeover(false);
+    hideTrackerCard();
+    updateOrderStatusBar(null);
+    updateAdminControls(null);
+    rotateSessionId();
+    renderCart();
+    if (options.welcome !== false) addWelcome();
+    updateWakeLock();
+  }
+  // 서버가 알려 준 세션 정보·마지막 메시지로 ‘이미 완료된 주문으로 끝난 세션’인지 판단한다.
+  function isFinishedChatSession(data, msgs) {
+    if (data && data.session_finished === true) return true;
+    if (data && data.latest_order_id) return false; // 진행 중·취소 등 다른 주문이 있으면 새 세션으로 바꾸지 않는다
+    const list = Array.isArray(msgs) ? msgs : [];
+    for (let i = list.length - 1; i >= 0; i--) {
+      const m = list[i];
+      if (!m || m.role !== "assistant") continue;
+      return String(m.text || "").indexOf(COMPLETION_THANKS_TEXT) !== -1;
+    }
+    return false;
   }
 
   function updateStaffTakeover(flag) {
@@ -2052,12 +2140,17 @@
     }
   }
 
-  async function restoreChatSession() {
+  async function restoreChatSession(skipAutoReset) {
     if (!sessionId) return;
     try {
       const resp = await fetch("/api/chat/session/" + encodeURIComponent(sessionId) + "/messages?after_id=0");
       const data = await resp.json().catch(() => null);
       if (!data || !data.ok) return;
+      // 🧹 다른 기기·탭에서 완료된 주문으로 끝난 세션이면(플래그가 없어도) 이전 기록을 다시 그리지 않고 새 세션으로 시작한다.
+      if (!skipAutoReset && isFinishedChatSession(data, data.messages || [])) {
+        resetToFreshSession();
+        return;
+      }
       updateStaffTakeover(!!data.staff_takeover);
       const msgs = Array.isArray(data.messages) ? data.messages : [];
       msgs.forEach((m) => {
@@ -3466,6 +3559,21 @@
   function saveCart() {
     try { localStorage.setItem(CART_KEY, JSON.stringify(cart)); } catch (e) { /* ignore */ }
   }
+  // 🏢 건물명 또는 동/호수 — 새로고침해도 유지되도록 localStorage 에 저장·복원한다.
+  function loadAddressDetail() {
+    const input = $("fAddressDetail");
+    if (!input) return;
+    try { input.value = localStorage.getItem(ADDRESS_DETAIL_KEY) || ""; } catch (e) { /* ignore */ }
+  }
+  function saveAddressDetail() {
+    const input = $("fAddressDetail");
+    if (!input) return;
+    try {
+      const value = input.value.trim();
+      if (value) localStorage.setItem(ADDRESS_DETAIL_KEY, value);
+      else localStorage.removeItem(ADDRESS_DETAIL_KEY);
+    } catch (e) { /* ignore */ }
+  }
   function cartKey(item) { return String(item.id || "") + "||" + optionsKey(item.selected_options) + "||" + String(item.option_note || "").trim(); }
   function cartCount() { return cart.reduce((s, it) => s + Number(it.qty || 0), 0); }
   function cartSubtotal() { return cart.reduce((s, it) => s + unitPriceOf(it) * Number(it.qty || 0), 0); }
@@ -4014,6 +4122,7 @@
       requestFeeByAddress(addr);
     }, 650);
   });
+  if ($("fAddressDetail")) $("fAddressDetail").addEventListener("input", saveAddressDetail);
   $("openPinMap").addEventListener("click", openPinMap);
   $("pinClose").addEventListener("click", closePinMap);
   $("pinCancel").addEventListener("click", closePinMap);
@@ -4610,6 +4719,7 @@
     const name = $("fName").value.trim();
     const phone = $("fPhone").value.trim();
     const address = $("fAddress").value.trim();
+    const addressDetail = $("fAddressDetail") ? $("fAddressDetail").value.trim() : "";
     const visitDate = $("fVisitDate").value.trim();
     const visitTime = $("fVisitTime").value.trim();
     const payment = $("fPayment").value;
@@ -4645,6 +4755,16 @@
         return;
       }
     } else if (address.length < 5) { showFormError("배달 주소를 자세히 입력해 주세요. (동·호수까지)"); $("fAddress").focus(); return; }
+    // 🏢 건물명 또는 동/호수 — 배달 주문은 필수(포장·방문예약은 숨김·검증 제외). 비어 있으면 3초 카운트다운 전에 막는다.
+    if (!pickup && !addressDetail) {
+      showFormError(ADDRESS_DETAIL_REQUIRED_MESSAGE);
+      const detailInput = $("fAddressDetail");
+      if (detailInput) {
+        detailInput.focus();
+        if (typeof detailInput.scrollIntoView === "function") detailInput.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+      return;
+    }
 
     // 배달비: 지도 핀 위치가 있으면 그대로, 없으면 현재 주소로 자동 계산을 한 번 더 시도한다.
     // 계산에 실패해도 주문은 막지 않는다 (좌표 없이 보내면 서버가 배달비 0동으로 접수).
@@ -4670,6 +4790,7 @@
       customer_name: name,
       phone: phone,
       address: pickup ? "" : address,
+      address_detail: pickup ? "" : addressDetail,
       payment_method: payment,
       note: note,
       session_id: sessionId,
@@ -5510,6 +5631,8 @@
     history.push({ role: "assistant", content: finishedText });
     toast(finishedText);
     if (status === "completed") {
+      // 🧹 완료된 주문 — 다음에 /chat 에 다시 들어오면 새 세션(첫 인사만)으로 깨끗하게 시작하도록 플래그를 남긴다.
+      setResetSessionOnLoad();
       // 완료 상태 모달에 '우리약국을 이용해주셔서 감사합니다' 안내를 잠깐 보여 준 뒤 자동으로 닫는다
       setTimeout(() => {
         if (tracker.orderId && tracker.orderId === String((order && order.order_id) || tracker.orderId)) stopTracker(true);
@@ -5849,10 +5972,19 @@
     }
     if (isPickup) {
       summary.appendChild(el("div", "t-pickup", "🛍️ 포장·방문예약 (방문시간: " + formatVisitTime(order.visit_time) + ")"));
-    } else if (order.handoff_type === "leave_at_door") {
-      summary.appendChild(el("div", "t-opt", "📦 수령: 맡겨주세요 (방·호실: " + (order.room_number || "") + ")"));
-    } else if (order.handoff_type === "direct") {
-      summary.appendChild(el("div", "t-opt", "🏠 수령: 직접 받을게요"));
+    } else {
+      const deliveryAddr = String(order.address || "").trim();
+      const deliveryDetail = String(order.address_detail || "").trim();
+      if (deliveryAddr || deliveryDetail) {
+        summary.appendChild(el("div", "t-opt", "📍 배달 주소: " + deliveryAddr + (deliveryDetail ? " · 🏢 " + deliveryDetail : "")));
+      }
+    }
+    if (!isPickup) {
+      if (order.handoff_type === "leave_at_door") {
+        summary.appendChild(el("div", "t-opt", "📦 수령: 맡겨주세요 (방·호실: " + (order.room_number || "") + ")"));
+      } else if (order.handoff_type === "direct") {
+        summary.appendChild(el("div", "t-opt", "🏠 수령: 직접 받을게요"));
+      }
     }
     (order.items || []).forEach((it) => {
       const box = el("div", "titem");
@@ -6306,21 +6438,25 @@
   setPaymentMethod("bank_transfer");
   loadCart();
   loadSchedule();
+  loadAddressDetail();
   setOrderType("delivery");
   renderCart();
   renderQuickReplies(DEFAULT_QUICK_REPLIES);
   applyMenuHintState();
+  const orderFromUrl = readOrderFromUrl();
   sessionId = getOrCreateSessionId();
+  // 🧹 배달 완료 뒤 다시 들어온 경우(?order=...&token=... 링크가 아닐 때) — 이전 채팅·트래커·예약·장바구니 잔재를 버리고 새 세션으로 깨끗하게 시작한다.
+  const resetOnLoad = !orderFromUrl && takeResetSessionFlag();
+  if (resetOnLoad) resetToFreshSession({ welcome: false });
   loadStatus();
   // 🔒 /admin 관리자 세션이 있으면(같은 브라우저) /chat 인라인 카드에 사장님 전용 버튼을 보여 준다
   checkAdminSession();
   // 첫 인사·지난 대화를 먼저 복원한 뒤 진행 중 주문(저장된 주문·주문 링크)을 채팅창 맨 아래 인라인 카드로 붙인다
   loadShop()
-    .then(() => { addWelcome(); return restoreChatSession(); })
+    .then(() => { addWelcome(); return restoreChatSession(!!orderFromUrl); })
     .catch(() => { /* 매장 정보를 못 불러와도 주문 추적은 이어간다 */ })
     .then(() => {
       // 🔗 /chat?order=...&token=... 로 들어오면 해당 주문 진행 상태를 인라인 카드로 보여 준다 (복사한 주문 링크)
-      const orderFromUrl = readOrderFromUrl();
       if (orderFromUrl) {
         startTracker(orderFromUrl.order_id, orderFromUrl.token, null);
         try {
@@ -6329,7 +6465,7 @@
           cleanUrl.searchParams.delete("token");
           history.replaceState(null, "", cleanUrl.pathname + (cleanUrl.search || "") + cleanUrl.hash);
         } catch (e) { /* ignore */ }
-      } else {
+      } else if (!resetOnLoad) {
         restoreTracker();
       }
     });

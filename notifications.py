@@ -82,6 +82,11 @@ def new_order_message(order: dict) -> str:
             f"🛒 새 주문 {order['order_id']}",
             f"고객: {order['customer_name']} / {order['phone']}",
             f"주소: {order['address']}",
+        ]
+        address_detail = str(order.get("address_detail") or "").strip()
+        if address_detail:
+            lines.append(f"🏢 건물명·동/호수: {address_detail}")
+        lines += [
             f"결제: {order['payment_label']}",
             "상품:",
         ]

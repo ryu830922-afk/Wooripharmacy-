@@ -23,6 +23,7 @@ def _payload(subtotal: int, **overrides):
         "customer_name": "홍길동",
         "phone": "090 123 4567",
         "address": "Thao Dien, Quận 2",
+        "address_detail": "B-12-05",
         "payment_method": "bank_transfer",
         "items": [{"id": "101", "name": "타이레놀 500mg", "price_vnd": subtotal, "qty": 1}],
     }

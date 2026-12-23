@@ -134,6 +134,38 @@ def is_delivery_open(now: datetime | None = None) -> bool:
     return is_shop_open(now)
 
 
+# 📦 /admin [배달 종료건] 탭·건수 — 영업시간이 끝나면 탭에서만 비우고 DB 는 그대로 보관한다.
+COMPLETED_TAB_HIDDEN_AFTER_CLOSE_REASON = "영업 종료(22:00) 후"
+COMPLETED_TAB_HIDDEN_SUNDAY_REASON = "일요일 정기휴무"
+
+
+def completed_tab_visibility(now: datetime | None = None) -> dict:
+    """📦 /admin [배달 종료건] 탭·건수 표시 창 — 영업시간이 끝나면 탭에서만 자동으로 빈다.
+
+    베트남 시간(Asia/Ho_Chi_Minh) 기준:
+    - 월~토 22:00(영업 종료) 전: 오늘(date) 날짜에 완료된 completed 주문만 탭·건수에 표시
+    - 22:00 이후 또는 일요일: completed 주문을 탭·건수에서 숨긴다(0건)
+    DB 의 주문 데이터는 절대 삭제하지 않는다(이전 주문내역·주문 내역 검색에서 과거 완료 주문 그대로 조회).
+    """
+    local = _to_vn_datetime(now)
+    date_key = local.date().isoformat()
+    sunday = local.weekday() == WEEKLY_HOLIDAY_WEEKDAY
+    after_close = local.time() >= BUSINESS_HOURS_END
+    show = not (after_close or sunday)
+    reason = ""
+    if after_close:
+        reason = COMPLETED_TAB_HIDDEN_AFTER_CLOSE_REASON
+    elif sunday:
+        reason = COMPLETED_TAB_HIDDEN_SUNDAY_REASON
+    return {
+        "show_completed": show,
+        "date": date_key,
+        "after_close": after_close,
+        "weekly_holiday": sunday,
+        "reason": reason,
+    }
+
+
 def business_hours_info(now: datetime | None = None) -> dict:
     """화면·API 용 현재 영업 상태 요약."""
     local = _to_vn_datetime(now)

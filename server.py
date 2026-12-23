@@ -1805,6 +1805,7 @@ def _previous_order_summary(order: dict) -> dict:
         "payment_method": order.get("payment_method", ""),
         "payment_label": order.get("payment_label", ""),
         "address": order.get("address", ""),
+        "address_detail": order.get("address_detail", ""),
     }
 
 
@@ -1815,6 +1816,7 @@ def _driver_order(order: dict) -> dict:
         "customer_name": order.get("customer_name", ""),
         "phone": order.get("phone", ""),
         "address": order.get("address", ""),
+        "address_detail": order.get("address_detail", ""),
         "delivery_lat": order.get("delivery_lat"),
         "delivery_lng": order.get("delivery_lng"),
         "status": order.get("status", ""),
@@ -2965,12 +2967,21 @@ async def api_chat_session_messages(request: Request) -> Response:
         return JSONResponse({"ok": False, "code": "invalid_after_id", "error": "after_id 형식이 올바르지 않습니다."}, status_code=400)
     session = await run_in_threadpool(chat_session_store.get_session, session_id)
     items = await run_in_threadpool(chat_session_store.messages, session_id, after_id)
+    # 🧹 완료된 주문으로 끝난 세션인지 알려 준다 — /chat 새 접속 시에는 이전 기록 대신 깨끗한 새 세션으로 시작하도록.
+    try:
+        latest_order = await run_in_threadpool(order_store.latest_order_for_session, session_id)
+    except Exception:  # noqa: BLE001 - 조회 실패로 채팅을 막지 않는다
+        latest_order = None
+    latest_status = str((latest_order or {}).get("status") or "")
     return JSONResponse({
         "ok": True,
         "session_id": session_id,
         "exists": session is not None,
         "needs_staff": bool(session and session["needs_staff"]),
         "staff_takeover": bool(session and session["staff_takeover"]),
+        "latest_order_id": str((latest_order or {}).get("order_id") or ""),
+        "latest_order_status": latest_status,
+        "session_finished": bool(latest_order) and latest_status == "completed",
         "messages": items,
         "last_message_id": items[-1]["id"] if items else after_id,
         "server_time": now_iso(),
@@ -3738,6 +3749,38 @@ async def admin_orders(request: Request) -> Response:
         items = order_store.list_orders(status=status, limit=limit)
     except orders.OrderError as exc:
         return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
+    # 📦 [배달 종료건] 탭·건수 — 영업시간이 끝나면(베트남 시간 22:00 이후 · 일요일) 탭에서만 비운다.
+    #    DB 주문은 절대 삭제하지 않는다 — /previous · /search 에서는 과거 완료 주문 그대로 조회된다.
+    #    월~토 22:00 전에는 오늘(date) 날짜에 완료된 completed 주문만 탭·건수에 표시한다.
+    try:
+        completed_tab = shop_policy.completed_tab_visibility()
+    except Exception:  # noqa: BLE001 - 정책 계산 실패 시 기존처럼 완료 주문을 그대로 보여 준다
+        log.exception("배달 종료건 탭 표시 정책을 계산하지 못했습니다(기본 표시)")
+        completed_tab = {"show_completed": True, "date": "", "reason": "", "after_close": False, "weekly_holiday": False}
+    today_key = str(completed_tab.get("date") or "")
+    if completed_tab.get("show_completed") and today_key:
+        visible_completed = [
+            o for o in items
+            if o.get("status") == "completed" and orders.completed_local_date(o) == today_key
+        ]
+    else:
+        visible_completed = []
+    hidden_completed = sum(1 for o in items if o.get("status") == "completed") - len(visible_completed)
+    if hidden_completed:
+        visible_ids = {o.get("order_id") for o in visible_completed}
+        items = [
+            o for o in items
+            if o.get("status") != "completed" or o.get("order_id") in visible_ids
+        ]
+    try:
+        counts = order_store.status_counts()
+        counts["completed"] = (
+            int(await run_in_threadpool(order_store.completed_count_for_date, today_key))
+            if (completed_tab.get("show_completed") and today_key) else 0
+        )
+    except Exception:  # noqa: BLE001 - 통계를 못 구해도 주문 목록은 내려준다
+        log.exception("주문 상태 건수를 계산하지 못했습니다")
+        counts = {}
     # 주문 카드의 [💬 손님 채팅] 배지용 — 주문에 연결된 채팅 세션이 있으면 요약 정보를 함께 싣는다.
     try:
         summaries = await run_in_threadpool(
@@ -3765,8 +3808,14 @@ async def admin_orders(request: Request) -> Response:
     return JSONResponse({
         "ok": True,
         "orders": items,
-        "counts": order_store.status_counts(),
+        "counts": counts,
         "scheduled_count": order_store.active_scheduled_count(),
+        "completed_tab": {
+            "show": bool(completed_tab.get("show_completed")),
+            "date": today_key,
+            "reason": str(completed_tab.get("reason") or ""),
+            "hidden": int(hidden_completed),
+        },
         "server_time": now_iso(),
     })
 
