@@ -690,6 +690,7 @@
     </div>
     <div id="previousOrdersSub" class="bm-sub"></div>
     <div id="previousOrdersList"></div>
+    <div id="previousOrdersNote" class="bm-sub" style="margin-top:10px">바로 직전 주문 1건만 표시돼요. 더 예전 주문은 🔍 주문 내역 검색에서 볼 수 있어요.</div>
     <div class="bm-actions">
       <button id="previousOrdersCloseBtn" class="act bm-close" type="button">닫기</button>
     </div>
@@ -726,6 +727,24 @@
     <button id="cancelReasonOutOfStock" class="act danger bm-reason-btn" type="button">재고소진</button>
     <div class="bm-actions">
       <button id="cancelModalClose" class="act bm-close" type="button">닫기</button>
+    </div>
+  </div>
+</div>
+
+<!-- 🛵 배달 출발 — 도착 예정 시간(분) 확인 모달 (사장님 전용) -->
+<div id="deliverEtaModal" class="bm-modal hidden" role="dialog" aria-modal="true" aria-labelledby="deliverEtaTitle">
+  <div class="bm-card">
+    <div class="bm-head-row">
+      <h2 id="deliverEtaTitle">🛵 배달 출발</h2>
+      <button id="deliverEtaClose" class="bm-close-x" type="button" aria-label="도착 예정 시간 모달 닫기">✕</button>
+    </div>
+    <div id="deliverEtaOrder" class="bm-sub"></div>
+    <div class="bm-label">도착 예정 시간(분)</div>
+    <input id="deliverEtaInput" class="bm-input" type="number" min="1" max="600" step="1" inputmode="numeric" placeholder="예: 30">
+    <div id="deliverEtaHint" class="bm-sub" style="margin-top:8px"></div>
+    <div class="bm-actions">
+      <button id="deliverEtaCancel" class="act bm-close" type="button">취소</button>
+      <button id="deliverEtaConfirm" class="act blue" type="button">배달 출발 + 안내 발송</button>
     </div>
   </div>
 </div>
@@ -1022,6 +1041,8 @@
     orderChat: { open: false, orderId: "", sessionId: "", customerName: "", detail: null, messages: [], timer: null, loading: false },
     // 🚫 주문 취소 사유 모달 · 주문 차단 모달 · 차단 리스트
     cancelModal: { orderId: "", saving: false, reason: "" },
+    // 🛵 배달 출발 — 도착 예정 시간(분) 확인 모달 (사장님 전용)
+    deliverEta: { orderId: "", order: null, busy: false, seq: 0 },
     blockModal: { orderId: "", name: "", phone: "", reason: "", saving: false },
     blocked: { open: false, items: [], loading: false, adding: false, editingId: null, editReason: "" },
     // 🔁 재주문 손님 이전 주문내역 모달 · 🔍 주문 내역 검색 모달
@@ -2711,13 +2732,13 @@
       card.appendChild(el("div", "scheduled-badge", "📅 예약주문: " + formatVisitTime(order.scheduled_for)));
     }
 
-    // 🔁 재주문 손님 — 같은 이름·전화번호로 먼저 주문한 내역이 있으면 카드에 버튼을 보여 주고, 누르면 그 내역만 모달로 본다
+    // 🔁 재주문 손님 — 같은 이름·전화번호로 먼저 주문한 내역이 있으면 카드에 버튼을 보여 주고, 누르면 바로 직전 주문 1건만 모달로 본다
     const prevCount = Number(order.previous_order_count || 0);
     if (prevCount > 0) {
-      const prevBtn = el("button", "prev-orders-btn", "🔁 이전 주문내역이 있습니다 (" + prevCount + "건)");
+      const prevBtn = el("button", "prev-orders-btn", "🔁 이전 주문내역이 있습니다");
       prevBtn.type = "button";
       prevBtn.dataset.orderId = order.order_id;
-      prevBtn.title = "같은 이름·전화번호로 이전에 주문한 내역만 봅니다";
+      prevBtn.title = "같은 이름·전화번호로 이전에 주문한 내역 중 바로 직전 1건을 봅니다";
       prevBtn.addEventListener("click", () => openPreviousOrders(order));
       card.appendChild(prevBtn);
     }
@@ -3026,6 +3047,9 @@
         if (state.updating.has(key)) btn.disabled = true;
         if (act.status === "cancelled") {
           btn.addEventListener("click", () => openCancelModal(order));
+        } else if (act.status === "delivering" && order.order_type !== "pickup") {
+          // 🛵 배달 출발은 바로 바꾸지 않고 도착 예정 시간(분) 확인 모달을 먼저 연다 (사장님 전용)
+          btn.addEventListener("click", () => openDeliverEtaModal(order));
         } else {
           btn.addEventListener("click", () => updateStatus(order, act.status, act.label, btn));
         }
@@ -3251,23 +3275,25 @@
     }
   }
 
-  async function updateStatus(order, newStatus, label, btn) {
+  async function updateStatus(order, newStatus, label, btn, etaMinutes) {
     // 🚫 주문 취소 사유 모달에서 고른 사유(무응답/재고소진)를 함께 보낸다
     const cancelReason = (newStatus === "cancelled" && state.cancelModal && state.cancelModal.orderId === order.order_id)
       ? state.cancelModal.reason
       : "";
     const key = order.order_id + ":" + newStatus;
-    if (state.updating.has(key)) return;
+    if (state.updating.has(key)) return false;
     state.updating.add(key);
     if (btn) { btn.disabled = true; btn.textContent = "처리 중…"; }
     try {
       const body = { status: newStatus };
       if (newStatus === "cancelled" && cancelReason) body.reason = cancelReason;
+      // 🛵 배달 출발이면 사장님이 확인·수정한 도착 예정 시간(분)을 함께 보낸다 (없으면 시간 없이 출발 안내만)
+      if (newStatus === "delivering" && Number.isInteger(etaMinutes) && etaMinutes > 0) body.eta_minutes = etaMinutes;
       const res = await api("/api/admin/orders/" + encodeURIComponent(order.order_id) + "/status", {
         method: "POST",
         body: JSON.stringify(body)
       });
-      if (res.status === 401) { showLogin("세션이 만료되었습니다. 다시 로그인해 주세요."); return; }
+      if (res.status === 401) { showLogin("세션이 만료되었습니다. 다시 로그인해 주세요."); return false; }
       if (res.status === 200 && res.data && res.data.ok) {
         const updated = res.data.order;
         const idx = state.orders.findIndex((o) => o.order_id === order.order_id);
@@ -3276,12 +3302,93 @@
         toast(order.order_id + " → " + (label || STATUS_LABELS[newStatus] || newStatus));
         renderStats();
         renderOrders();
+        return true;
       } else {
         toast((res.data && res.data.error) || "상태를 바꾸지 못했어요.");
         renderOrders();
+        return false;
       }
     } finally {
       state.updating.delete(key);
+    }
+  }
+
+  // ---- 🛵 배달 출발 · 도착 예정 시간(분) 확인 모달 (사장님 전용) ----
+  function openDeliverEtaModal(order) {
+    const modal = $("deliverEtaModal");
+    if (!modal || !order) return;
+    const seq = (state.deliverEta.seq || 0) + 1;
+    state.deliverEta = { orderId: order.order_id, order: order, busy: false, seq: seq };
+    $("deliverEtaOrder").textContent = order.order_id + " · " + (order.customer_name || "-") + " (" + (order.phone || "-") + ")";
+    const input = $("deliverEtaInput");
+    input.value = "";
+    input.disabled = false;
+    $("deliverEtaHint").textContent = "자동 측정 중...";
+    const confirmBtn = $("deliverEtaConfirm");
+    confirmBtn.disabled = false;
+    confirmBtn.textContent = "배달 출발 + 안내 발송";
+    modal.classList.remove("hidden");
+    setTimeout(() => { try { input.focus(); } catch (e) { /* ignore */ } }, 60);
+    // 🛵 약국 → 손님 주소 예상 소요시간 자동 측정 (실패하면 빈 칸 — 사장님이 직접 입력)
+    api("/api/admin/orders/" + encodeURIComponent(order.order_id) + "/estimate-eta", { method: "GET" })
+      .then((res) => {
+        if (state.deliverEta.orderId !== order.order_id || state.deliverEta.seq !== seq) return;
+        if (res.status === 401) {
+          closeDeliverEtaModal();
+          showLogin("세션이 만료되었습니다. 다시 로그인해 주세요.");
+          return;
+        }
+        const data = res.data;
+        const eta = data && data.ok && Number(data.eta_minutes) > 0 ? Number(data.eta_minutes) : null;
+        if (eta && !input.value) {
+          input.value = String(eta);
+          const km = data.distance_km != null ? Number(data.distance_km) : null;
+          $("deliverEtaHint").textContent = "자동 측정: 약 " + eta + "분" + (km != null ? " · " + km.toFixed(1) + "km" : "") + " (수정할 수 있어요)";
+        } else if (!input.value) {
+          $("deliverEtaHint").textContent = "자동 측정에 실패했어요. 도착 예정 시간(분)을 직접 입력해 주세요. (비워 두면 시간 없이 출발 안내만 발송)";
+        }
+        setTimeout(() => { try { input.focus(); if (input.value) input.select(); } catch (e) { /* ignore */ } }, 40);
+      })
+      .catch(() => {
+        if (state.deliverEta.orderId !== order.order_id || state.deliverEta.seq !== seq) return;
+        if (!input.value) $("deliverEtaHint").textContent = "자동 측정에 실패했어요. 도착 예정 시간(분)을 직접 입력해 주세요. (비워 두면 시간 없이 출발 안내만 발송)";
+      });
+  }
+
+  function closeDeliverEtaModal() {
+    const modal = $("deliverEtaModal");
+    if (modal) modal.classList.add("hidden");
+    state.deliverEta = { orderId: "", order: null, busy: false, seq: (state.deliverEta.seq || 0) + 1 };
+  }
+
+  async function confirmDeliverEtaModal() {
+    const etaState = state.deliverEta;
+    if (!etaState.orderId || etaState.busy) return;
+    const input = $("deliverEtaInput");
+    const raw = (input.value || "").trim();
+    let eta = 0;
+    if (raw) {
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n < 1 || n > 600) {
+        $("deliverEtaHint").textContent = "도착 예정 시간은 1~600분 사이의 정수로 입력해 주세요.";
+        try { input.focus(); } catch (e) { /* ignore */ }
+        return;
+      }
+      eta = n;
+    }
+    etaState.busy = true;
+    const confirmBtn = $("deliverEtaConfirm");
+    confirmBtn.disabled = true;
+    confirmBtn.textContent = "처리 중…";
+    try {
+      const ok = await updateStatus(etaState.order, "delivering", "배달 출발", null, eta > 0 ? eta : null);
+      if (ok) closeDeliverEtaModal();
+    } finally {
+      if (state.deliverEta.orderId === etaState.orderId) {
+        state.deliverEta.busy = false;
+        confirmBtn.disabled = false;
+        confirmBtn.textContent = "배달 출발 + 안내 발송";
+      }
     }
   }
 
@@ -3559,7 +3666,7 @@
     state.previousOrders.loading = false;
     if (res.status === 200 && res.data && res.data.ok) {
       const rows = Array.isArray(res.data.previous_orders) ? res.data.previous_orders : [];
-      renderPreviousOrders(order, rows);
+      renderPreviousOrders(order, rows, Number(res.data.total_count || rows.length));
     } else {
       $("previousOrdersSub").textContent = (order.customer_name || "-") + " · " + (order.phone || "-");
       $("previousOrdersList").appendChild(el("div", "prev-empty", (res.data && res.data.error) || "이전 주문내역을 불러오지 못했어요. 잠시 후 다시 시도해 주세요."));
@@ -3634,16 +3741,19 @@
     return box;
   }
 
-  function renderPreviousOrders(order, rows) {
+  function renderPreviousOrders(order, rows, totalCount) {
     const sub = $("previousOrdersSub");
     const list = $("previousOrdersList");
     list.innerHTML = "";
-    sub.textContent = (order.customer_name || "-") + " · " + (order.phone || "-") + " · 이전 주문 " + rows.length + "건 (현재 주문 " + order.order_id + " 제외)";
+    const total = Number(totalCount || rows.length || 0);
+    const countText = total > 1 ? " · 이전 주문 " + total + "건 중 최근 1건" : " · 바로 직전 주문 1건";
+    sub.textContent = (order.customer_name || "-") + " · " + (order.phone || "-") + countText;
     if (!rows.length) {
       list.appendChild(el("div", "prev-empty", "이전 주문내역이 없습니다."));
       return;
     }
-    rows.forEach((prev) => list.appendChild(buildHistoryOrderCard(prev, false)));
+    // 바로 직전 주문 1건만 표시한다 (더 예전 주문은 🔍 주문 내역 검색에서 전체를 볼 수 있다)
+    rows.slice(0, 1).forEach((prev) => list.appendChild(buildHistoryOrderCard(prev, false)));
   }
 
   // ---- 🔍 주문 내역 검색 모달 — 손님 이름 또는 전화번호(일부 숫자 포함)로 모든 상태의 주문을 찾는다 ----
@@ -3712,6 +3822,14 @@
   $("cancelReasonOutOfStock").addEventListener("click", () => submitCancelReason("재고소진"));
   $("cancelModalClose").addEventListener("click", closeCancelModal);
   $("cancelModal").addEventListener("click", (ev) => { if (ev.target === $("cancelModal")) closeCancelModal(); });
+  // 🛵 배달 출발 도착 예정 시간(분) 모달
+  $("deliverEtaClose").addEventListener("click", closeDeliverEtaModal);
+  $("deliverEtaCancel").addEventListener("click", closeDeliverEtaModal);
+  $("deliverEtaConfirm").addEventListener("click", confirmDeliverEtaModal);
+  $("deliverEtaModal").addEventListener("click", (ev) => { if (ev.target === $("deliverEtaModal")) closeDeliverEtaModal(); });
+  $("deliverEtaInput").addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" && !ev.isComposing) { ev.preventDefault(); confirmDeliverEtaModal(); }
+  });
   $("blockModalClose").addEventListener("click", closeBlockModal);
   $("blockModalSubmit").addEventListener("click", submitBlockModal);
   $("blockModal").addEventListener("click", (ev) => { if (ev.target === $("blockModal")) closeBlockModal(); });
@@ -3734,7 +3852,8 @@
   });
   document.addEventListener("keydown", (ev) => {
     if (ev.key !== "Escape") return;
-    if (!$("photoModal").classList.contains("hidden")) closePhotoModal();
+    if (!$("deliverEtaModal").classList.contains("hidden")) closeDeliverEtaModal();
+    else if (!$("photoModal").classList.contains("hidden")) closePhotoModal();
     else if (!$("orderSearchModal").classList.contains("hidden")) closeOrderSearch();
     else if (!$("previousOrdersModal").classList.contains("hidden")) closePreviousOrders();
     else if (!$("cancelModal").classList.contains("hidden")) closeCancelModal();

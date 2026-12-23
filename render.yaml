@@ -30,6 +30,9 @@ services:
       # 선택: Goong Maps 지오코딩 API 키 (Render 대시보드 Environment 에서 입력, 베트남 주소 검색 정확도 향상)
       - key: GOONG_API_KEY
         sync: false
+      # 선택: Google Maps API 키 — '배달 출발' 도착 예정 시간(분) 자동 측정 (없으면 OSRM 주행시간 사용)
+      - key: GOOGLE_MAPS_API_KEY
+        sync: false
       # 주문 저장 SQLite 경로 (기본값: 앱 폴더의 orders.db — Render 무료 플랜은 재배포 시 초기화됨)
       - key: ORDERS_DB_PATH
         value: "orders.db"

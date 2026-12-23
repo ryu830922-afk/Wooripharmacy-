@@ -503,6 +503,145 @@ def get_road_distance_info(lat: float, lng: float, timeout: float = OSRM_TIMEOUT
 
 
 # ---------------------------------------------------------------------------
+# 🛵 배달 도착 예정 시간(ETA) — Google Maps Distance Matrix(키 있으면) → OSRM 도로 주행시간
+# ---------------------------------------------------------------------------
+
+# Google Maps Platform API 키는 아래 환경변수 이름 중 하나로 둔다 (Render 대시보드 Environment).
+GOOGLE_MAPS_API_KEY_ENV_NAMES = ("GOOGLE_MAPS_API_KEY", "GOOGLE_MAPS_KEY", "GOOGLE_MAP_API_KEY")
+GOOGLE_DISTANCE_MATRIX_URL = "https://maps.googleapis.com/maps/api/distancematrix/json"
+
+
+def google_maps_api_key() -> str:
+    """설정된 Google Maps API 키 — 없으면 빈 문자열."""
+    for name in GOOGLE_MAPS_API_KEY_ENV_NAMES:
+        value = str(os.environ.get(name) or "").strip()
+        if value:
+            return value
+    return ""
+
+
+def _finite_number(value: Any) -> float | None:
+    """bool·비숫자·NaN·음수를 걸러내고 유한한 0 이상 숫자만 돌려준다."""
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(number) or number < 0:
+        return None
+    return number
+
+
+def _get_json_url(url: str, timeout: float) -> dict | None:
+    """고정 https 주소에서 JSON 객체를 읽는다. 실패·타임아웃 시 None."""
+    request = urllib.request.Request(
+        url,
+        headers={"User-Agent": OSRM_USER_AGENT, "Accept": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - 고정 https 주소
+            body = response.read().decode("utf-8", "ignore")
+        payload = json.loads(body)
+    except Exception:  # noqa: BLE001 - 외부 경로 API 실패는 예외 대신 None
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _osrm_route(lat: float, lng: float, timeout: float = OSRM_TIMEOUT) -> dict | None:
+    """OSRM 공개 API로 우리약국 → (lat, lng) 도로 주행거리(km)·주행시간(초). 실패 시 None."""
+    payload = _get_json_url(_osrm_route_url(lat, lng), timeout)
+    if payload is None or payload.get("code") != "Ok":
+        return None
+    routes = payload.get("routes")
+    if not isinstance(routes, list) or not routes or not isinstance(routes[0], dict):
+        return None
+    route = routes[0]
+    duration = _finite_number(route.get("duration"))
+    if duration is None:
+        return None
+    distance = _finite_number(route.get("distance"))
+    return {
+        "distance_km": round(distance / 1000.0, 3) if distance is not None else None,
+        "duration_seconds": duration,
+    }
+
+
+def _google_route(lat: float, lng: float, timeout: float = OSRM_TIMEOUT) -> dict | None:
+    """Google Maps Distance Matrix(운전 · departure_time=now 로 실시간 교통 반영). 키 없음·실패 시 None."""
+    api_key = google_maps_api_key()
+    if not api_key:
+        return None
+    params = urllib.parse.urlencode(
+        {
+            "origins": f"{SHOP_LAT},{SHOP_LNG}",
+            "destinations": f"{lat},{lng}",
+            "mode": "driving",
+            "departure_time": "now",
+            "language": "ko",
+            "key": api_key,
+        }
+    )
+    payload = _get_json_url(f"{GOOGLE_DISTANCE_MATRIX_URL}?{params}", timeout)
+    if payload is None or payload.get("status") != "OK":
+        return None
+    rows = payload.get("rows")
+    if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict):
+        return None
+    elements = rows[0].get("elements")
+    if not isinstance(elements, list) or not elements or not isinstance(elements[0], dict):
+        return None
+    element = elements[0]
+    if element.get("status") != "OK":
+        return None
+    duration_block = element.get("duration_in_traffic") or element.get("duration")
+    duration = _finite_number(duration_block.get("value") if isinstance(duration_block, dict) else None)
+    if duration is None:
+        return None
+    distance_block = element.get("distance")
+    distance = _finite_number(distance_block.get("value") if isinstance(distance_block, dict) else None)
+    return {
+        "distance_km": round(distance / 1000.0, 3) if distance is not None else None,
+        "duration_seconds": duration,
+    }
+
+
+def eta_minutes_from_seconds(seconds: Any) -> int | None:
+    """주행시간(초) → 정수 분(반올림, 최소 1분). 숫자가 아니면 None."""
+    sec = _finite_number(seconds)
+    if sec is None:
+        return None
+    return max(1, int(sec / 60.0 + 0.5))
+
+
+def estimate_eta(lat: Any, lng: Any, timeout: float = OSRM_TIMEOUT) -> dict:
+    """약국 고정 좌표 → (lat, lng) 배달 예상 소요시간.
+
+    1) Google Maps API 키(GOOGLE_MAPS_API_KEY 등)가 있으면 Distance Matrix(운전·실시간 교통) 우선
+    2) 없거나 실패하면 OSRM 도로 주행시간(duration) 사용 — eta_minutes = max(1, round(duration_s / 60))
+    3) 둘 다 실패하거나 좌표가 올바르지 않으면 가짜 숫자 없이 eta_minutes=None, source="none"
+    반환: {"eta_minutes": int|None, "distance_km": float|None, "source": "google"|"osrm"|"none"}
+    """
+    coords = parse_coords(lat, lng)
+    if coords is None:
+        return {"eta_minutes": None, "distance_km": None, "source": "none"}
+    lat_f, lng_f = coords
+    google = _google_route(lat_f, lng_f, timeout)
+    if google is not None:
+        minutes = eta_minutes_from_seconds(google.get("duration_seconds"))
+        if minutes is not None:
+            return {"eta_minutes": minutes, "distance_km": google.get("distance_km"), "source": "google"}
+    osrm = _osrm_route(lat_f, lng_f, timeout)
+    if osrm is not None:
+        minutes = eta_minutes_from_seconds(osrm.get("duration_seconds"))
+        if minutes is not None:
+            return {"eta_minutes": minutes, "distance_km": osrm.get("distance_km"), "source": "osrm"}
+    # 외부 경로 API 가 모두 실패 — 참고 거리(직선 * 도로 보정계수)만 추정값으로 돌려주고 ETA 는 비운다
+    distance_km = round(haversine_km(SHOP_LAT, SHOP_LNG, lat_f, lng_f) * ROAD_DISTANCE_FACTOR, 3)
+    return {"eta_minutes": None, "distance_km": distance_km, "source": "none"}
+
+
+# ---------------------------------------------------------------------------
 # 주소·아파트 실시간 자동완성 (그랩 스타일) — 내장 랜드마크 + Goong Place/AutoComplete + Photon 폴백
 # ---------------------------------------------------------------------------
 

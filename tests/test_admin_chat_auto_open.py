@@ -167,7 +167,7 @@ def test_admin_existing_features_preserved(client):
     assert "state.chatTimer = setInterval(() => chatTick(), 3000);" in html
     assert "async function chatTick() {" in html
     # 주문 상태 버튼 · AI 답변 설정 · 배달 구역 · 로그아웃 · 직원 답변/종료 그대로
-    assert "async function updateStatus(order, newStatus, label, btn)" in html
+    assert "async function updateStatus(order, newStatus, label, btn, etaMinutes)" in html
     assert "/api/admin/ai-settings" in html
     assert 'id="zonesBtn"' in html and "/api/admin/delivery-zones" in html
     assert 'id="logoutBtn"' in html and "/api/admin/logout" in html

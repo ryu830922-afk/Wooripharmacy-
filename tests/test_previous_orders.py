@@ -88,16 +88,18 @@ def test_previous_order_count_and_previous_list_match_same_name_and_phone(client
     assert counts[other_phone["order_id"]] == 0
     assert counts[other_name["order_id"]] == 0
 
-    # /previous — 3번째 주문 기준: 이전 주문 2건만, 최신순(2번째 → 1번째), 자기 자신·다른 손님 제외
+    # /previous — 3번째 주문 기준: 이전 주문은 최신순 바로 직전 1건(2번째)만 반환, 자기 자신·다른 손님·더 예전(1번째) 제외
     resp = client.get(f"/api/admin/orders/{third['order_id']}/previous")
     assert resp.status_code == 200, resp.text
     data = resp.json()
     assert data["ok"] is True
     assert data["order_id"] == third["order_id"]
-    assert data["count"] == 2
+    assert data["count"] == 1
+    assert data["total_count"] == 2
     prev = data["previous_orders"]
-    assert [p["order_id"] for p in prev] == [second["order_id"], first["order_id"]]
+    assert [p["order_id"] for p in prev] == [second["order_id"]]
     assert third["order_id"] not in [p["order_id"] for p in prev]
+    assert first["order_id"] not in [p["order_id"] for p in prev]
     assert other_phone["order_id"] not in [p["order_id"] for p in prev]
     assert other_name["order_id"] not in [p["order_id"] for p in prev]
 
@@ -120,12 +122,21 @@ def test_previous_order_count_and_previous_list_match_same_name_and_phone(client
     assert resp2.status_code == 200
     data2 = resp2.json()
     assert data2["count"] == 1
+    assert data2["total_count"] == 1
     assert [p["order_id"] for p in data2["previous_orders"]] == [first["order_id"]]
+
+    # 1번째 주문(더 예전 주문)은 /previous 엔 안 나와도 DB·🔍 주문 내역 검색에는 그대로 남아 있다
+    search = client.get("/api/admin/orders/search", params={"q": "090 123 4567"})
+    assert search.status_code == 200
+    search_ids = [o["order_id"] for o in search.json()["orders"]]
+    for oid in (first["order_id"], second["order_id"], third["order_id"]):
+        assert oid in search_ids, oid
 
     # 첫 주문 기준 — 이전 주문 0건
     resp_first = client.get(f"/api/admin/orders/{first['order_id']}/previous")
     assert resp_first.status_code == 200
     assert resp_first.json()["count"] == 0
+    assert resp_first.json()["total_count"] == 0
     assert resp_first.json()["previous_orders"] == []
 
 
@@ -198,7 +209,8 @@ def test_admin_previous_orders_requires_auth_and_404_for_unknown(client, tmp_sto
 
 def test_admin_html_has_previous_orders_badge_and_modal(client):
     html = client.get("/admin").text
-    assert "이전 주문내역이 있습니다" in html
+    # 버튼 문구 — 건수 없이 깔끔하게 '이전 주문내역이 있습니다'
+    assert 'el("button", "prev-orders-btn", "🔁 이전 주문내역이 있습니다")' in html
     assert 'id="previousOrdersModal"' in html
     assert "previousOrdersModal" in html and "previousOrdersList" in html
     assert "prev-orders-btn" in html
@@ -207,6 +219,10 @@ def test_admin_html_has_previous_orders_badge_and_modal(client):
     assert "openPreviousOrders" in html and "closePreviousOrders" in html
     assert "renderPreviousOrders" in html
     assert "이전 주문내역" in html
+    # 모달에는 바로 직전 1건만 표시 + 더 예전 주문은 검색 안내 한 줄
+    assert "바로 직전 주문 1건만 표시돼요. 더 예전 주문은 🔍 주문 내역 검색에서 볼 수 있어요." in html
+    assert "rows.slice(0, 1).forEach((prev) => list.appendChild(buildHistoryOrderCard(prev, false)));" in html
+    assert "total_count" in html
     # 첫 주문(0건)에는 배지를 그리지 않는다 — 0보다 클 때만 버튼을 붙인다
     assert "if (prevCount > 0)" in html
     # 🔍 주문 내역 검색 버튼 · 모달

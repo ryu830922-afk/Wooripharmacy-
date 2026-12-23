@@ -1307,6 +1307,28 @@
 
 <div id="toast" role="status" aria-live="polite"></div>
 
+<!-- 🛵 배달 출발 — 도착 예정 시간(분) 확인 모달 (사장님 전용 · 손님에게는 열리지 않음) -->
+<div id="deliverEtaModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="deliverEtaTitle">
+  <div class="modal-card">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px">
+      <div style="min-width:0">
+        <h2 id="deliverEtaTitle">🛵 배달 출발</h2>
+        <div id="deliverEtaOrder" class="order-id" style="margin-bottom:8px"></div>
+      </div>
+      <button id="deliverEtaClose" class="icon-btn" type="button" aria-label="도착 예정 시간 모달 닫기">✕</button>
+    </div>
+    <div class="lookup-field">
+      <label for="deliverEtaInput">도착 예정 시간(분)</label>
+      <input id="deliverEtaInput" type="number" min="1" max="600" step="1" inputmode="numeric" placeholder="예: 30" aria-label="도착 예정 시간(분)">
+    </div>
+    <div id="deliverEtaHint" class="order-id" style="margin-bottom:8px"></div>
+    <div class="modal-actions">
+      <button id="deliverEtaCancel" class="ghost-btn" type="button">취소</button>
+      <button id="deliverEtaConfirm" class="primary-btn slim" type="button">배달 출발 + 안내 발송</button>
+    </div>
+  </div>
+</div>
+
 <!-- 첨부 사진 크게 보기 -->
 <div id="photoModal" class="photo-modal hidden" role="dialog" aria-modal="true" aria-label="첨부 사진 크게 보기">
   <img id="photoModalImg" alt="첨부 사진 크게 보기">
@@ -1513,6 +1535,8 @@
   let tracker = { orderId: null, token: null, order: null, timer: null, addTimer: null, finishedNotified: new Set(), lastArrivedAt: "", lastNotifiedStatus: "", notifiedKeys: new Set(), lastManualPingCount: null };
   // 🔒 사장님 전용 상태 버튼 — /api/admin/me 의 authenticated 가 true 일 때만 노출 (일반 손님은 hidden 그대로)
   let adminSession = { isAdmin: false, checked: false, busy: false };
+  // 🛵 배달 출발 — 도착 예정 시간(분) 확인 모달 상태 (사장님 전용)
+  const deliverEta = { orderId: "", busy: false, seq: 0 };
   // 🛡️ 화면 꺼짐 방지(Screen Wake Lock) · 🔔 도착 알림(Notification+차임+진동) 상태
   const ACTIVE_ORDER_STATUSES = ["pending", "preparing", "delivering", "ready_for_pickup"];
   const ORDER_LOOKUP_PATH = "/api/orders/lookup";
@@ -6166,9 +6190,14 @@
     }
   }
 
-  async function runAdminStateAction(action, btn) {
-    if (!adminSession.isAdmin || !tracker.orderId || adminSession.busy) return;
+  async function runAdminStateAction(action, btn, extraBody, skipDeliverEtaModal) {
+    if (!adminSession.isAdmin || !tracker.orderId || adminSession.busy) return false;
     const orderId = tracker.orderId;
+    // 🛵 배달 출발은 상태를 바로 바꾸지 않고 도착 예정 시간(분) 확인 모달을 먼저 연다 (사장님 전용)
+    if (action === "delivering" && !skipDeliverEtaModal) {
+      openDeliverEtaModal(orderId);
+      return false;
+    }
     const label = ADMIN_STATUS_LABELS[action] || action;
     adminSession.busy = true;
     const oldText = btn ? btn.textContent : "";
@@ -6177,21 +6206,22 @@
     try {
       const isArrived = action === "mark-arrived";
       const url = "/api/admin/orders/" + encodeURIComponent(orderId) + (isArrived ? "/mark-arrived" : "/status");
+      const requestBody = isArrived ? {} : Object.assign({ status: action }, extraBody || {});
       const resp = await fetch(url, {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(isArrived ? {} : { status: action })
+        body: JSON.stringify(requestBody)
       });
       const data = await resp.json().catch(() => null);
       if (resp.status === 401) {
         adminSession.isAdmin = false;
         toast("🔒 사장님 로그인이 필요합니다. /admin 에서 로그인해 주세요.");
-        return;
+        return false;
       }
       if (!resp.ok || !data || !data.ok) {
         toast((data && (data.error || data.message)) || "상태를 바꾸지 못했어요.");
-        return;
+        return false;
       }
       if (tracker.orderId === orderId && data.order) {
         tracker.order = data.order;
@@ -6209,12 +6239,91 @@
       } else {
         toast("✅ " + label + " 처리했어요");
       }
+      return true;
     } catch (e) {
       toast("네트워크 연결이 원활하지 않아요. 다시 시도해 주세요.");
+      return false;
     } finally {
       adminSession.busy = false;
       if (btn) btn.textContent = oldText;
       updateAdminControls(tracker.order);
+    }
+  }
+
+  // ---- 🛵 배달 출발 · 도착 예정 시간(분) 확인 모달 (사장님 전용) ----
+  function openDeliverEtaModal(orderId) {
+    if (!adminSession.isAdmin || !orderId) return;
+    const modal = $("deliverEtaModal");
+    if (!modal) return;
+    deliverEta.orderId = orderId;
+    deliverEta.busy = false;
+    deliverEta.seq += 1;
+    const seq = deliverEta.seq;
+    const order = tracker.order || {};
+    $("deliverEtaOrder").textContent = orderId + (order.customer_name ? " · " + order.customer_name : "");
+    const input = $("deliverEtaInput");
+    input.value = "";
+    input.disabled = false;
+    $("deliverEtaHint").textContent = "자동 측정 중...";
+    const confirmBtn = $("deliverEtaConfirm");
+    confirmBtn.disabled = false;
+    confirmBtn.textContent = "배달 출발 + 안내 발송";
+    modal.classList.remove("hidden");
+    setTimeout(() => { try { input.focus(); } catch (e) { /* ignore */ } }, 60);
+    // 🛵 약국 → 손님 주소 예상 소요시간 자동 측정 (실패하면 빈 칸 — 사장님이 직접 입력)
+    fetch("/api/admin/orders/" + encodeURIComponent(orderId) + "/estimate-eta", { credentials: "same-origin", cache: "no-store" })
+      .then((resp) => { if (resp.status === 401) { adminSession.isAdmin = false; return null; } return resp.json().catch(() => null); })
+      .then((data) => {
+        if (deliverEta.orderId !== orderId || deliverEta.seq !== seq) return;
+        const eta = data && data.ok && Number(data.eta_minutes) > 0 ? Number(data.eta_minutes) : null;
+        if (eta && !input.value) {
+          input.value = String(eta);
+          const km = data.distance_km != null ? Number(data.distance_km) : null;
+          $("deliverEtaHint").textContent = "자동 측정: 약 " + eta + "분" + (km != null ? " · " + km.toFixed(1) + "km" : "") + " (수정할 수 있어요)";
+        } else if (!input.value) {
+          $("deliverEtaHint").textContent = "자동 측정에 실패했어요. 도착 예정 시간(분)을 직접 입력해 주세요. (비워 두면 시간 없이 출발 안내만 발송)";
+        }
+        setTimeout(() => { try { input.focus(); if (input.value) input.select(); } catch (e) { /* ignore */ } }, 40);
+      })
+      .catch(() => {
+        if (deliverEta.orderId !== orderId || deliverEta.seq !== seq) return;
+        if (!input.value) $("deliverEtaHint").textContent = "자동 측정에 실패했어요. 도착 예정 시간(분)을 직접 입력해 주세요. (비워 두면 시간 없이 출발 안내만 발송)";
+      });
+  }
+
+  function closeDeliverEtaModal() {
+    const modal = $("deliverEtaModal");
+    if (modal) modal.classList.add("hidden");
+    deliverEta.orderId = "";
+    deliverEta.busy = false;
+    deliverEta.seq += 1;
+  }
+
+  async function confirmDeliverEtaModal() {
+    if (!deliverEta.orderId || deliverEta.busy) return;
+    const input = $("deliverEtaInput");
+    const raw = (input.value || "").trim();
+    let eta = 0;
+    if (raw) {
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n < 1 || n > 600) {
+        $("deliverEtaHint").textContent = "도착 예정 시간은 1~600분 사이의 정수로 입력해 주세요.";
+        try { input.focus(); } catch (e) { /* ignore */ }
+        return;
+      }
+      eta = n;
+    }
+    deliverEta.busy = true;
+    const confirmBtn = $("deliverEtaConfirm");
+    confirmBtn.disabled = true;
+    confirmBtn.textContent = "처리 중…";
+    const orderId = deliverEta.orderId;
+    try {
+      const ok = await runAdminStateAction("delivering", null, eta > 0 ? { eta_minutes: eta } : null, true);
+      if (ok && deliverEta.orderId === orderId) closeDeliverEtaModal();
+    } finally {
+      confirmBtn.disabled = false;
+      confirmBtn.textContent = "배달 출발 + 안내 발송";
     }
   }
 
@@ -6414,9 +6523,18 @@
   $("childWeight").addEventListener("keydown", (ev) => {
     if (ev.key === "Enter" && !ev.isComposing) { ev.preventDefault(); confirmChildInfo(); }
   });
+  // 🛵 배달 출발 도착 예정 시간(분) 모달 (사장님 전용)
+  $("deliverEtaClose").addEventListener("click", closeDeliverEtaModal);
+  $("deliverEtaCancel").addEventListener("click", closeDeliverEtaModal);
+  $("deliverEtaConfirm").addEventListener("click", confirmDeliverEtaModal);
+  $("deliverEtaModal").addEventListener("click", (ev) => { if (ev.target === $("deliverEtaModal")) closeDeliverEtaModal(); });
+  $("deliverEtaInput").addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" && !ev.isComposing) { ev.preventDefault(); confirmDeliverEtaModal(); }
+  });
   document.addEventListener("keydown", (ev) => {
     if (ev.key !== "Escape") return;
-    if (!$("photoModal").classList.contains("hidden")) closePhotoModal();
+    if (!$("deliverEtaModal").classList.contains("hidden")) closeDeliverEtaModal();
+    else if (!$("photoModal").classList.contains("hidden")) closePhotoModal();
     else if (productGuide) closeProductGuide();
     else if (optionPicker) closeOptionPicker();
     else if (!$("scheduleOrderModal").classList.contains("hidden")) closeScheduleModal();

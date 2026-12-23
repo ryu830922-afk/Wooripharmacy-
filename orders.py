@@ -159,6 +159,30 @@ def preparing_chat_notice(payment_method: Any) -> str:
     return PREPARING_CHAT_NOTICE
 
 
+# 🛵 '배달 출발'(delivering) 전환 시 손님 채팅창에 1회 자동 발송하는 안내
+# (도착 예정 시간(분)이 있으면 2번째 줄에 넣고, 없으면 그 줄을 빼고 보낸다)
+DELIVERING_CHAT_NOTICE_WITH_ETA_TEMPLATE = (
+    "🛵 배달이 출발했습니다!\n"
+    "도착 예정 시간: 약 {eta_minutes}분\n"
+    "교통 및 날씨 상황에 따라 도착 예정 시간보다 늦게 도착할 수 있으니, 기사가 도착 시 도착 메시지를 확인 후 내려가서 받아주세요."
+)
+DELIVERING_CHAT_NOTICE_WITHOUT_ETA = (
+    "🛵 배달이 출발했습니다!\n"
+    "교통 및 날씨 상황에 따라 도착 예정 시간보다 늦게 도착할 수 있으니, 기사가 도착 시 도착 메시지를 확인 후 내려가서 받아주세요."
+)
+
+
+def delivering_chat_notice(eta_minutes: Any = None) -> str:
+    """'배달 출발' 전환 안내 — 도착 예정 시간(분)이 있으면 넣고, 없으면 그 줄 없이 보낸다."""
+    try:
+        minutes = clean_eta_minutes(eta_minutes)
+    except OrderError:
+        minutes = None
+    if minutes is not None:
+        return DELIVERING_CHAT_NOTICE_WITH_ETA_TEMPLATE.format(eta_minutes=minutes)
+    return DELIVERING_CHAT_NOTICE_WITHOUT_ETA
+
+
 def add_items_bank_account_notice(payment_method: Any) -> str:
     """➕ 약 추가 완료 안내에 함께 붙이는 입금 계좌 안내.
 
@@ -295,6 +319,9 @@ MAX_OPTION_EXTRA_VND = 50_000_000
 MAX_OPTIONS_TEXT = 500
 MAX_TOTAL_VND = 100_000_000  # 사장님이 수정할 수 있는 총 결제 금액 상한
 MAX_AMOUNT_REASON = 200
+# 🛵 배달 출발 시 사장님이 입력하는 도착 예정 시간(분) 범위
+MAX_ETA_MINUTES = 600
+INVALID_ETA_MINUTES_MESSAGE = "도착 예정 시간은 1~600분 사이의 정수로 입력해 주세요."
 # ➕ 약 추가 — 주문 시각(created_at) 기준 10분 이내 + 접수 대기/준비 중 상태에서만 가능
 ADD_ITEMS_WINDOW_SECONDS = 10 * 60
 ADD_ITEMS_EXPIRED_MESSAGE = "주문 후 10분이 지나 약 추가가 마감되었습니다."
@@ -431,6 +458,33 @@ def clean_cancel_reason(raw: Any) -> str:
     if len(text) > MAX_CANCEL_REASON or text not in CANCEL_REASONS:
         raise OrderError(INVALID_CANCEL_REASON_MESSAGE, code="invalid_cancel_reason", status_code=400)
     return text
+
+
+def clean_eta_minutes(raw: Any) -> int | None:
+    """🛵 배달 도착 예정 시간(분) 검증 — 비어 있으면 None, 1~MAX_ETA_MINUTES 정수만 허용."""
+    if raw is None:
+        return None
+    if isinstance(raw, bool):
+        raise OrderError(INVALID_ETA_MINUTES_MESSAGE, code="invalid_eta_minutes", status_code=400)
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return None
+        try:
+            value = int(text)
+        except ValueError:
+            raise OrderError(INVALID_ETA_MINUTES_MESSAGE, code="invalid_eta_minutes", status_code=400) from None
+    elif isinstance(raw, int):
+        value = raw
+    elif isinstance(raw, float):
+        if not math.isfinite(raw) or not raw.is_integer():
+            raise OrderError(INVALID_ETA_MINUTES_MESSAGE, code="invalid_eta_minutes", status_code=400)
+        value = int(raw)
+    else:
+        raise OrderError(INVALID_ETA_MINUTES_MESSAGE, code="invalid_eta_minutes", status_code=400)
+    if value < 1 or value > MAX_ETA_MINUTES:
+        raise OrderError(INVALID_ETA_MINUTES_MESSAGE, code="invalid_eta_minutes", status_code=400)
+    return value
 
 
 class OrderError(ValueError):
@@ -1223,6 +1277,8 @@ CREATE TABLE IF NOT EXISTS orders (
     cancel_reason TEXT NOT NULL DEFAULT '',
     thanks_notice_sent INTEGER NOT NULL DEFAULT 0,
     preparing_notice_sent INTEGER NOT NULL DEFAULT 0,
+    delivering_notice_sent INTEGER NOT NULL DEFAULT 0,
+    eta_minutes INTEGER,
     tracking_url TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -1280,6 +1336,8 @@ _ORDER_EXTRA_COLUMNS: tuple[tuple[str, str], ...] = (
     ("cancel_reason", "TEXT NOT NULL DEFAULT ''"),
     ("thanks_notice_sent", "INTEGER NOT NULL DEFAULT 0"),
     ("preparing_notice_sent", "INTEGER NOT NULL DEFAULT 0"),
+    ("delivering_notice_sent", "INTEGER NOT NULL DEFAULT 0"),
+    ("eta_minutes", "INTEGER"),
 )
 
 # blocked_customers 표에 차단 이유 메모(reason) 열이 없는 예전 DB 도 안전하게 올린다.
@@ -1581,6 +1639,14 @@ class OrderStore:
             "thanks_notice_sent": bool(row["thanks_notice_sent"]) if "thanks_notice_sent" in row.keys() else False,
             "preparing_notice_sent": (
                 bool(row["preparing_notice_sent"]) if "preparing_notice_sent" in row.keys() else False
+            ),
+            "delivering_notice_sent": (
+                bool(row["delivering_notice_sent"]) if "delivering_notice_sent" in row.keys() else False
+            ),
+            "eta_minutes": (
+                int(row["eta_minutes"])
+                if "eta_minutes" in row.keys() and row["eta_minutes"] is not None
+                else None
             ),
             "tracking_url": (row["tracking_url"] or "") if "tracking_url" in row.keys() else "",
             "created_at": row["created_at"],
@@ -1906,6 +1972,28 @@ class OrderStore:
             with conn:
                 conn.execute("UPDATE orders SET preparing_notice_sent = 0 WHERE order_id = ?", (order_id,))
 
+    # -- 🛵 배달 출발 안내 1회 발송 표시 --------------------------------------
+
+    def mark_delivering_notice_sent(self, order_id: str) -> bool:
+        """'배달 출발' 안내를 채팅 세션에 보낼 차례인지 원자적으로 표시한다 (처음 1회만 True)."""
+        order_id = str(order_id or "").strip()
+        with self._lock:
+            conn = self._db()
+            cur = conn.execute(
+                "UPDATE orders SET delivering_notice_sent = 1 WHERE order_id = ? AND COALESCE(delivering_notice_sent, 0) = 0",
+                (order_id,),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
+    def reset_delivering_notice_sent(self, order_id: str) -> None:
+        """배달 출발 안내 저장이 실패했을 때 다시 보낼 수 있게 표시를 되돌린다."""
+        order_id = str(order_id or "").strip()
+        with self._lock:
+            conn = self._db()
+            with conn:
+                conn.execute("UPDATE orders SET delivering_notice_sent = 0 WHERE order_id = ?", (order_id,))
+
     # -- 📋 내 주문 찾기 (전화번호 조회) ------------------------------------
 
     def find_order_by_phone(
@@ -1947,11 +2035,12 @@ class OrderStore:
                         recent_completed = (self._row_to_order(conn, row, now=now), str(row["token"]))
             return active or recent_completed
 
-    def previous_orders_for(self, order_id: str, *, now: datetime | None = None) -> list[dict]:
+    def previous_orders_for(self, order_id: str, *, limit: int | None = None, now: datetime | None = None) -> list[dict]:
         """🔁 재주문 손님의 이전 주문 목록 — 이 주문보다 먼저 접수된 같은 손님 주문만, 최신순.
 
         - 같은 손님 기준: 이름(normalize_name)과 전화번호(normalize_phone_key)가 **둘 다** 같은 주문.
         - 자기 자신과 이 주문보다 나중에 접수된 주문은 제외한다.
+        - limit 이 있으면 최신순 앞에서 그 개수만큼만 돌려준다(예: limit=1 → 바로 직전 주문 1건).
         - 없는 주문이면 OrderError(404 not_found).
         """
         order_id = str(order_id or "").strip()
@@ -1966,11 +2055,14 @@ class OrderStore:
             if key == ("", ""):
                 return []
             rows = conn.execute("SELECT * FROM orders WHERE seq < ? ORDER BY seq DESC", (row["seq"],)).fetchall()
-            return [
+            matched = [
                 self._row_to_order(conn, r, now=now)
                 for r in rows
                 if customer_identity_key(r["customer_name"], r["phone"]) == key
             ]
+            if limit is not None:
+                return matched[: max(0, int(limit))]
+            return matched
 
     def previous_order_count(self, order_id: str) -> int:
         """🔁 이 주문보다 먼저 접수된 같은 손님(이름+전화번호 동일) 주문 수 — 자기 자신 제외."""
@@ -2382,17 +2474,20 @@ class OrderStore:
         new_status: Any,
         *,
         reason: Any = None,
+        eta_minutes: Any = None,
         now: datetime | None = None,
     ) -> tuple[dict, bool]:
         """상태를 바꾸고 (주문 dict, 실제로 바뀌었는지)를 돌려준다.
 
         cancelled 로 바꿀 때 reason('무응답' / '재고소진')을 주면 orders.cancel_reason 과
         order_events.note 에 함께 저장하고 이력 라벨을 '취소 (사유)'로 남긴다.
+        delivering 으로 바꿀 때 eta_minutes(양의 정수, 선택)를 주면 orders.eta_minutes 에 저장한다.
         """
         code = normalize_status(new_status)
         cancel_reason = ""
         if code == "cancelled":
             cancel_reason = clean_cancel_reason(reason)
+        eta_value = clean_eta_minutes(eta_minutes) if code == "delivering" else None
         order_id = str(order_id or "").strip()
         with self._lock:
             conn = self._db()
@@ -2430,10 +2525,16 @@ class OrderStore:
                             (order_id, code, at),
                         )
                 else:
-                    conn.execute(
-                        "UPDATE orders SET status = ?, updated_at = ? WHERE order_id = ?",
-                        (code, at, order_id),
-                    )
+                    if code == "delivering":
+                        conn.execute(
+                            "UPDATE orders SET status = ?, updated_at = ?, eta_minutes = ? WHERE order_id = ?",
+                            (code, at, eta_value, order_id),
+                        )
+                    else:
+                        conn.execute(
+                            "UPDATE orders SET status = ?, updated_at = ? WHERE order_id = ?",
+                            (code, at, order_id),
+                        )
                     conn.execute(
                         "INSERT INTO order_events (order_id, status, at) VALUES (?, ?, ?)",
                         (order_id, code, at),

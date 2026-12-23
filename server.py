@@ -1733,6 +1733,8 @@ def _public_order(order: dict) -> dict:
     public = dict(order)
     public.pop("driver_token", None)
     public.pop("thanks_notice_sent", None)
+    public.pop("preparing_notice_sent", None)
+    public.pop("delivering_notice_sent", None)
     if public.get("status") in ("completed", "cancelled"):
         public["driver_lat"] = None
         public["driver_lng"] = None
@@ -1955,6 +1957,40 @@ async def _send_preparing_notice(order: dict) -> bool:
         log.warning("준비 중 안내 채팅 저장 실패(무시): %s", exc)
         try:
             await run_in_threadpool(order_store.reset_preparing_notice_sent, order_id)
+        except Exception:  # noqa: BLE001
+            pass
+        return False
+
+
+async def _send_delivering_notice(order: dict) -> bool:
+    """'배달 출발'(delivering) 전환 안내를 손님 채팅 세션에 1회만 저장한다.
+
+    도착 예정 시간(eta_minutes)이 있으면 "도착 예정 시간: 약 N분" 줄을 넣고, 없으면(측정 실패·레거시)
+    그 줄 없이 출발 + 교통·날씨 지연 안내만 보낸다. delivering_notice_sent 플래그로 원자적으로 1회만 발송한다.
+    """
+    session_id = str(order.get("session_id") or "")
+    order_id = str(order.get("order_id") or "")
+    if not session_id or not order_id:
+        return False
+    try:
+        first = await run_in_threadpool(order_store.mark_delivering_notice_sent, order_id)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("배달 출발 안내 발송 표시 실패(무시): %s", exc)
+        return False
+    if not first:
+        return False
+    try:
+        await run_in_threadpool(
+            chat_session_store.append_message,
+            session_id,
+            "assistant",
+            orders.delivering_chat_notice(order.get("eta_minutes")),
+        )
+        return True
+    except Exception as exc:  # noqa: BLE001 - 저장 실패 시 표시를 되돌려 다음에 다시 보낼 수 있게 한다
+        log.warning("배달 출발 안내 채팅 저장 실패(무시): %s", exc)
+        try:
+            await run_in_threadpool(order_store.reset_delivering_notice_sent, order_id)
         except Exception:  # noqa: BLE001
             pass
         return False
@@ -3892,22 +3928,87 @@ async def admin_orders_search(request: Request) -> Response:
 
 @mcp.custom_route("/api/admin/orders/{order_id}/previous", methods=["GET"])
 async def admin_order_previous(request: Request) -> Response:
-    """🔁 재주문 손님의 이전 주문내역 — 같은 이름·전화번호의 이전 주문만(자기 자신 제외, 최신순)."""
+    """🔁 재주문 손님의 바로 이전 주문 1건 — 같은 이름·전화번호의 이전 주문 중 최신순 1건만 돌려준다.
+
+    (예전 주문은 DB 와 /api/admin/orders/search 에 그대로 보관 · 전체 건수는 total_count 로 알려 준다)
+    """
     if not _admin_authed(request):
         return _unauthorized()
     order_id = request.path_params.get("order_id", "")
     try:
-        previous = await run_in_threadpool(order_store.previous_orders_for, order_id)
+        previous = await run_in_threadpool(order_store.previous_orders_for, order_id, limit=1)
     except orders.OrderError as exc:
         return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
+    try:
+        total_count = int(await run_in_threadpool(order_store.previous_order_count, order_id))
+    except Exception:  # noqa: BLE001 - 건수 조회 실패로 이전 주문을 못 보여 주지 않는다
+        total_count = len(previous)
     return JSONResponse(
         {
             "ok": True,
             "order_id": order_id,
             "count": len(previous),
+            "total_count": total_count,
             "previous_orders": [_previous_order_summary(o) for o in previous],
             "server_time": now_iso(),
         }
+    )
+
+
+@mcp.custom_route("/api/admin/orders/{order_id}/estimate-eta", methods=["GET"])
+async def admin_order_estimate_eta(request: Request) -> Response:
+    """🛵 배달 출발 전 도착 예정 시간(분) 자동 측정 — 사장님 전용(관리자 세션 필수).
+
+    출발지: 우리약국 고정 좌표(delivery_fee.SHOP_LAT/SHOP_LNG)
+    도착지: 주문 배달 좌표(delivery_lat/lng) → 없으면 주소 지오코딩 → 그래도 없으면 eta_minutes=None
+    측정: Google Maps(키 있으면) → OSRM 도로 주행시간(duration). 어떤 실패에도 500 없이 eta_minutes=None 폴백.
+    응답: {"ok": true, "order_id": ..., "eta_minutes": int|None, "distance_km": float|None, "source": "google"|"osrm"|"none"}
+    """
+    if not _admin_authed(request):
+        return _unauthorized()
+    order_id = request.path_params.get("order_id", "")
+    try:
+        order = await run_in_threadpool(order_store.get_order, order_id)
+    except Exception:  # noqa: BLE001 - 예상 시간 조회 실패로 화면을 막지 않는다
+        order = None
+    if order is None:
+        return JSONResponse(
+            {"ok": False, "code": "not_found", "error": "주문을 찾을 수 없습니다."},
+            status_code=404,
+        )
+    result: dict = {"eta_minutes": None, "distance_km": None, "source": "none"}
+    try:
+        coords = delivery_fee.parse_coords(
+            order.get("delivery_lat") if order.get("delivery_lat") is not None else order.get("lat"),
+            order.get("delivery_lng") if order.get("delivery_lng") is not None else order.get("lng"),
+        )
+        if coords is None:
+            address = " ".join(
+                str(order.get(key) or "").strip() for key in ("address", "address_detail")
+            ).strip()
+            if address:
+                geo = await run_in_threadpool(delivery_fee.geocode_address, address)
+                if isinstance(geo, dict):
+                    coords = delivery_fee.parse_coords(geo.get("lat"), geo.get("lng"))
+        if coords is not None:
+            measured = await run_in_threadpool(delivery_fee.estimate_eta, coords[0], coords[1])
+            if isinstance(measured, dict):
+                result = {
+                    "eta_minutes": measured.get("eta_minutes"),
+                    "distance_km": measured.get("distance_km"),
+                    "source": measured.get("source") or "none",
+                }
+    except Exception as exc:  # noqa: BLE001 - 어떤 실패도 eta_minutes=None 으로 안전 폴백
+        log.warning("도착 예정 시간 자동 측정 실패(무시): %s", exc)
+    return JSONResponse(
+        {
+            "ok": True,
+            "order_id": order_id,
+            "eta_minutes": result.get("eta_minutes"),
+            "distance_km": result.get("distance_km"),
+            "source": result.get("source") or "none",
+        },
+        headers={"Cache-Control": "no-store"},
     )
 
 
@@ -3928,8 +4029,12 @@ async def admin_order_status(request: Request) -> Response:
             if payload.get(key) not in (None, ""):
                 cancel_reason = payload.get(key)
                 break
+    # 🛵 배달 출발 시 사장님이 확인·수정한 도착 예정 시간(분) — 없으면 시간 없이 출발 안내만 보낸다
+    eta_minutes = payload.get("eta_minutes") if isinstance(payload, dict) else None
     try:
-        order, changed = order_store.update_status(order_id, new_status, reason=cancel_reason)
+        order, changed = order_store.update_status(
+            order_id, new_status, reason=cancel_reason, eta_minutes=eta_minutes
+        )
     except orders.OrderError as exc:
         return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
     thanks_sent = False
@@ -3939,12 +4044,17 @@ async def admin_order_status(request: Request) -> Response:
     preparing_notice_sent = False
     if changed and order.get("status") == "preparing":
         preparing_notice_sent = await _send_preparing_notice(order)
+    # 🛵 사장님이 '배달 출발'(delivering)로 바꿀 때 손님 채팅창에 1회 자동 안내(도착 예정 시간 포함/생략)
+    delivering_notice_sent = False
+    if changed and order.get("status") == "delivering":
+        delivering_notice_sent = await _send_delivering_notice(order)
     return JSONResponse(
         {
             "ok": True,
             "changed": changed,
             "thanks_notice_sent": thanks_sent,
             "preparing_notice_sent": preparing_notice_sent,
+            "delivering_notice_sent": delivering_notice_sent,
             "order": _admin_order(order),
             "server_time": now_iso(),
         }

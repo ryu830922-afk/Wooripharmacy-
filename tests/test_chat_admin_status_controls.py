@@ -101,7 +101,7 @@ def test_chat_admin_controls_only_shown_for_authenticated_admin_session(client):
     assert "catch (e) {" in check and "adminSession.isAdmin = false;" in check
     assert "throw" not in check and "console.error" not in check
 
-    upd = html[html.index("function updateAdminControls(order)"):html.index("async function runAdminStateAction(action, btn)")]
+    upd = html[html.index("function updateAdminControls(order)"):html.index("async function runAdminStateAction(action, btn, extraBody, skipDeliverEtaModal)")]
     assert "const show = !!(adminSession.isAdmin && order);" in upd
     assert 'box.classList.toggle("hidden", !show);' in upd
     assert "box.hidden = !show;" in upd
@@ -113,9 +113,9 @@ def test_chat_admin_controls_only_shown_for_authenticated_admin_session(client):
     assert "btn.disabled = !enabled || adminSession.busy;" in upd
 
     # 동작 — 기존 관리자 상태 API + 새 mark-arrived API, 401 이면 버튼 즉시 숨김
-    run = html[html.index("async function runAdminStateAction(action, btn)"):html.index("function restoreTracker()")]
+    run = html[html.index("async function runAdminStateAction(action, btn, extraBody, skipDeliverEtaModal)"):html.index("// ---- 🛵 배달 출발 · 도착 예정 시간(분) 확인 모달")]
     assert '(isArrived ? "/mark-arrived" : "/status")' in run
-    assert "body: JSON.stringify(isArrived ? {} : { status: action })" in run
+    assert "Object.assign({ status: action }, extraBody || {})" in run
     assert "resp.status === 401" in run
     assert "adminSession.isAdmin = false;" in run
     assert "tracker.order = data.order;" in run
