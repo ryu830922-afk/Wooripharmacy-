@@ -511,6 +511,29 @@
   .pay-info .copy-btn { border: 1px solid #99d5cc; background: #fff; color: var(--teal-dark); border-radius: 8px; padding: 2px 8px; font-size: 11.5px; font-weight: 700; }
   .pay-info .account-sub { font-size: 11.5px; color: #334155; }
   .pay-info .pay-info-foot { margin-top: 6px; font-size: 11.5px; color: #0f766e; font-weight: 700; }
+  /* 🇰🇷 한국계좌 입금 버튼 + 네이버 환율 원화 계산 결과 (50원 단위 반올림) */
+  .pay-info .krw-calc-btn {
+    display: block; width: 100%; margin-top: 8px; padding: 11px 12px; border-radius: 11px;
+    border: 1.5px solid #1d4ed8; background: #eff6ff; color: #1e3a8a;
+    font-size: 14px; font-weight: 800; line-height: 1.3; text-align: center;
+  }
+  .pay-info .krw-calc-btn:active { background: #dbeafe; }
+  .pay-info .krw-calc-btn[aria-expanded="true"] { border-color: #1e40af; background: #dbeafe; }
+  .pay-info .krw-calc-box {
+    margin-top: 8px; padding: 11px 12px; border-radius: 12px;
+    background: #fff; border: 1.5px solid #93c5fd; color: #1e293b; text-align: left;
+  }
+  .pay-info .krw-calc-box .krw-amount { font-size: 22px; font-weight: 900; color: #1d4ed8; letter-spacing: -.3px; line-height: 1.25; }
+  .pay-info .krw-calc-box .krw-detail { margin-top: 3px; font-size: 11.5px; color: #475569; line-height: 1.45; }
+  .pay-info .krw-calc-box .krw-warn { margin-top: 4px; font-size: 11.5px; font-weight: 700; color: #b45309; line-height: 1.45; }
+  .pay-info .krw-calc-box .krw-account { margin-top: 7px; padding-top: 7px; border-top: 1px dashed #93c5fd; font-size: 12.5px; font-weight: 800; color: #0f172a; }
+  .pay-info .krw-calc-box .krw-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+  .pay-info .krw-calc-box .krw-copy-btn { border: 1px solid #93c5fd; background: #eff6ff; color: #1e40af; border-radius: 8px; padding: 5px 10px; font-size: 12px; font-weight: 800; }
+  .pay-info .krw-calc-box .krw-copy-btn:active { transform: scale(.97); }
+  .pay-info .krw-calc-box .krw-foot { margin-top: 7px; font-size: 11.5px; font-weight: 700; color: #1d4ed8; }
+  .pay-info .krw-calc-box .krw-loading { font-size: 12.5px; font-weight: 700; color: #1e40af; }
+  .pay-info .krw-calc-box .krw-error { font-size: 12.5px; font-weight: 700; color: #b91c1c; line-height: 1.45; }
+  .pay-info .krw-calc-box .krw-retry-btn { margin-top: 6px; border: 1px solid #fca5a5; background: #fef2f2; color: #b91c1c; border-radius: 8px; padding: 5px 10px; font-size: 12px; font-weight: 800; }
   .pay-info-cash { background: #fff7e6; border-color: #fcd34d; color: #78350f; font-weight: 700; }
   .drawer-foot { padding: 10px 16px calc(14px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--line); background: var(--card); }
   .primary-btn {
@@ -995,6 +1018,8 @@
             <div class="account-label">한국계좌 · 국민은행</div>
             <div class="account-line"><b>574401-01-310736</b><span>류연욱</span><button type="button" class="copy-btn" data-copy="574401-01-310736">복사</button></div>
             <div class="account-sub">네이버 환율로 입금해 주세요</div>
+            <button type="button" id="krwCalcBtn" class="krw-calc-btn" aria-expanded="false" aria-controls="krwCalcBox">🇰🇷 한국계좌 입금 (원화 계산)</button>
+            <div id="krwCalcBox" class="krw-calc-box hidden" role="status" aria-live="polite"></div>
           </div>
           <div class="pay-info-foot">입금 후 캡처본을 채팅으로 보내 주세요</div>
         </div>
@@ -1414,6 +1439,11 @@
   let feeLookupSeq = 0;
   let feeTimer = null;
   let pinState = { map: null, marker: null, quote: null, seq: 0, addressText: "" };
+  // 🇰🇷 한국계좌 입금(원화 계산) — 버튼을 누르면 네이버 환율로 원화 입금액을 계산·표시하고,
+  // 장바구니 품목·수량·배달비가 바뀌면 표시 중인 금액을 자동으로 다시 계산한다.
+  let krwCalc = { active: false, seq: 0, lastVnd: null, lastRounded: null, timer: null, status: "idle" };
+  const KRW_CALC_RATE_PATH = "/api/exchange-rate/vnd-krw";
+  const KRW_ACCOUNT_NUMBER = "574401-01-310736";
 
   // ---- toast ----
   let toastTimer = null;
@@ -3266,6 +3296,7 @@
       box.appendChild(el("div", "cart-empty", "장바구니가 비어 있어요.\n아래 [📋 전체메뉴보기]에서 약을 골라 [담기]를 누르거나, AI 상담 상품 카드의 [담기]를 눌러 주세요."));
       totals.classList.add("hidden");
       $("orderSubmit").disabled = true;
+      hideKrwCalc();
       if (addToOrder) {
         updateAddModeBanners();
         ensureAddOrderPreview();
@@ -3337,6 +3368,7 @@
       renderAddOrderPreview();
       $("orderSubmit").disabled = false;
       $("orderSubmit").textContent = "약 추가 접수하기";
+      hideKrwCalc();
       return;
     }
     const delivery = (shopInfo && shopInfo.delivery) || {};
@@ -3376,6 +3408,7 @@
     }
     totals.classList.remove("hidden");
     scheduleFeeRefresh();
+    scheduleKrwCalcRefresh();
   }
 
   function openDrawer() {
@@ -4069,6 +4102,8 @@
     });
     $("payInfoBank").classList.toggle("hidden", isCash);
     $("payInfoCash").classList.toggle("hidden", !isCash);
+    // 계좌이체로 돌아왔는데 원화 계산 상자가 열려 있으면 최신 금액으로 다시 계산한다.
+    if (!isCash && krwCalc.active) scheduleKrwCalcRefresh(0);
     // 결제수단이 계좌이체가 아니면 [맡겨주세요]를 비활성화하고, 선택돼 있었다면 [직접 받을게요]로 되돌린다.
     setHandoffType(currentHandoffType());
   }
@@ -4101,6 +4136,154 @@
       toast(ok ? "계좌번호를 복사했어요 · " + text : "복사에 실패했어요. 계좌번호를 길게 눌러 선택해 주세요.");
     });
   });
+
+  // ---- 🇰🇷 한국계좌 입금 (원화 계산 — 네이버 환율 · 50원 단위 반올림) ----
+  function cartPayableTotal() {
+    const pickup = isPickupOrder();
+    const fee = pickup ? 0 : (feeIsKnown() ? currentFee() : 0);
+    return Math.max(0, Math.round(cartSubtotal() + fee));
+  }
+  function setKrwCalcExpanded(on) {
+    const btn = $("krwCalcBtn");
+    if (btn) btn.setAttribute("aria-expanded", on ? "true" : "false");
+  }
+  function hideKrwCalc() {
+    if (krwCalc.timer) { clearTimeout(krwCalc.timer); krwCalc.timer = null; }
+    krwCalc.active = false;
+    krwCalc.status = "idle";
+    krwCalc.lastVnd = null;
+    krwCalc.lastRounded = null;
+    krwCalc.seq += 1;
+    const box = $("krwCalcBox");
+    if (box) { box.classList.add("hidden"); box.innerHTML = ""; }
+    setKrwCalcExpanded(false);
+  }
+  async function copyAndToast(text, okMessage, failMessage) {
+    let ok = false;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+        ok = true;
+      }
+    } catch (e) { ok = false; }
+    if (!ok) {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed"; ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand("copy");
+        document.body.removeChild(ta);
+      } catch (e) { ok = false; }
+    }
+    toast(ok ? okMessage : (failMessage || "복사에 실패했어요. 길게 눌러 직접 선택해 주세요."));
+  }
+  function renderKrwCalcLoading() {
+    const box = $("krwCalcBox");
+    if (!box) return;
+    box.classList.remove("hidden");
+    box.innerHTML = "";
+    box.appendChild(el("div", "krw-loading", "네이버 환율을 불러오는 중…"));
+  }
+  function renderKrwCalcError(message) {
+    const box = $("krwCalcBox");
+    if (!box) return;
+    box.classList.remove("hidden");
+    box.innerHTML = "";
+    box.appendChild(el("div", "krw-error", message || "지금 네이버 환율을 불러오지 못했어요. 잠시 후 다시 눌러 주세요."));
+    const retry = el("button", "krw-retry-btn", "🔄 다시 시도");
+    retry.type = "button";
+    retry.addEventListener("click", () => { refreshKrwCalc(); });
+    box.appendChild(retry);
+  }
+  function renderKrwCalcResult(data) {
+    const box = $("krwCalcBox");
+    if (!box) return;
+    const rounded = Math.max(0, Number(data.rounded_krw || 0));
+    const vnd = Math.max(0, Number(data.vnd || 0));
+    const rate100 = Number(data.rate_100vnd_krw || 0);
+    box.classList.remove("hidden");
+    box.innerHTML = "";
+    box.appendChild(el("div", "krw-amount", "입금 금액: " + rounded.toLocaleString("ko-KR") + "원"));
+    box.appendChild(el("div", "krw-detail",
+      "총 " + vnd.toLocaleString("ko-KR") + "동 · 네이버 환율 100동 = " + rate100.toFixed(2) + "원 (50원 단위 반올림)"));
+    if (data.stale) box.appendChild(el("div", "krw-warn", "⚠️ 네이버 환율을 새로 불러오지 못해 마지막으로 확인한 환율로 계산했어요."));
+    if (!isPickupOrder() && !feeIsKnown()) box.appendChild(el("div", "krw-warn", "🚚 배달비는 주소·지도로 계산되면 자동으로 반영돼요."));
+    box.appendChild(el("div", "krw-account", "국민은행 " + KRW_ACCOUNT_NUMBER + " 류연욱"));
+    const actions = el("div", "krw-actions");
+    const copyAcc = el("button", "krw-copy-btn", "계좌 복사");
+    copyAcc.type = "button";
+    copyAcc.addEventListener("click", () => {
+      copyAndToast(KRW_ACCOUNT_NUMBER, "계좌번호를 복사했어요 · " + KRW_ACCOUNT_NUMBER, "복사에 실패했어요. 계좌번호를 길게 눌러 선택해 주세요.");
+    });
+    const copyAmt = el("button", "krw-copy-btn", "금액 복사");
+    copyAmt.type = "button";
+    copyAmt.addEventListener("click", () => {
+      copyAndToast(String(rounded), "입금 금액을 복사했어요 · " + rounded.toLocaleString("ko-KR") + "원");
+    });
+    actions.appendChild(copyAcc); actions.appendChild(copyAmt);
+    box.appendChild(actions);
+    box.appendChild(el("div", "krw-foot", "입금 후 캡쳐본을 채팅으로 보내 주세요"));
+  }
+  function refreshKrwCalc() {
+    if (!krwCalc.active) return;
+    const box = $("krwCalcBox");
+    if (!box) return;
+    const totalVnd = cartPayableTotal();
+    if (totalVnd <= 0) {
+      krwCalc.status = "error";
+      krwCalc.lastVnd = 0;
+      renderKrwCalcError("장바구니에 담긴 약이 없어 원화 금액을 계산할 수 없어요.");
+      return;
+    }
+    if (krwCalc.timer) { clearTimeout(krwCalc.timer); krwCalc.timer = null; }
+    krwCalc.seq += 1;
+    const seq = krwCalc.seq;
+    krwCalc.status = "loading";
+    krwCalc.lastVnd = totalVnd;
+    renderKrwCalcLoading();
+    fetch(KRW_CALC_RATE_PATH + "?vnd=" + encodeURIComponent(String(totalVnd)))
+      .then((resp) => resp.json().catch(() => null).then((data) => ({ resp: resp, data: data })))
+      .then((out) => {
+        if (seq !== krwCalc.seq || !krwCalc.active) return;
+        const data = out.data;
+        if (out.resp.ok && data && data.ok && data.rounded_krw !== null && data.rounded_krw !== undefined) {
+          krwCalc.status = "ok";
+          krwCalc.lastRounded = Number(data.rounded_krw);
+          renderKrwCalcResult(data);
+        } else {
+          krwCalc.status = "error";
+          renderKrwCalcError((data && data.error) ? data.error : "지금 네이버 환율을 불러오지 못했어요. 잠시 후 다시 눌러 주세요.");
+        }
+      })
+      .catch(() => {
+        if (seq !== krwCalc.seq || !krwCalc.active) return;
+        krwCalc.status = "error";
+        renderKrwCalcError("지금 네이버 환율을 불러오지 못했어요. 잠시 후 다시 눌러 주세요.");
+      });
+  }
+  function scheduleKrwCalcRefresh(delayMs) {
+    if (!krwCalc.active) return;
+    const totalVnd = cartPayableTotal();
+    if (totalVnd === krwCalc.lastVnd && krwCalc.status !== "idle") return;
+    if (krwCalc.timer) clearTimeout(krwCalc.timer);
+    krwCalc.timer = setTimeout(() => {
+      krwCalc.timer = null;
+      refreshKrwCalc();
+    }, typeof delayMs === "number" ? delayMs : 250);
+  }
+  function toggleKrwCalc() {
+    if (krwCalc.active) { hideKrwCalc(); return; }
+    if (!cart.length) { toast("장바구니에 담긴 약이 없어요"); return; }
+    krwCalc.active = true;
+    krwCalc.status = "idle";
+    krwCalc.lastVnd = null;
+    setKrwCalcExpanded(true);
+    refreshKrwCalc();
+  }
+  const krwCalcBtnEl = $("krwCalcBtn");
+  if (krwCalcBtnEl) krwCalcBtnEl.addEventListener("click", toggleKrwCalc);
 
   // ---- ⏱️ 주문 후 3초 주문 취소 유예 ----
   // [주문 접수하기] 검증을 통과하면 바로 POST /api/orders 하지 않고 3초 카운트다운([주문 취소] 버튼 활성)을 보여 준다.

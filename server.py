@@ -40,6 +40,7 @@ import ai_settings
 import chat_sessions
 import delivery_fee
 import deliveryk
+import exchange_rate
 import medicine_lookup
 import orders
 import shop_policy
@@ -2033,6 +2034,55 @@ async def api_status(request: Request) -> Response:
         "business_hours_full_label": shop_policy.BUSINESS_HOURS_FULL_LABEL,
         "time": now_iso(),
     })
+
+
+@mcp.custom_route("/api/exchange-rate/vnd-krw", methods=["GET"])
+async def api_exchange_rate_vnd_krw(request: Request) -> Response:
+    """네이버 환율(하나은행 고시 매매기준율)로 VND → KRW 원화 입금액을 계산한다.
+
+    - GET /api/exchange-rate/vnd-krw             : 실시간 환율만 (100동 기준)
+    - GET /api/exchange-rate/vnd-krw?vnd=<금액>  : 환율 + 원화 환산액
+        raw_krw = vnd * rate_per_vnd
+        rounded_krw = 100원 단위 반올림(50원 이상 올림: 4,549→4,500 / 4,550→4,600)
+    - 네이버 조회 실패 시 마지막 성공 캐시가 있으면 stale: true 로 돌려주고,
+      캐시조차 없으면 가짜 환율 없이 503 + 안내 문구를 돌려준다.
+    """
+    try:
+        vnd = exchange_rate.parse_vnd_amount(request.query_params.get("vnd"))
+    except ValueError:
+        return JSONResponse(
+            {"ok": False, "code": "bad_vnd", "error": "vnd 값이 올바르지 않습니다."},
+            status_code=400,
+        )
+    try:
+        rate = await run_in_threadpool(exchange_rate.get_rate)
+    except exchange_rate.ExchangeRateError as exc:
+        return JSONResponse(
+            {"ok": False, "code": "exchange_rate_unavailable", "error": str(exc)},
+            status_code=503,
+            headers={"Cache-Control": "no-store"},
+        )
+    payload: dict[str, Any] = {
+        "ok": True,
+        "source": "naver",
+        "rate_100vnd_krw": rate["rate_100vnd_krw"],
+        "rate_per_vnd": rate["rate_per_vnd"],
+        "fetched_at": rate["fetched_at"],
+        "announced_at": rate.get("announced_at", ""),
+        "date": rate.get("date", ""),
+        "provider": rate.get("provider", ""),
+        "cached": bool(rate["cached"]),
+        "stale": bool(rate["stale"]),
+        "rounding_unit_krw": exchange_rate.ROUNDING_UNIT_KRW,
+        "vnd": vnd,
+        "raw_krw": None,
+        "rounded_krw": None,
+    }
+    if vnd is not None:
+        raw_krw, rounded_krw = exchange_rate.convert_vnd_to_krw(vnd, rate["rate_100vnd_krw"])
+        payload["raw_krw"] = raw_krw
+        payload["rounded_krw"] = rounded_krw
+    return JSONResponse(payload, headers={"Cache-Control": "no-store"})
 
 
 @mcp.custom_route("/api/shop", methods=["GET"])
