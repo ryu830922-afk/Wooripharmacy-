@@ -2526,6 +2526,7 @@ def _clean_state(client):
     client.cookies.clear()
     server.chat_limiter.reset()
     server.order_limiter.reset()
+    server.order_lookup_limiter.reset()
     admin_auth.reset_rate_limits()
     server.chat_service.reset_client()
     server.ai_settings_store.reset()

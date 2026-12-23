@@ -4,8 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0f766e">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="description" content="우리약국(호치민) AI 주문 상담 — 실시간 가격·재고 확인, 장바구니, 주문 접수">
 <title>우리약국(호치민) AI 주문 상담</title>
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="icon" href="/icon-192.png" type="image/png">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
 <style>
   :root {
@@ -730,6 +735,60 @@
   }
   #toast.show { opacity: .95; transform: translateX(-50%) translateY(0); }
 
+  /* 🛡️ 화면 꺼짐 방지 · 도착 알림 · 주문 링크 복사 · 내 주문 찾기 */
+  .top-actions { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+  .myorder-btn {
+    display: inline-flex; align-items: center; gap: 5px;
+    background: #ffffff; color: var(--teal-dark); border: 1px solid #99d5cc;
+    border-radius: 999px; padding: 8px 11px; font-size: 13px; font-weight: 700; white-space: nowrap;
+  }
+  .myorder-btn:active { transform: scale(.97); }
+  .wake-badge {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    margin-top: 10px; padding: 8px 10px; border-radius: 11px;
+    background: var(--teal-soft); border: 1px solid #99d5cc; color: var(--teal-dark);
+    font-size: 12px; font-weight: 800; line-height: 1.35;
+  }
+  .wake-badge.off { background: #f8fafc; border-color: #cbd5e1; color: #475569; }
+  .wake-toggle {
+    flex: 0 0 auto; border: 1px solid #99d5cc; background: #fff; color: var(--teal-dark);
+    border-radius: 8px; padding: 5px 9px; font-size: 11.5px; font-weight: 800;
+  }
+  .tr-tools { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .tr-tool-btn {
+    flex: 1 1 auto; border: 1px solid #cbd5e1; background: #fff; color: #334155;
+    border-radius: 11px; padding: 9px 10px; font-size: 12.5px; font-weight: 800; line-height: 1.3;
+  }
+  .tr-tool-btn:active { transform: scale(.98); }
+  .tr-tool-btn.notify-on { background: var(--teal-soft); border-color: #99d5cc; color: var(--teal-dark); }
+  .tr-tool-btn.notify-denied { color: #64748b; background: #f8fafc; }
+  .link-copy-hint { font-size: 11.5px; color: var(--muted); margin-top: 6px; line-height: 1.4; }
+  /* 🚨 기사 도착 후 5분 미응답 — 손님 주문창 빨간 긴급 경고 + 확인했어요 버튼 */
+  .tr-arrival.urgent { background: #fef2f2; border-color: #dc2626; }
+  .tr-arrival.urgent .tr-arrival-text { color: #b91c1c; }
+  .tr-arrival-urgent {
+    font-size: 13.5px; font-weight: 900; color: #b91c1c; background: #fee2e2;
+    border: 1px solid #fca5a5; border-radius: 10px; padding: 9px 10px; line-height: 1.4; text-align: center;
+  }
+  .tr-ack-btn {
+    width: 100%; border: 1px solid #0f766e; background: #0f766e; color: #fff;
+    border-radius: 11px; padding: 10px 12px; font-size: 13.5px; font-weight: 800;
+  }
+  .tr-ack-btn:active { background: #115e59; }
+  .tr-ack-btn:disabled { background: #94a3b8; border-color: #94a3b8; cursor: default; }
+  .tr-ack-badge {
+    text-align: center; font-size: 12.5px; font-weight: 800; color: #166534;
+    background: #dcfce7; border: 1px solid #86efac; border-radius: 10px; padding: 8px 10px;
+  }
+  .lookup-field { margin-bottom: 4px; }
+  .lookup-field label { display: block; font-size: 13px; font-weight: 800; color: #1e293b; margin-bottom: 5px; }
+  .lookup-field input {
+    width: 100%; border: 1px solid #cbd5e1; border-radius: 11px; padding: 11px;
+    font-size: 16px; color: var(--text); background: #fff; outline: none;
+  }
+  .lookup-field input:focus { border-color: var(--teal); box-shadow: 0 0 0 3px rgba(15,118,110,.12); }
+  .lookup-error { color: var(--red); font-size: 12.5px; font-weight: 700; margin-top: 6px; }
+
   @media (min-width: 720px) {
     .brand h1 { font-size: 17px; }
     .status-line { max-width: 340px; }
@@ -746,9 +805,12 @@
         <div class="status-line"><span id="shopDot" class="dot"></span><span id="shopStatus">영업 정보 확인 중…</span></div>
       </div>
     </div>
-    <button id="cartBtn" class="cart-btn" type="button" aria-label="장바구니 열기">
-      🛒 <span>장바구니</span><span id="cartCount" class="badge">0</span>
-    </button>
+    <div class="top-actions">
+      <button id="myOrderBtn" class="myorder-btn" type="button" aria-label="내 주문 — 주문 진행 상태 열기 또는 전화번호로 내 주문 찾기">📋 내 주문</button>
+      <button id="cartBtn" class="cart-btn" type="button" aria-label="장바구니 열기">
+        🛒 <span>장바구니</span><span id="cartCount" class="badge">0</span>
+      </button>
+    </div>
   </header>
 
   <div id="apiBanner" class="banner warn hidden" role="status">
@@ -909,12 +971,19 @@
     <h2>주문 진행 상태</h2>
     <div class="order-id">주문번호 <b id="trOrderId">-</b></div>
     <div id="trStatus" class="status-current">불러오는 중…</div>
+    <div id="wakeLockBadge" class="wake-badge hidden" role="status">
+      <span id="wakeLockText">🛡️ 화면 꺼짐 방지 켜짐</span>
+      <button id="wakeLockToggle" class="wake-toggle" type="button">끄기</button>
+    </div>
     <div id="trKoreanPhoneNotice" class="korean-phone-notice hidden" role="note" aria-live="polite"></div>
     <div id="trSteps" class="steps"></div>
     <div id="trDriverArrival" class="tr-arrival hidden" role="status" aria-live="polite">
       <div id="trDriverArrivalText" class="tr-arrival-text"></div>
+      <div id="trArrivalUrgent" class="tr-arrival-urgent hidden" role="alert">🚨 기사님 도착 후 5분이 지났어요! 바로 확인해 주세요.</div>
       <img id="trDriverArrivalPhoto" class="tr-arrival-photo hidden" alt="배달기사 도착 위치 사진">
       <div id="trDriverArrivalPhotoHint" class="tr-arrival-photo-hint hidden">📷 도착 위치 사진 (눌러서 크게 보기)</div>
+      <button id="trArrivalAckBtn" class="tr-ack-btn" type="button">확인했어요</button>
+      <div id="trArrivalAckBadge" class="tr-ack-badge hidden">✅ 도착 확인 완료</div>
     </div>
     <div id="trSummary" class="tracker-summary"></div>
     <div id="trMeta" class="tracker-meta"></div>
@@ -927,8 +996,35 @@
     </div>
     <div id="trAddNotice" class="tracker-add-notice" aria-live="polite"></div>
     <div id="trThankYou" class="tr-thank hidden" role="note">우리약국을 이용해주셔서 감사합니다</div>
+    <div class="tr-tools">
+      <button id="trNotifyBtn" class="tr-tool-btn hidden" type="button">🔔 도착 알림 받기</button>
+      <button id="trCopyLinkBtn" class="tr-tool-btn" type="button">🔗 주문 링크 복사</button>
+    </div>
+    <div id="trCopyHint" class="link-copy-hint hidden">복사한 링크를 다른 브라우저·카톡에서 열면 이 주문 진행 상태가 바로 열려요.</div>
     <div class="modal-actions">
       <button id="trAddBtn" class="primary-btn slim" type="button" disabled>약 추가</button>
+    </div>
+  </div>
+</div>
+
+<!-- 📋 내 주문 찾기 (전화번호로 최근 주문 찾기) -->
+<div id="lookupModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="내 주문 찾기">
+  <div class="modal-card">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px">
+      <div style="min-width:0">
+        <h2>📋 내 주문 찾기</h2>
+        <div class="order-id" style="margin-bottom:8px">주문할 때 입력한 전화번호를 입력하면 최근 주문을 찾아드려요.</div>
+      </div>
+      <button id="lookupClose" class="icon-btn" type="button" aria-label="닫기">✕</button>
+    </div>
+    <div class="lookup-field">
+      <label for="lookupPhone">전화번호</label>
+      <input id="lookupPhone" type="tel" inputmode="tel" autocomplete="tel" maxlength="25" placeholder="예: 090 123 4567" aria-label="주문 시 입력한 전화번호">
+    </div>
+    <div id="lookupError" class="lookup-error hidden" role="alert"></div>
+    <div class="modal-actions">
+      <button id="lookupCancel" class="ghost-btn" type="button">취소</button>
+      <button id="lookupSubmit" class="primary-btn slim" type="button">주문 찾기</button>
     </div>
   </div>
 </div>
@@ -1203,7 +1299,14 @@
   let aiAutoReplyEnabled = false; // /api/shop 이 준 전역 AI 자동 답변 스위치 (기본 OFF = 빠른질문만 AI 답변)
   let aiConfigured = true;
   let sending = false;
-  let tracker = { orderId: null, token: null, order: null, timer: null, addTimer: null, finishedNotified: new Set() };
+  let tracker = { orderId: null, token: null, order: null, timer: null, addTimer: null, finishedNotified: new Set(), lastArrivedAt: "", lastNotifiedStatus: "", notifiedKeys: new Set() };
+  // 🛡️ 화면 꺼짐 방지(Screen Wake Lock) · 🔔 도착 알림(Notification+차임+진동) 상태
+  const ACTIVE_ORDER_STATUSES = ["pending", "preparing", "delivering", "ready_for_pickup"];
+  const ORDER_LOOKUP_PATH = "/api/orders/lookup";
+  const WAKE_LOCK_OPT_OUT_KEY = "woori_wake_lock_off_v1";
+  let wakeLock = { sentinel: null, requesting: false, userDisabled: false };
+  let swRegistration = null;
+  let audioCtx = null;
   // ➕ 약 추가 모드 — 주문 진행 상태 모달의 [약 추가]로 들어가면 주문번호·토큰·주문 스냅샷을 보관한다.
   let addToOrder = null;           // { orderNo, token, order, createdAt }
   let addModeTimer = null;         // 1초마다 남은 시간·배너 갱신
@@ -4254,6 +4357,333 @@
     }
   }
 
+  // ---- 🛡️ 화면 꺼짐 방지 · 🔔 도착 알림 · 🔗 주문 링크 · 📋 내 주문 찾기 ----
+  function isActiveOrderStatus(status) {
+    return ACTIVE_ORDER_STATUSES.indexOf(String(status || "")) >= 0;
+  }
+  function hasActiveTrackedOrder() {
+    return !!(tracker.orderId && tracker.order && isActiveOrderStatus(tracker.order.status));
+  }
+  function isTrackerModalOpen() {
+    const modal = $("tracker");
+    return !!(modal && !modal.classList.contains("hidden"));
+  }
+
+  // 🛡️ Screen Wake Lock — 주문 진행 상태 모달이 열려 있고 주문이 진행 중일 때 폰 화면을 꺼지지 않게 유지
+  function wakeLockSupported() {
+    return !!(navigator.wakeLock && typeof navigator.wakeLock.request === "function");
+  }
+  function shouldKeepScreenOn() {
+    return isTrackerModalOpen() && hasActiveTrackedOrder() && !wakeLock.userDisabled;
+  }
+  function updateWakeLockBadge() {
+    const badge = $("wakeLockBadge");
+    if (!badge) return;
+    if (!wakeLockSupported() || !isTrackerModalOpen() || !hasActiveTrackedOrder()) {
+      badge.classList.add("hidden");
+      return;
+    }
+    badge.classList.remove("hidden");
+    const active = !!wakeLock.sentinel;
+    const text = $("wakeLockText");
+    const toggle = $("wakeLockToggle");
+    badge.classList.toggle("off", !active);
+    if (text) text.textContent = active ? "🛡️ 화면 꺼짐 방지 켜짐" : "🛡️ 화면 꺼짐 방지 꺼짐";
+    if (toggle) toggle.textContent = active ? "끄기" : "켜기";
+  }
+  async function requestWakeLock() {
+    if (!shouldKeepScreenOn() || wakeLock.sentinel || wakeLock.requesting) return;
+    if (document.visibilityState !== "visible") return;
+    wakeLock.requesting = true;
+    try {
+      const sentinel = await navigator.wakeLock.request("screen");
+      wakeLock.sentinel = sentinel;
+      try {
+        sentinel.addEventListener("release", () => {
+          if (wakeLock.sentinel === sentinel) wakeLock.sentinel = null;
+          updateWakeLockBadge();
+        });
+      } catch (e) { /* ignore */ }
+    } catch (err) {
+      wakeLock.sentinel = null;
+    } finally {
+      wakeLock.requesting = false;
+      updateWakeLockBadge();
+    }
+  }
+  async function releaseWakeLock() {
+    const sentinel = wakeLock.sentinel;
+    wakeLock.sentinel = null;
+    if (sentinel) {
+      try { await sentinel.release(); } catch (e) { /* ignore */ }
+    }
+    updateWakeLockBadge();
+  }
+  function updateWakeLock() {
+    if (shouldKeepScreenOn()) requestWakeLock();
+    else releaseWakeLock();
+    updateWakeLockBadge();
+  }
+  function toggleWakeLock() {
+    wakeLock.userDisabled = !!wakeLock.sentinel;
+    try { localStorage.setItem(WAKE_LOCK_OPT_OUT_KEY, wakeLock.userDisabled ? "1" : "0"); } catch (e) { /* ignore */ }
+    updateWakeLock();
+    toast(wakeLock.userDisabled ? "화면 꺼짐 방지를 껐어요" : "화면 꺼짐 방지를 켰어요");
+  }
+
+  // 🔔 브라우저 Notification + Web Audio 차임 + 진동 (외부 파일·유료 서비스 없이 즉시 동작)
+  function notificationSupported() {
+    return typeof window !== "undefined" && "Notification" in window;
+  }
+  function updateNotifyButton() {
+    const btn = $("trNotifyBtn");
+    if (!btn) return;
+    if (!notificationSupported()) { btn.classList.add("hidden"); return; }
+    const perm = Notification.permission;
+    btn.classList.remove("hidden");
+    btn.classList.remove("notify-on", "notify-denied");
+    if (perm === "granted") {
+      btn.textContent = "✅ 도착 알림 켜짐";
+      btn.classList.add("notify-on");
+      btn.disabled = true;
+    } else if (perm === "denied") {
+      btn.textContent = "🔕 알림이 차단되어 있어요";
+      btn.classList.add("notify-denied");
+      btn.disabled = false;
+    } else {
+      btn.textContent = "🔔 도착 알림 받기";
+      btn.disabled = false;
+    }
+  }
+  async function requestOrderNotification() {
+    if (!notificationSupported()) return;
+    const perm = Notification.permission;
+    if (perm === "default") {
+      try { await Notification.requestPermission(); } catch (e) { /* ignore */ }
+    }
+    updateNotifyButton();
+    if (Notification.permission === "granted") {
+      toast("🔔 도착 알림을 받을 수 있어요");
+    } else if (Notification.permission === "denied") {
+      toast("알림이 차단되어 있어요 — 브라우저 설정에서 허용할 수 있어요");
+    }
+  }
+  function playChime() {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!audioCtx) audioCtx = new AC();
+      if (audioCtx.state === "suspended") audioCtx.resume();
+      const now = audioCtx.currentTime;
+      [880, 1174.66].forEach((freq, idx) => {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        const start = now + idx * 0.18;
+        osc.type = "sine";
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(0.0001, start);
+        gain.gain.exponentialRampToValueAtTime(0.28, start + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.22);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(start);
+        osc.stop(start + 0.24);
+      });
+    } catch (e) { /* 소리가 안 나도 알림은 계속 */ }
+  }
+  function vibrateOnce() {
+    try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) { /* ignore */ }
+  }
+  function showBrowserNotification(title, body, tag) {
+    if (!notificationSupported() || Notification.permission !== "granted") return;
+    const options = { body: body, tag: tag, icon: "/icon-192.png", badge: "/icon-192.png", vibrate: [200, 100, 200], renotify: true };
+    try {
+      if (swRegistration && typeof swRegistration.showNotification === "function") {
+        swRegistration.showNotification(title, options);
+      } else {
+        new Notification(title, { body: body, tag: tag, icon: "/icon-192.png" });
+      }
+    } catch (e) {
+      try { new Notification(title, { body: body, tag: tag }); } catch (err) { /* ignore */ }
+    }
+  }
+  function fireOrderAlert(title, body, tag) {
+    const key = String(tag || title);
+    if (tracker.notifiedKeys.has(key)) return;   // 중복 울림 방지 — 같은 알림은 1회만
+    tracker.notifiedKeys.add(key);
+    playChime();
+    vibrateOnce();
+    showBrowserNotification(title, body, key);
+  }
+  function checkOrderAlertTransitions(order) {
+    if (!order) return;
+    const orderId = String(order.order_id || tracker.orderId || "");
+    const arrivedAt = String(order.driver_arrived_at || "").trim();
+    if (arrivedAt && arrivedAt !== tracker.lastArrivedAt) {
+      tracker.lastArrivedAt = arrivedAt;
+      fireOrderAlert("🛵 배달기사가 도착했습니다!", "배달기사님이 도착했어요. 주문번호 " + orderId, orderId + ":arrived:" + arrivedAt);
+    }
+    const status = String(order.status || "");
+    if (status === "completed" && tracker.lastNotifiedStatus !== "completed") {
+      tracker.lastNotifiedStatus = "completed";
+      fireOrderAlert("✅ 배달 완료", "우리약국을 이용해주셔서 감사합니다", orderId + ":completed");
+    } else if (status && status !== "completed") {
+      tracker.lastNotifiedStatus = status;
+    }
+  }
+
+  // 🔗 주문 링크 복사 — /chat?order=...&token=... 를 다른 브라우저/카톡에서 열면 진행 상태 모달이 바로 열린다
+  function buildOrderShareUrl() {
+    if (!tracker.orderId || !tracker.token) return "";
+    return location.origin + "/chat?order=" + encodeURIComponent(tracker.orderId) + "&token=" + encodeURIComponent(tracker.token);
+  }
+  async function copyText(text) {
+    let ok = false;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+        ok = true;
+      }
+    } catch (e) { ok = false; }
+    if (!ok) {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed"; ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand("copy");
+        document.body.removeChild(ta);
+      } catch (e) { ok = false; }
+    }
+    return ok;
+  }
+  async function handleCopyOrderLink() {
+    const url = buildOrderShareUrl();
+    if (!url) { toast("복사할 주문 링크가 없어요"); return; }
+    const ok = await copyText(url);
+    const hint = $("trCopyHint");
+    if (hint) hint.classList.toggle("hidden", !ok);
+    toast(ok ? "🔗 주문 링크를 복사했어요" : "링크 복사에 실패했어요");
+  }
+
+  // 👋 기사 도착 확인 ('확인했어요') — 5분 미응답 경고를 바로 해제한다
+  async function ackDriverArrival() {
+    if (!tracker.orderId || !tracker.token) return;
+    const btn = $("trArrivalAckBtn");
+    if (btn) {
+      btn.dataset.busy = "1";
+      btn.disabled = true;
+      btn.textContent = "확인 중…";
+    }
+    const resetAckBtn = () => {
+      if (!btn) return;
+      delete btn.dataset.busy;
+      btn.disabled = false;
+      btn.textContent = "확인했어요";
+    };
+    try {
+      const resp = await fetch("/api/orders/" + encodeURIComponent(tracker.orderId) + "/ack-arrival", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: tracker.token })
+      });
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok || !data || !data.ok) {
+        toast((data && (data.message || data.error)) || "도착 확인을 저장하지 못했어요. 잠시 후 다시 시도해 주세요.");
+        resetAckBtn();
+        return;
+      }
+      if (btn) delete btn.dataset.busy;
+      if (data.order) {
+        tracker.order = data.order;
+        renderTracker();
+      }
+      toast("✅ 도착 확인을 알렸어요");
+    } catch (e) {
+      toast("네트워크 연결이 원활하지 않아요. 다시 시도해 주세요.");
+      resetAckBtn();
+    }
+  }
+
+  // 📋 내 주문 — 진행 중 주문이 있으면 바로 진행 상태 모달, 없으면 전화번호로 내 주문 찾기 모달
+  function openMyOrder() {
+    if (tracker.orderId && tracker.token && tracker.order && isActiveOrderStatus(tracker.order.status)) {
+      $("tracker").classList.remove("hidden");
+      document.body.style.overflow = "hidden";
+      renderTracker();
+      updateWakeLock();
+      if (!tracker.timer) {
+        pollOrder();
+        tracker.timer = setInterval(pollOrder, 5000);
+        startTrackerAddTimer();
+      }
+      return;
+    }
+    if (tracker.orderId && tracker.token && !tracker.order) {
+      $("tracker").classList.remove("hidden");
+      document.body.style.overflow = "hidden";
+      pollOrder();
+      if (!tracker.timer) {
+        tracker.timer = setInterval(pollOrder, 5000);
+        startTrackerAddTimer();
+      }
+      return;
+    }
+    openLookupModal();
+  }
+  function openLookupModal() {
+    const modal = $("lookupModal");
+    if (!modal) return;
+    const errorBox = $("lookupError");
+    if (errorBox) { errorBox.textContent = ""; errorBox.classList.add("hidden"); }
+    $("lookupPhone").value = "";
+    modal.classList.remove("hidden");
+    setTimeout(() => { try { $("lookupPhone").focus(); } catch (e) { /* ignore */ } }, 120);
+  }
+  function closeLookupModal() {
+    const modal = $("lookupModal");
+    if (modal) modal.classList.add("hidden");
+  }
+  async function submitLookup() {
+    const phone = ($("lookupPhone").value || "").trim();
+    const errorBox = $("lookupError");
+    const showError = (msg) => { errorBox.textContent = msg; errorBox.classList.remove("hidden"); };
+    if (!phone) { showError("주문할 때 입력한 전화번호를 입력해 주세요."); return; }
+    const btn = $("lookupSubmit");
+    btn.disabled = true;
+    btn.textContent = "찾는 중…";
+    try {
+      const resp = await fetch(ORDER_LOOKUP_PATH, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phone: phone })
+      });
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok || !data || !data.ok) {
+        showError((data && (data.message || data.error)) || "주문을 찾지 못했어요. 전화번호를 확인해 주세요.");
+        return;
+      }
+      closeLookupModal();
+      startTracker(data.order_id, data.tracking_token, null);
+      toast("📋 주문을 찾았어요 · " + data.order_id);
+    } catch (e) {
+      showError("네트워크 연결이 원활하지 않아요. 다시 시도해 주세요.");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "주문 찾기";
+    }
+  }
+  function readOrderFromUrl() {
+    try {
+      const params = new URLSearchParams(location.search || "");
+      const orderId = (params.get("order") || "").trim();
+      const token = (params.get("token") || "").trim();
+      if (orderId && token) return { order_id: orderId, token: token };
+    } catch (e) { /* ignore */ }
+    return null;
+  }
+
   // ---- order tracker ----
   function saveTracker() {
     try {
@@ -4266,6 +4696,11 @@
   }
 
   function startTracker(orderId, token, order) {
+    if (tracker.orderId !== orderId) {
+      tracker.lastArrivedAt = "";
+      tracker.lastNotifiedStatus = "";
+      tracker.notifiedKeys = new Set();
+    }
     tracker.orderId = orderId;
     tracker.token = token;
     tracker.order = order || null;
@@ -4273,6 +4708,9 @@
     $("tracker").classList.remove("hidden");
     document.body.style.overflow = "hidden";
     renderTracker();
+    updateNotifyButton();
+    updateWakeLock();
+    if (order) checkOrderAlertTransitions(order);
     pollOrder();
     if (tracker.timer) clearInterval(tracker.timer);
     tracker.timer = setInterval(pollOrder, 5000);
@@ -4292,6 +4730,7 @@
       tracker.orderId = null; tracker.token = null; tracker.order = null;
       saveTracker();
     }
+    updateWakeLock();
   }
 
   // '약 추가' — 주문 진행 상태 모달만 닫는다. 주문 저장 정보와 5초 폴링(tracker.timer)은 그대로 유지해
@@ -4303,6 +4742,7 @@
     $("tracker").classList.add("hidden");
     document.body.style.overflow = "";
     stopTrackerAddTimer();
+    updateWakeLock();
   }
 
   async function pollOrder() {
@@ -4313,6 +4753,7 @@
       const data = await resp.json().catch(() => null);
       if (data && data.ok && data.order) {
         tracker.order = data.order;
+        checkOrderAlertTransitions(data.order);
         if (addToOrder && addToOrder.orderNo === tracker.orderId) addToOrder.order = data.order;
         applyTrackerTime(data.server_time);
         renderTracker();
@@ -4748,6 +5189,8 @@
     const order = tracker.order;
     $("trOrderId").textContent = tracker.orderId || "-";
     updateTrackerAddWindow();
+    updateNotifyButton();
+    updateWakeLock();
     if (!order) return;
     const status = order.status || "pending";
     const isPickup = order.order_type === "pickup";
@@ -4845,7 +5288,7 @@
     updateTrackerTracking(order);
   }
 
-  // 🛵 배달기사 도착 알림 + 📷 도착 위치 사진 (주문 진행 상태 모달)
+  // 🛵 배달기사 도착 알림 + 📷 도착 위치 사진 + 👋 확인했어요 + 🚨 5분 미응답 경고 (주문 진행 상태 모달)
   function updateTrackerArrival(order) {
     const box = $("trDriverArrival");
     if (!box) return;
@@ -4854,6 +5297,7 @@
     const photoUrl = /^data:image\/(jpeg|png|webp|gif);base64,/i.test(rawPhoto) ? rawPhoto : "";
     if (!arrivedAt && !photoUrl) {
       box.classList.add("hidden");
+      box.classList.remove("urgent");
       return;
     }
     box.classList.remove("hidden");
@@ -4870,6 +5314,36 @@
       img.classList.add("hidden");
       img.removeAttribute("src");
       if (photoHint) photoHint.classList.add("hidden");
+    }
+    // 👋 도착 확인('확인했어요') · 🚨 기사 도착 후 5분 미응답 빨간 경고
+    const ackAt = String((order && order.customer_arrival_ack_at) || "").trim();
+    const urgent = !!(order && order.arrival_unanswered_5m);
+    box.classList.toggle("urgent", urgent);
+    const urgentBox = $("trArrivalUrgent");
+    if (urgentBox) urgentBox.classList.toggle("hidden", !urgent);
+    const ackBtn = $("trArrivalAckBtn");
+    const ackBadge = $("trArrivalAckBadge");
+    if (ackBtn) {
+      ackBtn.classList.toggle("hidden", !!ackAt);
+      if (!ackBtn.dataset.busy) {
+        ackBtn.disabled = false;
+        ackBtn.textContent = "확인했어요";
+      }
+    }
+    if (ackBadge) {
+      ackBadge.classList.toggle("hidden", !ackAt);
+      if (ackAt) {
+        const ackHhmm = ackAt.replace("T", " ").slice(11, 16);
+        ackBadge.textContent = "✅ 도착 확인 완료" + (ackHhmm ? " (" + ackHhmm + ")" : "");
+      }
+    }
+    if (urgent) {
+      const orderId = String((order && order.order_id) || tracker.orderId || "");
+      fireOrderAlert(
+        "🚨 기사님 도착 후 5분이 지났어요!",
+        "바로 주문 진행 상태를 확인해 주세요. (주문번호 " + orderId + ")",
+        orderId + ":unanswered5m"
+      );
     }
   }
 
@@ -4959,6 +5433,30 @@
   window.addEventListener("beforeunload", () => { cancelOrderCountdown(false); });
   window.addEventListener("pagehide", () => { cancelOrderCountdown(false); });
   $("trAddBtn").addEventListener("click", handleTrackerAddMedicine);
+  // 🛡️ 화면 꺼짐 방지 토글 · 🔔 도착 알림 · 🔗 주문 링크 복사 · 👋 도착 확인 · 📋 내 주문 찾기
+  $("wakeLockToggle").addEventListener("click", toggleWakeLock);
+  $("trNotifyBtn").addEventListener("click", requestOrderNotification);
+  $("trCopyLinkBtn").addEventListener("click", handleCopyOrderLink);
+  $("trArrivalAckBtn").addEventListener("click", ackDriverArrival);
+  $("myOrderBtn").addEventListener("click", openMyOrder);
+  $("lookupClose").addEventListener("click", closeLookupModal);
+  $("lookupCancel").addEventListener("click", closeLookupModal);
+  $("lookupSubmit").addEventListener("click", submitLookup);
+  $("lookupModal").addEventListener("click", (ev) => { if (ev.target === $("lookupModal")) closeLookupModal(); });
+  $("lookupPhone").addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" && !ev.isComposing) { ev.preventDefault(); submitLookup(); }
+  });
+  // 🚪 진행 중인 주문이 있으면 실수로 창을 닫거나 새로고침할 때 브라우저 기본 확인 창을 띄운다.
+  window.addEventListener("beforeunload", (ev) => {
+    if (!hasActiveTrackedOrder()) return;
+    ev.preventDefault();
+    ev.returnValue = "";
+    return "";
+  });
+  // 🛡️ 화면이 다시 보이면(숨김 시 브라우저가 wake lock 을 자동 해제) 진행 중일 때 다시 요청한다.
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") updateWakeLock();
+  });
   $("optClose").addEventListener("click", closeOptionPicker);
   $("optCancel").addEventListener("click", closeOptionPicker);
   $("optAdd").addEventListener("click", confirmOptionPicker);
@@ -5011,10 +5509,21 @@
     else if (optionPicker) closeOptionPicker();
     else if (!$("childModal").classList.contains("hidden")) closeChildInfoModal();
     else if (!$("pinModal").classList.contains("hidden")) closePinMap();
+    else if (!$("lookupModal").classList.contains("hidden")) closeLookupModal();
     else if (!$("menuModal").classList.contains("hidden")) closeMenu();
   });
 
   // ---- init ----
+  // 🔔 경량 Service Worker 등록 — 도착 알림을 showNotification 으로 띄우는 데 쓴다 (실패해도 new Notification 폴백)
+  if ("serviceWorker" in navigator) {
+    try {
+      navigator.serviceWorker.register("/sw.js", { scope: "/" })
+        .then(() => navigator.serviceWorker.ready)
+        .then((reg) => { swRegistration = reg; })
+        .catch(() => { /* ignore */ });
+    } catch (e) { /* ignore */ }
+  }
+  try { wakeLock.userDisabled = localStorage.getItem(WAKE_LOCK_OPT_OUT_KEY) === "1"; } catch (e) { /* ignore */ }
   setPaymentMethod("bank_transfer");
   loadCart();
   setOrderType("delivery");
@@ -5024,7 +5533,20 @@
   sessionId = getOrCreateSessionId();
   loadShop().then(() => { addWelcome(); return restoreChatSession(); });
   loadStatus();
-  restoreTracker();
+  updateNotifyButton();
+  // 🔗 /chat?order=...&token=... 로 들어오면 해당 주문 진행 상태 모달을 바로 연다 (복사한 주문 링크)
+  const orderFromUrl = readOrderFromUrl();
+  if (orderFromUrl) {
+    startTracker(orderFromUrl.order_id, orderFromUrl.token, null);
+    try {
+      const cleanUrl = new URL(location.href);
+      cleanUrl.searchParams.delete("order");
+      cleanUrl.searchParams.delete("token");
+      history.replaceState(null, "", cleanUrl.pathname + (cleanUrl.search || "") + cleanUrl.hash);
+    } catch (e) { /* ignore */ }
+  } else {
+    restoreTracker();
+  }
   // 3초마다 새 메시지(약국 직원 답장 포함) · staff_takeover 상태를 확인한다.
   setInterval(pollSessionMessages, 3000);
 })();

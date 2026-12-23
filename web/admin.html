@@ -402,6 +402,18 @@
   .act.block-act { background: #fff7ed; color: #9a3412; border: 1px solid #fdba74; }
   .blocked-badge { display: inline-block; font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 999px; margin-left: 5px; vertical-align: middle; background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
   .cancel-reason-badge { display: inline-block; font-size: 12px; font-weight: 800; padding: 4px 10px; border-radius: 999px; background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; margin: 0 0 8px; }
+  /* 🚨 기사 도착 후 5분 미응답 — 카드 빨간 테두리·빨간 배지 */
+  .order-card.arrival-unanswered { border-color: #dc2626; border-left-color: #dc2626; box-shadow: 0 0 0 2px rgba(220,38,38,.22), var(--shadow); }
+  .arrival-unanswered-badge {
+    display: inline-block; font-size: 11.5px; font-weight: 900; padding: 3px 9px; border-radius: 999px;
+    background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; margin-left: 4px; vertical-align: middle;
+    animation: arrivalPulse 1.2s ease-in-out infinite;
+  }
+  @keyframes arrivalPulse { 0%, 100% { opacity: 1; } 50% { opacity: .55; } }
+  .arrival-unanswered-box {
+    font-size: 12.5px; font-weight: 800; color: #b91c1c; background: #fef2f2;
+    border: 1px solid #fca5a5; border-radius: 10px; padding: 7px 10px; line-height: 1.4;
+  }
 </style>
 </head>
 <body>
@@ -432,6 +444,7 @@
     <div class="controls">
       <button id="soundBtn" class="ctrl-btn on" type="button" aria-pressed="true">🔊 알림음 켜짐</button>
       <button id="testSoundBtn" class="ctrl-btn" type="button">🔔 알림음 테스트</button>
+      <button id="notifyBtn" class="ctrl-btn" type="button">🔔 브라우저 알림 켜기</button>
       <button id="chatsBtn" class="ctrl-btn" type="button" aria-pressed="false">💬 손님 실시간 채팅<span id="chatsBtnBadge" class="ctrl-badge hidden"></span></button>
       <button id="settingsBtn" class="ctrl-btn" type="button" aria-pressed="false">⚙️ AI 답변 설정</button>
       <button id="zonesBtn" class="ctrl-btn" type="button" aria-pressed="false">🗺️ 배달 구역 설정</button>
@@ -919,6 +932,8 @@
     chatKnownSessions: new Set(), chatKnownUnread: {},
     // 🔔 새 문의 자동 오픈 — 한 번 알림/자동 표시한 문의 키(세션 ID + 마지막 메시지 시각)
     seenChatAlertKeys: new Set(), chatAlertTimer: null, chatAlertSessionId: "",
+    // 🚨 기사 도착 후 5분 미응답 — 이미 알림을 보낸 주문 ID(새로 진입한 주문만 1회 알림)
+    seenArrivalUnanswered: new Set(),
     showAiChats: false,
     selectedChatId: null, chatDetail: null, chatMessages: [],
     // 💬 주문 카드 내 손님 바로 채팅 모달
@@ -952,6 +967,7 @@
 
   // ---- audio ----
   let audioCtx = null;
+  let adminSwRegistration = null;
   function ensureAudio() {
     try {
       const AC = window.AudioContext || window.webkitAudioContext;
@@ -1023,6 +1039,77 @@
     btn.classList.toggle("muted", !state.soundOn);
     btn.setAttribute("aria-pressed", state.soundOn ? "true" : "false");
   }
+  // 🚨 기사 도착 후 5분 미응답 — 급한 4음 알림음 (주문 알림음·채팅 알림음과 구분)
+  function scheduleUrgentChime(ctx) {
+    try {
+      const now = ctx.currentTime + 0.03;
+      const notes = [[1046.5, 0], [1046.5, 0.24], [1396.91, 0.48], [1046.5, 0.72]];
+      notes.forEach((pair) => {
+        const freq = pair[0], offset = pair[1];
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "triangle";
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(0.0001, now + offset);
+        gain.gain.exponentialRampToValueAtTime(0.42, now + offset + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + offset + 0.22);
+        osc.connect(gain); gain.connect(ctx.destination);
+        osc.start(now + offset); osc.stop(now + offset + 0.26);
+      });
+    } catch (e) { /* ignore */ }
+  }
+  function showAdminBrowserNotification(title, body, tag) {
+    if (typeof window === "undefined" || !("Notification" in window) || Notification.permission !== "granted") return;
+    const options = { body: body, tag: tag, icon: "/icon-192.png", badge: "/icon-192.png", renotify: true, vibrate: [200, 100, 200], data: { url: "/admin" } };
+    try {
+      if (adminSwRegistration && typeof adminSwRegistration.showNotification === "function") {
+        adminSwRegistration.showNotification(title, options);
+      } else {
+        new Notification(title, { body: body, tag: tag, icon: "/icon-192.png" });
+      }
+    } catch (e) {
+      try { new Notification(title, { body: body, tag: tag }); } catch (err) { /* ignore */ }
+    }
+  }
+  function playArrivalUnansweredAlert(unansweredOrders) {
+    // 기존 알림음 토글(state.soundOn)과 연동 — 켜져 있을 때만 소리를 낸다
+    if (state.soundOn) {
+      const ctx = ensureAudio();
+      if (ctx) {
+        scheduleUrgentChime(ctx);
+        if (ctx.state !== "running") toast("🚨 도착 후 5분 미응답! 소리를 들으려면 화면을 한 번 눌러 주세요.");
+      }
+    }
+    try { if (navigator.vibrate) navigator.vibrate([200, 100, 200, 100, 200]); } catch (e) { /* ignore */ }
+    const ids = unansweredOrders.map((o) => o.order_id).join(", ");
+    toast("🚨 기사 도착 후 5분 미응답: " + ids);
+    showAdminBrowserNotification("🚨 기사 도착 후 5분 미응답", "손님 응답이 없어요: " + ids, "arrival-unanswered:" + ids);
+  }
+  function updateNotifyButton() {
+    const btn = $("notifyBtn");
+    if (!btn) return;
+    if (typeof window === "undefined" || !("Notification" in window)) {
+      btn.textContent = "🔕 브라우저 알림 미지원";
+      btn.disabled = true;
+      return;
+    }
+    const perm = Notification.permission;
+    btn.classList.toggle("on", perm === "granted");
+    btn.classList.toggle("muted", perm === "denied");
+    btn.textContent = perm === "granted" ? "🔔 브라우저 알림 켜짐" : (perm === "denied" ? "🔕 브라우저 알림 차단됨" : "🔔 브라우저 알림 켜기");
+  }
+  async function requestAdminNotify() {
+    if (typeof window === "undefined" || !("Notification" in window)) {
+      toast("이 브라우저는 브라우저 알림을 지원하지 않아요.");
+      return;
+    }
+    if (Notification.permission === "default") {
+      try { await Notification.requestPermission(); } catch (e) { /* ignore */ }
+    }
+    updateNotifyButton();
+    if (Notification.permission === "granted") toast("🔔 브라우저 알림을 켰어요");
+    else if (Notification.permission === "denied") toast("알림이 차단되어 있어요 — 브라우저 설정에서 허용할 수 있어요");
+  }
   function loadSoundPref() {
     try {
       const saved = localStorage.getItem(SOUND_KEY);
@@ -1043,6 +1130,7 @@
     state.chatKnownUnread = {};
     state.seenChatAlertKeys = new Set();
     state.chatAlertSessionId = "";
+    state.seenArrivalUnanswered = new Set();
     hideChatAlertBanner();
     state.amountEdit = { orderId: "", total: "", reason: "", saving: false };
     closeOrderChat();
@@ -1078,6 +1166,7 @@
     state.chatKnownUnread = {};
     state.seenChatAlertKeys = new Set();
     state.chatAlertSessionId = "";
+    state.seenArrivalUnanswered = new Set();
     hideChatAlertBanner();
     state.selectedChatId = null;
     state.chatDetail = null;
@@ -2380,6 +2469,7 @@
     const orders = Array.isArray(res.data.orders) ? res.data.orders : [];
     const counts = res.data.counts || {};
 
+    const wasFirstLoad = state.firstLoad;
     if (state.firstLoad) {
       orders.forEach((o) => state.knownIds.add(o.order_id));
       state.firstLoad = false;
@@ -2394,6 +2484,15 @@
         toast("새 주문 " + fresh.length + "건이 들어왔어요: " + fresh.map((o) => o.order_id).join(", "));
       }
     }
+
+    // 🚨 기사 도착 후 5분 미응답 상태로 새로 진입한 주문 → 1회 알림음 + 브라우저 Notification
+    // (첫 로딩 때 이미 미응답인 주문은 카드만 빨간색으로 보여 주고 소리 알림은 울리지 않는다)
+    const unansweredNow = orders.filter((o) => o.arrival_unanswered_5m === true);
+    if (!wasFirstLoad) {
+      const newlyUnanswered = unansweredNow.filter((o) => !state.seenArrivalUnanswered.has(o.order_id));
+      if (newlyUnanswered.length) playArrivalUnansweredAlert(newlyUnanswered);
+    }
+    state.seenArrivalUnanswered = new Set(unansweredNow.map((o) => o.order_id));
 
     state.orders = orders;
     state.counts = counts;
@@ -2466,7 +2565,8 @@
   function buildOrderCard(order) {
     const status = order.status || "pending";
     const isPickup = order.order_type === "pickup";
-    const card = el("article", "order-card status-" + status);
+    const arrivalUnanswered = order.arrival_unanswered_5m === true;
+    const card = el("article", "order-card status-" + status + (arrivalUnanswered ? " arrival-unanswered" : ""));
     card.dataset.orderId = order.order_id;
 
     // head
@@ -2476,9 +2576,17 @@
     headLeft.appendChild(el("span", "pill " + status, order.status_label || orderStatusLabel(order, status)));
     if (isPickup) headLeft.appendChild(el("span", "otype-badge pickup", "🛍️ 포장·방문예약"));
     if (order.customer_blocked) headLeft.appendChild(el("span", "blocked-badge", "🚫 차단됨"));
+    if (arrivalUnanswered) headLeft.appendChild(el("span", "arrival-unanswered-badge", "🚨 도착 후 5분 미응답"));
     head.appendChild(headLeft);
     head.appendChild(el("span", "otime", shortTime(order.created_at) + " · " + relativeTime(order.created_at)));
     card.appendChild(head);
+
+    // 🚨 기사 도착 후 5분 동안 손님 응답이 없으면 카드에 빨간 경고 박스
+    if (arrivalUnanswered) {
+      const arrivedHHMM = String(order.driver_arrived_at || "").replace("T", " ").slice(11, 16);
+      card.appendChild(el("div", "arrival-unanswered-box",
+        "🚨 기사님 도착 후 5분 동안 손님 응답이 없어요!" + (arrivedHHMM ? " (도착 " + arrivedHHMM + ")" : "")));
+    }
 
     // 🚫 취소된 주문 — 취소 사유(무응답 / 재고소진)를 카드에 명확하게 표시
     if (status === "cancelled") {
@@ -2585,7 +2693,11 @@
     // 🛵 배달기사 도착 시각만 있고 사진을 아직 안 올렸으면 도착 시각 안내
     if (String(order.driver_arrived_at || "").trim() && !arrivalPhotoUrl) {
       const arrivedAtText = String(order.driver_arrived_at || "").replace("T", " ").slice(11, 16);
-      card.appendChild(el("div", "amount-adj", "🛵 배달기사 도착 " + arrivedAtText + " · 사진 미촬영"));
+      const ackAtText = String(order.customer_arrival_ack_at || "").replace("T", " ").slice(11, 16);
+      card.appendChild(el("div", "amount-adj", "🛵 배달기사 도착 " + arrivedAtText + (ackAtText ? " · ✅ 손님 확인 완료 (" + ackAtText + ")" : "") + " · 사진 미촬영"));
+    } else if (arrivalPhotoUrl && String(order.customer_arrival_ack_at || "").trim()) {
+      const ackAtText = String(order.customer_arrival_ack_at || "").replace("T", " ").slice(11, 16);
+      card.appendChild(el("div", "amount-adj", "✅ 손님 도착 확인 완료 (" + ackAtText + ")"));
     }
 
     // items
@@ -3304,12 +3416,23 @@
     scheduleChime(ctx);
     toast("🔔 알림음 테스트");
   });
+  $("notifyBtn").addEventListener("click", requestAdminNotify);
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden && !$("boardView").classList.contains("hidden")) loadOrders(false);
   });
 
   // ---- init ----
   loadSoundPref();
+  if (typeof window !== "undefined" && "Notification" in window) updateNotifyButton();
+  // 🔔 경량 Service Worker 등록 — 브라우저 알림을 showNotification 으로 띄우는 데 쓴다 (실패해도 new Notification 폴백)
+  if ("serviceWorker" in navigator) {
+    try {
+      navigator.serviceWorker.register("/sw.js", { scope: "/" })
+        .then(() => navigator.serviceWorker.ready)
+        .then((reg) => { adminSwRegistration = reg; })
+        .catch(() => { /* ignore */ });
+    } catch (e) { /* ignore */ }
+  }
   (async function init() {
     const res = await api("/api/admin/me");
     if (res.data && res.data.ok && res.data.authenticated) {

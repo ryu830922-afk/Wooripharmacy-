@@ -208,6 +208,15 @@ DRIVER_ARRIVED_PHOTO_EVENT_LABEL = "📷 도착 위치 사진"
 DRIVER_ARRIVED_CHAT_MESSAGE = "배달기사가 도착했습니다."
 COMPLETION_THANKS_CHAT_MESSAGE = "우리약국을 이용해주셔서 감사합니다"
 
+# 👋 기사 도착 후 손님 응답(확인) · 5분 미응답 경고
+CUSTOMER_ARRIVAL_ACK_EVENT_LABEL = "✅ 도착 확인"
+ARRIVAL_UNANSWERED_SECONDS = 300  # 기사 도착 후 5분 동안 손님 확인·메시지가 없으면 빨간 경고
+
+# 진행 중인 주문 상태 — 화면 꺼짐 방지·닫기 경고·내 주문 찾기에서 '진행 중'으로 본다.
+ACTIVE_ORDER_STATUSES = ("pending", "preparing", "delivering", "ready_for_pickup")
+# 내 주문 찾기 — 진행 중 주문이 없을 때 최근 완료 주문을 찾아 주는 시간(24시간)
+LOOKUP_RECENT_COMPLETED_HOURS = 24
+
 # 🚫 주문 취소 사유 (사장님 주문판 [주문 취소] — 무응답 / 재고소진)
 CANCEL_REASONS = ("무응답", "재고소진")
 MAX_CANCEL_REASON = 20
@@ -220,10 +229,10 @@ MAX_BLOCKED_REASON = 300
 
 
 def normalize_phone_key(value: Any) -> str:
-    """전화번호 비교 키 — 숫자만 남기고 베트남 +84/84/0084 시작은 0 으로 맞춘다.
+    """전화번호 비교 키 — 숫자만 남기고 베트남 +84/84/0084·한국 +82/0082 시작은 0 으로 맞춘다.
 
-    예: '+84 366 551 106' → '0366551106', '090 123 4567' → '0901234567'.
-    숫자가 없으면 빈 문자열.
+    예: '+84 366 551 106' → '0366551106', '090 123 4567' → '0901234567',
+    '+82 10-5154-2208' → '01051542208'. 숫자가 없으면 빈 문자열.
     """
     digits = re.sub(r"\D", "", str(value or ""))
     if not digits:
@@ -232,7 +241,43 @@ def normalize_phone_key(value: Any) -> str:
         digits = "0" + digits[4:]
     elif digits.startswith("84") and len(digits) >= 10:
         digits = "0" + digits[2:]
+    elif digits.startswith("0082"):
+        digits = "0" + digits[4:]
+    elif digits.startswith("82") and len(digits) >= 11:
+        # 한국 휴대폰(+82 10-xxxx-xxxx → 8210xxxxxxxx)만 010… 으로 맞춘다.
+        rest = digits[2:]
+        if rest.startswith("10"):
+            digits = "0" + rest
     return digits
+
+
+def arrival_answer_state(
+    driver_arrived_at: Any,
+    customer_arrival_ack_at: Any,
+    status: Any,
+    *,
+    now: datetime | None = None,
+) -> tuple[int | None, bool]:
+    """기사 도착 후 경과 초(arrival_elapsed_seconds)와 '5분 미응답'(arrival_unanswered_5m) 여부.
+
+    - 기사 도착 기록이 없으면 (None, False)
+    - 완료·취소된 주문은 경과 초만 계산하고 미응답은 False
+    - 손님 확인(customer_arrival_ack_at)이 기록돼 있으면 미응답 False
+    - 도착 후 ARRIVAL_UNANSWERED_SECONDS(300초) 이상이고 확인이 없으면 True
+    """
+    arrived = _parse_iso_dt(driver_arrived_at)
+    if arrived is None:
+        return None, False
+    current = now or datetime.now(VN_TZ)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=VN_TZ)
+    elapsed = max(0, int((current.astimezone(VN_TZ) - arrived).total_seconds()))
+    unanswered = (
+        not str(customer_arrival_ack_at or "").strip()
+        and str(status or "") not in ("completed", "cancelled")
+        and elapsed >= ARRIVAL_UNANSWERED_SECONDS
+    )
+    return elapsed, unanswered
 
 
 def clean_cancel_reason(raw: Any) -> str:
@@ -921,6 +966,7 @@ CREATE TABLE IF NOT EXISTS orders (
     driver_arrived_at TEXT NOT NULL DEFAULT '',
     driver_arrival_photo_data_url TEXT NOT NULL DEFAULT '',
     driver_arrival_photo_at TEXT NOT NULL DEFAULT '',
+    customer_arrival_ack_at TEXT NOT NULL DEFAULT '',
     cancel_reason TEXT NOT NULL DEFAULT '',
     thanks_notice_sent INTEGER NOT NULL DEFAULT 0,
     tracking_url TEXT NOT NULL DEFAULT '',
@@ -972,6 +1018,7 @@ _ORDER_EXTRA_COLUMNS: tuple[tuple[str, str], ...] = (
     ("driver_arrived_at", "TEXT NOT NULL DEFAULT ''"),
     ("driver_arrival_photo_data_url", "TEXT NOT NULL DEFAULT ''"),
     ("driver_arrival_photo_at", "TEXT NOT NULL DEFAULT ''"),
+    ("customer_arrival_ack_at", "TEXT NOT NULL DEFAULT ''"),
     ("cancel_reason", "TEXT NOT NULL DEFAULT ''"),
     ("thanks_notice_sent", "INTEGER NOT NULL DEFAULT 0"),
 )
@@ -1173,7 +1220,7 @@ class OrderStore:
 
     # -- 조회 ---------------------------------------------------------------
 
-    def _row_to_order(self, conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
+    def _row_to_order(self, conn: sqlite3.Connection, row: sqlite3.Row, *, now: datetime | None = None) -> dict:
         events = conn.execute(
             "SELECT status, at, label, note FROM order_events WHERE order_id = ? ORDER BY id ASC",
             (row["order_id"],),
@@ -1204,6 +1251,11 @@ class OrderStore:
                 entry["note"] = e["note"]
             history.append(entry)
         original_total = row["original_total_vnd"] if "original_total_vnd" in row.keys() else None
+        arrived_at = (row["driver_arrived_at"] or "") if "driver_arrived_at" in row.keys() else ""
+        ack_at = (row["customer_arrival_ack_at"] or "") if "customer_arrival_ack_at" in row.keys() else ""
+        arrival_elapsed_seconds, arrival_unanswered_5m = arrival_answer_state(
+            arrived_at, ack_at, status, now=now
+        )
         return {
             "order_id": row["order_id"],
             "customer_name": row["customer_name"],
@@ -1244,6 +1296,11 @@ class OrderStore:
             "driver_arrival_photo_at": (
                 (row["driver_arrival_photo_at"] or "") if "driver_arrival_photo_at" in row.keys() else ""
             ),
+            "customer_arrival_ack_at": (
+                (row["customer_arrival_ack_at"] or "") if "customer_arrival_ack_at" in row.keys() else ""
+            ),
+            "arrival_elapsed_seconds": arrival_elapsed_seconds,
+            "arrival_unanswered_5m": arrival_unanswered_5m,
             "cancel_reason": (row["cancel_reason"] or "") if "cancel_reason" in row.keys() else "",
             "thanks_notice_sent": bool(row["thanks_notice_sent"]) if "thanks_notice_sent" in row.keys() else False,
             "tracking_url": (row["tracking_url"] or "") if "tracking_url" in row.keys() else "",
@@ -1252,9 +1309,9 @@ class OrderStore:
             "history": history,
         }
 
-    def _fetch(self, conn: sqlite3.Connection, order_id: str) -> dict | None:
+    def _fetch(self, conn: sqlite3.Connection, order_id: str, *, now: datetime | None = None) -> dict | None:
         row = conn.execute("SELECT * FROM orders WHERE order_id = ?", (order_id,)).fetchone()
-        return self._row_to_order(conn, row) if row is not None else None
+        return self._row_to_order(conn, row, now=now) if row is not None else None
 
     def get_order(self, order_id: str, token: str | None = None) -> dict | None:
         """주문 조회. token 이 주어지면(빈 문자열 포함) 토큰도 일치해야 돌려준다."""
@@ -1509,6 +1566,120 @@ class OrderStore:
             conn = self._db()
             with conn:
                 conn.execute("UPDATE orders SET thanks_notice_sent = 0 WHERE order_id = ?", (order_id,))
+
+    # -- 📋 내 주문 찾기 (전화번호 조회) ------------------------------------
+
+    def find_order_by_phone(
+        self,
+        phone: Any,
+        *,
+        within_hours: int = LOOKUP_RECENT_COMPLETED_HOURS,
+        now: datetime | None = None,
+    ) -> tuple[dict, str] | None:
+        """전화번호(정규화 비교)로 '내 주문 찾기' — (주문 dict, order_token)을 돌려준다.
+
+        - 입력한 정확한 전화번호(숫자·+84/+82 변형 포함)가 일치하는 주문만 돌려준다.
+        - 진행 중(pending·preparing·delivering·ready_for_pickup) 주문을 가장 최근 것부터 우선한다.
+        - 진행 중 주문이 없으면 최근 within_hours 시간 안에 완료된 주문 중 가장 최근 것 1건.
+        - 취소된 주문은 돌려주지 않는다.
+        """
+        key = normalize_phone_key(phone)
+        if len(key) < 8:
+            return None
+        current = now or datetime.now(VN_TZ)
+        if current.tzinfo is None:
+            current = current.replace(tzinfo=VN_TZ)
+        cutoff = current.astimezone(VN_TZ) - timedelta(hours=max(1, int(within_hours)))
+        with self._lock:
+            conn = self._db()
+            rows = conn.execute("SELECT * FROM orders ORDER BY seq DESC LIMIT 2000").fetchall()
+            active: tuple[dict, str] | None = None
+            recent_completed: tuple[dict, str] | None = None
+            for row in rows:
+                if normalize_phone_key(row["phone"]) != key:
+                    continue
+                status = row["status"]
+                if status in ACTIVE_ORDER_STATUSES:
+                    active = (self._row_to_order(conn, row, now=now), str(row["token"]))
+                    break
+                if status == "completed" and recent_completed is None:
+                    done_at = _parse_iso_dt(row["updated_at"]) or _parse_iso_dt(row["created_at"])
+                    if done_at is not None and done_at >= cutoff:
+                        recent_completed = (self._row_to_order(conn, row, now=now), str(row["token"]))
+            return active or recent_completed
+
+    # -- 👋 기사 도착 확인 (손님 응답) ----------------------------------------
+
+    def ack_arrival(
+        self, order_id: str, token: Any, *, now: datetime | None = None
+    ) -> tuple[dict, bool]:
+        """손님 '확인했어요' — customer_arrival_ack_at 기록 + 이력 1건.
+
+        - token 은 주문 생성 시 받은 order_token 과 일치해야 한다 (없거나 틀리면 404).
+        - 아직 기사 도착 기록이 없는 주문 → 409 arrival_not_recorded
+        - 이미 확인했으면 changed=False (중복 이력 없음)
+        """
+        order_id = str(order_id or "").strip()
+        provided = str(token or "").encode("utf-8")
+        with self._lock:
+            conn = self._db()
+            row = conn.execute("SELECT * FROM orders WHERE order_id = ?", (order_id,)).fetchone()
+            if row is None:
+                raise OrderError("주문을 찾을 수 없습니다.", code="not_found", status_code=404)
+            expected = str(row["token"]).encode("utf-8")
+            if not hmac.compare_digest(provided, expected):
+                raise OrderError("주문을 찾을 수 없습니다.", code="not_found", status_code=404)
+            if (row["customer_arrival_ack_at"] or "").strip():
+                return self._row_to_order(conn, row, now=now), False
+            if not (row["driver_arrived_at"] or "").strip():
+                raise OrderError(
+                    "아직 배달기사님이 도착하지 않았습니다.",
+                    code="arrival_not_recorded",
+                    status_code=409,
+                )
+            at = now_vn(now)
+            with conn:
+                conn.execute(
+                    "UPDATE orders SET customer_arrival_ack_at = ?, updated_at = ? WHERE order_id = ?",
+                    (at, at, order_id),
+                )
+                conn.execute(
+                    "INSERT INTO order_events (order_id, status, at, label, note) VALUES (?, ?, ?, ?, ?)",
+                    (order_id, row["status"], at, CUSTOMER_ARRIVAL_ACK_EVENT_LABEL, ""),
+                )
+            updated = self._fetch(conn, order_id, now=now)
+        assert updated is not None
+        return updated, True
+
+    def ack_arrival_by_session(self, session_id: Any, *, now: datetime | None = None) -> dict | None:
+        """손님이 /chat 에서 기사 도착 후 메시지를 보내면 응답으로 인정해 도착 확인 시각을 기록한다."""
+        sid = str(session_id or "").strip()
+        if not sid:
+            return None
+        with self._lock:
+            conn = self._db()
+            rows = conn.execute(
+                "SELECT * FROM orders WHERE session_id = ? ORDER BY seq DESC LIMIT 20", (sid,)
+            ).fetchall()
+            for row in rows:
+                if str(row["status"]) in ("completed", "cancelled"):
+                    continue
+                if not (row["driver_arrived_at"] or "").strip():
+                    continue
+                if (row["customer_arrival_ack_at"] or "").strip():
+                    continue
+                at = now_vn(now)
+                with conn:
+                    conn.execute(
+                        "UPDATE orders SET customer_arrival_ack_at = ?, updated_at = ? WHERE order_id = ?",
+                        (at, at, row["order_id"]),
+                    )
+                    conn.execute(
+                        "INSERT INTO order_events (order_id, status, at, label, note) VALUES (?, ?, ?, ?, ?)",
+                        (row["order_id"], row["status"], at, CUSTOMER_ARRIVAL_ACK_EVENT_LABEL, ""),
+                    )
+                return self._fetch(conn, row["order_id"], now=now)
+        return None
 
     def update_tracking_url(self, order_id: str, tracking_url: Any) -> dict:
         """그랩 등 외부 배달 추적 링크를 저장한다. 빈 문자열이면 삭제."""

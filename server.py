@@ -1550,6 +1550,7 @@ ai_settings_store = ai_settings.AISettingsStore()
 delivery_zones_store = delivery_fee.DeliveryZonesStore()
 chat_limiter = SlidingWindowLimiter(_env_int("CHAT_RATE_LIMIT", 30), 60.0)
 order_limiter = SlidingWindowLimiter(_env_int("ORDER_RATE_LIMIT", 20), 60.0)
+order_lookup_limiter = SlidingWindowLimiter(_env_int("ORDER_LOOKUP_RATE_LIMIT", 20), 60.0)
 # 손님 /chat 세션·메시지 저장소 (AI 일시정지 · /admin [💬 손님 실시간 채팅]) — 주문과 같은 SQLite 파일
 chat_session_store = chat_sessions.ChatSessionStore()
 
@@ -1738,6 +1739,32 @@ def _public_order(order: dict) -> dict:
     return public
 
 
+def _lookup_summary(order: dict) -> dict:
+    """📋 내 주문 찾기 응답용 최소 요약 — 전화번호가 정확히 일치한 주문의 진행 상태만 돌려준다.
+
+    주소·사진·메모는 넣지 않고, 주문번호·진행 상태·품목 이름 개수·금액만 요약한다.
+    """
+    items = order.get("items") or []
+    first_name = str(items[0].get("name") or "") if items else ""
+    if len(items) > 1:
+        items_text = f"{first_name} 외 {len(items) - 1}개"
+    else:
+        items_text = first_name
+    return {
+        "order_id": order.get("order_id", ""),
+        "status": order.get("status", ""),
+        "status_label": order.get("status_label", ""),
+        "order_type": order.get("order_type", ""),
+        "order_type_label": order.get("order_type_label", ""),
+        "total_vnd": int(order.get("total_vnd") or 0),
+        "item_count": len(items),
+        "items_summary": items_text,
+        "created_at": order.get("created_at", ""),
+        "updated_at": order.get("updated_at", ""),
+        "driver_arrived_at": order.get("driver_arrived_at", ""),
+    }
+
+
 def _admin_order(order: dict) -> dict:
     """약사 주문판용 주문 — 기사 위치 공유 링크 경로(driver_share_path)·차단 여부를 붙인다."""
     item = dict(order)
@@ -1905,6 +1932,52 @@ async def shinhan_qr_image(request: Request) -> Response:
     if not path.is_file():
         return JSONResponse({"ok": False, "code": "not_found", "error": "QR 이미지를 찾을 수 없습니다."}, status_code=404)
     return Response(path.read_bytes(), media_type="image/jpeg", headers={"Cache-Control": "public, max-age=86400"})
+
+
+@mcp.custom_route("/manifest.json", methods=["GET"])
+async def manifest_json(request: Request) -> Response:
+    """표준 웹 앱 매니페스트 (web/manifest.json) — /chat 홈 화면 추가·앱 이름·테마색."""
+    path = WEB_DIR / "manifest.json"
+    if not path.is_file():
+        return JSONResponse({"ok": False, "code": "not_found", "error": "매니페스트를 찾을 수 없습니다."}, status_code=404)
+    return Response(
+        path.read_text(encoding="utf-8"),
+        media_type="application/manifest+json",
+        headers={"Cache-Control": "no-cache"},
+    )
+
+
+@mcp.custom_route("/sw.js", methods=["GET"])
+async def service_worker(request: Request) -> Response:
+    """경량 Service Worker (web/sw.js) — 도착 알림 표시(showNotification)·알림 클릭 시 주문창 열기."""
+    path = WEB_DIR / "sw.js"
+    if not path.is_file():
+        return JSONResponse({"ok": False, "code": "not_found", "error": "서비스 워커를 찾을 수 없습니다."}, status_code=404)
+    return Response(
+        path.read_text(encoding="utf-8"),
+        media_type="application/javascript",
+        headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"},
+    )
+
+
+@mcp.custom_route("/icon.svg", methods=["GET"])
+async def app_icon(request: Request) -> Response:
+    """우리약국 앱 아이콘 (web/icon.svg) — 매니페스트·알림 아이콘."""
+    path = WEB_DIR / "icon.svg"
+    if not path.is_file():
+        return JSONResponse({"ok": False, "code": "not_found", "error": "아이콘을 찾을 수 없습니다."}, status_code=404)
+    return Response(path.read_bytes(), media_type="image/svg+xml", headers={"Cache-Control": "public, max-age=86400"})
+
+
+@mcp.custom_route("/icon-192.png", methods=["GET"])
+@mcp.custom_route("/icon-512.png", methods=["GET"])
+async def app_icon_png(request: Request) -> Response:
+    """우리약국 앱 아이콘 PNG (web/icon-192.png · web/icon-512.png) — 매니페스트·홈 화면 아이콘."""
+    name = "icon-512.png" if request.url.path.endswith("512.png") else "icon-192.png"
+    path = WEB_DIR / name
+    if not path.is_file():
+        return JSONResponse({"ok": False, "code": "not_found", "error": "아이콘을 찾을 수 없습니다."}, status_code=404)
+    return Response(path.read_bytes(), media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
 
 
 @mcp.custom_route("/api/status", methods=["GET"])
@@ -2488,6 +2561,13 @@ async def api_chat(request: Request) -> Response:
                 last_user = item.get("content") or ""
                 break
     user_text = last_user or "[사진 첨부]"
+
+    # 👋 기사 도착 후 손님이 채팅으로 메시지를 보내면 '도착 확인'으로 기록한다 (5분 미응답 경고 해제).
+    if session_id and last_user:
+        try:
+            await run_in_threadpool(order_store.ack_arrival_by_session, session_id)
+        except Exception as exc:  # noqa: BLE001 - 도착 확인 기록 실패로 채팅 응답을 막지 않는다
+            log.warning("도착 확인 자동 기록 실패(무시): %s", exc)
 
     # 전역 AI 자동 답변 스위치 (기본 OFF = 빠른질문만 자동·AI 답변 / 자유 질문은 직원 직접 답변)
     ai_auto_reply_enabled, configured_quick_replies = await run_in_threadpool(_read_ai_auto_reply_settings)
@@ -3089,6 +3169,64 @@ async def api_create_order(request: Request) -> Response:
     )
 
 
+@mcp.custom_route("/api/orders/lookup", methods=["POST", "GET"])
+async def api_order_lookup(request: Request) -> Response:
+    """📋 내 주문 찾기 — 전화번호(정규화 비교)로 최근 진행 중 주문(없으면 최근 24시간 내 완료)을 찾는다.
+
+    POST {"phone": "..."} 또는 GET ?phone=... · 입력한 전화번호가 정확히 일치하는 주문만 돌려준다.
+    응답: order_id + tracking_token(주문 진행 상태 조회용) + 최소 요약.
+    """
+    phone = ""
+    if request.method == "POST":
+        payload = await _read_json_object(request)
+        if payload is None:
+            return JSONResponse(
+                {"ok": False, "code": "bad_json", "error": "요청 형식이 올바르지 않습니다."}, status_code=400
+            )
+        phone = str(payload.get("phone") or "")
+    else:
+        phone = str(request.query_params.get("phone") or "")
+    phone_key = orders.normalize_phone_key(phone)
+    if len(phone_key) < 8:
+        return JSONResponse(
+            {
+                "ok": False,
+                "code": "invalid_phone",
+                "error": "전화번호를 정확히 입력해 주세요. (예: +84 366 551 106)",
+                "message": "전화번호를 정확히 입력해 주세요. (예: +84 366 551 106)",
+            },
+            status_code=400,
+        )
+    allowed, retry_after = order_lookup_limiter.allow(_client_ip(request))
+    if not allowed:
+        return JSONResponse(
+            {"ok": False, "code": "rate_limited", "error": "요청이 너무 많아요. 잠시 후 다시 시도해 주세요."},
+            status_code=429,
+            headers={"Retry-After": str(retry_after)},
+        )
+    found = await run_in_threadpool(order_store.find_order_by_phone, phone)
+    if found is None:
+        return JSONResponse(
+            {
+                "ok": False,
+                "code": "not_found",
+                "error": "이 전화번호로 최근 주문을 찾지 못했어요. 전화번호를 확인해 주세요.",
+                "message": "이 전화번호로 최근 주문을 찾지 못했어요. 전화번호를 확인해 주세요.",
+            },
+            status_code=404,
+        )
+    order, tracking_token = found
+    order_id = order["order_id"]
+    return JSONResponse({
+        "ok": True,
+        "order_id": order_id,
+        "tracking_token": tracking_token,
+        "track_path": f"/chat?order={order_id}&token={tracking_token}",
+        "summary": _lookup_summary(order),
+        "server_time": now_iso(),
+    })
+
+
 @mcp.custom_route("/api/orders/{order_id}", methods=["GET"])
 async def api_get_order(request: Request) -> Response:
     """고객이 주문번호 + 토큰으로 진행 상태를 5초마다 확인한다."""
@@ -3101,6 +3239,36 @@ async def api_get_order(request: Request) -> Response:
             status_code=404,
         )
     return JSONResponse({"ok": True, "order": _public_order(order), "server_time": now_iso()})
+
+
+@mcp.custom_route("/api/orders/{order_id}/ack-arrival", methods=["POST"])
+async def api_ack_arrival(request: Request) -> Response:
+    """👋 손님 '확인했어요' — 기사 도착 확인 시각 기록 (5분 미응답 경고 해제).
+
+    입력: {token} (주문 생성 시 받은 order_token) 또는 ?token=...
+    """
+    order_id = request.path_params.get("order_id", "")
+    payload = await _read_json_object(request) or {}
+    token = payload.get("token")
+    if token is None:
+        token = request.query_params.get("token", "")
+    try:
+        order, changed = await run_in_threadpool(order_store.ack_arrival, order_id, token)
+    except orders.OrderError as exc:
+        return JSONResponse(
+            {"ok": False, "code": exc.code, "error": exc.message, "message": exc.message},
+            status_code=exc.status_code,
+        )
+    return JSONResponse({
+        "ok": True,
+        "order_id": order["order_id"],
+        "changed": changed,
+        "customer_arrival_ack_at": order.get("customer_arrival_ack_at", ""),
+        "arrival_elapsed_seconds": order.get("arrival_elapsed_seconds"),
+        "arrival_unanswered_5m": bool(order.get("arrival_unanswered_5m")),
+        "order": _public_order(order),
+        "server_time": now_iso(),
+    })
 
 
 @mcp.custom_route("/api/orders/{order_id}/add-items", methods=["POST"])
