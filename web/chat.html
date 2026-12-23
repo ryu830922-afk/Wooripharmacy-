@@ -1703,6 +1703,8 @@
   const CLOSED_HOURS_ORDER_MESSAGE = "지금은 영업·배달 가능 시간이 아닙니다. (영업시간: 월~토 08:00~22:00 · 배달 가능 시간: 08:00~21:40 · 일요일 정기휴무)";
   // 📅 예약주문도 영업·배달 가능 시간 안일 때만 접수 — 영업시간 외에 [📅 예약주문]을 누르면 안내하고 모달을 열지 않는다.
   const SCHEDULE_CLOSED_HOURS_MESSAGE = "지금은 영업·배달 시간이 아닙니다. 영업시간(월~토 08:00~22:00, 배달 08:00~21:40) 내에 예약주문해 주세요.";
+  // 🕗 배달 가능 시간(월~토 08:00~21:40) 외·일요일 정기휴무 — 하단 주문 관련 4개 버튼 비활성화 + 노란 배지 숨김 안내
+  const CLOSED_DELIVERY_HOURS_TOAST = "현재 배달 가능 시간(월~토 08:00~21:40)이 지나 주문할 수 없어요. 내일 08:00 이후 이용해 주세요!";
   // 배달비 기준점: 우리약국 996 Đường Nguyễn Văn Linh (Nominatim 지오코딩 10.729335, 106.707028)
   const SHOP_LAT = 10.729335;
   const SHOP_LNG = 106.707028;
@@ -1790,6 +1792,7 @@
   let scheduledFor = "";       // 📅 예약주문 일시 "YYYY-MM-DD HH:MM" (비어 있으면 지금 주문)
   let shopInfo = null;         // {status, hours, delivery, shop, is_open}
   let shopOpen = null;         // 현재 영업 여부 (true 영업 중 / false 영업 종료 / null 아직 모름)
+  let deliveryOpen = null;     // 현재 배달 주문 접수 가능 여부 (/api/shop is_delivery_open — true / false / null 아직 모름)
   let welcomeNotice = "";      // /api/shop 이 준 첫 인사 공지 (사장님 설정)
   let aiAutoReplyEnabled = false; // /api/shop 이 준 전역 AI 자동 답변 스위치 (기본 OFF = 빠른질문만 AI 답변)
   let aiConfigured = true;
@@ -2281,9 +2284,23 @@
     if (!order) return true;   // 주문 정보를 불러오는 중 — 종료 확인 전까지 진행 중으로 간주
     return isActiveOrderStatus(order.status);
   }
-  // 🛒 지금 주문할게요 · 📅 예약주문 · 👋 다음에 주문할게요 — 진행 중이면 3버튼 모두 비활성화, 종료·없음이면 재활성화
+  // 🕗 배달 가능 시간(월~토 08:00~21:40) 외·일요일 — 호치민(Asia/Ho_Chi_Minh, UTC+7) 시각 기준 판정
+  function isOutsideDeliveryHoursNow() {
+    const vn = new Date(Date.now() + 7 * 3600 * 1000);
+    if (vn.getUTCDay() === 0) return true;   // 일요일 정기휴무
+    const hm = vn.toISOString().slice(11, 16);
+    return hm < SCHEDULE_OPEN_TIME || hm >= SCHEDULE_DELIVERY_CLOSE_TIME;
+  }
+  // 🕗 지금 주문·예약주문·전체메뉴가 막혀야 하는 시간인가 — /api/shop 의 is_delivery_open·is_open 우선, 없으면 시각으로 안전 판정
+  function isClosedByDeliveryHours() {
+    if (deliveryOpen === false || shopOpen === false) return true;
+    if (deliveryOpen === true && shopOpen === true) return false;
+    return isOutsideDeliveryHoursNow();
+  }
+  // 🛒 지금 주문할게요 · 📅 예약주문 · 👋 다음에 주문할게요 — 진행 중이거나 배달시간 외면 3버튼 모두 비활성화, 아니면 재활성화
   function syncQuickOrderButtons() {
     const busy = isOrderInProgress();
+    const closed = isClosedByDeliveryHours();
     ["orderNowBtn", "scheduleOrderBtn", "leaveChatBtn"].forEach((id) => {
       const btn = $(id);
       if (!btn) return;
@@ -2292,8 +2309,15 @@
       btn.title = busy ? ORDER_IN_PROGRESS_TIP : "";
       btn.classList.toggle("locked", busy);
       btn.setAttribute("aria-disabled", busy ? "true" : "false");
+      // 🕗 배달 가능 시간(월~토 08:00~21:40) 외·일요일 — 주문 진행 중이 아니어도 3버튼 모두 비활성화(회색)
+      if (closed) {
+        btn.disabled = true;
+        btn.classList.add("locked");
+        btn.setAttribute("aria-disabled", "true");
+        if (!busy) btn.title = CLOSED_DELIVERY_HOURS_TOAST;
+      }
     });
-    // 🚚 배달 출발·포장 완료 상태면 [📋 전체메뉴보기] 비활성화 + '여기를 눌러 주문하세요 ↓' 배지 숨김
+    // 🚚 주문 진행 중·배달시간 외 — [📋 전체메뉴보기] 비활성화 + '여기를 눌러 주문하세요 ↓' 배지 숨김
     syncMenuOrderButton();
   }
 
@@ -2312,16 +2336,25 @@
     const btn = $("openMenuBtn");
     if (!btn) return;
     const blocked = isMenuBlockedByOrder();
+    const closed = isClosedByDeliveryHours();
     btn.disabled = blocked;
     btn.classList.toggle("menu-blocked", blocked);
     btn.title = blocked ? MENU_BLOCKED_MESSAGE : "";
     btn.setAttribute("aria-disabled", blocked ? "true" : "false");
+    // 🕗 배달 가능 시간(월~토 08:00~21:40) 외·일요일 — 전체메뉴보기 비활성화(회색) + 노란 배지 숨김
+    if (closed) {
+      btn.disabled = true;
+      btn.classList.add("menu-blocked");
+      btn.setAttribute("aria-disabled", "true");
+      if (!blocked) btn.title = CLOSED_DELIVERY_HOURS_TOAST;
+    }
     const badge = $("menuHintBadge");
     if (blocked) {
       if (badge) badge.classList.add("hidden");
     } else if (!mirror.active) {
       applyMenuHintState();   // 주문 종료·취소·없음 — 세션에 이미 숨겼으면 그대로 숨김
     }
+    if (closed && badge) badge.classList.add("hidden");
   }
 
   // 🛒 [지금 주문할게요] — 장바구니에 약이 있으면 바로 주문서(장바구니)를 열고,
@@ -2329,6 +2362,7 @@
   function handleOrderNow() {
     if (mirror.active) return;
     if (isOrderInProgress()) return;
+    if (isClosedByDeliveryHours()) { toast(CLOSED_DELIVERY_HOURS_TOAST); return; }
     if (scheduledFor) clearSchedule(true);
     if (cart.length) { openDrawer(); return; }
     toast(EMPTY_CART_ORDER_GUIDE);
@@ -2341,6 +2375,7 @@
   function openScheduleModal() {
     if (mirror.active) return;
     if (isOrderInProgress()) return;
+    if (isClosedByDeliveryHours()) { toast(CLOSED_DELIVERY_HOURS_TOAST); return; }
     const modal = $("scheduleOrderModal");
     if (!modal) return;
     if (shopOpen === false) {
@@ -2472,6 +2507,7 @@
     if (mirror.active) return;
     if (leavingChat) return;
     if (isOrderInProgress()) return;
+    if (isClosedByDeliveryHours()) { toast(CLOSED_DELIVERY_HOURS_TOAST); return; }
     if (scheduledFor) clearSchedule(true);
     leavingChat = true;
     const btn = $("leaveChatBtn");
@@ -3311,6 +3347,11 @@
       toast(MENU_BLOCKED_MESSAGE);
       return;
     }
+    // 🕗 배달 가능 시간(월~토 08:00~21:40) 외·일요일 — 클릭·말풍선 링크로도 메뉴를 열지 않는다 (추가 약 구매 모드는 허용)
+    if (!addToOrder && isClosedByDeliveryHours()) {
+      toast(CLOSED_DELIVERY_HOURS_TOAST);
+      return;
+    }
     hideMenuHint();
     $("menuModal").classList.remove("hidden");
     document.body.style.overflow = "hidden";
@@ -3479,6 +3520,10 @@
     // 🚚 주문 진행 중이면 전체메뉴보기 비활성화 — 말풍선 속 카테고리 버튼도 열지 않는다 (추가 약 구매 모드는 허용)
     if (!addToOrder && isMenuBlockedByOrder()) {
       toast(MENU_BLOCKED_MESSAGE);
+      return;
+    }
+    if (!addToOrder && isClosedByDeliveryHours()) {
+      toast(CLOSED_DELIVERY_HOURS_TOAST);
       return;
     }
     const name = String(rawName || "").trim();
@@ -3941,6 +3986,15 @@
     return null;
   }
 
+  function resolveDeliveryOpen(info) {
+    if (info && typeof info.is_delivery_open === "boolean") return info.is_delivery_open;
+    const hours = (info && info.business_hours) || {};
+    if (typeof hours.is_delivery_open === "boolean") return hours.is_delivery_open;
+    const status = (info && info.status) || {};
+    if (typeof status.is_delivery_open === "boolean") return status.is_delivery_open;
+    return null;
+  }
+
   function renderShopBadge() {
     const info = shopInfo || {};
     const status = info.status || {};
@@ -3974,8 +4028,12 @@
     }
     const resolved = resolveShopOpen(info);
     if (typeof resolved === "boolean") shopOpen = resolved;
+    const resolvedDelivery = resolveDeliveryOpen(info);
+    if (typeof resolvedDelivery === "boolean") deliveryOpen = resolvedDelivery;
     renderShopBadge();
     renderCart();
+    // 🕗 /api/shop 로드 직후 즉시 하단 주문 버튼 4개·노란 배지 상태를 반영한다 (배달시간 외·일요일 → 전부 비활성화)
+    syncQuickOrderButtons();
   }
 
   async function loadShop() {
@@ -4194,6 +4252,8 @@
     // 영업시간 외에는 주문서를 열거나 [주문 접수하기]를 누르면 안내하고 접수를 막는다.
     // (일반 주문·📅 예약주문 모두 영업·배달 가능 시간 외·일요일에는 접수되지 않는다)
     showFormError(shopOpen === false ? CLOSED_HOURS_ORDER_MESSAGE : "");
+    // 🕗 배달 가능 시간(월~토 08:00~21:40) 외·일요일 — 장바구니(주문서)를 열어도 주문 접수 불가 안내
+    if (isClosedByDeliveryHours()) showFormError(CLOSED_HOURS_ORDER_MESSAGE);
     // 주소가 이미 적혀 있는데 배달비를 아직 모르면 주소로 한 번 계산해 본다 (포장·방문예약은 계산하지 않음)
     if (!deliveryQuote && !isPickupOrder()) {
       const addr = $("fAddress").value.trim();
@@ -5156,6 +5216,8 @@
     if (addToOrder) { await submitAddItems(); return; }   // ➕ 약 추가 모드 — 일반 신규 주문 대신 기존 주문에 합산
     showFormError("");
     if (shopOpen === false) { showFormError(CLOSED_HOURS_ORDER_MESSAGE); return; }
+    // 🕗 배달 가능 시간(월~토 08:00~21:40) 외·일요일 — 주문 접수 차단
+    if (isClosedByDeliveryHours()) { showFormError(CLOSED_HOURS_ORDER_MESSAGE); return; }
     if (!cart.length) { showFormError("장바구니가 비어 있어요. 상품을 먼저 담아주세요."); return; }
     const orderType = currentOrderType();
     const pickup = orderType === "pickup";
@@ -5289,11 +5351,14 @@
         if (data && data.code === "closed_hours") {
           // 서버 판정으로 영업 종료 확인 → 배지 갱신 후 안내하고 접수하지 않는다
           shopOpen = false;
+          deliveryOpen = false;
           if (shopInfo) {
             shopInfo.is_open = false;
-            if (shopInfo.status) shopInfo.status.is_open = false;
+            shopInfo.is_delivery_open = false;
+            if (shopInfo.status) { shopInfo.status.is_open = false; shopInfo.status.is_delivery_open = false; }
           }
           renderShopBadge();
+          syncQuickOrderButtons();
           showFormError(CLOSED_HOURS_ORDER_MESSAGE);
           return;
         }
@@ -8335,7 +8400,11 @@
   });
   // 🛡️ 화면이 다시 보이면(숨김 시 브라우저가 wake lock 을 자동 해제) 진행 중일 때 다시 요청한다.
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") { updateWakeLock(); checkAdminSession(); }
+    if (document.visibilityState === "visible") {
+      updateWakeLock(); checkAdminSession();
+      // 🕗 앱을 다시 켰을 때 배달 가능 시간(월~토 08:00~21:40)·일요일 여부가 바뀌었을 수 있어 /api/shop 을 다시 읽어 버튼을 동기화한다
+      if (!mirror.active) loadShop().catch(() => { /* ignore */ });
+    }
   });
   $("optClose").addEventListener("click", closeOptionPicker);
   $("optCancel").addEventListener("click", closeOptionPicker);
