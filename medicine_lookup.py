@@ -32,6 +32,14 @@
     배달K '코감기약/알러지비염/알러지약/코세척제' 카테고리 1개만 안내
     · "전체메뉴에 카테고리 코감기약/알러지비염/알러지약/코세척제 클릭하시면 해당 증상/약 및 가격 확인이 가능합니다."
     · '콧물이 계속 나고 머리가 아파요' 같은 문장형 증상 설명은 기존 직원 대기로 보낸다
+- 위통·복통 키워드 문의(위통·복통·위경련·설사·위통약·복통약, '위통, 복통' 같은 짧은 조합 포함)
+  → 배달K '설사 지사제/위경련 및 복통약' 카테고리 1개만 안내
+    · "전체메뉴에 카테고리 설사 지사제/위경련 및 복통약 클릭하시면 해당 증상/약 및 가격 확인이 가능합니다."
+    · '위통이 너무 심해서 피가 나요' 같은 문장형 증상 설명은 기존 직원 대기로 보낸다
+- 위염·속쓰림·소화불량 키워드 문의(위염·위염증상·위염약·역류성식도염·속쓰림·속쓰림약·소화불량·복부팽만·체함·체했을때·구역·구토, 짧은 조합 포함)
+  → 배달K '제산제/역류성식도염/소화제' 카테고리 1개만 안내
+    · "전체메뉴에 카테고리 제산제/역류성식도염/소화제 클릭하시면 해당 증상/약 및 가격 확인이 가능합니다."
+    · '위염이 있어서 약 먹는데 어떤 게 좋을까요?' 같은 문장형 복합 상담은 기존 직원 대기로 보낸다
 - 배달K 메뉴에 없는 약 → "해당 약은 저희 약국에 없습니다."
 
 처럼 바로 답한다. Claude API 는 전혀 호출하지 않는다.
@@ -69,6 +77,20 @@ COMPOUNDED_CHILD_CATEGORY_FALLBACK = "어린이조제약"
 NOSE_COLD_CATEGORY_FALLBACK = "코감기약/알러지비염/알러지약/코세척제"
 # '~약'을 뗀 기본 키워드 — '콧물'·'콧물약'·'코막힘 약'·'재채기약'·'코감기' 모두 이 카테고리로
 _NOSE_COLD_KEYWORD_BASES = ("콧물", "코막힘", "재채기", "코감기")
+
+# 💊 위통·복통 키워드 문의 — 배달K '설사 지사제/위경련 및 복통약' 카테고리 1개만 안내 (2026-12-23 연욱님 요청)
+#   "위통,복통은 카테고리 설사지사제/위경련 및 복통약 추천해줘"
+STOMACH_PAIN_CATEGORY_FALLBACK = "설사 지사제/위경련 및 복통약"
+# '~약'을 뗀 기본 키워드 — '위통'·'위통약'·'복통'·'복통약'·'위경련'·'설사' 모두 이 카테고리로
+_STOMACH_PAIN_KEYWORD_BASES = ("위통", "복통", "위경련", "설사")
+
+# 🔥 위염·속쓰림·소화불량 키워드 문의 — 배달K '제산제/역류성식도염/소화제' 카테고리 1개만 안내 (2026-12-23 연욱님 요청)
+#   "위염증상은 카테고리 제산제/역류성식도염/소화제 추천해줘"
+STOMACH_INFLAMMATION_CATEGORY_FALLBACK = "제산제/역류성식도염/소화제"
+# 끝의 '약'·'증상'을 떼고 본다 — '위염'·'위염증상'·'위염 증상'·'위염약'·'속쓰림약' 모두 이 카테고리로
+_STOMACH_INFLAMMATION_KEYWORD_BASES = (
+    "위염", "역류성식도염", "속쓰림", "소화불량", "복부팽만", "체함", "체했을때", "구역", "구토",
+)
 
 # 🤧 복합 감기 증상 → 카테고리 1개만 안내 (2026-12-23 연욱님 요청)
 #   "콧물,기침,목아픔이면 전체메뉴에서 카테고리 종합감기약으로 추천해야지"
@@ -1140,6 +1162,103 @@ def _lookup_throat_cough(parsed: dict, dk_client: Any) -> dict:
     }
 
 
+def _digestive_keyword_cores(tokens: list[str]) -> list[str]:
+    """'위통약'·'위염증상'·'속쓰림 약'·'위염 증상'에서 끝의 '약'·'증상'을 떼고 증상 키워드만 남긴다."""
+    cores: list[str] = []
+    for token in tokens:
+        tok = str(token or "").strip()
+        if not tok or tok == "약":
+            continue
+        stripped = True
+        while stripped and len(tok) > 2:
+            stripped = False
+            for suffix in ("증상", "약"):
+                if tok.endswith(suffix) and len(tok) - len(suffix) >= 2:
+                    tok = tok[: -len(suffix)]
+                    stripped = True
+                    break
+        if tok == "증상":
+            continue
+        cores.append(tok)
+    return cores
+
+
+def _is_stomach_pain_keyword_tokens(tokens: list[str]) -> bool:
+    """'위통'·'복통'·'위통약'·'복통약'·'위경련'·'설사'·'위통, 복통'처럼 위통·복통 키워드만으로 된 입력인지."""
+    cores = _digestive_keyword_cores(tokens)
+    return bool(cores) and all(core in _STOMACH_PAIN_KEYWORD_BASES for core in cores)
+
+
+def _is_stomach_inflammation_keyword_tokens(tokens: list[str]) -> bool:
+    """'위염'·'위염증상'·'속쓰림'·'소화불량'·'복부팽만'처럼 위염·소화기 키워드만으로 된 입력인지."""
+    cores = _digestive_keyword_cores(tokens)
+    return bool(cores) and all(core in _STOMACH_INFLAMMATION_KEYWORD_BASES for core in cores)
+
+
+def _parse_stomach_pain_query(text: Any) -> dict | None:
+    """'위통'·'복통'·'위통약'·'복통약' 등 위통·복통 키워드 문의인지 판별한다.
+
+    문장형 증상 설명('위통이 너무 심해서 피가 나요'·'복통이 며칠째 계속돼요')·서비스 문의·아이 문의·
+    의도 질문은 _parse_category_terms 가 걸러 None → 기존 직원 대기 규칙으로 보낸다.
+    """
+    parsed = _parse_category_terms(text)
+    if parsed is None:
+        return None
+    if not _is_stomach_pain_keyword_tokens(parsed["tokens"]):
+        return None
+    return parsed
+
+
+def _parse_stomach_inflammation_query(text: Any) -> dict | None:
+    """'위염'·'위염증상'·'속쓰림'·'소화불량' 등 위염·소화기 키워드 문의인지 판별한다.
+
+    문장형 복합 상담('위염이 있어서 약 먹는데 어떤 게 좋을까요?')은 _parse_category_terms 가 걸러
+    None → 기존 직원 대기 규칙으로 보낸다.
+    """
+    parsed = _parse_category_terms(text)
+    if parsed is None:
+        return None
+    if not _is_stomach_inflammation_keyword_tokens(parsed["tokens"]):
+        return None
+    return parsed
+
+
+def _lookup_stomach_pain(parsed: dict, dk_client: Any) -> dict:
+    """위통·복통 키워드 문의 — 배달K '설사 지사제/위경련 및 복통약' 카테고리 1개만 한 줄로 안내한다."""
+    category = _find_cold_category(
+        dk_client, ("설사지사제", "위경련", "복통"), STOMACH_PAIN_CATEGORY_FALLBACK
+    )
+    return {
+        "found": True,
+        "code": CODE_FOUND,
+        "reply": MEDICINE_FOUND_SINGLE_TEMPLATE.format(category=category),
+        "categories": [category],
+        "category_products": [{"category": category, "products": []}],
+        "matched_products": [],
+        "ingredient_family": "위통·복통",
+        "query": parsed["query"],
+        "match_source": "stomach_pain_keyword",
+    }
+
+
+def _lookup_stomach_inflammation(parsed: dict, dk_client: Any) -> dict:
+    """위염·속쓰림·소화불량 키워드 문의 — 배달K '제산제/역류성식도염/소화제' 카테고리 1개만 한 줄로 안내한다."""
+    category = _find_cold_category(
+        dk_client, ("제산제", "역류성식도염", "소화제"), STOMACH_INFLAMMATION_CATEGORY_FALLBACK
+    )
+    return {
+        "found": True,
+        "code": CODE_FOUND,
+        "reply": MEDICINE_FOUND_SINGLE_TEMPLATE.format(category=category),
+        "categories": [category],
+        "category_products": [{"category": category, "products": []}],
+        "matched_products": [],
+        "ingredient_family": "위염·소화기",
+        "query": parsed["query"],
+        "match_source": "stomach_inflammation_keyword",
+    }
+
+
 # ---------------------------------------------------------------------------
 # ⑪ 배달K 실시간 카테고리명·설명글 · 메뉴 설명 매칭 (2026-12-23 연욱님 요청)
 #   "카테고리에 있는 문구 손님이 치면 바로 안내" · "전체메뉴 상품, 메뉴설명글씨 다 스캔해놔"
@@ -1607,9 +1726,10 @@ def _rank_description_matches(entries: list[dict], term: str, query_tokens: list
 
 
 def _lookup_menu_description(parsed: dict, dk_client: Any) -> dict | None:
-    """메뉴 설명글 인덱스 매칭 — '속쓰림'·'숙취'·'근육통'·'가래약' 등.
+    """메뉴 설명글 인덱스 매칭 — '위산'·'숙취'·'근육통'·'가래약' 등.
 
-    ('콧물'·'코막힘'·'재채기'·'코감기' 키워드는 앞의 코감기 맞춤 규칙이 먼저 처리한다)
+    ('콧물'·'코막힘'·'재채기'·'코감기' / '위통'·'복통'·'설사' / '위염'·'속쓰림'·'소화불량'
+     키워드는 앞의 맞춤 규칙이 먼저 처리한다)
     """
     if not _menu_index_is_ready(dk_client):
         # 인덱스가 없으면 백그라운드에서 스캔만 시작하고 이번 요청은 기존 검색 결과로 답한다.
@@ -1642,10 +1762,10 @@ def lookup_medicine_message(text: Any, dk_client: Any) -> dict | None:
     """약 이름 조회 — 배달K 실시간 메뉴 기준 카테고리 안내 또는 미보유 안내.
 
     우선순위
-      1) 맞춤 규칙 (조제약·제조약 / 덱시부프로펜·나프록센·이부프로펜·알러지약 / 코감기 키워드)
+      1) 맞춤 규칙 (조제약·제조약 / 감기·코감기 / 위통·복통 / 위염·속쓰림·소화불량 / 덱시부프로펜·나프록센·이부프로펜·알러지약)
       2) 배달K 실시간 상품명 검색
-      3) 배달K 실시간 카테고리명·설명글 문구 매칭 (지사제·감기약·소화제·변비약·파스 / 속쓰림·소화불량·복부팽만 등)
-      4) 배달K 전체메뉴 설명글 인덱스 매칭 (숙취·근육통 등 — 코감기 키워드는 1)에서 먼저 처리)
+      3) 배달K 실시간 카테고리명·설명글 문구 매칭 (지사제·감기약·소화제·변비약·파스 / 다래끼·인공눈물 등)
+      4) 배달K 전체메뉴 설명글 인덱스 매칭 (숙취·근육통·위산 등 — 1)의 맞춤 규칙 키워드는 1)에서 먼저 처리)
       5) 미보유 약 이름 안내 / 그 밖의 문의는 None(호출부가 직원 답변 대기로 넘긴다)
     배달K 조회 오류(DeliveryKError 등)는 호출부에서 잡아 직원 답변 대기로 처리한다.
     """
@@ -1669,6 +1789,18 @@ def lookup_medicine_message(text: Any, dk_client: Any) -> dict | None:
     nose_cold_parsed = _parse_nose_cold_query(text)
     if nose_cold_parsed is not None:
         return _lookup_nose_cold(nose_cold_parsed, dk_client)
+
+    # ① 위통·복통 키워드(위통·복통·위경련·설사·위통약·복통약·'위통, 복통' 등) 문의는
+    #    배달K '설사 지사제/위경련 및 복통약' 카테고리 1개만 안내한다(2026-12-23 연욱님 요청).
+    stomach_pain_parsed = _parse_stomach_pain_query(text)
+    if stomach_pain_parsed is not None:
+        return _lookup_stomach_pain(stomach_pain_parsed, dk_client)
+
+    # ① 위염·속쓰림·소화불량 키워드(위염·위염증상·위염약·역류성식도염·속쓰림·소화불량·복부팽만·체함·구역·구토 등)
+    #    문의는 배달K '제산제/역류성식도염/소화제' 카테고리 1개만 안내한다(2026-12-23 연욱님 요청).
+    stomach_inflammation_parsed = _parse_stomach_inflammation_query(text)
+    if stomach_inflammation_parsed is not None:
+        return _lookup_stomach_inflammation(stomach_inflammation_parsed, dk_client)
 
     # ① 성분·계열 동의어(이부펜·부르펜·이부프로펜 등)는 일반 약 이름 검색보다 먼저 계열 안내로 처리한다.
     # (배달K 검색에서 '이부펜'은 엉뚱한 상품이 걸리므로 계열 검색어로 다시 모아 성분을 확인한다)

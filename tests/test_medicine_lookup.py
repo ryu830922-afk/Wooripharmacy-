@@ -1362,12 +1362,10 @@ class _CategoryListDeliveryK:
 @pytest.mark.parametrize(
     "text, expected_categories",
     [
+        # '설사'·'설사약'은 1순위 위통·복통 맞춤 규칙(⑭)이 먼저 안내한다(같은 카테고리)
         ("지사제", ["설사 지사제/위경련 및 복통약"]),
         ("지사제 있나요?", ["설사 지사제/위경련 및 복통약"]),
         ("지사제있나요", ["설사 지사제/위경련 및 복통약"]),
-        ("설사약", ["설사 지사제/위경련 및 복통약"]),
-        ("설사약 있나요", ["설사 지사제/위경련 및 복통약"]),
-        ("설사약있나요", ["설사 지사제/위경련 및 복통약"]),
         ("설사지사제", ["설사 지사제/위경련 및 복통약"]),
         ("지사제약", ["설사 지사제/위경련 및 복통약"]),
         ("소화제", ["제산제/역류성식도염/소화제"]),
@@ -1451,11 +1449,7 @@ class _CategoryDescriptionDeliveryK(_CategoryListDeliveryK):
     "text, expected_category",
     [
         # 카테고리 이름에는 없지만 카테고리 아래 증상 설명글에 있어 바로 안내되는 단어들
-        ("속쓰림", "제산제/역류성식도염/소화제"),
-        ("소화불량", "제산제/역류성식도염/소화제"),
-        ("복부팽만", "제산제/역류성식도염/소화제"),
-        ("구토", "제산제/역류성식도염/소화제"),
-        ("구역", "제산제/역류성식도염/소화제"),
+        # ('속쓰림·소화불량·복부팽만·구토·구역'은 1순위 위염·소화기 맞춤 규칙(⑮)이 먼저 안내한다)
         ("다래끼", "안약/안연고/안대(렌즈세척제포함)"),
         ("인공눈물", "안약/안연고/안대(렌즈세척제포함)"),
         ("근육통", "근육이완제/파스류"),
@@ -1463,7 +1457,7 @@ class _CategoryDescriptionDeliveryK(_CategoryListDeliveryK):
     ],
 )
 def test_category_description_matching_guides_live_deliveryk_categories(text, expected_category):
-    """'속쓰림·소화불량·복부팽만' 등 → 이름에 없어도 카테고리 아래 증상 설명글(desc)로 즉시 안내 (배포 직후·인덱스 없이)."""
+    """'다래끼·인공눈물·근육통' 등 → 이름에 없어도 카테고리 아래 증상 설명글(desc)로 즉시 안내 (배포 직후·인덱스 없이)."""
     dk = _CategoryDescriptionDeliveryK()
     # 설명 인덱스를 준비하지 않은 상태(배포 직후)에도 바로 동작해야 한다
     medicine_lookup.reset_menu_index()
@@ -1480,7 +1474,7 @@ def test_category_description_matching_guides_live_deliveryk_categories(text, ex
 
 @pytest.mark.parametrize(
     "text",
-    ["위경련", "복통", "설사", "치질", "변비", "구내염"],
+    ["치질", "변비", "구내염", "가래"],
 )
 def test_category_name_match_has_priority_over_description(text):
     """카테고리 이름에 있는 단어는 이름 일치(category_name)가 설명 일치보다 먼저다."""
@@ -1666,17 +1660,17 @@ class _DescriptionIndexDeliveryK(_CategoryListDeliveryK):
 
 
 def test_menu_description_index_ranks_matching_categories_normal_first(client, ai_off_default, install_fake, monkeypatch):
-    """'속쓰림' → 메뉴 설명글 인덱스에서 '속쓰림' 상품이 많은 제산제/소화제 카테고리가 안내된다."""
+    """'위산' → 메뉴 설명글 인덱스에서 '위산' 상품이 많은 제산제/소화제 카테고리가 안내된다."""
     fake = install_fake([])
     dk = _DescriptionIndexDeliveryK()
     monkeypatch.setattr(server, "client", dk)
     # 인덱스가 아직 없을 때 첫 요청: 백그라운드 워밍만 트리거 목록에 없고 이번 요청은 직원 대기(폴백)
-    first = _post(client, "속쓰림", "med-desc-stomach-0")
+    first = _post(client, "위산", "med-desc-stomach-0")
     assert first["code"] == "staff_reply_off"
     # 인덱스 준비(동기 워밍 — 실제로는 백그라운드 데몬 스레드가 15분마다 준비)
     assert medicine_lookup.warm_menu_description_index(dk, background=False) is True
 
-    data = _post(client, "속쓰림", "med-desc-stomach-1")
+    data = _post(client, "위산", "med-desc-stomach-1")
     assert data["code"] == "medicine_lookup_found"
     assert data["categories"] == ["제산제/역류성식도염/소화제"]
     assert data["reply"] == (
@@ -1780,16 +1774,19 @@ def test_other_rules_unchanged_by_nose_cold_rule():
     # 지사제 → 기존 카테고리명 매칭
     diarrhea = medicine_lookup.lookup_medicine_message("지사제", dk)
     assert diarrhea is not None and diarrhea["categories"] == ["설사 지사제/위경련 및 복통약"]
-    # 설명 인덱스 키워드(속쓰림·근육통) → 기존처럼 설명 매칭
-    for keyword in ("속쓰림", "근육통"):
+    # 설명 인덱스 키워드(위산·근육통) → 기존처럼 설명 매칭 ('속쓰림'은 위염·소화기 맞춤 규칙이 먼저)
+    for keyword in ("위산", "근육통"):
         desc = medicine_lookup.lookup_medicine_message(keyword, dk)
         assert desc is not None and desc.get("match_source") == "menu_description"
+    stomach = medicine_lookup.lookup_medicine_message("속쓰림", dk)
+    assert stomach is not None and stomach.get("match_source") == "stomach_inflammation_keyword"
+    assert stomach["categories"] == ["제산제/역류성식도염/소화제"]
 
 
 @pytest.mark.parametrize(
     "text, expected_first_category, expected_source",
     [
-        ("속쓰림", "제산제/역류성식도염/소화제", "menu_description"),
+        ("위산", "제산제/역류성식도염/소화제", "menu_description"),
         # '가래약'·'숙취'는 카테고리명에 이미 들어 있어 카테고리명 매칭(3순위)이 먼저 잡는다 — 결과 카테고리는 같다
         ("가래약", "기침,가래 목 감기약", "category_name"),
         ("숙취", "숙취해소제/아티소", "category_name"),
@@ -1991,3 +1988,206 @@ def test_throat_cough_combo_http_guides_throat_category_without_claude(client, a
     assert data["categories"] == [THROAT_COUGH_CATEGORY]
     assert data["needs_staff"] is False
     assert fake.messages.calls == []
+
+
+# ---------------------------------------------------------------------------
+# ⑭ 위통·복통 → '설사 지사제/위경련 및 복통약' 카테고리 1개만 안내 (2026-12-23 연욱님 요청)
+#   "위통,복통은 카테고리 설사지사제/위경련 및 복통약 추천해줘"
+# ---------------------------------------------------------------------------
+
+STOMACH_PAIN_CATEGORY = "설사 지사제/위경련 및 복통약"
+STOMACH_PAIN_SINGLE_REPLY = (
+    "전체메뉴에 카테고리 설사 지사제/위경련 및 복통약 클릭하시면 해당 증상/약 및 가격 확인이 가능합니다."
+)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "위통",
+        "복통",
+        "위통,복통",
+        "위통, 복통",
+        "위통 복통",
+        "위통약",
+        "복통약",
+        "위경련",
+        "설사",
+        "설사약",
+        "복통, 설사",
+    ],
+)
+def test_stomach_pain_keywords_guide_only_diarrhea_pain_category(text):
+    """위통·복통·위경련·설사 키워드 → 다른 카테고리로 넘기지 않고 '설사 지사제/위경련 및 복통약' 1개만 안내."""
+    dk = _DescriptionIndexDeliveryK()
+    # 설명 인덱스가 준비돼 있어도 1순위 맞춤 규칙이 먼저 처리한다
+    assert medicine_lookup.warm_menu_description_index(dk, background=False) is True
+    result = medicine_lookup.lookup_medicine_message(text, dk)
+    assert result is not None and result["found"] is True, text
+    assert result["code"] == "medicine_lookup_found"
+    assert result["match_source"] == "stomach_pain_keyword"
+    assert result["categories"] == [STOMACH_PAIN_CATEGORY]
+    assert [g["category"] for g in result["category_products"]] == [STOMACH_PAIN_CATEGORY]
+    assert result["reply"] == STOMACH_PAIN_SINGLE_REPLY
+    # 제산제/소화제 카테고리는 포함하지 않는다
+    assert "제산제" not in result["reply"]
+    assert "menu_description" != result.get("match_source")
+
+
+def test_stomach_pain_keyword_http_single_category(client, ai_off_default, install_fake, monkeypatch):
+    """HTTP /api/chat — '위통,복통' → 설사 지사제/위경련 및 복통약 카테고리 1개만(Claude 0회 · 직원 대기 아님)."""
+    fake = install_fake([])
+    dk = _CategoryListDeliveryK()
+    monkeypatch.setattr(server, "client", dk)
+    sid = "med-stomach-pain-http"
+    data = _post(client, "위통,복통", sid)
+    assert data["code"] == "medicine_lookup_found"
+    assert data["reply"] == STOMACH_PAIN_SINGLE_REPLY
+    assert data["categories"] == [STOMACH_PAIN_CATEGORY]
+    assert data["needs_staff"] is False
+    assert fake.messages.calls == []
+    assert any(call[0] == "get_categories" for call in dk.calls)
+    session = server.chat_session_store.get_session(sid)
+    assert session["needs_staff"] is False
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "위통이 너무 심해서 피가 나요",
+        "복통이 며칠째 계속돼요",
+        "설사가 멈추지 않아요",
+        "배가 너무 아프고 설사해요",
+        "위통이 있어서 병원 가야 하나요?",
+    ],
+)
+def test_stomach_pain_symptom_narrative_stays_staff(text):
+    """'위통이 너무 심해서 피가 나요' 같은 문장형 증상 설명은 위통·복통 키워드 규칙을 쓰지 않고 직원 대기로."""
+    assert medicine_lookup._parse_stomach_pain_query(text) is None
+
+
+def test_stomach_pain_narrative_http_stays_staff(client, ai_off_default, install_fake, stub_dk):
+    """HTTP /api/chat — '복통이 며칠째 계속돼요' → 직원 대기(needs_staff=True · Claude 0회)."""
+    fake = install_fake([])
+    data = _post(client, "복통이 며칠째 계속돼요", "med-stomach-pain-narrative")
+    assert data["code"] == "staff_reply_off"
+    assert data["needs_staff"] is True
+    assert fake.messages.calls == []
+    assert stub_dk.calls == []
+
+
+# ---------------------------------------------------------------------------
+# ⑮ 위염·속쓰림·소화불량 → '제산제/역류성식도염/소화제' 카테고리 1개만 안내 (2026-12-23 연욱님 요청)
+#   "위염증상은 카테고리 제산제/역류성식도염/소화제 추천해줘"
+# ---------------------------------------------------------------------------
+
+STOMACH_INFLAMMATION_CATEGORY = "제산제/역류성식도염/소화제"
+STOMACH_INFLAMMATION_SINGLE_REPLY = (
+    "전체메뉴에 카테고리 제산제/역류성식도염/소화제 클릭하시면 해당 증상/약 및 가격 확인이 가능합니다."
+)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "위염",
+        "위염증상",
+        "위염 증상",
+        "위염약",
+        "역류성식도염",
+        "속쓰림",
+        "속쓰림약",
+        "소화불량",
+        "복부팽만",
+        "체함",
+        "체했을때",
+        "구역",
+        "구토",
+        "위염, 속쓰림",
+        "소화불량, 복부팽만",
+    ],
+)
+def test_stomach_inflammation_keywords_guide_only_antacid_category(text):
+    """위염·속쓰림·소화불량·역류성식도염 키워드 → '제산제/역류성식도염/소화제' 카테고리 1개만 안내."""
+    dk = _DescriptionIndexDeliveryK()
+    # 설명 인덱스가 준비돼 있어도 1순위 맞춤 규칙이 먼저 처리한다
+    assert medicine_lookup.warm_menu_description_index(dk, background=False) is True
+    result = medicine_lookup.lookup_medicine_message(text, dk)
+    assert result is not None and result["found"] is True, text
+    assert result["code"] == "medicine_lookup_found"
+    assert result["match_source"] == "stomach_inflammation_keyword"
+    assert result["categories"] == [STOMACH_INFLAMMATION_CATEGORY]
+    assert [g["category"] for g in result["category_products"]] == [STOMACH_INFLAMMATION_CATEGORY]
+    assert result["reply"] == STOMACH_INFLAMMATION_SINGLE_REPLY
+    # 설사 지사제/복통약 카테고리는 포함하지 않는다
+    assert "지사제" not in result["reply"]
+    assert "menu_description" != result.get("match_source")
+
+
+def test_stomach_inflammation_keyword_http_single_category(client, ai_off_default, install_fake, monkeypatch):
+    """HTTP /api/chat — '위염증상' → 제산제/역류성식도염/소화제 카테고리 1개만(Claude 0회 · 직원 대기 아님)."""
+    fake = install_fake([])
+    dk = _CategoryListDeliveryK()
+    monkeypatch.setattr(server, "client", dk)
+    sid = "med-stomach-inflam-http"
+    data = _post(client, "위염증상", sid)
+    assert data["code"] == "medicine_lookup_found"
+    assert data["reply"] == STOMACH_INFLAMMATION_SINGLE_REPLY
+    assert data["categories"] == [STOMACH_INFLAMMATION_CATEGORY]
+    assert data["needs_staff"] is False
+    assert fake.messages.calls == []
+    assert any(call[0] == "get_categories" for call in dk.calls)
+    session = server.chat_session_store.get_session(sid)
+    assert session["needs_staff"] is False
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "위염이 있어서 약 먹는데 어떤 게 좋을까요?",
+        "속쓰림이 너무 심해요",
+        "소화불량이 며칠째 계속돼요",
+        "구토를 했어요",
+    ],
+)
+def test_stomach_inflammation_narrative_stays_staff(text):
+    """'위염이 있어서 약 먹는데 어떤 게 좋을까요?' 같은 문장형 복합 상담은 직원 대기로."""
+    assert medicine_lookup._parse_stomach_inflammation_query(text) is None
+
+
+def test_stomach_inflammation_narrative_http_stays_staff(client, ai_off_default, install_fake, stub_dk):
+    """HTTP /api/chat — '위염이 있어서 약 먹는데 어떤 게 좋을까요?' → 직원 대기(needs_staff=True · Claude 0회)."""
+    fake = install_fake([])
+    data = _post(client, "위염이 있어서 약 먹는데 어떤 게 좋을까요?", "med-stomach-inflam-narrative")
+    assert data["code"] == "staff_reply_off"
+    assert data["needs_staff"] is True
+    assert fake.messages.calls == []
+    assert stub_dk.calls == []
+
+
+def test_digestive_category_rules_keep_existing_rules():
+    """새 위통·복통 / 위염·소화기 규칙이 기존 규칙(알러지약·조제약·감기약·지사제·설명 인덱스)을 가로채지 않는다."""
+    dk = _DescriptionIndexDeliveryK()
+    assert medicine_lookup.warm_menu_description_index(dk, background=False) is True
+    # 알러지약은 기존 알러지 패밀리 규칙 그대로 (새 위·복부 규칙에 걸리지 않는다)
+    assert medicine_lookup._parse_stomach_pain_query("알러지약") is None
+    assert medicine_lookup._parse_stomach_inflammation_query("알러지약") is None
+    assert medicine_lookup._detect_ingredient_family("알러지약")["key"] == "allergy"
+    # 조제약 → 기존 조제약 카테고리 안내
+    compounded = medicine_lookup.lookup_medicine_message("조제약", dk)
+    assert compounded is not None and compounded["ingredient_family"] == "조제약"
+    # 감기약 → 기존 카테고리명 매칭(3개 카테고리)
+    cold = medicine_lookup.lookup_medicine_message("감기약", dk)
+    assert cold is not None and cold.get("match_source") == "category_name"
+    assert len(cold["categories"]) == 3
+    # 지사제 → 기존 카테고리명 매칭 그대로
+    diarrhea = medicine_lookup.lookup_medicine_message("지사제", dk)
+    assert diarrhea is not None and diarrhea.get("match_source") == "category_name"
+    assert diarrhea["categories"] == [STOMACH_PAIN_CATEGORY]
+    # 코감기 맞춤 규칙 그대로
+    nose = medicine_lookup.lookup_medicine_message("콧물", dk)
+    assert nose is not None and nose.get("match_source") == "nose_cold_keyword"
+    # 설명 인덱스 키워드(위산·근육통) → 기존처럼 설명 매칭
+    for keyword in ("위산", "근육통"):
+        desc = medicine_lookup.lookup_medicine_message(keyword, dk)
+        assert desc is not None and desc.get("match_source") == "menu_description"
