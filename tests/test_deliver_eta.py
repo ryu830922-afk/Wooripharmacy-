@@ -16,11 +16,11 @@ import orders as orders_mod
 ETA_WITH_30 = (
     "🛵 배달이 출발했습니다!\n"
     "도착 예정 시간: 약 30분\n"
-    "교통 및 날씨 상황에 따라 도착 예정 시간보다 늦게 도착할 수 있으니, 기사가 도착 시 도착 메시지를 확인 후 내려가서 받아주세요."
+    "교통 및 날씨 상황에 따라 도착예정 시간보다 늦게 도착 할 수 있습니다. 배달기사가 도착 후 도착메세지 보내드리면 확인 후 내려오시기 바랍니다."
 )
 ETA_WITHOUT_TIME = (
     "🛵 배달이 출발했습니다!\n"
-    "교통 및 날씨 상황에 따라 도착 예정 시간보다 늦게 도착할 수 있으니, 기사가 도착 시 도착 메시지를 확인 후 내려가서 받아주세요."
+    "교통 및 날씨 상황에 따라 도착예정 시간보다 늦게 도착 할 수 있습니다. 배달기사가 도착 후 도착메세지 보내드리면 확인 후 내려오시기 바랍니다."
 )
 
 
@@ -312,8 +312,8 @@ def test_delivering_with_eta_stores_eta_and_sends_customer_notice_once(client, t
     assert len(delivering_notices) == 1
     assert delivering_notices[0]["role"] == "assistant"
     assert "도착 예정 시간: 약 30분" in delivering_notices[0]["text"]
-    assert "교통 및 날씨 상황에 따라 도착 예정 시간보다 늦게 도착할 수 있으니" in delivering_notices[0]["text"]
-    assert "기사가 도착 시 도착 메시지를 확인 후 내려가서 받아주세요." in delivering_notices[0]["text"]
+    assert "교통 및 날씨 상황에 따라 도착예정 시간보다 늦게 도착 할 수 있습니다." in delivering_notices[0]["text"]
+    assert "배달기사가 도착 후 도착메세지 보내드리면 확인 후 내려오시기 바랍니다." in delivering_notices[0]["text"]
     assert msgs[-1]["text"] == ETA_WITH_30
 
     # 같은 주문에 배달 출발을 다시 눌러도(이미 배달 출발) 중복 발송 없음
