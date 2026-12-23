@@ -119,6 +119,18 @@ PAYMENT_METHODS: dict[str, str] = {
     "pay_on_delivery": "배달 시 결제",
 }
 
+# 💳 계좌이체 주문 접수 직후 손님 채팅창에 자동으로 보여 주는 안내 멘트
+# (현금결제 주문에는 나오지 않는다 · /api/orders 성공 시 채팅 세션에도 assistant 메시지로 저장)
+BANK_TRANSFER_CHAT_NOTICE_TEMPLATE = (
+    "✅ 주문이 접수되었습니다 ({order_id}).\n"
+    "💳 계좌이체 선택하셨으므로 입금 후 캡쳐본 보내주세요."
+)
+
+
+def bank_transfer_chat_notice(order_id: Any) -> str:
+    """계좌이체 주문 자동 안내 멘트 — 주문번호를 붙여 돌려준다."""
+    return BANK_TRANSFER_CHAT_NOTICE_TEMPLATE.format(order_id=str(order_id or "").strip())
+
 # 배달 주문 수령 방법(handoff_type) — 직접 받을게요 / 문 앞(방·호실)에 맡겨주세요.
 # 맡겨주세요는 계좌이체 주문에서만 선택할 수 있고 방·호실 입력이 필수다.
 HANDOFF_TYPE_DIRECT = "direct"

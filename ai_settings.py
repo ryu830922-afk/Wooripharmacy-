@@ -10,6 +10,11 @@
     quick_replies       : /chat 하단 빠른 질문 버튼 문구 목록 (문자열 리스트, 최대 8개·항목당 40자).
                           DB에는 JSON 문자열로 저장하고, 읽을 때는 리스트로 돌려준다.
                           저장된 적이 없거나 빈 값이면 DEFAULT_QUICK_REPLIES(기본 버튼)를 쓴다.
+    ai_auto_reply_enabled : 전역 AI 자동 답변 스위치 (기본 False = OFF).
+                          OFF  → 빠른질문(quick reply)만 규칙·AI 자동 답변, 자유 질문·사진은 AI를 부르지 않고
+                                 직원 답변 대기(needs_staff)로 넘긴다.
+                          ON   → 자유 질문까지 모두 기존 AI 자동 답변.
+                          DB에 저장된 적이 없으면 False(OFF)로 동작한다.
     updated_at          : 마지막 저장 시각 (호치민 시간 ISO, 한 번도 저장하지 않았으면 "")
 - 저장하면 다음 /api/chat 호출부터 곧바로 반영된다. (서버 재시작·재배포 불필요)
 """
@@ -30,6 +35,13 @@ MAX_CUSTOM_INSTRUCTIONS = 2000
 MAX_WELCOME_NOTICE = 1000
 MAX_QUICK_REPLIES = 8
 MAX_QUICK_REPLY_LEN = 40
+
+# 전역 AI 자동 답변 기본값 — OFF(빠른질문만 자동·AI 답변 / 자유 질문은 직원 직접 답변)
+DEFAULT_AI_AUTO_REPLY_ENABLED = False
+
+# settings 테이블에 저장하는 ai_auto_reply_enabled 문자열 값
+_TRUE_FLAGS = ("1", "true", "on", "yes", "y")
+_FALSE_FLAGS = ("0", "false", "off", "no", "n", "")
 
 # /chat 하단 빠른 질문 버튼 기본값 (4개: '영업 및 배달시간'·'조제약 원해요'·'배달받을 장소 배달료 확인'·'약국 직원상담')
 # '약추천 (증상말씀해주세요)' 버튼은 사장님 요청(2026-12-22 "빠른질문에 약추천 빼줘")으로 제거 — 문구 자체를 직접 입력하면 1단계 증상 되묻기는 그대로 동작한다.
@@ -152,6 +164,35 @@ def _clean_quick_replies(value: Any) -> list[str]:
     return items or list(DEFAULT_QUICK_REPLIES)
 
 
+def _parse_flag(raw: Any, *, default: bool = DEFAULT_AI_AUTO_REPLY_ENABLED) -> bool:
+    """settings 테이블에 저장된 불리언 문자열을 읽는다. 키가 없거나 잘못된 값이면 default(기본 OFF)."""
+    if raw is None:
+        return bool(default)
+    if isinstance(raw, bool):
+        return raw
+    text = str(raw).strip().lower()
+    if text in _TRUE_FLAGS:
+        return True
+    if text in _FALSE_FLAGS:
+        return False
+    return bool(default)
+
+
+def _clean_flag(value: Any) -> bool:
+    """관리자 요청의 ai_auto_reply_enabled 값을 검증해 bool 로 바꾼다."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in _TRUE_FLAGS:
+            return True
+        if text in _FALSE_FLAGS:
+            return False
+    raise AISettingsError("AI 자동 답변 설정은 true/false 값이어야 합니다.")
+
+
 def _parse_quick_replies(raw: str | None) -> list[str]:
     """settings 테이블에 JSON 으로 저장된 빠른 질문 목록을 읽는다. 없거나 비었으면 기본값."""
     if not raw:
@@ -218,7 +259,7 @@ class AISettingsStore:
 
     # -- 읽기 ---------------------------------------------------------------
 
-    def _read(self, conn: sqlite3.Connection) -> dict[str, str]:
+    def _read(self, conn: sqlite3.Connection) -> dict[str, Any]:
         rows = conn.execute("SELECT key, value FROM settings").fetchall()
         data = {str(row["key"]): str(row["value"] or "") for row in rows}
         # welcome_notice: DB에 저장된 적이 없으면(키 없음) 기본 공지를 쓰고,
@@ -231,6 +272,8 @@ class AISettingsStore:
             "custom_instructions": data.get("custom_instructions", ""),
             "welcome_notice": welcome_notice,
             "quick_replies": _parse_quick_replies(data.get("quick_replies")),
+            # 키가 없는 기존 DB 도 기본값 False(OFF — 빠른질문만 AI 답변)로 안전하게 동작한다.
+            "ai_auto_reply_enabled": _parse_flag(data.get("ai_auto_reply_enabled")),
             "updated_at": data.get("updated_at", ""),
         }
 
@@ -244,20 +287,25 @@ class AISettingsStore:
     def update(self, payload: Any) -> dict[str, Any]:
         """관리자 요청 본문(dict)을 검증해 저장하고, 저장 후 설정을 돌려준다.
 
-        - custom_instructions / welcome_notice / quick_replies 중 넘어온 항목만 바꾼다(부분 수정 가능).
+        - custom_instructions / welcome_notice / quick_replies / ai_auto_reply_enabled 중
+          넘어온 항목만 바꾼다(부분 수정 가능).
         - 아무 항목도 없으면 AISettingsError(empty_update).
         """
         if not isinstance(payload, dict):
             raise AISettingsError("설정 형식이 올바르지 않습니다.")
-        if not any(key in payload for key in ("custom_instructions", "welcome_notice", "quick_replies")):
+        if not any(
+            key in payload
+            for key in ("custom_instructions", "welcome_notice", "quick_replies", "ai_auto_reply_enabled")
+        ):
             raise AISettingsError(
-                "저장할 설정 항목이 없습니다. (custom_instructions / welcome_notice / quick_replies)",
+                "저장할 설정 항목이 없습니다. (custom_instructions / welcome_notice / quick_replies / ai_auto_reply_enabled)",
                 code="empty_update",
             )
 
         custom = _UNSET
         notice = _UNSET
         quick = _UNSET
+        auto_reply = _UNSET
         if "custom_instructions" in payload:
             custom = _clean_text(
                 payload.get("custom_instructions"),
@@ -269,6 +317,8 @@ class AISettingsStore:
             notice = _clean_welcome_notice(payload.get("welcome_notice"))
         if "quick_replies" in payload:
             quick = _clean_quick_replies(payload.get("quick_replies"))
+        if "ai_auto_reply_enabled" in payload:
+            auto_reply = _clean_flag(payload.get("ai_auto_reply_enabled"))
 
         updates: dict[str, str] = {}
         if custom is not _UNSET:
@@ -277,6 +327,8 @@ class AISettingsStore:
             updates["welcome_notice"] = str(notice)
         if quick is not _UNSET:
             updates["quick_replies"] = json.dumps(quick, ensure_ascii=False)
+        if auto_reply is not _UNSET:
+            updates["ai_auto_reply_enabled"] = "1" if auto_reply else "0"
         updates["updated_at"] = now_vn()
 
         with self._lock:

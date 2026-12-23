@@ -37,6 +37,7 @@ def test_store_defaults_when_nothing_saved(tmp_path):
             "custom_instructions": "",
             "welcome_notice": ai_settings.DEFAULT_WELCOME_NOTICE,
             "quick_replies": ai_settings.DEFAULT_QUICK_REPLIES,
+            "ai_auto_reply_enabled": False,
             "updated_at": "",
         }
     finally:
@@ -151,6 +152,7 @@ def test_store_update_validation(tmp_path):
             "custom_instructions": "",
             "welcome_notice": ai_settings.DEFAULT_WELCOME_NOTICE,
             "quick_replies": ai_settings.DEFAULT_QUICK_REPLIES,
+            "ai_auto_reply_enabled": False,
             "updated_at": "",
         }
         # 경계값(최대 길이)은 저장된다
@@ -207,6 +209,7 @@ def test_ai_settings_get_defaults_after_login(client, tmp_settings, logged_in):
         "custom_instructions": "",
         "welcome_notice": ai_settings.DEFAULT_WELCOME_NOTICE,
         "quick_replies": ai_settings.DEFAULT_QUICK_REPLIES,
+        "ai_auto_reply_enabled": False,
         "updated_at": "",
     }
     assert data["server_time"].endswith("+07:00")
@@ -277,6 +280,7 @@ def test_ai_settings_put_validation_errors(client, tmp_settings, logged_in):
         "custom_instructions": "",
         "welcome_notice": ai_settings.DEFAULT_WELCOME_NOTICE,
         "quick_replies": ai_settings.DEFAULT_QUICK_REPLIES,
+        "ai_auto_reply_enabled": False,
         "updated_at": "",
     }
 
@@ -419,7 +423,11 @@ def test_api_chat_still_works_when_settings_read_fails(client, fake_anthropic, m
             raise RuntimeError("settings db broken")
 
     monkeypatch.setattr(server, "ai_settings_store", BrokenSettings())
-    resp = client.post("/api/chat", json={"messages": [{"role": "user", "content": "안녕"}]})
+    # 설정을 못 읽으면 전역 스위치는 기본값 OFF 로 동작한다 — 빠른질문(source=quick_reply)은 기존처럼 AI 답변.
+    resp = client.post(
+        "/api/chat",
+        json={"messages": [{"role": "user", "content": "안녕"}], "source": "quick_reply"},
+    )
     assert resp.status_code == 200
     assert resp.json()["ok"] is True
     assert ai_chat.OWNER_INSTRUCTIONS_HEADER not in fake_anthropic.messages.calls[0]["system"]

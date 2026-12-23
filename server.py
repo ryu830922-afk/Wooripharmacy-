@@ -1841,12 +1841,19 @@ async def shinhan_qr_image(request: Request) -> Response:
 @mcp.custom_route("/api/status", methods=["GET"])
 async def api_status(request: Request) -> Response:
     """웹 화면이 AI 상담 설정 여부 등을 확인한다."""
+    try:
+        ai_auto_reply_enabled = bool(
+            ai_settings_store.get().get("ai_auto_reply_enabled", ai_settings.DEFAULT_AI_AUTO_REPLY_ENABLED)
+        )
+    except Exception:  # noqa: BLE001 - 설정을 못 읽어도 기본값(OFF)으로 응답한다
+        ai_auto_reply_enabled = ai_settings.DEFAULT_AI_AUTO_REPLY_ENABLED
     return JSONResponse({
         "ok": True,
         "service": "woori-pharmacy-web-order",
         "version": VERSION,
         "shop_id": client.shop_id,
         "ai_configured": chat_service.is_configured(),
+        "ai_auto_reply_enabled": ai_auto_reply_enabled,
         "chat_model": chat_service.model,
         "chat_endpoint": "/chat",
         "admin_endpoint": "/admin",
@@ -1879,10 +1886,12 @@ async def api_shop(request: Request) -> Response:
         settings = ai_settings_store.get()
         welcome_notice = settings.get("welcome_notice", ai_settings.DEFAULT_WELCOME_NOTICE)
         quick_replies = settings.get("quick_replies") or list(ai_settings.DEFAULT_QUICK_REPLIES)
+        ai_auto_reply_enabled = bool(settings.get("ai_auto_reply_enabled", ai_settings.DEFAULT_AI_AUTO_REPLY_ENABLED))
     except Exception:  # noqa: BLE001 - 설정을 못 읽어도 매장 정보는 돌려준다
         log.exception("AI 설정(welcome_notice·quick_replies)을 읽지 못했습니다")
         welcome_notice = ai_settings.DEFAULT_WELCOME_NOTICE
         quick_replies = list(ai_settings.DEFAULT_QUICK_REPLIES)
+        ai_auto_reply_enabled = ai_settings.DEFAULT_AI_AUTO_REPLY_ENABLED
     return JSONResponse({
         "ok": True,
         "shop": info.get("shop") or {},
@@ -1900,6 +1909,7 @@ async def api_shop(request: Request) -> Response:
         "closed_hours_message": shop_policy.CLOSED_HOURS_MESSAGE,
         "welcome_notice": welcome_notice,
         "quick_replies": quick_replies,
+        "ai_auto_reply_enabled": ai_auto_reply_enabled,
         "fetched_at": info.get("fetched_at"),
     })
 
@@ -2385,6 +2395,13 @@ async def api_chat(request: Request) -> Response:
                 break
     user_text = last_user or "[사진 첨부]"
 
+    # 전역 AI 자동 답변 스위치 (기본 OFF = 빠른질문만 자동·AI 답변 / 자유 질문은 직원 직접 답변)
+    ai_auto_reply_enabled, configured_quick_replies = await run_in_threadpool(_read_ai_auto_reply_settings)
+    is_quick_reply = ai_chat.is_quick_reply_request(
+        payload, last_user, configured_quick_replies, has_image=bool(image_base64)
+    )
+    free_text_goes_to_staff = (not ai_auto_reply_enabled) and (not is_quick_reply)
+
     if session_id:
         try:
             session = await run_in_threadpool(chat_session_store.ensure_session, session_id)
@@ -2408,6 +2425,8 @@ async def api_chat(request: Request) -> Response:
                     "model": chat_service.model,
                     "staff_takeover": True,
                     "skip_ai_reply": True,
+                    "ai_auto_reply_enabled": ai_auto_reply_enabled,
+                    "quick_reply": is_quick_reply,
                     "show_delivery_fee_button": False,
                     "show_severe_symptom_button": False,
                     "show_child_info_button": False,
@@ -2417,6 +2436,57 @@ async def api_chat(request: Request) -> Response:
                     "needs_staff": bool(ai_chat.is_pharmacist_connect_request(last_user)),
                     "server_time": now_iso(),
                 })
+            if free_text_goes_to_staff:
+                # 전역 AI 자동 답변 OFF — 자유 질문·사진은 Claude AI 를 호출하지 않고(크레딧 0)
+                # 세션을 /admin [💬 손님 실시간 채팅]의 직원 답변 대기(needs_staff)로 올린다.
+                already_waiting = bool(session.get("needs_staff"))
+                saved_user = await run_in_threadpool(
+                    chat_session_store.append_message,
+                    session_id,
+                    "user",
+                    user_text,
+                    mark_needs_staff=True,
+                )
+                base_response = {
+                    "ok": True,
+                    "products": [],
+                    "shop": None,
+                    "tools_used": [],
+                    "configured": chat_service.is_configured(),
+                    "model": chat_service.model,
+                    "staff_takeover": False,
+                    "ai_auto_reply_enabled": False,
+                    "quick_reply": False,
+                    "show_delivery_fee_button": False,
+                    "show_severe_symptom_button": False,
+                    "show_child_info_button": False,
+                    "session_id": session_id,
+                    "user_message_id": saved_user["id"],
+                    "needs_staff": True,
+                    "server_time": now_iso(),
+                }
+                if already_waiting:
+                    # 이미 직원 답변 대기 중이면 같은 긴 안내를 매 메시지마다 반복하지 않는다.
+                    base_response.update({
+                        "code": "staff_waiting",
+                        "reply": "",
+                        "skip_ai_reply": True,
+                        "assistant_message_id": None,
+                    })
+                    return JSONResponse(base_response)
+                saved_guide = await run_in_threadpool(
+                    chat_session_store.append_message,
+                    session_id,
+                    "assistant",
+                    ai_chat.STAFF_REPLY_OFF_GUIDE_MESSAGE,
+                )
+                base_response.update({
+                    "code": "staff_reply_off",
+                    "reply": ai_chat.STAFF_REPLY_OFF_GUIDE_MESSAGE,
+                    "skip_ai_reply": False,
+                    "assistant_message_id": saved_guide["id"],
+                })
+                return JSONResponse(base_response)
             user_saved = await run_in_threadpool(
                 chat_session_store.append_message,
                 session_id,
@@ -2426,6 +2496,30 @@ async def api_chat(request: Request) -> Response:
             )
         except chat_sessions.ChatSessionError as exc:
             return JSONResponse({"ok": False, "code": exc.code, "reply": exc.message}, status_code=exc.status_code)
+    elif free_text_goes_to_staff:
+        # session_id 가 없는 자유 질문 요청 — AI 를 부르지 않고 같은 고정 안내만 돌려준다.
+        return JSONResponse({
+            "ok": True,
+            "code": "staff_reply_off",
+            "reply": ai_chat.STAFF_REPLY_OFF_GUIDE_MESSAGE,
+            "products": [],
+            "shop": None,
+            "tools_used": [],
+            "configured": chat_service.is_configured(),
+            "model": chat_service.model,
+            "staff_takeover": False,
+            "skip_ai_reply": False,
+            "ai_auto_reply_enabled": False,
+            "quick_reply": False,
+            "show_delivery_fee_button": False,
+            "show_severe_symptom_button": False,
+            "show_child_info_button": False,
+            "session_id": None,
+            "user_message_id": None,
+            "assistant_message_id": None,
+            "needs_staff": False,
+            "server_time": now_iso(),
+        })
     else:
         user_saved = None
 
@@ -2461,6 +2555,8 @@ async def api_chat(request: Request) -> Response:
         result["session_id"] = session_id
         result["staff_takeover"] = False
         result["skip_ai_reply"] = False
+        result["ai_auto_reply_enabled"] = ai_auto_reply_enabled
+        result["quick_reply"] = is_quick_reply
         result["needs_staff"] = needs_staff_now
         result["user_message_id"] = user_saved["id"] if user_saved else None
         result["assistant_message_id"] = None
@@ -2483,7 +2579,24 @@ async def api_chat(request: Request) -> Response:
                 await run_in_threadpool(chat_session_store.set_needs_staff, session_id, True)
         except chat_sessions.ChatSessionError as exc:
             log.warning("채팅 세션 AI 답변 저장 실패: %s", exc)
+    else:
+        result["ai_auto_reply_enabled"] = ai_auto_reply_enabled
+        result["quick_reply"] = is_quick_reply
     return JSONResponse(result)
+
+
+def _read_ai_auto_reply_settings() -> tuple[bool, list[str]]:
+    """전역 AI 자동 답변 스위치와 빠른질문 목록을 읽는다. 읽지 못해도 기본값(OFF · 기본 버튼)으로 진행."""
+    try:
+        settings = ai_settings_store.get()
+        enabled = bool(settings.get("ai_auto_reply_enabled", ai_settings.DEFAULT_AI_AUTO_REPLY_ENABLED))
+        quick = settings.get("quick_replies") or list(ai_settings.DEFAULT_QUICK_REPLIES)
+        if not isinstance(quick, list):
+            quick = list(ai_settings.DEFAULT_QUICK_REPLIES)
+        return enabled, [str(item) for item in quick if isinstance(item, str)]
+    except Exception:  # noqa: BLE001 - 설정을 못 읽어도 기본값(OFF)으로 안전하게 동작
+        log.exception("AI 자동 답변 설정을 읽지 못했습니다(기본값 OFF로 진행)")
+        return bool(ai_settings.DEFAULT_AI_AUTO_REPLY_ENABLED), list(ai_settings.DEFAULT_QUICK_REPLIES)
 
 
 async def _read_json_object(request: Request) -> dict | None:
@@ -2756,13 +2869,32 @@ async def api_create_order(request: Request) -> Response:
             await run_in_threadpool(chat_session_store.ensure_session, order_session_id)
         except Exception as exc:  # noqa: BLE001 - 채팅 세션 연결 실패로 주문을 막지 않는다
             log.warning("주문의 채팅 세션 연결 실패(무시): %s", exc)
+    # 💳 계좌이체 주문이면 "입금 후 캡쳐본 보내주세요" 자동 안내를 채팅 세션에 저장한다.
+    # (손님 /chat 은 응답의 chat_notice 를 즉시 말풍선으로 보여 주고, /admin 채팅 내역에도 남는다)
+    chat_notice = None
+    if order.get("payment_method") == "bank_transfer" and order_session_id:
+        try:
+            chat_notice = await run_in_threadpool(
+                chat_session_store.append_message,
+                order_session_id,
+                "assistant",
+                orders.bank_transfer_chat_notice(order.get("order_id")),
+            )
+        except Exception as exc:  # noqa: BLE001 - 채팅 안내 저장 실패로 주문을 막지 않는다
+            log.warning("계좌이체 주문 채팅 안내 저장 실패(무시): %s", exc)
     if telegram_configured():
         try:
             await run_in_threadpool(send_telegram, new_order_message(order))
         except Exception as exc:  # noqa: BLE001
             log.warning("Telegram 알림 전송 실패(무시): %s", exc)
     return JSONResponse(
-        {"ok": True, "order_id": order["order_id"], "order_token": token, "order": _public_order(order)},
+        {
+            "ok": True,
+            "order_id": order["order_id"],
+            "order_token": token,
+            "order": _public_order(order),
+            "chat_notice": chat_notice,
+        },
         status_code=201,
     )
 

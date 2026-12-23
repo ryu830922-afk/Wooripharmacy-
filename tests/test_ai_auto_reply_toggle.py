@@ -1,0 +1,593 @@
+# -*- coding: utf-8 -*-
+"""전역 AI 자동 답변 스위치(ai_auto_reply_enabled, 기본 OFF = 빠른질문만 AI 답변)
+· 계좌이체 주문 '입금 후 캡쳐본 보내주세요' 자동 안내 검증.
+"""
+
+from __future__ import annotations
+
+import base64
+import copy
+import sqlite3
+from types import SimpleNamespace
+
+import pytest
+
+import ai_chat
+import ai_settings
+import orders as orders_mod
+import server
+
+
+def login(client, password="woori7537"):
+    resp = client.post("/api/admin/login", json={"password": password})
+    assert resp.status_code == 200 and resp.json()["ok"] is True
+    return client
+
+
+@pytest.fixture()
+def logged_in(client):
+    return login(client)
+
+
+# ---------------------------------------------------------------------------
+# 가짜 Anthropic SDK — 호출되면 calls 에 기록한다 (OFF 자유 질문에서는 calls == [] 확인)
+# ---------------------------------------------------------------------------
+
+class _TextBlock:
+    type = "text"
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+
+    def model_dump(self, exclude_none: bool = True) -> dict:
+        return {"type": "text", "text": self.text}
+
+
+class _ToolUseBlock:
+    type = "tool_use"
+
+    def __init__(self, id: str, name: str, input: dict) -> None:  # noqa: A002
+        self.id = id
+        self.name = name
+        self.input = input
+
+    def model_dump(self, exclude_none: bool = True) -> dict:
+        return {"type": "tool_use", "id": self.id, "name": self.name, "input": self.input}
+
+
+class _FakeResponse:
+    def __init__(self, content, stop_reason: str = "end_turn") -> None:
+        self.content = content
+        self.stop_reason = stop_reason
+        self.usage = SimpleNamespace(input_tokens=10, output_tokens=5)
+
+
+class _FakeMessages:
+    def __init__(self, responses: list) -> None:
+        self.responses = list(responses)
+        self.calls: list[dict] = []
+
+    def create(self, **kwargs):
+        self.calls.append(copy.deepcopy(kwargs))
+        if not self.responses:
+            raise AssertionError("AI 가 호출되지 않아야 하는 테스트인데 호출되었습니다.")
+        nxt = self.responses.pop(0)
+        if callable(nxt):
+            return nxt(kwargs)
+        return nxt
+
+
+class _FakeAnthropic:
+    def __init__(self, responses: list) -> None:
+        self.messages = _FakeMessages(responses)
+
+
+@pytest.fixture()
+def install_fake(monkeypatch):
+    def _install(responses: list) -> _FakeAnthropic:
+        fake = _FakeAnthropic(responses)
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-key")
+        monkeypatch.delenv("CLAUDE_MODEL", raising=False)
+        monkeypatch.setattr(ai_chat.anthropic, "Anthropic", lambda **kwargs: fake)
+        server.chat_service.reset_client()
+        return fake
+
+    return _install
+
+
+def _user_msg(text: str, session_id: str | None = None, **extra) -> dict:
+    payload = {"messages": [{"role": "user", "content": text}]}
+    if session_id:
+        payload["session_id"] = session_id
+    payload.update(extra)
+    return payload
+
+
+# ---------------------------------------------------------------------------
+# ① 기본값 OFF — 저장소·관리자 API·/api/shop
+# ---------------------------------------------------------------------------
+
+def test_store_default_ai_auto_reply_is_off(tmp_path):
+    store = ai_settings.AISettingsStore(str(tmp_path / "orders.db"))
+    try:
+        assert ai_settings.DEFAULT_AI_AUTO_REPLY_ENABLED is False
+        settings = store.get()
+        assert settings["ai_auto_reply_enabled"] is False
+    finally:
+        store.close()
+
+
+def test_store_existing_db_without_flag_key_behaves_as_off(tmp_path):
+    """기존 DB(ai_auto_reply_enabled 키 없음)도 안전하게 OFF 로 동작한다."""
+    db = str(tmp_path / "orders.db")
+    store = ai_settings.AISettingsStore(db)
+    try:
+        store.update({"custom_instructions": "기존 지침", "welcome_notice": "기존 공지"})
+        # 키가 저장되지 않았는지 직접 확인
+        conn = sqlite3.connect(db)
+        try:
+            keys = {row[0] for row in conn.execute("SELECT key FROM settings").fetchall()}
+        finally:
+            conn.close()
+        assert "ai_auto_reply_enabled" not in keys
+        assert store.get()["ai_auto_reply_enabled"] is False
+        assert store.get()["custom_instructions"] == "기존 지침"
+    finally:
+        store.close()
+
+
+def test_store_toggle_ai_auto_reply_and_validation(tmp_path):
+    store = ai_settings.AISettingsStore(str(tmp_path / "orders.db"))
+    try:
+        saved = store.update({"ai_auto_reply_enabled": True})
+        assert saved["ai_auto_reply_enabled"] is True
+        assert saved["updated_at"]
+        assert store.get()["ai_auto_reply_enabled"] is True
+        # 다른 항목을 저장해도 스위치 유지 (부분 수정)
+        kept = store.update({"custom_instructions": "지침"})
+        assert kept["ai_auto_reply_enabled"] is True
+        assert store.update({"ai_auto_reply_enabled": False})["ai_auto_reply_enabled"] is False
+        assert store.get()["ai_auto_reply_enabled"] is False
+        # 문자열 true/false 도 받는다
+        assert store.update({"ai_auto_reply_enabled": "true"})["ai_auto_reply_enabled"] is True
+        assert store.update({"ai_auto_reply_enabled": "0"})["ai_auto_reply_enabled"] is False
+        # 잘못된 값은 400(invalid)이고 기존 값 유지
+        with pytest.raises(ai_settings.AISettingsError) as exc:
+            store.update({"ai_auto_reply_enabled": "maybe"})
+        assert exc.value.code == "invalid"
+        assert store.get()["ai_auto_reply_enabled"] is False
+    finally:
+        store.close()
+
+
+def test_admin_api_default_off_and_toggle(client, tmp_settings, logged_in):
+    got = client.get("/api/admin/ai-settings").json()["settings"]
+    assert got["ai_auto_reply_enabled"] is False
+
+    on = client.put("/api/admin/ai-settings", json={"ai_auto_reply_enabled": True})
+    assert on.status_code == 200 and on.json()["settings"]["ai_auto_reply_enabled"] is True
+    assert client.get("/api/admin/ai-settings").json()["settings"]["ai_auto_reply_enabled"] is True
+
+    off = client.put("/api/admin/ai-settings", json={"ai_auto_reply_enabled": False})
+    assert off.status_code == 200 and off.json()["settings"]["ai_auto_reply_enabled"] is False
+
+    bad = client.put("/api/admin/ai-settings", json={"ai_auto_reply_enabled": "maybe"})
+    assert bad.status_code == 400 and bad.json()["code"] == "invalid"
+    assert client.get("/api/admin/ai-settings").json()["settings"]["ai_auto_reply_enabled"] is False
+
+
+def test_api_shop_and_status_expose_ai_auto_reply_flag(client, stub_dk, tmp_settings, logged_in):
+    shop = client.get("/api/shop").json()
+    assert shop["ok"] is True and shop["ai_auto_reply_enabled"] is False
+    assert client.get("/api/status").json()["ai_auto_reply_enabled"] is False
+
+    client.put("/api/admin/ai-settings", json={"ai_auto_reply_enabled": True})
+    assert client.get("/api/shop").json()["ai_auto_reply_enabled"] is True
+    assert client.get("/api/status").json()["ai_auto_reply_enabled"] is True
+
+    client.put("/api/admin/ai-settings", json={"ai_auto_reply_enabled": False})
+    assert client.get("/api/shop").json()["ai_auto_reply_enabled"] is False
+
+
+# ---------------------------------------------------------------------------
+# ② OFF(기본) 자유 질문 → Claude 미호출 + 직원 대기 등록 + 고정 안내
+# ---------------------------------------------------------------------------
+
+def test_off_free_text_skips_claude_and_registers_staff_waiting(client, ai_off_default, install_fake, stub_dk):
+    fake = install_fake([])  # 호출되면 AssertionError
+    sid = "auto-off-free-0001"
+    resp = client.post("/api/chat", json=_user_msg("두통약 추천해줘", session_id=sid))
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["ok"] is True
+    assert data["code"] == "staff_reply_off"
+    assert data["ai_auto_reply_enabled"] is False
+    assert data["quick_reply"] is False
+    assert data["skip_ai_reply"] is False
+    assert data["staff_takeover"] is False
+    assert data["needs_staff"] is True
+    assert data["reply"] == ai_chat.STAFF_REPLY_OFF_GUIDE_MESSAGE
+    assert "문의가 접수되었습니다" in data["reply"] and "전체메뉴보기" in data["reply"]
+    assert isinstance(data["user_message_id"], int) and isinstance(data["assistant_message_id"], int)
+    # Claude·배달K 어느 쪽도 호출되지 않는다 (크레딧 소모 0)
+    assert fake.messages.calls == []
+    assert stub_dk.calls == []
+
+    # 세션 메시지: 손님 메시지(needs_staff) + 고정 안내 assistant
+    polled = client.get(f"/api/chat/session/{sid}/messages", params={"after_id": 0}).json()
+    assert [(m["role"], m["text"]) for m in polled["messages"]] == [
+        ("user", "두통약 추천해줘"),
+        ("assistant", ai_chat.STAFF_REPLY_OFF_GUIDE_MESSAGE),
+    ]
+    assert polled["messages"][0]["needs_staff"] is True
+    session = server.chat_session_store.get_session(sid)
+    assert session["needs_staff"] is True and session["unread_by_staff"] == 1
+
+    # /admin [💬 손님 실시간 채팅] 목록에 직원 답변 대기(needs_staff)로 최상단 등록
+    login(client)
+    chats = client.get("/api/admin/chats").json()
+    assert chats["sessions"][0]["session_id"] == sid
+    assert chats["sessions"][0]["needs_staff"] is True
+    assert chats["counts"]["needs_staff"] == 1
+
+
+def test_off_second_free_text_does_not_repeat_guide(client, ai_off_default, install_fake, stub_dk):
+    fake = install_fake([])
+    sid = "auto-off-repeat-0002"
+    first = client.post("/api/chat", json=_user_msg("두통약 추천해줘", session_id=sid)).json()
+    assert first["code"] == "staff_reply_off"
+
+    second = client.post(
+        "/api/chat",
+        json={
+            "session_id": sid,
+            "messages": [
+                {"role": "user", "content": "두통약 추천해줘"},
+                {"role": "assistant", "content": first["reply"]},
+                {"role": "user", "content": "배도 아파요"},
+            ],
+        },
+    ).json()
+    assert second["ok"] is True
+    assert second["code"] == "staff_waiting"
+    assert second["skip_ai_reply"] is True
+    assert second["reply"] == ""
+    assert second["needs_staff"] is True
+    assert isinstance(second["user_message_id"], int) and second["assistant_message_id"] is None
+    assert fake.messages.calls == []
+
+    msgs = client.get(f"/api/chat/session/{sid}/messages", params={"after_id": 0}).json()["messages"]
+    assert [m["text"] for m in msgs] == ["두통약 추천해줘", ai_chat.STAFF_REPLY_OFF_GUIDE_MESSAGE, "배도 아파요"]
+    assert [m["role"] for m in msgs] == ["user", "assistant", "user"]
+    session = server.chat_session_store.get_session(sid)
+    assert session["needs_staff"] is True and session["unread_by_staff"] == 2
+
+
+def test_off_free_text_without_session_returns_guide_without_claude(client, ai_off_default, install_fake):
+    fake = install_fake([])
+    data = client.post("/api/chat", json=_user_msg("기침이 나요")).json()
+    assert data["ok"] is True
+    assert data["code"] == "staff_reply_off"
+    assert data["reply"] == ai_chat.STAFF_REPLY_OFF_GUIDE_MESSAGE
+    assert data["ai_auto_reply_enabled"] is False
+    assert fake.messages.calls == []
+
+
+def test_off_photo_free_message_skips_claude_and_registers_staff_waiting(client, ai_off_default, install_fake, stub_dk):
+    fake = install_fake([])
+    image_b64 = base64.b64encode(b"\xff\xd8\xff\xe0fakejpegdata").decode("ascii")
+    sid = "auto-off-photo-0003"
+    payload = {
+        "session_id": sid,
+        "messages": [{"role": "user", "content": "이 약 먹어도 돼요?"}],
+        "image_base64": image_b64,
+        "image_media_type": "image/jpeg",
+    }
+    data = client.post("/api/chat", json=payload).json()
+    assert data["ok"] is True
+    assert data["code"] == "staff_reply_off"
+    assert data["quick_reply"] is False
+    assert data["needs_staff"] is True
+    assert data["reply"] == ai_chat.STAFF_REPLY_OFF_GUIDE_MESSAGE
+    assert fake.messages.calls == []
+    assert stub_dk.calls == []
+    session = server.chat_session_store.get_session(sid)
+    assert session["needs_staff"] is True
+
+
+def test_off_photo_with_quick_reply_flag_is_still_treated_as_free_text(client, ai_off_default, install_fake):
+    """사진 첨부는 source=quick_reply 표시가 있어도 빠른질문이 아니다."""
+    assert (
+        ai_chat.is_quick_reply_request(
+            {"source": "quick_reply"}, "영업 및 배달시간", ai_settings.DEFAULT_QUICK_REPLIES, has_image=True
+        )
+        is False
+    )
+
+
+# ---------------------------------------------------------------------------
+# ③ OFF(기본) 빠른질문 → 기존 규칙·AI 정상 답변
+# ---------------------------------------------------------------------------
+
+def test_off_quick_reply_business_hours_runs_ai(client, ai_off_default, install_fake, stub_dk):
+    fake = install_fake([
+        _FakeResponse([_TextBlock("영업시간은 월~토 08:00~22:00, 배달 가능 시간은 08:00~21:40, 일요일 정기휴무입니다.")])
+    ])
+    sid = "auto-off-quick-0001"
+    # /chat 빠른질문 칩 클릭처럼 source="quick_reply" 표시를 보낸다
+    data = client.post(
+        "/api/chat", json=_user_msg("영업 및 배달시간", session_id=sid, source="quick_reply")
+    ).json()
+    assert data["ok"] is True
+    assert data["code"] == "ok"
+    assert data["ai_auto_reply_enabled"] is False
+    assert data["quick_reply"] is True
+    assert data["skip_ai_reply"] is False
+    assert "08:00~22:00" in data["reply"]
+    assert len(fake.messages.calls) == 1
+    assert data["needs_staff"] is False
+    assert server.chat_session_store.get_session(sid)["needs_staff"] is False
+
+
+def test_off_default_quick_reply_text_without_source_flag_is_recognized(client, ai_off_default, install_fake, stub_dk):
+    """source 표시가 없어도 설정된 빠른질문 문구와 정확히 일치하면 빠른질문으로 인정한다."""
+    fake = install_fake([
+        _FakeResponse([_TextBlock("어떤 증상이신가요?")]),
+    ])
+    data = client.post("/api/chat", json=_user_msg("조제약 원해요")).json()
+    assert data["ok"] is True
+    assert data["code"] == "ok"
+    assert data["quick_reply"] is True
+    assert data["reply"] == "어떤 증상이신가요?"
+    assert len(fake.messages.calls) == 1
+
+
+def test_off_quick_reply_compounded_flow_returns_rules_reply_and_cards(client, ai_off_default, install_fake, stub_dk):
+    """'조제약 원해요' 빠른질문 — 기존 규칙대로 1단계 증상 질문(카드 없음)이 정상 동작한다."""
+    step1 = "어떤 증상이신지 알려주세요! 증상을 적어주시면 딱 맞는 조제약으로 추천해 드릴게요."
+    fake = install_fake([
+        _FakeResponse([_ToolUseBlock("tu_1", "get_category_items", {"category_name": "증상별 조제약"})], stop_reason="tool_use"),
+        _FakeResponse([_TextBlock(step1)]),
+    ])
+    sid = "auto-off-quick-0002"
+    data = client.post(
+        "/api/chat", json=_user_msg("조제약 원해요", session_id=sid, source="quick_reply")
+    ).json()
+    assert data["ok"] is True and data["quick_reply"] is True
+    assert data["reply"] == step1
+    assert data["products"] == []
+    assert any(c[0] == "get_category_items" for c in stub_dk.calls)
+    assert len(fake.messages.calls) == 2
+
+
+def test_off_quick_reply_delivery_fee_shows_fee_button(client, ai_off_default, install_fake, stub_dk):
+    fake = install_fake([
+        _FakeResponse([_ToolUseBlock("tu_1", "get_shop_info", {})], stop_reason="tool_use"),
+        _FakeResponse([_TextBlock("배달 주소를 입력하시거나 지도에서 배달료 확인을 눌러 주세요.")]),
+    ])
+    data = client.post(
+        "/api/chat", json=_user_msg("배달받을 장소 배달료 확인", source="quick_reply")
+    ).json()
+    assert data["ok"] is True and data["quick_reply"] is True
+    assert data["show_delivery_fee_button"] is True
+    assert len(fake.messages.calls) == 2
+
+
+def test_off_custom_quick_reply_from_admin_runs_ai(client, ai_off_default, install_fake, stub_dk, logged_in):
+    saved = client.put("/api/admin/ai-settings", json={"quick_replies": ["주차 돼요?"]})
+    assert saved.status_code == 200
+    fake = install_fake([_FakeResponse([_TextBlock("네, 매장 앞 주차가 가능합니다.")])])
+    data = client.post(
+        "/api/chat", json=_user_msg("주차 돼요?", session_id="auto-off-quick-0003", source="quick_reply")
+    ).json()
+    assert data["ok"] is True and data["code"] == "ok"
+    assert data["quick_reply"] is True
+    assert "주차" in data["reply"]
+    assert len(fake.messages.calls) == 1
+
+    # 커스텀 빠른질문도 source 없이 정확히 일치하면 빠른질문으로 인정
+    fake2 = install_fake([_FakeResponse([_TextBlock("주차 안내입니다.")])])
+    data2 = client.post("/api/chat", json=_user_msg("주차 돼요?")).json()
+    assert data2["ok"] is True and data2["quick_reply"] is True
+    assert len(fake2.messages.calls) == 1
+
+    # 현재 quick_replies 목록에 없는 예전 문구는 빠른질문으로 인정하지 않는다 (OFF 자유 질문 → 직원 대기)
+    fake3 = install_fake([])
+    data3 = client.post("/api/chat", json=_user_msg("영업 및 배달시간")).json()
+    assert data3["ok"] is True and data3["code"] == "staff_reply_off"
+    assert data3["quick_reply"] is False
+    assert fake3.messages.calls == []
+
+
+def test_off_quick_reply_staff_consult_existing_flow(client, ai_off_default, stub_dk):
+    """'약국 직원상담' 은 기존 직원 상담 연결(AI 일시정지 + /admin 실시간 채팅 대기) 그대로."""
+    sid = "auto-off-staff-0004"
+    resp = client.post(f"/api/chat/session/{sid}/staff-request", json={"text": "약국 직원상담"})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["ok"] is True and data["needs_staff"] is True
+    assert [m["text"] for m in data["messages"]] == ["약국 직원상담", ai_chat.PHARMACIST_CONNECT_MESSAGE]
+    session = server.chat_session_store.get_session(sid)
+    assert session["needs_staff"] is True
+    login(client)
+    chats = client.get("/api/admin/chats").json()
+    assert chats["sessions"][0]["session_id"] == sid and chats["sessions"][0]["needs_staff"] is True
+
+
+def test_off_quick_reply_staff_consult_via_api_chat_marks_needs_staff(client, ai_off_default, install_fake, stub_dk):
+    fake = install_fake([
+        _FakeResponse([_TextBlock(ai_chat.PHARMACIST_CONNECT_MESSAGE)]),
+    ])
+    sid = "auto-off-staff-0005"
+    data = client.post(
+        "/api/chat", json=_user_msg("약국 직원상담", session_id=sid, source="quick_reply")
+    ).json()
+    assert data["ok"] is True and data["quick_reply"] is True
+    assert data["needs_staff"] is True
+    assert data["ai_auto_reply_enabled"] is False
+    assert len(fake.messages.calls) == 1
+    assert server.chat_session_store.get_session(sid)["needs_staff"] is True
+
+
+# ---------------------------------------------------------------------------
+# ④ ON 전환 시 자유 질문도 기존 AI 상담 정상 동작
+# ---------------------------------------------------------------------------
+
+def test_switch_on_free_text_calls_ai_and_returns_reply(client, ai_off_default, install_fake, stub_dk, logged_in):
+    client.put("/api/admin/ai-settings", json={"ai_auto_reply_enabled": True})
+    fake = install_fake([_FakeResponse([_TextBlock("타이레놀 500mg은 15,000동이고 재고가 있어요.")])])
+    sid = "auto-on-free-0001"
+    data = client.post("/api/chat", json=_user_msg("타이레놀 얼마예요?", session_id=sid)).json()
+    assert data["ok"] is True
+    assert data["code"] == "ok"
+    assert data["ai_auto_reply_enabled"] is True
+    assert data["quick_reply"] is False
+    assert data["skip_ai_reply"] is False
+    assert "타이레놀 500mg" in data["reply"]
+    assert data["needs_staff"] is False
+    assert len(fake.messages.calls) == 1
+    msgs = client.get(f"/api/chat/session/{sid}/messages", params={"after_id": 0}).json()["messages"]
+    assert [(m["role"], m["text"]) for m in msgs] == [
+        ("user", "타이레놀 얼마예요?"),
+        ("assistant", "타이레놀 500mg은 15,000동이고 재고가 있어요."),
+    ]
+
+
+def test_switch_off_after_on_returns_to_staff_waiting(client, ai_off_default, install_fake, stub_dk, logged_in):
+    client.put("/api/admin/ai-settings", json={"ai_auto_reply_enabled": True})
+    install_fake([_FakeResponse([_TextBlock("AI 답변")])])
+    first = client.post("/api/chat", json=_user_msg("안녕하세요", session_id="auto-toggle-0001")).json()
+    assert first["code"] == "ok"
+
+    client.put("/api/admin/ai-settings", json={"ai_auto_reply_enabled": False})
+    fake_off = install_fake([])
+    second = client.post("/api/chat", json=_user_msg("두통약 뭐가 좋아요?", session_id="auto-toggle-0002")).json()
+    assert second["code"] == "staff_reply_off"
+    assert second["ai_auto_reply_enabled"] is False
+    assert fake_off.messages.calls == []
+
+
+# ---------------------------------------------------------------------------
+# ⑤ quick reply 판정 헬퍼 단위 테스트
+# ---------------------------------------------------------------------------
+
+def test_is_quick_reply_request_helper():
+    replies = ["영업 및 배달시간", "조제약 원해요", "배달받을 장소 배달료 확인", "약국 직원상담"]
+    # 정확히 일치하는 단일 텍스트 (공백 차이만 허용)
+    assert ai_chat.is_quick_reply_request({}, "영업 및 배달시간", replies) is True
+    assert ai_chat.is_quick_reply_request({}, " 영업 및  배달시간 ", replies) is True
+    assert ai_chat.is_quick_reply_request({}, "영업 및 배달시간 알려줘", replies) is False
+    assert ai_chat.is_quick_reply_request({}, "두통약 추천해줘", replies) is False
+    # 명시 표시
+    assert ai_chat.is_quick_reply_request({"source": "quick_reply"}, "안녕", replies) is True
+    assert ai_chat.is_quick_reply_request({"source": "QUICK_REPLY"}, "안녕", replies) is True
+    assert ai_chat.is_quick_reply_request({"is_quick_reply": True}, "안녕", replies) is True
+    assert ai_chat.is_quick_reply_request({"is_quick_reply": "true"}, "안녕", replies) is False
+    # 사진 첨부는 빠른질문이 아니다
+    assert ai_chat.is_quick_reply_request({"source": "quick_reply"}, "영업 및 배달시간", replies, has_image=True) is False
+    # 빈 메시지·잘못된 목록
+    assert ai_chat.is_quick_reply_request({}, "", replies) is False
+    assert ai_chat.is_quick_reply_request({}, "영업 및 배달시간", None) is False
+
+
+# ---------------------------------------------------------------------------
+# ⑥ HTML — /chat 빠른질문 source 표시 · /admin 스위치
+# ---------------------------------------------------------------------------
+
+def test_chat_html_quick_reply_sends_source_and_handles_ai_auto_flag(client):
+    html = client.get("/chat").text
+    assert "sendMessage(chip.textContent, { quickReply: true })" in html
+    assert 'if (isQuickReply) body.source = "quick_reply";' in html
+    assert "async function sendMessage(text, options)" in html
+    assert "ai_auto_reply_enabled" in html
+    assert "문의 내용이나 필요한 약을 입력해주세요" in html
+    # 정적 입력창 placeholder 는 그대로 유지 (기존 테스트 계약)
+    assert 'placeholder="필요한 약 및 증상 입력해주세요"' in html
+    # 기존 즉시 분기(배달료 확인·직원상담)는 그대로 유지
+    assert 'if (isDeliveryFeeCheckMessage(message)) { openDeliveryFeeAddressPrompt(message); return; }' in html
+    assert 'if (isPharmacistConnectMessage(message)) { openPharmacistConnectPrompt(message); return; }' in html
+
+
+def test_admin_html_has_ai_auto_reply_switch(client):
+    html = client.get("/admin").text
+    assert 'id="aiAutoReplyEnabled"' in html
+    assert 'id="aiAutoReplyState"' in html
+    assert "OFF — 빠른질문만 자동·AI 답변 (자유 질문은 직원 직접 답변)" in html
+    assert "ON — 전체 AI 자동 답변 (자유 질문도 AI가 답변)" in html
+    assert "ai_auto_reply_enabled" in html
+    assert 'body: JSON.stringify({ ai_auto_reply_enabled: wanted })' in html
+
+
+# ---------------------------------------------------------------------------
+# ⑦ 💳 계좌이체 주문 접수 자동 안내 ("입금 후 캡쳐본 보내주세요")
+# ---------------------------------------------------------------------------
+
+def _order_payload(**overrides):
+    payload = {
+        "customer_name": "홍길동",
+        "phone": "090 123 4567",
+        "address": "푸미흥 Happy Valley Block I, B-12-05, Quận 7",
+        "payment_method": "bank_transfer",
+        "note": "",
+        "items": [
+            {"id": "101", "name": "타이레놀 500mg", "price_vnd": 15000, "qty": 2},
+            {"id": "201", "name": "감기 조제약 (성인)", "price_vnd": 90000, "qty": 1, "option_note": "약물 알러지 없음"},
+        ],
+    }
+    payload.update(overrides)
+    return payload
+
+
+def test_bank_transfer_order_saves_chat_notice_and_admin_sees_it(client, tmp_store, stub_dk):
+    sid = "order-bank-transfer-0001"
+    resp = client.post("/api/orders", json=_order_payload(session_id=sid))
+    assert resp.status_code == 201, resp.text
+    data = resp.json()
+    order_id = data["order_id"]
+    notice = data.get("chat_notice")
+    assert isinstance(notice, dict)
+    assert notice["role"] == "assistant"
+    assert isinstance(notice["id"], int)
+    assert "입금 후 캡쳐본 보내주세요" in notice["text"]
+    assert order_id in notice["text"]
+
+    # 채팅 세션에도 저장 → 손님 폴링·재접속 복원에 보이고 /admin 에서도 보인다
+    polled = client.get(f"/api/chat/session/{sid}/messages", params={"after_id": 0}).json()
+    assert [(m["role"], m["text"]) for m in polled["messages"]] == [("assistant", notice["text"])]
+    assert polled["messages"][0]["id"] == notice["id"]
+
+    login(client)
+    detail = client.get(f"/api/admin/chats/{sid}").json()
+    assert detail["ok"] is True
+    assert any(m["role"] == "assistant" and "입금 후 캡쳐본 보내주세요" in m["text"] for m in detail["messages"])
+
+
+def test_cash_order_does_not_send_bank_transfer_notice(client, tmp_store, stub_dk):
+    sid = "order-cash-0002"
+    resp = client.post("/api/orders", json=_order_payload(session_id=sid, payment_method="cash"))
+    assert resp.status_code == 201, resp.text
+    data = resp.json()
+    assert data.get("chat_notice") is None
+    polled = client.get(f"/api/chat/session/{sid}/messages", params={"after_id": 0}).json()
+    assert polled["messages"] == []
+    assert all("캡쳐본" not in m["text"] for m in polled["messages"])
+
+
+def test_bank_transfer_order_without_session_has_no_chat_notice(client, tmp_store, stub_dk):
+    resp = client.post("/api/orders", json=_order_payload(payment_method="bank_transfer"))
+    assert resp.status_code == 201, resp.text
+    assert resp.json().get("chat_notice") is None
+
+
+def test_bank_transfer_chat_notice_text_helper():
+    text = orders_mod.bank_transfer_chat_notice("WR-20261223-001")
+    assert "WR-20261223-001" in text
+    assert "입금 후 캡쳐본 보내주세요" in text
+    assert "계좌이체" in text
+
+
+def test_chat_html_shows_order_chat_notice(client):
+    html = client.get("/chat").text
+    assert "data.chat_notice && data.chat_notice.text" in html
+    assert "rememberServerMessage(data.chat_notice);" in html
+    assert "addMessage(\"assistant\", data.chat_notice.text);" in html

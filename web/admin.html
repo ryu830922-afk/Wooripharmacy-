@@ -177,6 +177,16 @@
   .settings-feedback { margin-top: 10px; padding: 9px 11px; border-radius: 11px; font-size: 13px; font-weight: 700; line-height: 1.45; }
   .settings-feedback.ok { background: var(--green-soft); color: #166534; }
   .settings-feedback.err { background: var(--red-soft); color: #991b1b; }
+  /* ---- 🤖 전역 AI 자동 답변 스위치 ---- */
+  .switch-row { display: flex; align-items: center; gap: 10px; background: #f8fafc; border: 1px solid var(--line); border-radius: 12px; padding: 10px 11px; }
+  .switch-row input[type="checkbox"] { -webkit-appearance: none; appearance: none; flex: 0 0 auto; width: 46px; height: 26px; border-radius: 999px; background: #cbd5e1; position: relative; cursor: pointer; transition: background .15s; margin: 0; }
+  .switch-row input[type="checkbox"]::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(15,23,42,.25); transition: transform .15s; }
+  .switch-row input[type="checkbox"]:checked { background: var(--teal); }
+  .switch-row input[type="checkbox"]:checked::after { transform: translateX(20px); }
+  .switch-row input[type="checkbox"]:disabled { opacity: .55; }
+  .settings-field .switch-state { display: block; margin: 0; flex: 1 1 auto; font-size: 13.5px; font-weight: 800; color: #1e293b; line-height: 1.4; cursor: pointer; }
+  .switch-row.off .switch-state { color: #92400e; }
+  .switch-row.on .switch-state { color: var(--teal-dark); }
 
   /* ---- 🗺️ 배달 구역 설정 ---- */
   .zone-toolbar { display: flex; flex-wrap: wrap; gap: 7px; margin: 0 0 10px; }
@@ -412,6 +422,18 @@
       <span id="settingsUpdated" class="settings-updated"></span>
     </div>
     <p class="settings-desc">여기에 적고 <b>[저장]</b>을 누르면 <b>코드 수정·재배포 없이</b> 손님용 <b>/chat</b> AI 답변과 첫 인사 공지에 즉시 반영됩니다.</p>
+
+    <div class="settings-field">
+      <label>AI 자동 답변 모드</label>
+      <div class="switch-row off">
+        <input id="aiAutoReplyEnabled" type="checkbox" aria-label="전체 AI 자동 답변 켜기/끄기">
+        <label for="aiAutoReplyEnabled" id="aiAutoReplyState" class="switch-state">OFF — 빠른질문만 자동·AI 답변 (자유 질문은 직원 직접 답변)</label>
+      </div>
+      <div class="settings-help">
+        <b>OFF(기본)</b>: 손님이 아래 <b>빠른 질문 버튼</b>을 누르면 기존 규칙·AI 답변이 그대로 나가고, 직접 입력한 <b>자유 질문·사진</b>은 AI를 부르지 않고 <b>[💬 손님 실시간 채팅]</b>에 직원 답변 대기로 올라갑니다.<br>
+        <b>ON</b>: 자유 질문·사진도 모두 기존 AI 자동 답변을 합니다. 스위치를 바꾸면 즉시 저장됩니다.
+      </div>
+    </div>
 
     <div class="settings-field">
       <label for="customInstructions">사장님 추가 안내 지침</label>
@@ -985,8 +1007,25 @@
     box.classList.toggle("hidden", !message);
   }
 
+  function renderAiAutoReplyState(enabled) {
+    const input = $("aiAutoReplyEnabled");
+    if (input) input.checked = !!enabled;
+    const row = input ? input.closest(".switch-row") : null;
+    if (row) {
+      row.classList.toggle("on", !!enabled);
+      row.classList.toggle("off", !enabled);
+    }
+    const label = $("aiAutoReplyState");
+    if (label) {
+      label.textContent = enabled
+        ? "ON — 전체 AI 자동 답변 (자유 질문도 AI가 답변)"
+        : "OFF — 빠른질문만 자동·AI 답변 (자유 질문은 직원 직접 답변)";
+    }
+  }
+
   function applyAISettings(settings) {
     const s = settings || {};
+    renderAiAutoReplyState(!!s.ai_auto_reply_enabled);
     $("customInstructions").value = s.custom_instructions || "";
     $("welcomeNotice").value = s.welcome_notice || "";
     $("quickReplies").value = Array.isArray(s.quick_replies) ? s.quick_replies.join("\n") : "";
@@ -1037,9 +1076,43 @@
   $("customInstructions").addEventListener("input", () => { state.settingsDirty = true; });
   $("welcomeNotice").addEventListener("input", () => { state.settingsDirty = true; });
   $("quickReplies").addEventListener("input", () => { state.settingsDirty = true; });
+  // 🤖 전역 AI 자동 답변 스위치 — 바꾸는 즉시 저장한다 (입력 중인 다른 칸 내용은 건드리지 않는다).
+  $("aiAutoReplyEnabled").addEventListener("change", async () => {
+    const input = $("aiAutoReplyEnabled");
+    const wanted = input.checked;
+    renderAiAutoReplyState(wanted);
+    input.disabled = true;
+    try {
+      const res = await api("/api/admin/ai-settings", {
+        method: "PUT",
+        body: JSON.stringify({ ai_auto_reply_enabled: wanted })
+      });
+      if (res.status === 401) { showLogin("세션이 만료되었습니다. 다시 로그인해 주세요."); return; }
+      if (res.status === 200 && res.data && res.data.ok) {
+        const saved = !!(res.data.settings && res.data.settings.ai_auto_reply_enabled);
+        renderAiAutoReplyState(saved);
+        const msg = saved
+          ? "🤖 ON — 전체 AI 자동 답변으로 전환했어요. 자유 질문·사진도 AI가 답변합니다."
+          : "👨‍⚕️ OFF — 빠른질문만 자동·AI 답변으로 전환했어요. 자유 질문·사진은 직원 답변 대기로 올라갑니다.";
+        showSettingsFeedback("ok", msg);
+        toast(saved ? "🤖 전체 AI 자동 답변 ON" : "👨‍⚕️ 빠른질문만 AI 답변 OFF");
+      } else {
+        renderAiAutoReplyState(!wanted);
+        const msg = (res.data && res.data.error) || "저장하지 못했어요. 잠시 후 다시 시도해 주세요.";
+        showSettingsFeedback("err", "⚠️ " + msg);
+        toast("AI 자동 답변 설정을 저장하지 못했어요.");
+      }
+    } catch (e) {
+      renderAiAutoReplyState(!wanted);
+      showSettingsFeedback("err", "⚠️ 저장하지 못했어요. 잠시 후 다시 시도해 주세요.");
+    } finally {
+      input.disabled = false;
+    }
+  });
   $("saveSettingsBtn").addEventListener("click", () => {
     saveAISettings(
       {
+        ai_auto_reply_enabled: $("aiAutoReplyEnabled").checked,
         custom_instructions: $("customInstructions").value,
         welcome_notice: $("welcomeNotice").value,
         quick_replies: $("quickReplies").value

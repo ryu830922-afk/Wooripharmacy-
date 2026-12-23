@@ -2542,6 +2542,24 @@ def _clean_state(client):
 
 
 @pytest.fixture(autouse=True)
+def _legacy_ai_auto_reply_on(_clean_state):
+    """기존 /api/chat AI 테스트들은 전역 AI 자동 답변 ON 상태(자유 질문도 AI 답변)를 전제로 한다.
+
+    제품 기본값은 OFF(빠른질문만 AI 답변 · 자유 질문은 직원 직접 답변)이므로,
+    전역 스위치 OFF 기본값·동작을 검증하는 테스트는 ai_off_default 픽스처를 함께 요청한다.
+    """
+    server.ai_settings_store.update({"ai_auto_reply_enabled": True})
+    yield
+
+
+@pytest.fixture()
+def ai_off_default():
+    """전역 AI 자동 답변을 제품 기본값(OFF)으로 되돌린다 — 기본값 검증·OFF 동작 테스트용."""
+    server.ai_settings_store.reset()
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _offline_external_http(monkeypatch):
     """오프라인 단위테스트 — 실제 OSRM/Nominatim 로 나가지 않도록 외부 HTTP 호출을 막는다.
 

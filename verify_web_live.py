@@ -222,6 +222,13 @@ def main() -> int:
         admin_html = client.get("/admin")
         check(admin_html.status_code == 200 and "주문판" in admin_html.text and "/api/admin/login" in admin_html.text, "/admin HTML 200")
         check("AI 답변 설정" in admin_html.text and "/api/admin/ai-settings" in admin_html.text and "비우기" in admin_html.text, "/admin HTML 에 ⚙️ AI 답변 설정 폼")
+        check(
+            'id="aiAutoReplyEnabled"' in admin_html.text and 'id="aiAutoReplyState"' in admin_html.text
+            and "OFF — 빠른질문만 자동·AI 답변 (자유 질문은 직원 직접 답변)" in admin_html.text
+            and "ON — 전체 AI 자동 답변 (자유 질문도 AI가 답변)" in admin_html.text
+            and "ai_auto_reply_enabled" in admin_html.text,
+            "/admin HTML 에 AI 자동 답변 전역 스위치(OFF 빠른질문만 / ON 전체 AI)",
+        )
         check('<textarea id="welcomeNotice"' in admin_html.text and 'maxlength="1000"' in admin_html.text, "/admin 첫 인사 공지 여러 줄 입력칸(최대 1,000자)")
         check("google.com/maps/search/?api=1&query=" in admin_html.text and "google.com/maps/dir/?api=1&origin=" in admin_html.text and "약국에서 거리·경로" in admin_html.text, "/admin 주문 주소 → 구글지도 링크·경로 버튼")
         check(
@@ -265,6 +272,12 @@ def main() -> int:
         check("배달 주소 입력 / 지도에서 배달료 확인" in chat_html.text and "show_delivery_fee_button" in chat_html.text and "summary_message" in chat_html.text and "pin-summary" in chat_html.text, "/chat HTML 에 배달료 확인 버튼·50만동 기준 배달료 안내(summary_message) 표시")
         check("배달 받으실 주소나 아파트 이름을 입력하시거나 지도에서 위치를 찍어 주세요!" in chat_html.text and "isDeliveryFeeCheckMessage" in chat_html.text and "openDeliveryFeeAddressPrompt" in chat_html.text, "/chat HTML '배달료 확인' 버튼 → 즉시 주소 안내 말풍선 + 위치 입력 모달")
         check("quick_replies" in chat_html.text and "renderQuickReplies" in chat_html.text and "조제약 원해요" in chat_html.text and "조제약 주문하고 싶어요" not in chat_html.text, "/chat HTML 빠른 질문 버튼 동적 렌더링(기본값 조제약 원해요)")
+        check(
+            "sendMessage(chip.textContent, { quickReply: true })" in chat_html.text
+            and 'body.source = "quick_reply"' in chat_html.text
+            and "ai_auto_reply_enabled" in chat_html.text,
+            "/chat HTML 빠른질문 클릭 시 source=quick_reply 전송 · ai_auto_reply_enabled 반영",
+        )
         check(
             "지금 영업 중 · 배달 " in chat_html.text and "영업 종료 · " in chat_html.text
             and "지금은 영업·배달 가능 시간이 아닙니다. (영업시간: 월~토 08:00~22:00 · 배달 가능 시간: 08:00~21:40 · 일요일 정기휴무)" in chat_html.text
@@ -679,6 +692,7 @@ def main() -> int:
         check("만나서 현금결제" in pay_policy and "배달 시 결제" not in pay_policy, "order_policy 결제수단 계좌이체·만나서 현금결제 2종")
         check(shop.get("welcome_notice") == ai_settings.DEFAULT_WELCOME_NOTICE, "/api/shop 기본 첫 인사 공지 = 기본 공지")
         check(shop.get("quick_replies") == ai_settings.DEFAULT_QUICK_REPLIES, "/api/shop 기본 빠른 질문 버튼 = 기본값")
+        check(shop.get("ai_auto_reply_enabled") is False, "/api/shop 기본 ai_auto_reply_enabled = False (빠른질문만 AI 답변)")
 
         section("3-1. 영업시간 외 주문 차단 (호치민 23:00 고정 서버)")
         night_port = port + 1 if not port_open(port + 1) else port + 2
@@ -730,13 +744,29 @@ def main() -> int:
         section("4. /api/chat (키 없음 → 친절 안내)")
         chat_resp = client.post("/api/chat", json={"messages": [{"role": "user", "content": "지금 영업해요?"}]})
         chat_data = chat_resp.json()
-        check(chat_resp.status_code == 200 and chat_data.get("ok") is False, "/api/chat 200 ok=false")
-        check(chat_data.get("code") == "missing_api_key", "code=missing_api_key")
-        check("ANTHROPIC_API_KEY" in chat_data.get("reply", "") and "Render" in chat_data.get("reply", ""), "안내 문구에 ANTHROPIC_API_KEY·Render 포함")
+        check(chat_resp.status_code == 200 and chat_data.get("ok") is True, "/api/chat 자유 질문(기본 OFF) 200 ok=true")
+        check(chat_data.get("code") == "staff_reply_off", "전역 AI 자동 답변 기본 OFF → 자유 질문은 code=staff_reply_off")
+        check(
+            "문의가 접수되었습니다" in chat_data.get("reply", "") and chat_data.get("ai_auto_reply_enabled") is False
+            and chat_data.get("quick_reply") is False,
+            "기본 OFF 자유 질문 → 고정 직원 안내 문구·AI 자동 답변 OFF 표시",
+        )
         check(chat_data.get("show_delivery_fee_button") is False, "일반 질문 → 배달료 확인 버튼 플래그 false")
         check(chat_data.get("show_severe_symptom_button") is False, "일반 질문(카드 없음) → '증상이 심한 경우' 버튼 플래그 false")
-        fee_chat = client.post("/api/chat", json={"messages": [{"role": "user", "content": "배달비 얼마예요?"}]}).json()
-        check(fee_chat.get("show_delivery_fee_button") is True, "배달비 질문 → 배달료 확인 버튼 플래그 true")
+        q_chat = client.post(
+            "/api/chat",
+            json={"messages": [{"role": "user", "content": "지금 영업해요?"}], "source": "quick_reply"},
+        ).json()
+        check(q_chat.get("ok") is False and q_chat.get("code") == "missing_api_key", "빠른질문(source=quick_reply) → 기존 AI 경로(키 없으면 missing_api_key)")
+        check(
+            "ANTHROPIC_API_KEY" in q_chat.get("reply", "") and "Render" in q_chat.get("reply", ""),
+            "빠른질문 AI 경로 안내 문구에 ANTHROPIC_API_KEY·Render 포함",
+        )
+        fee_chat = client.post(
+            "/api/chat",
+            json={"messages": [{"role": "user", "content": "배달비 얼마예요?"}], "source": "quick_reply"},
+        ).json()
+        check(fee_chat.get("show_delivery_fee_button") is True, "빠른질문 배달비 질문 → 배달료 확인 버튼 플래그 true")
 
         section("5. 실제 배달K 상품으로 주문 생성")
         dk = DeliveryKClient(cache_ttl=45)
@@ -944,7 +974,30 @@ def main() -> int:
         check(client.get("/api/admin/ai-settings").status_code == 401, "로그인 없이 AI 설정 조회 → 401")
         check(client.put("/api/admin/ai-settings", json={"custom_instructions": "x"}).status_code == 401, "로그인 없이 AI 설정 저장 → 401")
         settings0 = admin.get("/api/admin/ai-settings").json()
-        check(settings0.get("ok") is True and settings0["settings"] == {"custom_instructions": "", "welcome_notice": ai_settings.DEFAULT_WELCOME_NOTICE, "quick_replies": ai_settings.DEFAULT_QUICK_REPLIES, "updated_at": ""}, "기본 AI 설정: 지침은 빈 값, 첫 인사 공지는 기본 공지, 빠른 질문은 기본 버튼")
+        check(
+            settings0.get("ok") is True
+            and settings0["settings"] == {
+                "custom_instructions": "",
+                "welcome_notice": ai_settings.DEFAULT_WELCOME_NOTICE,
+                "quick_replies": ai_settings.DEFAULT_QUICK_REPLIES,
+                "ai_auto_reply_enabled": False,
+                "updated_at": "",
+            },
+            "기본 AI 설정: 지침은 빈 값, 첫 인사 공지는 기본 공지, 빠른 질문은 기본 버튼, AI 자동 답변은 OFF",
+        )
+        check(client.get("/api/shop").json().get("ai_auto_reply_enabled") is False, "/api/shop 기본 ai_auto_reply_enabled = False")
+        toggle_on = admin.put("/api/admin/ai-settings", json={"ai_auto_reply_enabled": True})
+        check(
+            toggle_on.status_code == 200 and toggle_on.json()["settings"]["ai_auto_reply_enabled"] is True,
+            "AI 자동 답변 스위치 ON 저장",
+        )
+        check(client.get("/api/shop").json().get("ai_auto_reply_enabled") is True, "/api/shop 에 ai_auto_reply_enabled=True 반영")
+        toggle_off = admin.put("/api/admin/ai-settings", json={"ai_auto_reply_enabled": False})
+        check(
+            toggle_off.status_code == 200 and toggle_off.json()["settings"]["ai_auto_reply_enabled"] is False,
+            "AI 자동 답변 스위치 OFF 저장",
+        )
+        check(admin.put("/api/admin/ai-settings", json={"ai_auto_reply_enabled": "maybe"}).status_code == 400, "AI 자동 답변 잘못된 값 → 400")
         check(client.get("/api/shop").json().get("welcome_notice") == ai_settings.DEFAULT_WELCOME_NOTICE, "/api/shop 기본 welcome_notice = 기본 공지")
         notice_text = "오늘은 저녁 8시에 조기 마감합니다\n- (베트남계좌) SHINHAN BANK 700-027-731495 Ryu yeon wook"
         instruction_text = "오늘 오후 2~4시 임시 휴무입니다\n계좌이체 시 5% 할인"

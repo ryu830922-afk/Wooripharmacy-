@@ -1057,6 +1057,7 @@
   let shopInfo = null;         // {status, hours, delivery, shop, is_open}
   let shopOpen = null;         // 현재 영업 여부 (true 영업 중 / false 영업 종료 / null 아직 모름)
   let welcomeNotice = "";      // /api/shop 이 준 첫 인사 공지 (사장님 설정)
+  let aiAutoReplyEnabled = false; // /api/shop 이 준 전역 AI 자동 답변 스위치 (기본 OFF = 빠른질문만 AI 답변)
   let aiConfigured = true;
   let sending = false;
   let tracker = { orderId: null, token: null, order: null, timer: null, finishedNotified: new Set() };
@@ -2449,9 +2450,10 @@
     sendMessage(age.text);
   }
 
-  async function sendMessage(text) {
+  async function sendMessage(text, options) {
     const message = String(text || "").trim();
     const photo = chatPhoto;
+    const isQuickReply = !!(options && options.quickReply) && !photo;
     if ((!message && !photo) || sending) return;
     if (isDeliveryFeeCheckMessage(message)) { openDeliveryFeeAddressPrompt(message); return; }
     if (isPharmacistConnectMessage(message)) { openPharmacistConnectPrompt(message); return; }
@@ -2471,6 +2473,7 @@
     try {
       const outgoing = history.slice(-24).map((m) => Object.assign({}, m));
       const body = { messages: outgoing, cart: cartSummaryForApi(), session_id: sessionId };
+      if (isQuickReply) body.source = "quick_reply";
       if (photo) {
         // 이번 턴의 마지막 사용자 메시지 본문은 실제 입력 텍스트로 보내고, 사진은 별도 필드로 전달
         outgoing[outgoing.length - 1].content = message || "첨부한 사진을 확인해 주세요.";
@@ -2610,6 +2613,12 @@
     shopInfo = info;
     if (typeof info.welcome_notice === "string") welcomeNotice = info.welcome_notice.trim();
     if (Array.isArray(info.quick_replies)) renderQuickReplies(info.quick_replies);
+    if (typeof info.ai_auto_reply_enabled === "boolean") {
+      // 전역 AI 자동 답변 OFF(기본)면 자유 질문은 직원이 답변하므로 입력창 안내도 맞게 바꾼다.
+      aiAutoReplyEnabled = info.ai_auto_reply_enabled;
+      const input = $("chatInput");
+      if (input) input.placeholder = aiAutoReplyEnabled ? "필요한 약 및 증상 입력해주세요" : "문의 내용이나 필요한 약을 입력해주세요";
+    }
     const resolved = resolveShopOpen(info);
     if (typeof resolved === "boolean") shopOpen = resolved;
     renderShopBadge();
@@ -3634,6 +3643,14 @@
       clearOrderPhoto();
       closeDrawer();
       toast("주문이 접수되었어요 · " + data.order_id);
+      // 💳 계좌이체 주문 자동 안내 — 서버가 채팅 세션에 저장한 메시지(chat_notice)를 즉시 말풍선으로 보여 준다.
+      if (data.chat_notice && data.chat_notice.text) {
+        if (!(typeof data.chat_notice.id === "number" && renderedIds.has(data.chat_notice.id))) {
+          addMessage("assistant", data.chat_notice.text);
+          history.push({ role: "assistant", content: data.chat_notice.text });
+        }
+        rememberServerMessage(data.chat_notice);
+      }
       if (koreanPhone) {
         addMessage("assistant", KOREAN_PHONE_NOTICE_TEXT);
         history.push({ role: "assistant", content: KOREAN_PHONE_NOTICE_TEXT });
@@ -4023,7 +4040,7 @@
   $("photoModal").addEventListener("click", (ev) => { if (ev.target === $("photoModal")) closePhotoModal(); });
   $("quickChips").addEventListener("click", (ev) => {
     const chip = ev.target.closest(".chip");
-    if (chip) sendMessage(chip.textContent);
+    if (chip) sendMessage(chip.textContent, { quickReply: true });
   });
   $("cartBtn").addEventListener("click", openDrawer);
   $("drawerClose").addEventListener("click", closeDrawer);

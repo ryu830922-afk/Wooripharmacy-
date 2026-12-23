@@ -244,6 +244,48 @@ SEVERE_SYMPTOM_BUTTON_MESSAGE = "증상이 심한 경우예요. 말씀드린 증
 # (예전 빠른 질문 "찾으시는 약이 없는 경우"를 직접 입력한 경우도 is_pharmacist_connect_request 가 감지한다)
 PHARMACIST_CONNECT_MESSAGE = "잠시만 기다려주세요. 직원분을 연결해 드리겠습니다."
 
+# 🤖→👨‍⚕️ 전역 AI 자동 답변 OFF(기본값 · 빠른질문만 자동·AI 답변)일 때
+# 자유 질문·사진 메시지에 보내는 고정 안내 (Claude AI 를 호출하지 않는다)
+STAFF_REPLY_OFF_GUIDE_MESSAGE = (
+    "문의가 접수되었습니다. 약국 직원이 확인 후 곧 답변드리겠습니다.\n"
+    "바로 주문하시려면 아래 [📋 전체메뉴보기]를 이용해 주세요."
+)
+
+
+def is_quick_reply_request(
+    payload: Any,
+    last_user_text: Any,
+    quick_replies: Any,
+    *,
+    has_image: bool = False,
+) -> bool:
+    """이번 /api/chat 요청이 /chat 하단 빠른질문(quick reply) 클릭인지 판정한다.
+
+    - 사진이 첨부된 요청은 빠른질문이 아니다.
+    - 요청에 source="quick_reply" 또는 is_quick_reply=True 표시가 있으면 빠른질문으로 인정한다.
+    - 표시가 없어도 현재 설정된 quick_replies 목록(기본 4개 + /admin 편집 항목)과
+      마지막 손님 메시지가 정확히 일치하면(공백 차이만 허용) 빠른질문으로 인정한다.
+    """
+    if has_image:
+        return False
+    text = str(last_user_text or "").strip()
+    if not text:
+        return False
+    if isinstance(payload, dict):
+        source = str(payload.get("source") or "").strip().lower()
+        if source == "quick_reply" or payload.get("is_quick_reply") is True:
+            return True
+    normalized = re.sub(r"\s+", " ", text).strip()
+    if not normalized:
+        return False
+    if isinstance(quick_replies, (list, tuple)):
+        for item in quick_replies:
+            if not isinstance(item, str):
+                continue
+            if re.sub(r"\s+", " ", item).strip() == normalized:
+                return True
+    return False
+
 # 만 3세 미만 영유아의 조제약 문의 안내 멘트 (어린이 일반의약품·조제약 추천 및 조제약 버튼 없음)
 UNDER3_COMPOUNDED_MESSAGE = (
     "저희 약국은 만 3세 이상부터 조제약이 가능하여, 만 3세 미만 아이는 약국에서 조제약이 불가능합니다. "
