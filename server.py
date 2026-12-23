@@ -1937,6 +1937,114 @@ def _notify_admin_arrival_auto_cancel(order: dict) -> None:
     )
 
 
+# ---------------------------------------------------------------------------
+# 📲 손님 주문 진행 잠금화면 Web Push — 준비·배달 출발·기사 도착·5분 경과·자동 취소·배달 완료
+# ---------------------------------------------------------------------------
+
+def _push_order(order_id: str, title: str, body: str, *, url: str = "/chat", tag: str = "") -> dict:
+    """한 주문의 손님 기기 구독(order_push_subscriptions)에 Web Push 발송(백그라운드) — 키가 없으면 안전한 no-op."""
+    try:
+        return web_push.send_order_push(order_store, order_id, title, body, url=url, tag=tag)
+    except Exception as exc:  # noqa: BLE001 - 푸시 실패가 주문·채팅 흐름을 막지 않는다
+        log.warning("손님 Web Push 발송 실패(무시): %s", exc)
+        return {"sent": 0, "failed": 0, "removed": 0, "subscriptions": 0}
+
+
+def _order_push_tag(order_id: str, stage: str) -> str:
+    return f"order:{order_id}:{stage}"
+
+
+def _order_delivering_push_body(order: dict) -> str:
+    """🛵 배달 출발 푸시 본문 — 주문번호 + 기사번호 + 도착예정 시간(있으면)"""
+    order_id = str((order or {}).get("order_id") or "")
+    plate = str((order or {}).get("driver_plate") or "").strip()
+    try:
+        eta_num = int((order or {}).get("eta_minutes"))
+    except (TypeError, ValueError):
+        eta_num = 0
+    parts = [f"기사번호 {plate}" if plate else "기사번호 확인 중"]
+    parts.append(f"도착예정 약 {eta_num}분" if eta_num > 0 else "도착예정 시간은 채팅에서 확인")
+    return f"{order_id} · " + " · ".join(parts)
+
+
+def _notify_order_preparing(order: dict) -> None:
+    order_id = str((order or {}).get("order_id") or "")
+    if not order_id:
+        return
+    _push_order(
+        order_id,
+        "📦 준비중입니다",
+        f"{order_id} 약을 준비하고 있어요.",
+        url="/chat",
+        tag=_order_push_tag(order_id, "preparing"),
+    )
+
+
+def _notify_order_delivering(order: dict) -> None:
+    order_id = str((order or {}).get("order_id") or "")
+    if not order_id:
+        return
+    _push_order(
+        order_id,
+        "🛵 배달이 출발했습니다!",
+        _order_delivering_push_body(order),
+        url="/chat",
+        tag=_order_push_tag(order_id, "delivering"),
+    )
+
+
+def _notify_order_arrived(order: dict) -> None:
+    order_id = str((order or {}).get("order_id") or "")
+    if not order_id:
+        return
+    _push_order(
+        order_id,
+        "🛵 배달기사가 도착했습니다!",
+        f"{order_id} 확인 후 받아 주세요.",
+        url="/chat",
+        tag=_order_push_tag(order_id, "arrived"),
+    )
+
+
+def _notify_order_arrival_5m(order: dict) -> None:
+    order_id = str((order or {}).get("order_id") or "")
+    if not order_id:
+        return
+    _push_order(
+        order_id,
+        "🔔 배달기사 도착 후 5분 경과",
+        "10분 이상 지연 시 배달주문 취소됩니다.",
+        url="/chat",
+        tag=_order_push_tag(order_id, "5m"),
+    )
+
+
+def _notify_order_arrival_auto_cancel(order: dict) -> None:
+    order_id = str((order or {}).get("order_id") or "")
+    if not order_id:
+        return
+    _push_order(
+        order_id,
+        "🚨 10분째 무응답 자동 취소",
+        "재주문 시 배달료 추가 청구됩니다.",
+        url="/chat",
+        tag=_order_push_tag(order_id, "10m"),
+    )
+
+
+def _notify_order_completed(order: dict) -> None:
+    order_id = str((order or {}).get("order_id") or "")
+    if not order_id:
+        return
+    _push_order(
+        order_id,
+        "🎉 배달이 완료되었습니다!",
+        "우리약국을 이용해주셔서 감사합니다.",
+        url="/chat",
+        tag=_order_push_tag(order_id, "completed"),
+    )
+
+
 async def _send_driver_arrived_notice(order: dict) -> bool:
     """기사 도착 알림('배달기사가 도착했습니다.')을 주문의 손님 채팅 세션에 딱 1회 저장한다.
 
@@ -2109,9 +2217,14 @@ async def _send_arrival_escalation_notices(order_id: str) -> dict | None:
             except Exception:  # noqa: BLE001
                 pass
             return None
-    # 🚨 10분 무응답 자동 취소 → 사장님 기기로 잠금화면 푸시
+    # 🔔 5분 무응답 → 손님 기기로 잠금화면 푸시
+    for stage in claimed["stages"]:
+        if stage.get("stage") == "5m":
+            _notify_order_arrival_5m(order)
+    # 🚨 10분 무응답 자동 취소 → 사장님·손님 기기로 잠금화면 푸시
     if claimed.get("auto_cancelled"):
         _notify_admin_arrival_auto_cancel(order)
+        _notify_order_arrival_auto_cancel(order)
     return claimed
 
 
@@ -3585,6 +3698,69 @@ async def api_get_order(request: Request) -> Response:
     return JSONResponse({"ok": True, "order": _public_order(order), "server_time": now_iso()})
 
 
+@mcp.custom_route("/api/push/config", methods=["GET"])
+async def api_push_config(request: Request) -> Response:
+    """📲 손님 잠금화면 푸시 공개 설정 — VAPID 공개키만 내려 준다 (비밀키는 절대 노출하지 않는다).
+
+    응답: {ok: true, configured: bool, public_key: str} — configured=false 면 public_key 는 빈 문자열.
+    """
+    configured = web_push.is_configured()
+    return JSONResponse(
+        {
+            "ok": True,
+            "configured": configured,
+            "public_key": web_push.vapid_public_key() if configured else "",
+            "server_time": now_iso(),
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@mcp.custom_route("/api/orders/{order_id}/push/subscribe", methods=["POST"])
+async def api_order_push_subscribe(request: Request) -> Response:
+    """📲 손님 기기의 주문 진행 Web Push 구독 저장 — {token, endpoint, keys: {p256dh, auth}}.
+
+    주문 생성 시 받은 order_token 이 일치해야만 저장할 수 있다 (없거나 틀리면 404).
+    응답: {ok: true, order_id, subscription, subscription_count}
+    """
+    order_id = request.path_params.get("order_id", "")
+    payload = await _read_json_object(request)
+    if payload is None:
+        return JSONResponse(
+            {"ok": False, "code": "bad_json", "error": "요청 형식이 올바르지 않습니다."}, status_code=400
+        )
+    token = str(payload.get("token") or "").strip() or request.query_params.get("token", "")
+    order = await run_in_threadpool(order_store.get_order, order_id, token=token)
+    if order is None:
+        return JSONResponse(
+            {"ok": False, "code": "not_found", "error": "주문을 찾을 수 없습니다. 주문번호와 토큰을 확인해 주세요."},
+            status_code=404,
+        )
+    endpoint, p256dh, auth = _push_subscription_payload(payload)
+    try:
+        saved = await run_in_threadpool(
+            order_store.save_order_push_subscription,
+            order_id,
+            endpoint,
+            p256dh,
+            auth,
+            request.headers.get("user-agent", ""),
+        )
+    except orders.OrderError as exc:
+        return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
+    subscriptions = await run_in_threadpool(order_store.list_order_push_subscriptions, order_id)
+    return JSONResponse(
+        {
+            "ok": True,
+            "order_id": order_id,
+            "subscription": saved,
+            "subscription_count": len(subscriptions),
+            "server_time": now_iso(),
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 @mcp.custom_route("/api/orders/{order_id}/ack-arrival", methods=["POST"])
 async def api_ack_arrival(request: Request) -> Response:
     """👋 손님 '확인했어요' — 기사 도착 확인 시각 기록 (5분 미응답 경고 해제).
@@ -3934,6 +4110,7 @@ async def api_driver_arrive(request: Request) -> Response:
     chat_notice_sent = False
     if changed:
         chat_notice_sent = await _send_driver_arrived_notice(order)
+        _notify_order_arrived(order)
     return JSONResponse(
         {
             "ok": True,
@@ -4004,6 +4181,7 @@ async def api_driver_complete(request: Request) -> Response:
     thanks_sent = False
     if changed:
         thanks_sent = await _send_order_completion_thanks(order)
+        _notify_order_completed(order)
     return JSONResponse(
         {
             "ok": True,
@@ -4366,14 +4544,17 @@ async def admin_order_status(request: Request) -> Response:
     thanks_sent = False
     if changed and order.get("status") == "completed":
         thanks_sent = await _send_order_completion_thanks(order)
+        _notify_order_completed(order)
     # 📦 사장님이 '준비 중'(preparing)으로 바꿀 때 손님 채팅창에 1회 자동 안내(계좌이체면 캡쳐본 안내 포함)
     preparing_notice_sent = False
     if changed and order.get("status") == "preparing":
         preparing_notice_sent = await _send_preparing_notice(order)
+        _notify_order_preparing(order)
     # 🛵 사장님이 '배달 출발'(delivering)로 바꿀 때 손님 채팅창에 1회 자동 안내(도착 예정 시간 포함/생략)
     delivering_notice_sent = False
     if changed and order.get("status") == "delivering":
         delivering_notice_sent = await _send_delivering_notice(order)
+        _notify_order_delivering(order)
     return JSONResponse(
         {
             "ok": True,
@@ -4445,6 +4626,7 @@ async def admin_order_mark_arrived(request: Request) -> Response:
     chat_notice_sent = False
     if changed:
         chat_notice_sent = await _send_driver_arrived_notice(order)
+        _notify_order_arrived(order)
     return JSONResponse(
         {
             "ok": True,
@@ -4524,6 +4706,7 @@ async def admin_order_ping_arrival(request: Request) -> Response:
     chat_notice_sent = False
     if changed:
         chat_notice_sent = await _send_driver_arrived_notice(order)
+        _notify_order_arrived(order)
     return JSONResponse(
         {
             "ok": True,

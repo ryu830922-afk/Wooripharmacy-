@@ -888,12 +888,16 @@
   }
   #toast.show { opacity: .95; transform: translateX(-50%) translateY(0); }
   /* 🔔 소리·알림 켜기 — 인라인 카드 상단의 작은 버튼 (누르면 오디오 잠금 해제 + 배너 알림 권한 요청 + 테스트 차임) */
-  .sound-alert-row { display: flex; justify-content: flex-start; margin-top: 6px; }
+  .sound-alert-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
   .sound-test-btn {
     border: 1px solid #99d5cc; background: #fff; color: var(--teal-dark);
     border-radius: 999px; padding: 6px 11px; font-size: 11.5px; font-weight: 800; line-height: 1.2;
   }
   .sound-test-btn:active { transform: scale(.97); }
+  /* 📲 도착·진행 잠금화면 알림 받기 버튼 (VAPID Web Push) */
+  .order-push-btn { border-color: #f59e0b; background: #fffbeb; color: #92400e; }
+  .order-push-btn.enabled { border-color: #86efac; background: #dcfce7; color: #166534; }
+  .order-push-ios-hint { margin-top: 6px; font-size: 11.5px; font-weight: 700; color: #475569; line-height: 1.4; }
   /* 🔕 Zalo·카카오톡 인앱 브라우저에서만 보이는 얇은 안내 줄 */
   .inapp-banner {
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -990,6 +994,8 @@
   body.mirror-mode #cartBtn,
   body.mirror-mode #chatPhotoBtn { display: none !important; }
   body.mirror-mode #soundAlertBtn { display: none !important; }
+  body.mirror-mode #orderPushBtn,
+  body.mirror-mode #orderPushIosHint { display: none !important; }
 
   @media (min-width: 720px) {
     .brand h1 { font-size: 17px; }
@@ -1218,7 +1224,9 @@
   </div>
   <div class="sound-alert-row">
     <button id="soundAlertBtn" class="sound-test-btn" type="button" aria-label="소리와 알림 켜기 — 알림음 테스트 및 배너 알림 권한 요청">🔔 소리·알림 켜기</button>
+    <button id="orderPushBtn" class="sound-test-btn order-push-btn hidden" type="button" aria-label="도착과 진행 잠금화면 알림 받기 — 주문 준비·배달 출발·도착 소식을 잠금화면으로 알려줘요">🔔 도착·진행 알림 받기</button>
   </div>
+  <div id="orderPushIosHint" class="order-push-ios-hint hidden" role="note">📱 아이폰은 공유 → 홈 화면에 추가하시면 잠금화면 알림을 받으실 수 있어요.</div>
   <div id="trKoreanPhoneNotice" class="korean-phone-notice hidden" role="note" aria-live="polite"></div>
   <div id="trManualPing" class="tr-manual-ping hidden" role="alert"></div>
   <div id="trSteps" class="steps"></div>
@@ -1677,6 +1685,9 @@
   const WAKE_LOCK_OPT_OUT_KEY = "woori_wake_lock_off_v1";
   let wakeLock = { sentinel: null, requesting: false, userDisabled: false };
   let swRegistration = null;
+  // 📲 손님 주문 진행 잠금화면 알림(VAPID Web Push) — 이 기기에서 켠 주문번호를 기억한다
+  const ORDER_PUSH_KEY = "woori_order_push_order_v1";
+  let orderPush = { busy: false };
   let audioCtx = null;
   // ➕ 약 추가 모드 — 주문 진행 상태 카드의 [약 추가]로 들어가면 주문번호·토큰·주문 스냅샷을 보관한다.
   let addToOrder = null;           // { orderNo, token, order, createdAt }
@@ -5362,6 +5373,126 @@
   function notificationSupported() {
     return typeof window !== "undefined" && "Notification" in window;
   }
+  // 📲 잠금화면 Web Push 지원 여부 · 홈 화면 앱(standalone) 여부
+  function orderPushSupported() {
+    return typeof window !== "undefined" && ("serviceWorker" in navigator) && ("PushManager" in window) && ("Notification" in window);
+  }
+  function isStandaloneMode() {
+    try {
+      if (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) return true;
+      if (navigator.standalone === true) return true;   // iOS 사파리 홈 화면 앱
+    } catch (e) { /* ignore */ }
+    return false;
+  }
+  function orderPushEnabledFor(orderId) {
+    try {
+      return !!orderId && localStorage.getItem(ORDER_PUSH_KEY) === String(orderId);
+    } catch (e) { return false; }
+  }
+  function urlBase64ToUint8Array(base64String) {
+    const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+    const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+    const raw = atob(base64);
+    const out = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+    return out;
+  }
+  // 📲 인라인 카드 상단 '🔔 도착·진행 알림 받기' 버튼 표시/숨김 — 미러 모드·완료/취소 제외, iOS 일반 탭은 1줄 안내
+  function updateOrderPushUi(order) {
+    const btn = $("orderPushBtn");
+    const hint = $("orderPushIosHint");
+    if (!btn || !hint) return;
+    const status = order ? String(order.status || "pending") : "";
+    const active = !!(order && tracker.orderId && tracker.token && status !== "completed" && status !== "cancelled");
+    if (mirror.active || !active) {
+      btn.classList.add("hidden");
+      hint.classList.add("hidden");
+      return;
+    }
+    if (isIOSDevice() && !isStandaloneMode()) {
+      btn.classList.add("hidden");
+      hint.classList.remove("hidden");
+      return;
+    }
+    hint.classList.add("hidden");
+    if (!orderPushSupported()) {
+      btn.classList.add("hidden");
+      return;
+    }
+    btn.classList.remove("hidden");
+    const enabled = orderPushEnabledFor(tracker.orderId);
+    btn.classList.toggle("enabled", enabled);
+    btn.textContent = enabled ? "✅ 잠금화면 알림 켜짐" : "🔔 도착·진행 알림 받기";
+    btn.setAttribute("aria-pressed", enabled ? "true" : "false");
+    btn.disabled = !!orderPush.busy;
+  }
+  async function getOrderPushRegistration() {
+    if (!("serviceWorker" in navigator)) return null;
+    try {
+      const reg = await navigator.serviceWorker.register("/sw.js", { scope: "/" });
+      await navigator.serviceWorker.ready;
+      if (reg) swRegistration = reg;
+      return reg || swRegistration;
+    } catch (e) { return swRegistration || null; }
+  }
+  // 📲 '도착·진행 알림 받기' 클릭 — ① 권한 요청 ② sw.js 등록 ③ /api/push/config 공개키로 pushManager.subscribe ④ /api/orders/{id}/push/subscribe 저장
+  async function handleOrderPushClick() {
+    if (mirror.active || orderPush.busy) return;
+    const orderId = tracker.orderId;
+    const token = tracker.token;
+    if (!orderId || !token) return;
+    if (!orderPushSupported()) { toast("이 브라우저는 잠금화면 알림을 지원하지 않아요."); return; }
+    orderPush.busy = true;
+    updateOrderPushUi(tracker.order);
+    try {
+      // ① 알림 권한 — 사용자 제스처 안에서 가장 먼저 묻는다
+      let perm = notificationPermission();
+      if (perm === "default") perm = await requestNotificationPermissionIfSupported();
+      if (perm !== "granted") {
+        if (perm === "denied") toast("알림이 차단돼 있어요 — 브라우저 주소창의 사이트 설정에서 이 사이트 알림을 허용해 주세요.");
+        else toast("잠금화면 알림을 받으려면 알림 권한을 허용해 주세요.");
+        return;
+      }
+      // ② 서비스 워커 등록
+      const reg = await getOrderPushRegistration();
+      if (!reg || !reg.pushManager) { toast("서비스 워커 푸시를 준비하지 못했어요. 새로고침 후 다시 시도해 주세요."); return; }
+      // ③ VAPID 공개키 받기
+      const cfgResp = await fetch("/api/push/config", { cache: "no-store" });
+      const cfg = await cfgResp.json().catch(() => null);
+      if (!cfgResp.ok || !cfg || !cfg.ok || !cfg.configured || !cfg.public_key) {
+        toast("잠금화면 알림이 아직 준비되지 않았어요. 잠시 후 다시 시도해 주세요.");
+        return;
+      }
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(cfg.public_key)
+        });
+      }
+      // ④ 주문 토큰과 함께 구독 저장
+      const body = sub.toJSON ? sub.toJSON() : { endpoint: sub.endpoint };
+      body.token = token;
+      const resp = await fetch("/api/orders/" + encodeURIComponent(orderId) + "/push/subscribe", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      });
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok || !data || !data.ok) {
+        toast((data && (data.error || data.message)) || "알림 구독을 저장하지 못했어요.");
+        return;
+      }
+      try { localStorage.setItem(ORDER_PUSH_KEY, String(orderId)); } catch (e) { /* ignore */ }
+      toast("🔔 잠금화면 알림이 켜졌어요!\n주문 준비·배달 출발·도착 소식을 잠금화면으로 보내드려요.", 3600);
+    } catch (e) {
+      toast("알림을 켜지 못했어요: " + ((e && e.message) || "브라우저 설정을 확인해 주세요."));
+    } finally {
+      orderPush.busy = false;
+      updateOrderPushUi(tracker.order);
+    }
+  }
   function isIOSDevice() {
     try {
       const ua = String((typeof navigator !== "undefined" && navigator.userAgent) || "");
@@ -6904,6 +7035,7 @@
     syncQuickOrderButtons();
     if (!order) return;
     const status = order.status || "pending";
+    updateOrderPushUi(order);
     const isPickup = order.order_type === "pickup";
     const cancelReason = String(order.cancel_reason || "").trim();
     updateOrderStatusBar(order);
@@ -7552,8 +7684,9 @@
   // 🛡️ 화면 꺼짐 방지 토글 · 👋 도착 확인 · 📋 내 주문 찾기 · 진행 상태 보기(인라인 카드로 스크롤)
   $("wakeLockToggle").addEventListener("click", toggleWakeLock);
   $("trArrivalAckBtn").addEventListener("click", ackDriverArrival);
-  // 🔔 소리·알림 켜기 버튼 · 🛵 주문 진행 상태 팝업 버튼들
+  // 🔔 소리·알림 켜기 버튼 · 📲 도착·진행 잠금화면 알림 받기 버튼 · 🛵 주문 진행 상태 팝업 버튼들
   $("soundAlertBtn").addEventListener("click", handleSoundAlertClick);
+  $("orderPushBtn").addEventListener("click", handleOrderPushClick);
   $("statusPopupAck").addEventListener("click", confirmStatusPopup);
   $("statusPopupClose").addEventListener("click", closeStatusPopup);
   $("osbViewBtn").addEventListener("click", () => {

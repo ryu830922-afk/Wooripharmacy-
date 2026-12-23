@@ -1454,6 +1454,19 @@ CREATE TABLE IF NOT EXISTS admin_push_subscriptions (
 );
 """
 
+# 📲 손님 주문 진행 Web Push — 주문별 손님 기기 구독(브라우저 PushSubscription) 저장소.
+_ORDER_PUSH_SUBSCRIPTIONS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS order_push_subscriptions (
+    endpoint TEXT PRIMARY KEY,
+    order_id TEXT NOT NULL,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    user_agent TEXT DEFAULT '',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_order_push_order ON order_push_subscriptions(order_id);
+"""
+
 # 이미 있던 orders.db 에도 배달 위치·거리·사유 열을 더한다 (ALTER TABLE 마이그레이션).
 _ORDER_EXTRA_COLUMNS: tuple[tuple[str, str], ...] = (
     ("delivery_lat", "REAL"),
@@ -1566,6 +1579,8 @@ class OrderStore:
                 conn.execute(f"ALTER TABLE blocked_customers ADD COLUMN {column} {ddl}")
         # 📲 잠금화면 Web Push 구독 표 — 이 기능이 생기기 전 DB 에는 없으므로 없으면 만든다.
         conn.executescript(_PUSH_SUBSCRIPTIONS_SCHEMA)
+        # 📲 손님 주문 진행 Web Push 구독 표 — 이 기능이 생기기 전 DB 에는 없으므로 없으면 만든다.
+        conn.executescript(_ORDER_PUSH_SUBSCRIPTIONS_SCHEMA)
         # 기사 위치 공유 토큰이 비어 있는 기존 주문에도 토큰을 발급해 둔다.
         legacy_rows = conn.execute(
             "SELECT order_id FROM orders WHERE driver_token IS NULL OR driver_token = ''"
@@ -3342,4 +3357,95 @@ class OrderStore:
                 "SELECT * FROM admin_push_subscriptions ORDER BY created_at DESC, rowid DESC"
             ).fetchall()
             return [self._push_row(row) for row in rows]
+
+    # -- 📲 잠금화면 Web Push — 손님 주문 진행 알림 구독 ------------------------------
+
+    @staticmethod
+    def _order_push_row(row: sqlite3.Row) -> dict:
+        return {
+            "endpoint": row["endpoint"] or "",
+            "order_id": row["order_id"] or "",
+            "p256dh": row["p256dh"] or "",
+            "auth": row["auth"] or "",
+            "user_agent": (row["user_agent"] or "") if "user_agent" in row.keys() else "",
+            "created_at": row["created_at"] or "",
+        }
+
+    def save_order_push_subscription(
+        self,
+        order_id: Any,
+        endpoint: Any,
+        p256dh: Any,
+        auth: Any,
+        user_agent: Any = "",
+        *,
+        now: datetime | None = None,
+    ) -> dict:
+        """📲 손님 기기의 주문 진행 Web Push 구독을 저장한다 (같은 endpoint 면 주문·키를 갱신).
+
+        endpoint 는 https://… , p256dh·auth 는 빈 값이 아닌 문자열이어야 한다.
+        """
+        clean_order_id = str(order_id or "").strip()
+        if not clean_order_id:
+            raise OrderError("주문번호가 필요합니다.", code="invalid_subscription", status_code=400)
+        clean_endpoint = str(endpoint or "").strip()
+        if not re.match(r"^https?://", clean_endpoint) or len(clean_endpoint) < 12:
+            raise OrderError(
+                "푸시 구독 주소(endpoint) 형식이 올바르지 않습니다.", code="invalid_subscription", status_code=400
+            )
+        clean_p256dh = str(p256dh or "").strip()
+        clean_auth = str(auth or "").strip()
+        if not clean_p256dh or not clean_auth:
+            raise OrderError(
+                "푸시 구독 키(p256dh·auth)가 필요합니다.", code="invalid_subscription", status_code=400
+            )
+        clean_ua = str(user_agent or "").strip()[:300]
+        at = now_vn(now)
+        with self._lock:
+            conn = self._db()
+            with conn:
+                conn.execute(
+                    """
+                    INSERT INTO order_push_subscriptions (endpoint, order_id, p256dh, auth, user_agent, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(endpoint) DO UPDATE SET
+                        order_id = excluded.order_id,
+                        p256dh = excluded.p256dh,
+                        auth = excluded.auth,
+                        user_agent = excluded.user_agent,
+                        created_at = excluded.created_at
+                    """,
+                    (clean_endpoint, clean_order_id, clean_p256dh, clean_auth, clean_ua, at),
+                )
+            row = conn.execute(
+                "SELECT * FROM order_push_subscriptions WHERE endpoint = ?", (clean_endpoint,)
+            ).fetchone()
+            return self._order_push_row(row)
+
+    def delete_order_push_subscription(self, endpoint: Any) -> bool:
+        """📲 손님 기기 Web Push 구독을 지운다 — 실제로 지워졌으면 True."""
+        clean_endpoint = str(endpoint or "").strip()
+        if not clean_endpoint:
+            return False
+        with self._lock:
+            conn = self._db()
+            with conn:
+                cur = conn.execute(
+                    "DELETE FROM order_push_subscriptions WHERE endpoint = ?", (clean_endpoint,)
+                )
+            return cur.rowcount > 0
+
+    def list_order_push_subscriptions(self, order_id: Any) -> list[dict]:
+        """📲 한 주문의 손님 기기 Web Push 구독 목록 (최신순)."""
+        clean_order_id = str(order_id or "").strip()
+        if not clean_order_id:
+            return []
+        with self._lock:
+            conn = self._db()
+            rows = conn.execute(
+                "SELECT * FROM order_push_subscriptions WHERE order_id = ? "
+                "ORDER BY created_at DESC, rowid DESC",
+                (clean_order_id,),
+            ).fetchall()
+            return [self._order_push_row(row) for row in rows]
 

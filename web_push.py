@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""📲 잠금화면 Web Push (VAPID) — 사장님 기기에 새 주문·새 손님 문의·자동 취소 알림.
+"""📲 잠금화면 Web Push (VAPID) — 사장님 기기에 새 주문·새 손님 문의·자동 취소 알림,
+손님 기기에 주문 진행(준비·배달 출발·도착·5분 경과·자동 취소·완료) 알림.
 
 환경변수:
     VAPID_PUBLIC_KEY   — 브라우저 pushManager.subscribe(applicationServerKey) 에 쓰는 공개키 (Base64 URL)
@@ -169,6 +170,65 @@ def send_admin_push(
             threading.Thread(target=_run, name="woori-web-push", daemon=True).start()
         except Exception as exc:  # noqa: BLE001
             log.warning("web push 백그라운드 발송을 시작하지 못했습니다(무시): %s", exc)
+        return summary
+    _run()
+    return summary
+
+
+def send_order_push(
+    store: Any,
+    order_id: str,
+    title: str,
+    body: str,
+    url: str = "/chat",
+    tag: str = "",
+    *,
+    background: bool = True,
+    timeout: int = 10,
+) -> dict[str, int]:
+    """📲 한 주문의 손님 구독(order_push_subscriptions)에 진행 푸시를 보낸다.
+
+    - 기본(background=True): 백그라운드 스레드로 발송 — 요청 응답을 늦추지 않는다.
+    - 만료(404/410) 구독은 store.delete_order_push_subscription(endpoint) 로 자동 삭제한다.
+    - VAPID 키가 없으면 조용히 no-op — {"sent": 0, "failed": 0, "removed": 0, "subscriptions": 0}.
+    """
+    summary = {"sent": 0, "failed": 0, "removed": 0, "subscriptions": 0}
+    if not is_configured():
+        return summary
+    clean_order_id = str(order_id or "").strip()
+    if not clean_order_id:
+        return summary
+    try:
+        subscriptions = store.list_order_push_subscriptions(clean_order_id)
+    except Exception as exc:  # noqa: BLE001 - 구독 조회 실패로 주문 흐름을 막지 않는다
+        log.warning("손님 web push 구독 목록 조회 실패(무시): %s", exc)
+        return summary
+    summary["subscriptions"] = len(subscriptions)
+    if not subscriptions:
+        return summary
+    payload = build_payload(title, body, url, tag)
+
+    def _run() -> None:
+        for sub in subscriptions:
+            ok, expired, status = send_to_subscription(sub, payload, timeout=timeout)
+            if ok:
+                summary["sent"] += 1
+                continue
+            summary["failed"] += 1
+            if expired:
+                endpoint = str(sub.get("endpoint") or "")
+                try:
+                    store.delete_order_push_subscription(endpoint)
+                    summary["removed"] += 1
+                    log.info("만료된 손님 푸시 구독을 삭제했어요(%s): %s", status, endpoint[:80])
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("만료된 손님 푸시 구독 삭제 실패(무시): %s", exc)
+
+    if background:
+        try:
+            threading.Thread(target=_run, name="woori-order-web-push", daemon=True).start()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("손님 web push 백그라운드 발송을 시작하지 못했습니다(무시): %s", exc)
         return summary
     _run()
     return summary
