@@ -289,7 +289,7 @@
     border: 1px solid rgba(255,255,255,.35); background: #fff;
   }
   .photo-modal {
-    position: fixed; inset: 0; z-index: 80; background: rgba(15,23,42,.82);
+    position: fixed; inset: 0; z-index: 110; background: rgba(15,23,42,.82);
     display: flex; align-items: center; justify-content: center; padding: 16px;
   }
   .photo-modal img { max-width: 100%; max-height: 86dvh; border-radius: 14px; background: #fff; }
@@ -929,6 +929,11 @@
   }
   .arrival-popup-state.acked { border-color: #86efac; background: #dcfce7; color: #166534; }
   .arrival-popup-desc { font-size: 14.5px; font-weight: 700; color: #1e293b; line-height: 1.45; margin-bottom: 16px; word-break: keep-all; }
+  /* 📷 도착 팝업 안 도착 위치 사진 — 팝업이 화면을 덮고 있어도 사진을 바로 보여 준다 (탭하면 크게 보기) */
+  .arrival-popup-photo { display: block; width: 100%; max-height: 230px; object-fit: cover; border-radius: 12px; border: 1px solid #99d5cc; background: #fff; cursor: zoom-in; margin: 0 auto 6px; }
+  .arrival-popup-photo-hint { font-size: 11.5px; font-weight: 800; color: #0f766e; margin: 0 0 12px; }
+  /* 📷 도착 안내 말풍선 말 도착 위치 사진 — 채팅 맨 아래에서 바로 보이고 탭하면 크게 보기 */
+  .chat-arrival-photo { display: block; max-width: 240px; width: 100%; max-height: 200px; object-fit: cover; border-radius: 12px; margin: 6px 0 4px; cursor: zoom-in; border: 1px solid #99d5cc; background: #fff; }
   .arrival-popup-ack {
     width: 100%; border: none; border-radius: 14px; padding: 15px 12px;
     background: #0f766e; color: #fff; font-size: 17px; font-weight: 900;
@@ -1482,6 +1487,8 @@
     <div id="statusPopupTitle" class="arrival-popup-title">🛵 배달기사가 도착했습니다!</div>
     <div id="statusPopupState" class="arrival-popup-state hidden" role="status">⏳ 확인 전</div>
     <div id="statusPopupDesc" class="arrival-popup-desc">기사님이 도착했어요 · 1층에서 받아 주세요</div>
+    <img id="statusPopupPhoto" class="arrival-popup-photo hidden" alt="배달기사 도착 위치 사진">
+    <div id="statusPopupPhotoHint" class="arrival-popup-photo-hint hidden">📷 도착 위치 사진 (눌러서 크게 보기)</div>
     <button id="statusPopupAck" class="arrival-popup-ack" type="button">✅ 확인했습니다</button>
     <button id="statusPopupClose" class="arrival-popup-close" type="button">닫기</button>
   </div>
@@ -6028,7 +6035,7 @@
       const plate = String(o.driver_plate || "").trim();
       const eta = Number(o.eta_minutes || 0) || 0;
       if (plate) parts.push("🛵 기사 오토바이: " + plate);
-      if (eta > 0) parts.push("도착 예정: 약 " + eta + "분");
+      if (eta > 0) parts.push("도착 예정: 약 " + eta + "분" + (o.eta_arrival_hhmm ? " (" + o.eta_arrival_hhmm + " 도착 예정)" : ""));
       return parts.length ? parts.join("\n") : preset.desc;
     }
     if ((kind === "arrived" || kind === "manual") && String(o.handoff_type || "") === "leave_at_door") {
@@ -6073,6 +6080,8 @@
     modal.classList.remove("hidden");
     // 👋 팝업의 도착 확인 상태 배지 — 확인 전(주황) / 확인 완료(초록)
     syncStatusPopupAckState();
+    // 📷 팝업에 도착 위치 사진 — 도착 팝업이 사진을 가리지 않는다 (사진이 늦게 올라와도 renderTracker 폴링으로 바로 표시)
+    syncStatusPopupPhoto();
     // 🔔 사장님 주문판처럼 팝업이 뜰 때마다 같은 제목·본문으로 브라우저(잠금화면) 알림도 함께 띄운다
     //    (Notification.permission === "granted" 일 때만 · 권한 없으면 showBrowserNotification 안에서 조용히 스킵)
     showBrowserNotification(titleText, descText, statusPopupNotificationTag(kind, order));
@@ -6081,6 +6090,7 @@
     statusPopup.open = false;
     const modal = $("statusPopupModal");
     if (modal) modal.classList.add("hidden");
+    syncStatusPopupPhoto();
     stopUrgentAlarm();   // 🔕 팝업을 닫으면(닫기 버튼·바깥 탭·Esc) 울고 있던 3초 긴급 알람도 즉시 멈춘다
   }
   // 🎉 배달 완료 3초 뒤 감사 종료 화면 — 타이머 · 표시 · 숨김 · 새 주문하기
@@ -6432,6 +6442,63 @@
       pending: "⏳ 확인 전",
       done: "✅ 확인 완료" + (ackHhmm ? " (" + ackHhmm + ")" : "")
     };
+  }
+
+  // 🛵 도착 위치 사진 URL — 기사님이 올린 data URL(JPEG·PNG·WEBP·GIF)만 허용한다
+  function arrivalPhotoUrlOf(order) {
+    const raw = String((order && order.driver_arrival_photo_data_url) || "").trim();
+    return /^data:image\/(jpeg|png|webp|gif);base64,/i.test(raw) ? raw : "";
+  }
+
+  // 📷 #statusPopupModal(기사 도착·수동 도착 알림·5/7분)에 도착 위치 사진을 보여 준다
+  //    도착 팝업이 화면을 덮고 있어도 사진이 바로 보이고, 사진이 팝업 뒤에 올라와도 폴링으로 즉시 뜬다.
+  function syncStatusPopupPhoto() {
+    const modal = $("statusPopupModal");
+    const img = $("statusPopupPhoto");
+    const hint = $("statusPopupPhotoHint");
+    if (!img) return;
+    const kind = String(statusPopup.kind || "");
+    const showKinds = ["arrived", "manual", "5m", "7m", "completed"];
+    const visible = !!(modal && statusPopup.open && !modal.classList.contains("hidden"));
+    const photoUrl = visible && showKinds.indexOf(kind) >= 0 ? arrivalPhotoUrlOf(tracker.order) : "";
+    if (photoUrl) {
+      img.onerror = () => {
+        img.classList.add("hidden");
+        if (hint) hint.classList.add("hidden");
+      };
+      if (img.getAttribute("src") !== photoUrl) img.src = photoUrl;
+      img.classList.remove("hidden");
+      if (hint) hint.classList.remove("hidden");
+    } else {
+      img.classList.add("hidden");
+      img.removeAttribute("src");
+      if (hint) hint.classList.add("hidden");
+    }
+  }
+
+  // 📷 도착 안내 말풍선('배달기사가 도착했습니다')에 도착 위치 사진을 붙인다 — 카드가 화면 밖이어도 채팅 맨 아래에서 바로 보인다
+  function syncArrivalChatPhoto(order) {
+    const photoUrl = arrivalPhotoUrlOf(order);
+    const bubbles = document.querySelectorAll("#chatList .msg.assistant .bubble");
+    let target = null;
+    for (let i = bubbles.length - 1; i >= 0; i--) {
+      if (String(bubbles[i].textContent || "").indexOf("배달기사가 도착했습니다") >= 0) { target = bubbles[i]; break; }
+    }
+    if (!target) return;
+    let img = target.querySelector("img.chat-arrival-photo");
+    if (!photoUrl) {
+      if (img) img.remove();
+      return;
+    }
+    if (!img) {
+      img = document.createElement("img");
+      img.className = "chat-arrival-photo";
+      img.alt = "배달기사 도착 위치 사진 (눌러서 크게 보기)";
+      img.addEventListener("click", () => openPhotoModal(img.getAttribute("src") || ""));
+      img.onerror = () => { img.style.display = "none"; };
+      target.appendChild(img);
+    }
+    if (img.getAttribute("src") !== photoUrl) img.src = photoUrl;
   }
 
   // 🔔 #statusPopupModal 이 열려 있을 때 — 도착 확인 상태 배지(확인 전 / 확인 완료)와 [확인했습니다] 버튼을 즉시 맞춘다
@@ -7547,12 +7614,15 @@
 
     $("trMeta").textContent = (mirror.active ? "👁 사장님 미러 보기 · 3초마다 자동으로 새로고침" : "5초마다 자동으로 새로고침돼요") + (trackerCheckedAt ? " · 마지막 확인 " + trackerCheckedAt.slice(11) : "") + " · 주문 시각 " + String(order.created_at || "").replace("T", " ").slice(0, 16);
     updateTrackerArrival(order);
+    syncArrivalChatPhoto(order);
     updateTrackerTracking(order);
     updateAdminControls(order);
     // 👋 말풍선 [확인했습니다] 버튼도 현재 주문의 도착 확인 상태와 맞춘다
     syncArrivalAckButtons();
     // 👋 열려 있는 상태 팝업(#statusPopupModal)의 확인 전 / 확인 완료 배지도 즉시 맞춘다
     syncStatusPopupAckState();
+    // 📷 열려 있는 도착 팝업의 도착 위치 사진도 즉시 맞춘다 (사진이 늦게 올라와도 다음 폴링에 바로 뜬다)
+    syncStatusPopupPhoto();
   }
 
   // 채팅창 위 얇은 고정 상태 바 — 진행 중인 주문이 있을 때만 보이고, 누르면 인라인 카드로 스크롤한다
@@ -7583,8 +7653,7 @@
     const box = $("trDriverArrival");
     if (!box) return;
     const arrivedAt = String((order && order.driver_arrived_at) || "").trim();
-    const rawPhoto = String((order && order.driver_arrival_photo_data_url) || "").trim();
-    const photoUrl = /^data:image\/(jpeg|png|webp|gif);base64,/i.test(rawPhoto) ? rawPhoto : "";
+    const photoUrl = arrivalPhotoUrlOf(order);
     if (!arrivedAt && !photoUrl) {
       box.classList.add("hidden");
       box.classList.remove("urgent");
@@ -7597,12 +7666,20 @@
     const img = $("trDriverArrivalPhoto");
     const photoHint = $("trDriverArrivalPhotoHint");
     if (photoUrl) {
-      if (img.getAttribute("src") !== photoUrl) img.src = photoUrl;
-      img.classList.remove("hidden");
-      if (photoHint) photoHint.classList.remove("hidden");
+      if (img) {
+        img.onerror = () => {
+          img.classList.add("hidden");
+          if (photoHint) photoHint.classList.add("hidden");
+        };
+        if (img.getAttribute("src") !== photoUrl) img.src = photoUrl;
+        img.classList.remove("hidden");
+        if (photoHint) photoHint.classList.remove("hidden");
+      }
     } else {
-      img.classList.add("hidden");
-      img.removeAttribute("src");
+      if (img) {
+        img.classList.add("hidden");
+        img.removeAttribute("src");
+      }
       if (photoHint) photoHint.classList.add("hidden");
     }
     // 👋 도착 확인('확인했어요') · 🚨 기사 도착 후 5분 미응답 빨간 경고
@@ -7856,6 +7933,23 @@
   }
 
   // ---- 🛵 배달 출발 · 도착 예정 시간(분) 확인 모달 (사장님 전용) ----
+  // 🕒 배달 도착 예정 시각(HH:MM) — 지금 + 도착 예정 시간(분), 베트남 현지시간(Asia/Ho_Chi_Minh) 기준
+  function etaArrivalHhmmText(minutes) {
+    const n = Number(minutes);
+    if (!Number.isInteger(n) || n < 1 || n > 600) return "";
+    const d = new Date(Date.now() + n * 60000);
+    try {
+      return d.toLocaleTimeString("en-GB", { timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    } catch (e) {
+      const vn = new Date(d.getTime() + 7 * 3600000);
+      return String(vn.getUTCHours()).padStart(2, "0") + ":" + String(vn.getUTCMinutes()).padStart(2, "0");
+    }
+  }
+  function deliverEtaPreviewText(minutes) {
+    const eta = Number(minutes);
+    const hhmm = etaArrivalHhmmText(eta);
+    return "약 " + eta + "분" + (hhmm ? " (" + hhmm + " 도착 예정)" : "");
+  }
   function renderDeliverEtaPlateChips(plates, selected) {
     const box = $("deliverEtaPlateChips");
     if (!box) return;
@@ -7928,7 +8022,7 @@
         if (eta && !input.value) {
           input.value = String(eta);
           const km = data.distance_km != null ? Number(data.distance_km) : null;
-          $("deliverEtaHint").textContent = "자동 측정: 약 " + eta + "분" + (km != null ? " · " + km.toFixed(1) + "km" : "") + " (수정할 수 있어요)";
+          $("deliverEtaHint").textContent = "자동 측정: " + deliverEtaPreviewText(eta) + (km != null ? " · " + km.toFixed(1) + "km" : "") + " (수정할 수 있어요)";
         } else if (!input.value) {
           $("deliverEtaHint").textContent = "자동 측정에 실패했어요. 도착 예정 시간(분)을 직접 입력해 주세요. (비워 두면 시간 없이 출발 안내만 발송)";
         }
@@ -8059,6 +8153,11 @@
   // 🛵 도착 위치 사진을 누르면 크게 보기
   $("trDriverArrivalPhoto").addEventListener("click", () => {
     const img = $("trDriverArrivalPhoto");
+    openPhotoModal(img ? img.getAttribute("src") || "" : "");
+  });
+  // 📷 도착 팝업 안 도착 위치 사진도 누르면 크게 보기
+  $("statusPopupPhoto").addEventListener("click", () => {
+    const img = $("statusPopupPhoto");
     openPhotoModal(img ? img.getAttribute("src") || "" : "");
   });
   $("quickChips").addEventListener("click", (ev) => {
@@ -8203,6 +8302,15 @@
   $("deliverEtaModal").addEventListener("click", (ev) => { if (ev.target === $("deliverEtaModal")) closeDeliverEtaModal(); });
   $("deliverEtaInput").addEventListener("keydown", (ev) => {
     if (ev.key === "Enter" && !ev.isComposing) { ev.preventDefault(); confirmDeliverEtaModal(); }
+  });
+  // 🕒 도착 예정 시간(분)을 직접 수정하면 도착 예정 시각(HH:MM) 미리보기도 바로 맞춘다
+  $("deliverEtaInput").addEventListener("input", () => {
+    if (!deliverEta.orderId) return;
+    const raw = String($("deliverEtaInput").value || "").trim();
+    const n = Number(raw);
+    if (raw && Number.isInteger(n) && n >= 1 && n <= 600) {
+      $("deliverEtaHint").textContent = "도착 예정: " + deliverEtaPreviewText(n);
+    }
   });
   // 🛵 배달 출발 모달의 직접 입력 — 클릭 선택 강조를 해제한다
   $("deliverEtaPlateInput").addEventListener("input", () => {

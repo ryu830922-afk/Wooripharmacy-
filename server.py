@@ -1741,6 +1741,8 @@ def _public_order(order: dict) -> dict:
         public["driver_lat"] = None
         public["driver_lng"] = None
         public["driver_updated_at"] = ""
+    # 🕒 배달 도착 예정 시각(HH:MM) — 출발 시각(departed_at) + 도착 예정 시간(분), 호치민 현지시간
+    public["eta_arrival_hhmm"] = orders.order_eta_arrival_hhmm(public)
     return public
 
 
@@ -1777,6 +1779,8 @@ def _admin_order(order: dict) -> dict:
     token = str(item.get("driver_token") or "")
     order_id = str(item.get("order_id") or "")
     item["driver_share_path"] = f"/driver/{order_id}?token={token}" if token else ""
+    # 🕒 배달 도착 예정 시각(HH:MM) — 출발 시각(departed_at) + 도착 예정 시간(분), 호치민 현지시간
+    item["eta_arrival_hhmm"] = orders.order_eta_arrival_hhmm(item)
     try:
         item["customer_blocked"] = bool(order_store.is_customer_blocked(item.get("phone")))
     except Exception:  # noqa: BLE001 - 차단 조회를 못 해도 주문 목록은 내려준다
@@ -1963,7 +1967,11 @@ def _order_delivering_push_body(order: dict) -> str:
     except (TypeError, ValueError):
         eta_num = 0
     parts = [f"기사번호 {plate}" if plate else "기사번호 확인 중"]
-    parts.append(f"도착예정 약 {eta_num}분" if eta_num > 0 else "도착예정 시간은 채팅에서 확인")
+    if eta_num > 0:
+        hhmm = orders.eta_arrival_hhmm(eta_num, (order or {}).get("departed_at"))
+        parts.append(f"도착예정 약 {eta_num}분" + (f" ({hhmm} 도착 예정)" if hhmm else ""))
+    else:
+        parts.append("도착예정 시간은 채팅에서 확인")
     return f"{order_id} · " + " · ".join(parts)
 
 
@@ -2147,8 +2155,10 @@ async def _send_preparing_notice(order: dict) -> bool:
 async def _send_delivering_notice(order: dict) -> bool:
     """'배달 출발'(delivering) 전환 안내를 손님 채팅 세션에 1회만 저장한다.
 
-    도착 예정 시간(eta_minutes)이 있으면 "도착 예정 시간: 약 N분" 줄을 넣고, 없으면(측정 실패·레거시)
-    그 줄 없이 출발 + 교통·날씨 지연 안내만 보낸다. delivering_notice_sent 플래그로 원자적으로 1회만 발송한다.
+    도착 예정 시간(eta_minutes)이 있으면 "도착 예정 시간: 약 N분 (HH:MM 도착 예정)" 줄을 넣고,
+    없으면(측정 실패·레거시) 그 줄 없이 출발 + 교통·날씨 지연 안내만 보낸다.
+    도착 시각은 출발 시각(departed_at) 기준 호치민 현지시간으로 계산한다.
+    delivering_notice_sent 플래그로 원자적으로 1회만 발송한다.
     """
     session_id = str(order.get("session_id") or "")
     order_id = str(order.get("order_id") or "")
@@ -2166,7 +2176,9 @@ async def _send_delivering_notice(order: dict) -> bool:
             chat_session_store.append_message,
             session_id,
             "assistant",
-            orders.delivering_chat_notice(order.get("eta_minutes"), order.get("driver_plate")),
+            orders.delivering_chat_notice(
+                order.get("eta_minutes"), order.get("driver_plate"), order.get("departed_at")
+            ),
         )
         return True
     except Exception as exc:  # noqa: BLE001 - 저장 실패 시 표시를 되돌려 다음에 다시 보낼 수 있게 한다
@@ -3707,7 +3719,10 @@ async def api_get_order(request: Request) -> Response:
             {"ok": False, "code": "not_found", "error": "주문을 찾을 수 없습니다. 주문번호와 토큰을 확인해 주세요."},
             status_code=404,
         )
-    return JSONResponse({"ok": True, "order": _public_order(order), "server_time": now_iso()})
+    return JSONResponse(
+        {"ok": True, "order": _public_order(order), "server_time": now_iso()},
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @mcp.custom_route("/api/push/config", methods=["GET"])

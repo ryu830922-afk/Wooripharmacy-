@@ -194,15 +194,18 @@ def test_delivering_with_eta_and_driver_plate_sends_exact_notice(client, tmp_sto
 
     stored = tmp_store.get_order(order_id)
     assert stored["driver_plate"] == "65HA-06273"
+    assert stored["departed_at"] != ""
+    hhmm = orders_mod.eta_arrival_hhmm(30, stored["departed_at"])
 
-    # 손님 주문 조회(_public_order)에도 driver_plate 가 내려온다
+    # 손님 주문 조회(_public_order)에도 driver_plate·도착 예정 시각이 내려온다
     polled = client.get(f"/api/orders/{order_id}", params={"token": token}).json()["order"]
     assert polled["status"] == "delivering"
     assert polled["driver_plate"] == "65HA-06273"
+    assert polled["eta_arrival_hhmm"] == hhmm
 
     expected = (
         "🛵 배달이 출발했습니다!\n"
-        "도착 예정 시간: 약 30분\n"
+        f"도착 예정 시간: 약 30분 ({hhmm} 도착 예정)\n"
         "기사오토바이 번호 65HA-06273입니다.\n"
         + NOTICE_TAIL
     )
@@ -250,8 +253,10 @@ def test_delivering_without_driver_plate_omits_plate_line(client, tmp_store, stu
     r = client.post(f"/api/admin/orders/{order_id}/status", json=payload)
     assert r.status_code == 200, r.text
     assert r.json()["order"]["driver_plate"] == ""
+    stored = tmp_store.get_order(order_id)
+    hhmm = orders_mod.eta_arrival_hhmm(20, stored["departed_at"])
 
-    expected = "🛵 배달이 출발했습니다!\n도착 예정 시간: 약 20분\n" + NOTICE_TAIL
+    expected = f"🛵 배달이 출발했습니다!\n도착 예정 시간: 약 20분 ({hhmm} 도착 예정)\n" + NOTICE_TAIL
     msgs = _session_messages(client, sid)
     assert msgs[-1]["text"] == expected
     assert all("기사오토바이" not in m["text"] for m in msgs)
@@ -277,22 +282,25 @@ def test_delivering_rejects_too_long_driver_plate(client, tmp_store, stub_dk):
 
 
 def test_delivering_chat_notice_helper_with_plate_combinations():
-    assert orders_mod.delivering_chat_notice(30, "65HA-06273") == (
-        "🛵 배달이 출발했습니다!\n도착 예정 시간: 약 30분\n"
+    departed = "2026-12-23T21:34:00+07:00"
+    assert orders_mod.delivering_chat_notice(30, "65HA-06273", departed) == (
+        "🛵 배달이 출발했습니다!\n도착 예정 시간: 약 30분 (22:04 도착 예정)\n"
         "기사오토바이 번호 65HA-06273입니다.\n" + NOTICE_TAIL
     )
     assert orders_mod.delivering_chat_notice(None, "65HA-06273") == (
         "🛵 배달이 출발했습니다!\n기사오토바이 번호 65HA-06273입니다.\n" + NOTICE_TAIL
     )
-    # 기존 호출(위치 인자 1개)과 100% 호환 — 번호가 없으면 그 줄을 뺀다
-    assert orders_mod.delivering_chat_notice(30) == (
-        "🛵 배달이 출발했습니다!\n도착 예정 시간: 약 30분\n" + NOTICE_TAIL
+    # 기존 호출(위치 인자 1개)과 호환 — 출발 시각이 없으면 현재 시각 기준으로 HH:MM 을 붙이고, 번호가 없으면 그 줄을 뺀다
+    one_arg = orders_mod.delivering_chat_notice(30)
+    assert re.fullmatch(
+        r"🛵 배달이 출발했습니다!\n도착 예정 시간: 약 30분 \(\d{2}:\d{2} 도착 예정\)\n" + re.escape(NOTICE_TAIL),
+        one_arg,
     )
     assert orders_mod.delivering_chat_notice(None) == "🛵 배달이 출발했습니다!\n" + NOTICE_TAIL
-    assert orders_mod.delivering_chat_notice(30, "") == (
-        "🛵 배달이 출발했습니다!\n도착 예정 시간: 약 30분\n" + NOTICE_TAIL
+    assert orders_mod.delivering_chat_notice(30, "", departed) == (
+        "🛵 배달이 출발했습니다!\n도착 예정 시간: 약 30분 (22:04 도착 예정)\n" + NOTICE_TAIL
     )
-    assert "기사오토바이" not in orders_mod.delivering_chat_notice(30, "   ")
+    assert "기사오토바이" not in orders_mod.delivering_chat_notice(30, "   ", departed)
 
 
 def test_driver_plate_and_arrival_ack_flow_end_to_end(client, tmp_store, stub_dk):

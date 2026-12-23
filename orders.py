@@ -164,7 +164,8 @@ def preparing_chat_notice(payment_method: Any) -> str:
 #  없으면 그 줄을 각각 빼고 보낸다)
 DELIVERING_CHAT_NOTICE_WITH_ETA_TEMPLATE = (
     "🛵 배달이 출발했습니다!\n"
-    "도착 예정 시간: 약 {eta_minutes}분\n"
+    # 🕒 연욱님 요청(2026-12-23): 도착 예정 시간(분) 옆에 계산된 실제 도착 시각(HH:MM) 표시
+    "도착 예정 시간: 약 {eta_minutes}분 ({eta_hhmm} 도착 예정)\n"
     "교통 및 날씨 상황에 따라 도착예정 시간보다 늦게 도착 할 수 있습니다. 배달기사가 도착 후 도착메세지 보내드리면 확인 후 내려오시기 바랍니다."
 )
 DELIVERING_CHAT_NOTICE_WITHOUT_ETA = (
@@ -188,14 +189,62 @@ def driver_plate_chat_notice(driver_plate: Any) -> str:
     return DRIVER_PLATE_CHAT_NOTICE_TEMPLATE.format(driver_plate=plate)
 
 
-def delivering_chat_notice(eta_minutes: Any = None, driver_plate: Any = None) -> str:
-    """'배달 출발' 전환 안내 — 도착 예정 시간(분)·기사 오토바이 번호가 있으면 각 줄을 넣고, 없으면 뺀다."""
+def eta_arrival_hhmm(eta_minutes: Any, departed_at: Any = "", now: datetime | None = None) -> str:
+    """🕒 배달 도착 예정 시각(HH:MM) — 출발 시각(departed_at) + 도착 예정 시간(분)을 호치민 현지시간으로 계산.
+
+    - departed_at 이 비었거나 해석할 수 없으면 now(기본 현재 호치민 시각) 기준
+    - 자정을 넘어가면 다음날 시각으로 자연스럽게 넘어간다 (예: 23:50 + 30분 → 00:20)
+    - 도착 예정 시간이 없거나 잘못됐으면 빈 문자열
+    """
+    try:
+        minutes = clean_eta_minutes(eta_minutes)
+    except OrderError:
+        minutes = None
+    if minutes is None:
+        return ""
+    base = _parse_iso_dt(departed_at)
+    if base is None:
+        base = now or datetime.now(VN_TZ)
+        if base.tzinfo is None:
+            base = base.replace(tzinfo=VN_TZ)
+        base = base.astimezone(VN_TZ)
+    return (base + timedelta(minutes=minutes)).strftime("%H:%M")
+
+
+def order_eta_arrival_hhmm(order: Any) -> str:
+    """주문 dict 의 배달 도착 예정 시각(HH:MM) — 출발 시각(departed_at)이 기록된 주문만 계산한다."""
+    if not isinstance(order, dict):
+        return ""
+    departed_at = order.get("departed_at")
+    if _parse_iso_dt(departed_at) is None:
+        return ""
+    try:
+        minutes = clean_eta_minutes(order.get("eta_minutes"))
+    except OrderError:
+        return ""
+    if minutes is None:
+        return ""
+    return eta_arrival_hhmm(minutes, departed_at)
+
+
+def delivering_chat_notice(
+    eta_minutes: Any = None,
+    driver_plate: Any = None,
+    departed_at: Any = "",
+    now: datetime | None = None,
+) -> str:
+    """'배달 출발' 전환 안내 — 도착 예정 시간(분)·기사 오토바이 번호가 있으면 각 줄을 넣고, 없으면 뺀다.
+
+    도착 예정 시간이 있으면 출발 시각(departed_at, 없으면 현재 시각) 기준 호치민 현지시간 HH:MM 을
+    '도착 예정 시간: 약 {eta_minutes}분 ({eta_hhmm} 도착 예정)' 형식으로 함께 붙인다.
+    """
     try:
         minutes = clean_eta_minutes(eta_minutes)
     except OrderError:
         minutes = None
     if minutes is not None:
-        text = DELIVERING_CHAT_NOTICE_WITH_ETA_TEMPLATE.format(eta_minutes=minutes)
+        hhmm = eta_arrival_hhmm(minutes, departed_at, now)
+        text = DELIVERING_CHAT_NOTICE_WITH_ETA_TEMPLATE.format(eta_minutes=minutes, eta_hhmm=hhmm)
     else:
         text = DELIVERING_CHAT_NOTICE_WITHOUT_ETA
     try:
@@ -1436,6 +1485,7 @@ CREATE TABLE IF NOT EXISTS orders (
     delivering_notice_sent INTEGER NOT NULL DEFAULT 0,
     eta_minutes INTEGER,
     driver_plate TEXT NOT NULL DEFAULT '',
+    departed_at TEXT NOT NULL DEFAULT '',
     tracking_url TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -1530,6 +1580,7 @@ _ORDER_EXTRA_COLUMNS: tuple[tuple[str, str], ...] = (
     ("delivering_notice_sent", "INTEGER NOT NULL DEFAULT 0"),
     ("eta_minutes", "INTEGER"),
     ("driver_plate", "TEXT NOT NULL DEFAULT ''"),
+    ("departed_at", "TEXT NOT NULL DEFAULT ''"),
 )
 
 # blocked_customers 표에 차단 이유 메모(reason) 열이 없는 예전 DB 도 안전하게 올린다.
@@ -1872,6 +1923,7 @@ class OrderStore:
                 else None
             ),
             "driver_plate": (row["driver_plate"] or "") if "driver_plate" in row.keys() else "",
+            "departed_at": (row["departed_at"] or "") if "departed_at" in row.keys() else "",
             "tracking_url": (row["tracking_url"] or "") if "tracking_url" in row.keys() else "",
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
@@ -3018,7 +3070,7 @@ class OrderStore:
         cancelled 로 바꿀 때 reason('무응답' / '재고소진')을 주면 orders.cancel_reason 과
         order_events.note 에 함께 저장하고 이력 라벨을 '취소 (사유)'로 남긴다.
         delivering 으로 바꿀 때 eta_minutes(양의 정수, 선택)·driver_plate(기사 오토바이 번호, 선택)를
-        주면 orders.eta_minutes·orders.driver_plate 에 저장한다.
+        주면 orders.eta_minutes·orders.driver_plate 에 저장하고, 출발 시각 departed_at 도 함께 기록한다.
         """
         code = normalize_status(new_status)
         cancel_reason = ""
@@ -3065,8 +3117,8 @@ class OrderStore:
                 else:
                     if code == "delivering":
                         conn.execute(
-                            "UPDATE orders SET status = ?, updated_at = ?, eta_minutes = ?, driver_plate = ? WHERE order_id = ?",
-                            (code, at, eta_value, plate_value, order_id),
+                            "UPDATE orders SET status = ?, updated_at = ?, eta_minutes = ?, driver_plate = ?, departed_at = ? WHERE order_id = ?",
+                            (code, at, eta_value, plate_value, at, order_id),
                         )
                     else:
                         conn.execute(

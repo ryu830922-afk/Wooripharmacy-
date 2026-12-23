@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import re
 import urllib.parse
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -13,11 +14,18 @@ import pytest
 import delivery_fee
 import orders as orders_mod
 
-ETA_WITH_30 = (
-    "🛵 배달이 출발했습니다!\n"
-    "도착 예정 시간: 약 30분\n"
-    "교통 및 날씨 상황에 따라 도착예정 시간보다 늦게 도착 할 수 있습니다. 배달기사가 도착 후 도착메세지 보내드리면 확인 후 내려오시기 바랍니다."
-)
+VN_TZ = timezone(timedelta(hours=7))
+
+
+def eta_with_minutes(minutes: int, hhmm: str) -> str:
+    return (
+        "🛵 배달이 출발했습니다!\n"
+        f"도착 예정 시간: 약 {minutes}분 ({hhmm} 도착 예정)\n"
+        "교통 및 날씨 상황에 따라 도착예정 시간보다 늦게 도착 할 수 있습니다. 배달기사가 도착 후 도착메세지 보내드리면 확인 후 내려오시기 바랍니다."
+    )
+
+
+ETA_WITH_30 = eta_with_minutes(30, "22:04")
 ETA_WITHOUT_TIME = (
     "🛵 배달이 출발했습니다!\n"
     "교통 및 날씨 상황에 따라 도착예정 시간보다 늦게 도착 할 수 있습니다. 배달기사가 도착 후 도착메세지 보내드리면 확인 후 내려오시기 바랍니다."
@@ -298,31 +306,40 @@ def test_delivering_with_eta_stores_eta_and_sends_customer_notice_once(client, t
     stored = tmp_store.get_order(order_id)
     assert stored["eta_minutes"] == 30
     assert stored["delivering_notice_sent"] is True
+    # 🕒 출발 시각(departed_at)이 기록되고, 도착 예정 시각(HH:MM)이 출발 시각 + 30분으로 계산된다
+    assert stored["departed_at"] != ""
+    assert body["order"]["departed_at"] == stored["departed_at"]
+    expected_hhmm = orders_mod.eta_arrival_hhmm(30, stored["departed_at"])
+    assert re.fullmatch(r"\d{2}:\d{2}", expected_hhmm)
+    assert body["order"]["eta_arrival_hhmm"] == expected_hhmm
+    expected = eta_with_minutes(30, expected_hhmm)
 
-    # 손님 주문 조회(_public_order)에도 eta_minutes 가 있고, 내부 발송 플래그는 빠진다
+    # 손님 주문 조회(_public_order)에도 eta_minutes·도착 예정 시각이 있고, 내부 발송 플래그는 빠진다
     polled = client.get(f"/api/orders/{order_id}", params={"token": token}).json()["order"]
     assert polled["status"] == "delivering"
     assert polled["eta_minutes"] == 30
+    assert polled["eta_arrival_hhmm"] == expected_hhmm
     assert "delivering_notice_sent" not in polled
     assert "preparing_notice_sent" not in polled
 
-    # 손님 채팅 세션 — 도착 예정 시간 포함 정확한 문구 1회
+    # 손님 채팅 세션 — 도착 예정 시간(분) + 계산된 도착 시각(HH:MM) 포함 정확한 문구 1회
     msgs = _session_messages(client, sid)
-    delivering_notices = [m for m in msgs if m["text"] == ETA_WITH_30]
+    delivering_notices = [m for m in msgs if m["text"] == expected]
     assert len(delivering_notices) == 1
     assert delivering_notices[0]["role"] == "assistant"
-    assert "도착 예정 시간: 약 30분" in delivering_notices[0]["text"]
+    assert f"도착 예정 시간: 약 30분 ({expected_hhmm} 도착 예정)" in delivering_notices[0]["text"]
     assert "교통 및 날씨 상황에 따라 도착예정 시간보다 늦게 도착 할 수 있습니다." in delivering_notices[0]["text"]
     assert "배달기사가 도착 후 도착메세지 보내드리면 확인 후 내려오시기 바랍니다." in delivering_notices[0]["text"]
-    assert msgs[-1]["text"] == ETA_WITH_30
+    assert msgs[-1]["text"] == expected
 
-    # 같은 주문에 배달 출발을 다시 눌러도(이미 배달 출발) 중복 발송 없음
+    # 같은 주문에 배달 출발을 다시 눌러도(이미 배달 출발) 중복 발송 없음 · 출발 시각 유지
     again = client.post(f"/api/admin/orders/{order_id}/status", json={"status": "delivering", "eta_minutes": 30})
     assert again.status_code == 200
     assert again.json()["changed"] is False
     assert again.json()["delivering_notice_sent"] is False
-    assert len([m for m in _session_messages(client, sid) if m["text"] == ETA_WITH_30]) == 1
+    assert len([m for m in _session_messages(client, sid) if m["text"] == expected]) == 1
     assert tmp_store.get_order(order_id)["eta_minutes"] == 30
+    assert tmp_store.get_order(order_id)["departed_at"] == stored["departed_at"]
 
 
 @pytest.mark.parametrize("eta_value", [None, ""])
@@ -398,8 +415,10 @@ def test_pickup_order_cannot_go_delivering(client, tmp_store, stub_dk):
 
 
 def test_delivering_chat_notice_text_helper():
-    assert orders_mod.delivering_chat_notice(30) == ETA_WITH_30
-    assert orders_mod.delivering_chat_notice("30") == ETA_WITH_30
+    departed = "2026-12-23T21:34:00+07:00"
+    assert orders_mod.delivering_chat_notice(30, None, departed) == ETA_WITH_30
+    assert orders_mod.delivering_chat_notice("30", None, departed) == ETA_WITH_30
+    assert orders_mod.delivering_chat_notice(30, departed_at=departed) == ETA_WITH_30
     assert orders_mod.delivering_chat_notice(None) == ETA_WITHOUT_TIME
     assert orders_mod.delivering_chat_notice("") == ETA_WITHOUT_TIME
     assert orders_mod.delivering_chat_notice("bad") == ETA_WITHOUT_TIME
@@ -467,3 +486,94 @@ def test_inline_js_parses_with_esprima(name):
     assert scripts
     for src in scripts:
         esprima.parseScript(src)
+
+
+# ---------------------------------------------------------------------------
+# 4. 🕒 도착 예정 시각(HH:MM) 자동 계산 — 출발 시각 + eta_minutes (Asia/Ho_Chi_Minh)
+# ---------------------------------------------------------------------------
+
+def test_eta_arrival_hhmm_normal_case():
+    assert orders_mod.eta_arrival_hhmm(30, "2026-12-23T21:34:00+07:00") == "22:04"
+    assert orders_mod.eta_arrival_hhmm("30", "2026-12-23T09:05:00+07:00") == "09:35"
+    # 초가 붙어 있어도 HH:MM 으로 자른다
+    assert orders_mod.eta_arrival_hhmm(1, "2026-12-23T23:58:59+07:00") == "23:59"
+
+
+def test_eta_arrival_hhmm_rolls_over_midnight():
+    assert orders_mod.eta_arrival_hhmm(30, "2026-12-23T23:50:00+07:00") == "00:20"
+    assert orders_mod.eta_arrival_hhmm(90, "2026-12-23T23:59:00+07:00") == "01:29"
+    assert orders_mod.eta_arrival_hhmm(600, "2026-12-23T22:00:00+07:00") == "08:00"
+    assert orders_mod.eta_arrival_hhmm(1, "2026-12-23T23:59:59+07:00") == "00:00"
+
+
+def test_eta_arrival_hhmm_converts_other_timezones_to_vietnam_time():
+    # UTC 15:34 = 호치민 22:34 (UTC+7) → +30분 = 23:04
+    assert orders_mod.eta_arrival_hhmm(30, "2026-12-23T15:34:00+00:00") == "23:04"
+    # Z 표기·한국 시간(UTC+9)도 호치민 시간으로 바꿔 계산한다
+    assert orders_mod.eta_arrival_hhmm(30, "2026-12-23T15:34:00Z") == "23:04"
+    assert orders_mod.eta_arrival_hhmm(30, "2026-12-24T00:34:00+09:00") == "23:04"
+    # 자정을 넘겨 다음날로
+    assert orders_mod.eta_arrival_hhmm(30, "2026-12-23T16:50:00+00:00") == "00:20"
+
+
+def test_eta_arrival_hhmm_falls_back_to_now_when_departed_at_missing():
+    fixed_now = datetime(2026, 12, 23, 21, 34, 0, tzinfo=VN_TZ)
+    assert orders_mod.eta_arrival_hhmm(30, "", fixed_now) == "22:04"
+    assert orders_mod.eta_arrival_hhmm(30, None, fixed_now) == "22:04"
+    assert orders_mod.eta_arrival_hhmm(30, "not-a-date", fixed_now) == "22:04"
+    # 시간대 없는 naive 시각은 호치민(UTC+7)으로 본다
+    assert orders_mod.eta_arrival_hhmm(30, "", datetime(2026, 12, 23, 23, 50)) == "00:20"
+    # now 가 다른 시간대여도 호치민 시간으로 바꿔 계산
+    utc_now = datetime(2026, 12, 23, 15, 34, 0, tzinfo=timezone.utc)
+    assert orders_mod.eta_arrival_hhmm(30, "", utc_now) == "23:04"
+
+
+def test_eta_arrival_hhmm_empty_for_invalid_or_missing_eta():
+    departed = "2026-12-23T21:34:00+07:00"
+    assert orders_mod.eta_arrival_hhmm(None, departed) == ""
+    assert orders_mod.eta_arrival_hhmm("", departed) == ""
+    assert orders_mod.eta_arrival_hhmm(0, departed) == ""
+    assert orders_mod.eta_arrival_hhmm(-5, departed) == ""
+    assert orders_mod.eta_arrival_hhmm(601, departed) == ""
+    assert orders_mod.eta_arrival_hhmm("bad", departed) == ""
+    assert orders_mod.eta_arrival_hhmm(True, departed) == ""
+
+
+def test_order_eta_arrival_hhmm_requires_departed_at():
+    assert orders_mod.order_eta_arrival_hhmm(
+        {"eta_minutes": 30, "departed_at": "2026-12-23T21:34:00+07:00"}
+    ) == "22:04"
+    assert orders_mod.order_eta_arrival_hhmm({"eta_minutes": 30, "departed_at": ""}) == ""
+    assert orders_mod.order_eta_arrival_hhmm(
+        {"eta_minutes": None, "departed_at": "2026-12-23T21:34:00+07:00"}
+    ) == ""
+    assert orders_mod.order_eta_arrival_hhmm({}) == ""
+    assert orders_mod.order_eta_arrival_hhmm(None) == ""
+
+
+def test_delivering_chat_notice_midnight_with_plate_line_preserved():
+    text = orders_mod.delivering_chat_notice(30, "65HA-06273", "2026-12-23T23:50:00+07:00")
+    assert text == (
+        "🛵 배달이 출발했습니다!\n"
+        "도착 예정 시간: 약 30분 (00:20 도착 예정)\n"
+        "기사오토바이 번호 65HA-06273입니다.\n"
+        "교통 및 날씨 상황에 따라 도착예정 시간보다 늦게 도착 할 수 있습니다. 배달기사가 도착 후 도착메세지 보내드리면 확인 후 내려오시기 바랍니다."
+    )
+    # 도착 예정 시간이 없으면 예전처럼 도착 예정 시간 줄 없이 오토바이 번호 줄만 남는다
+    text_no_eta = orders_mod.delivering_chat_notice(None, "65HA-06273", "2026-12-23T23:50:00+07:00")
+    assert "도착 예정 시간" not in text_no_eta
+    assert "기사오토바이 번호 65HA-06273입니다.\n" in text_no_eta
+
+
+def test_admin_and_chat_deliver_eta_modal_preview_shows_hhmm(client):
+    for path in ("/admin", "/chat"):
+        html = client.get(path).text
+        assert "function etaArrivalHhmmText(minutes)" in html
+        assert "function deliverEtaPreviewText(minutes)" in html
+        assert '" (수정할 수 있어요)"' in html
+        assert '"도착 예정: " + deliverEtaPreviewText(n)' in html
+        assert 'timeZone: "Asia/Ho_Chi_Minh"' in html
+    chat = client.get("/chat").text
+    desc = chat[chat.index("function statusPopupDescFor(kind, order) {"):chat.index("function showStatusPopup(opts) {")]
+    assert 'o.eta_arrival_hhmm' in desc
+    assert '"도착 예정: 약 " + eta + "분" + (o.eta_arrival_hhmm ? " (" + o.eta_arrival_hhmm + " 도착 예정)" : "")' in desc

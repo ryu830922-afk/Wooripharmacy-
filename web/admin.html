@@ -3897,6 +3897,23 @@
   }
 
   // ---- 🛵 배달 출발 · 도착 예정 시간(분) 확인 모달 (사장님 전용) ----
+  // 🕒 배달 도착 예정 시각(HH:MM) — 지금 + 도착 예정 시간(분), 베트남 현지시간(Asia/Ho_Chi_Minh) 기준
+  function etaArrivalHhmmText(minutes) {
+    const n = Number(minutes);
+    if (!Number.isInteger(n) || n < 1 || n > 600) return "";
+    const d = new Date(Date.now() + n * 60000);
+    try {
+      return d.toLocaleTimeString("en-GB", { timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    } catch (e) {
+      const vn = new Date(d.getTime() + 7 * 3600000);
+      return String(vn.getUTCHours()).padStart(2, "0") + ":" + String(vn.getUTCMinutes()).padStart(2, "0");
+    }
+  }
+  function deliverEtaPreviewText(minutes) {
+    const eta = Number(minutes);
+    const hhmm = etaArrivalHhmmText(eta);
+    return "약 " + eta + "분" + (hhmm ? " (" + hhmm + " 도착 예정)" : "");
+  }
   function openDeliverEtaModal(order) {
     const modal = $("deliverEtaModal");
     if (!modal || !order) return;
@@ -3934,7 +3951,7 @@
         if (eta && !input.value) {
           input.value = String(eta);
           const km = data.distance_km != null ? Number(data.distance_km) : null;
-          $("deliverEtaHint").textContent = "자동 측정: 약 " + eta + "분" + (km != null ? " · " + km.toFixed(1) + "km" : "") + " (수정할 수 있어요)";
+          $("deliverEtaHint").textContent = "자동 측정: " + deliverEtaPreviewText(eta) + (km != null ? " · " + km.toFixed(1) + "km" : "") + " (수정할 수 있어요)";
         } else if (!input.value) {
           $("deliverEtaHint").textContent = "자동 측정에 실패했어요. 도착 예정 시간(분)을 직접 입력해 주세요. (비워 두면 시간 없이 출발 안내만 발송)";
         }
@@ -4426,6 +4443,15 @@
   $("deliverEtaModal").addEventListener("click", (ev) => { if (ev.target === $("deliverEtaModal")) closeDeliverEtaModal(); });
   $("deliverEtaInput").addEventListener("keydown", (ev) => {
     if (ev.key === "Enter" && !ev.isComposing) { ev.preventDefault(); confirmDeliverEtaModal(); }
+  });
+  // 🕒 도착 예정 시간(분)을 직접 수정하면 도착 예정 시각(HH:MM) 미리보기도 바로 맞춘다
+  $("deliverEtaInput").addEventListener("input", () => {
+    if (!state.deliverEta.orderId) return;
+    const raw = String($("deliverEtaInput").value || "").trim();
+    const n = Number(raw);
+    if (raw && Number.isInteger(n) && n >= 1 && n <= 600) {
+      $("deliverEtaHint").textContent = "도착 예정: " + deliverEtaPreviewText(n);
+    }
   });
   // 🛵 배달 출발 모달의 직접 입력 — 클릭 선택 강조를 해제한다
   $("deliverEtaPlateInput").addEventListener("input", () => {
