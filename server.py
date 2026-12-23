@@ -2494,12 +2494,19 @@ async def api_chat(request: Request) -> Response:
                     "server_time": now_iso(),
                 }
                 if already_waiting:
-                    # 이미 직원 답변 대기 중이면 같은 긴 안내를 매 메시지마다 반복하지 않는다.
+                    # 이미 직원 답변 대기 중이어도 무응답으로 두지 않는다 —
+                    # 긴 안내문은 반복하지 않고 짧은 접수 안내를 반드시 보내고 저장한다.
+                    saved_waiting = await run_in_threadpool(
+                        chat_session_store.append_message,
+                        session_id,
+                        "assistant",
+                        ai_chat.STAFF_WAITING_ACK_MESSAGE,
+                    )
                     base_response.update({
                         "code": "staff_waiting",
-                        "reply": "",
+                        "reply": ai_chat.STAFF_WAITING_ACK_MESSAGE,
                         "skip_ai_reply": True,
-                        "assistant_message_id": None,
+                        "assistant_message_id": saved_waiting["id"],
                     })
                     return JSONResponse(base_response)
                 saved_guide = await run_in_threadpool(

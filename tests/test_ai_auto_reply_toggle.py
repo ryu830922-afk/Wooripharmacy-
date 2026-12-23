@@ -251,14 +251,21 @@ def test_off_second_free_text_does_not_repeat_guide(client, ai_off_default, inst
     assert second["ok"] is True
     assert second["code"] == "staff_waiting"
     assert second["skip_ai_reply"] is True
-    assert second["reply"] == ""
+    # 2026-12-23 사장님 지시 — 이미 직원 대기 중이어도 무응답(reply="")으로 두지 않는다.
+    assert second["reply"] == ai_chat.STAFF_WAITING_ACK_MESSAGE
+    assert second["reply"] == "약국 직원이 확인 후 답변드리겠습니다."
     assert second["needs_staff"] is True
-    assert isinstance(second["user_message_id"], int) and second["assistant_message_id"] is None
+    assert isinstance(second["user_message_id"], int) and isinstance(second["assistant_message_id"], int)
     assert fake.messages.calls == []
 
     msgs = client.get(f"/api/chat/session/{sid}/messages", params={"after_id": 0}).json()["messages"]
-    assert [m["text"] for m in msgs] == ["두통약 추천해줘", ai_chat.STAFF_REPLY_OFF_GUIDE_MESSAGE, "배도 아파요"]
-    assert [m["role"] for m in msgs] == ["user", "assistant", "user"]
+    assert [m["text"] for m in msgs] == [
+        "두통약 추천해줘",
+        ai_chat.STAFF_REPLY_OFF_GUIDE_MESSAGE,
+        "배도 아파요",
+        ai_chat.STAFF_WAITING_ACK_MESSAGE,
+    ]
+    assert [m["role"] for m in msgs] == ["user", "assistant", "user", "assistant"]
     session = server.chat_session_store.get_session(sid)
     assert session["needs_staff"] is True and session["unread_by_staff"] == 2
 
@@ -343,9 +350,10 @@ def test_off_default_quick_reply_text_without_source_flag_is_recognized(client, 
 
 
 def test_off_removed_quick_reply_text_goes_to_staff_when_no_source_flag(client, ai_off_default, install_fake, stub_dk):
-    """기본 목록에서 빠진 '조제약 원해요'는 source 표시 없이 입력하면 OFF 자유질문 → 직원 답변 대기로 간다."""
+    """기본 목록에서 빠진 '약추천 (증상말씀해주세요)'은 source 표시 없이 입력하면 OFF 자유질문 → 직원 답변 대기로 간다.
+    ('조제약 원해요'는 2026-12-23부터 조제약 카테고리 안내를 먼저 응답한다)"""
     fake = install_fake([])
-    data = client.post("/api/chat", json=_user_msg("조제약 원해요")).json()
+    data = client.post("/api/chat", json=_user_msg("약추천 (증상말씀해주세요)")).json()
     assert data["ok"] is True
     assert data["code"] == "staff_reply_off"
     assert data["quick_reply"] is False
@@ -601,3 +609,110 @@ def test_chat_html_shows_order_chat_notice(client):
     assert "data.chat_notice && data.chat_notice.text" in html
     assert "rememberServerMessage(data.chat_notice);" in html
     assert "addMessage(\"assistant\", data.chat_notice.text);" in html
+
+
+# ---------------------------------------------------------------------------
+# OFF 자유질문 연속 시나리오 — 알러지약 → 백초시럽 → 모르는 문의(첫 직원 대기)
+#   → 조제약(카테고리 안내) → 모르는 문의(2차 직원 대기) — 절대 무응답으로 두지 않는다 (2026-12-23)
+# ---------------------------------------------------------------------------
+
+class _ScenarioDeliveryK:
+    """한 세션에서 알러지약·백초시럽·조제약·모르는 문의를 연속 검증하는 스텁."""
+
+    shop_id = "7537"
+    cache_ttl = 45.0
+
+    def __init__(self) -> None:
+        self.calls: list[tuple] = []
+        self.items = [
+            {"id": "1", "name": "탁센 400 이부프로펜(진통해열소염제)", "category_name": "진통해열/소염제", "status": "판매중", "description": ""},
+            {"id": "2", "name": "시로제노 1박스 10캡슐 알러지약", "category_name": "코감기약/알러지비염/알러지약/코세척제", "status": "판매중", "description": "알레르기성 비염"},
+            {"id": "3", "name": "지르텍 Zyrtec 10mg 1박스 10정", "category_name": "코감기약/알러지비염/알러지약/코세척제", "status": "판매중", "description": ""},
+            {"id": "4", "name": "백초시럽 1박스 10포", "category_name": "기침,가래 목 감기약", "status": "판매중", "description": ""},
+        ]
+
+    def search_products(self, query, limit=10, *, with_description=True):
+        self.calls.append(("search_products", query, limit))
+        q = str(query or "").lower().replace(" ", "")
+        if not q:
+            return {"items": []}
+        out = []
+        for item in self.items:
+            name = item["name"].lower().replace(" ", "")
+            tokens = [tok for tok in str(query or "").lower().split() if len(tok) >= 2]
+            if q in name or any(tok in name for tok in tokens):
+                out.append(dict(item))
+        return {"items": out[:limit]}
+
+    def get_product_detail(self, product_id):
+        self.calls.append(("get_product_detail", product_id))
+        for item in self.items:
+            if str(item["id"]) == str(product_id):
+                return dict(item)
+        return None
+
+    def get_categories(self):
+        self.calls.append(("get_categories",))
+        return {"categories": [
+            {"id": "1", "name": "증상별15세이상성인조제약(전문의약품)", "is_hidden": False},
+            {"id": "52909", "name": "어린이조제약(만3세이상~만15세미만)", "is_hidden": False},
+        ]}
+
+
+def test_off_sequence_allergy_backcho_unknown_compounded_never_silent(client, ai_off_default, install_fake, monkeypatch):
+    fake = install_fake([])
+    dk = _ScenarioDeliveryK()
+    monkeypatch.setattr(server, "client", dk)
+    sid = "auto-off-seq-0001"
+
+    # 1) 알러지약 → 시로제노·지르텍 카테고리 안내 (자동 응답 · 직원 대기 아님)
+    r1 = client.post("/api/chat", json=_user_msg("알러지약", session_id=sid)).json()
+    assert r1["code"] == "medicine_lookup_found" and r1["needs_staff"] is False
+    assert "시로제노" in r1["reply"] and "지르텍" in r1["reply"]
+    assert server.chat_session_store.get_session(sid)["needs_staff"] is False
+
+    # 2) 백초시럽 → 약 이름 조회 자동 안내
+    r2 = client.post("/api/chat", json=_user_msg("백초시럽", session_id=sid)).json()
+    assert r2["code"] == "medicine_lookup_found" and r2["needs_staff"] is False
+    assert "기침,가래 목 감기약" in r2["reply"]
+
+    # 3) 모르는 문의(코로나 키트) → 첫 직원 대기: 기존 긴 안내
+    r3 = client.post("/api/chat", json=_user_msg("코로나 키트", session_id=sid)).json()
+    assert r3["code"] == "staff_reply_off"
+    assert r3["reply"] == ai_chat.STAFF_REPLY_OFF_GUIDE_MESSAGE
+    assert r3["needs_staff"] is True
+
+    # 4) 조제약 → 직원 대기 중이어도 카테고리 안내가 우선 응답 (직원 대기로 빠지지 않는다)
+    r4 = client.post("/api/chat", json=_user_msg("조제약", session_id=sid)).json()
+    assert r4["code"] == "medicine_lookup_found"
+    assert r4["reply"] == "전체메뉴에 카테고리 증상별15세이상성인조제약(전문의약품)에서 보시고 해당 증상 조제약으로 주문하시면 됩니다."
+    assert r4["needs_staff"] is False
+
+    # 5) 이미 직원 대기 중인데 또 모르는 문의 → 무응답이 아니라 짧은 접수 안내를 반드시 보낸다
+    r5 = client.post("/api/chat", json=_user_msg("독감 키트", session_id=sid)).json()
+    assert r5["code"] == "staff_waiting"
+    assert r5["reply"] == "약국 직원이 확인 후 답변드리겠습니다."
+    assert r5["reply"] != ""
+    assert r5["skip_ai_reply"] is True
+    assert r5["needs_staff"] is True
+    assert isinstance(r5["assistant_message_id"], int)
+    assert fake.messages.calls == []
+
+    msgs = client.get(f"/api/chat/session/{sid}/messages", params={"after_id": 0}).json()["messages"]
+    assert msgs[-2]["role"] == "user" and msgs[-2]["text"] == "독감 키트"
+    assert msgs[-1]["role"] == "assistant" and msgs[-1]["text"] == "약국 직원이 확인 후 답변드리겠습니다."
+
+    # 6) 직원 직접 답변(staff_takeover) 중에는 자동 응답이 끼어들지 않는다 (기존 유지)
+    server.chat_session_store.set_staff_takeover(sid, True)
+    r6 = client.post("/api/chat", json=_user_msg("코로나 키트", session_id=sid)).json()
+    assert r6["code"] == "staff_takeover"
+    assert r6["reply"] == ""
+    assert r6["skip_ai_reply"] is True
+
+
+def test_chat_html_renders_staff_waiting_ack_even_when_skip_ai_reply(client):
+    """skip_ai_reply 응답이라도 reply 가 있으면(2차 직원 대기 접수 안내) 말풍선을 그린다."""
+    html = client.get("/chat").text
+    assert "if (data.skip_ai_reply)" in html
+    assert "if (data.reply) {" in html
+    assert 'addMessage("assistant", data.reply);' in html

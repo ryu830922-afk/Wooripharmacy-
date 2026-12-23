@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import base64
 import copy
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -353,7 +354,19 @@ GENERAL_INQUIRIES = [
     "두통약 추천해줘",
     "감기약 있어요",
     "수면제 있나요",
+]
+
+
+# 조제약·제조약 문의는 2026-12-23부터 직원 대기 대신 카테고리 안내를 먼저 응답한다 (아래 ⑩ 참고)
+COMPOUNDED_INQUIRIES = [
+    "조제약",
+    "제조약",
+    "조제약 있나요?",
     "조제약 원해요",
+    "조제약 주문",
+    "조제약 주문하고 싶어요",
+    "제조약 있나요?",
+    "제조약 원해요",
 ]
 
 
@@ -501,6 +514,7 @@ def test_parse_medicine_query_cleans_question_words(text, expected):
         "어린이 타이레놀 있나요?",
         "인공눈물 있나요",
         "진통제 있어요",
+        "조제약 원해요",
         "네",
         "",
     ],
@@ -695,3 +709,490 @@ def test_lookup_tries_suffix_stripped_query_once():
     assert result is not None and result["found"] is True
     assert result["categories"] == ["진통해열/소염제"]
     assert dk.queries == ["타이레놀정", "타이레놀"]
+
+
+# ---------------------------------------------------------------------------
+# ⑥ 덱시부프로펜 계열 — 성인/어린이 구분 안내 (2026-12-23)
+# ---------------------------------------------------------------------------
+
+DEXIBUPROFEN_HEADER = "전체메뉴에 아래 카테고리 클릭하시면 덱시부프로펜 계열 약 및 가격 확인 가능합니다."
+DEXIBUPROFEN_ADULT_LINE = "• 성인 (진통해열/소염제): 이지엔 6 프로, 탁센 덱시연질캡슐"
+DEXIBUPROFEN_CHILD_LINE = "• 어린이 (어린이 일반의약품/어린이 제품): 맥시부 키즈"
+DEXIBUPROFEN_FAMILY_REPLY = DEXIBUPROFEN_HEADER + "\n" + DEXIBUPROFEN_ADULT_LINE + "\n" + DEXIBUPROFEN_CHILD_LINE
+DEXIBUPROFEN_ADULT_REPLY = DEXIBUPROFEN_HEADER + "\n" + DEXIBUPROFEN_ADULT_LINE
+DEXIBUPROFEN_CHILD_REPLY = DEXIBUPROFEN_HEADER + "\n" + DEXIBUPROFEN_CHILD_LINE
+
+
+class _DexibuprofenFamilyDeliveryK:
+    """실제 배달K 처럼 덱시부프로펜 계열 상품과 다른 성분(이부프로펜·나프록센 등) 상품이 섞여 나오는 스텁.
+
+    실제 배달K 등록 상품명·설명(2026-12-23 공개 API 확인) 기준:
+    - 이지엔 6 프로: 덱시부프로펜 300mg (진통해열/소염제) — 성인
+    - 탁센 덱시연질캡슐: 덱시부프로펜 300mg (진통해열/소염제) — 성인
+    - 맥시부 키즈: 덱시부프로펜 시럽 (어린이 일반의약품/어린이 제품) — 어린이
+    """
+
+    shop_id = "7537"
+    cache_ttl = 45.0
+
+    def __init__(self) -> None:
+        self.calls: list[tuple] = []
+        self.items = [
+            {"id": "2147920", "name": "이지엔 6 프로 1박스 10캡슐(진통해열소염제)", "category_name": "진통해열/소염제", "status": "판매중"},
+            {"id": "2147016", "name": "탁센 덱시연질캡슐(진통해열소염제)", "category_name": "진통해열/소염제", "status": "판매중"},
+            {"id": "2150618", "name": "맥시부 키즈 (6ml x 10포)(진통해열소염제)", "category_name": "어린이 일반의약품/어린이 제품", "status": "판매중"},
+            # ↓ 다른 성분이라 제외되어야 하는 상품들 (이부프로펜·나프록센)
+            {"id": "2147928", "name": "이지엔 6 이브 1박스 10캡슐 (생리통효과)", "category_name": "진통해열/소염제", "status": "판매중"},
+            {"id": "2147923", "name": "이지엔 6 애니(진통해열소염제) (유통기한 2027-10-09)", "category_name": "진통해열/소염제", "status": "판매중"},
+            {"id": "2147915", "name": "탁센레이디연질캡슐(생리통효과) (유통기한 2027-06-18)", "category_name": "진통해열/소염제", "status": "판매중"},
+            {"id": "2147907", "name": "탁센 400 이부프로펜(진통해열소염제)", "category_name": "진통해열/소염제", "status": "판매중"},
+            {"id": "8", "name": "탁센 이지연질캡슐(진통해열소염제)", "category_name": "진통해열/소염제", "status": "판매중"},
+            {"id": "2154531", "name": "탁센 나프록센 1박스 10캡슐(진통소염제) 박스손상 있음 구매시 참고해주세요!", "category_name": "진통해열/소염제", "status": "판매중"},
+            {"id": "2267566", "name": "탁센 나프록센 1통 30캡슐 (진통소염제)", "category_name": "진통해열/소염제", "status": "판매중"},
+            # 숨김(판매중지) 덱시부프로펜 상품은 노출하지 않는다
+            {"id": "99", "name": "덱시부프로펜정 1박스 10정", "category_name": "진통해열/소염제", "status": "판매중지"},
+        ]
+        self.descriptions = {
+            "2147920": "덱시부프로펜 300mg / 성인 : 1회 1캡슐, 1일 2~4회복용",
+            "2147016": "덱시부프로펜 300mg",
+            "2150618": "진통/해열/소염제 / 자세한 설명은 상품 뒷면을 참조하세요",
+            "2147928": "이부프로펜 200mg / 생리통, 배란통, 생리전증후군 효과",
+            "2147923": "이부프로펜 200mg / 성인 : 1회 1~3캡슐, 1일 3~4회 복용",
+            "2147907": "",
+            "8": "이부프로펜 200mg / 성인 1회 1캡슐",
+        }
+
+    def search_products(self, query, limit=10, *, with_description=True):
+        self.calls.append(("search_products", query, limit))
+        # 검색어와 상관없이 후보 전체를 돌려주는 스텁 (실제 필터·성분 판정은 medicine_lookup 이 한다)
+        return {"items": [dict(item) for item in self.items]}
+
+    def get_product_detail(self, product_id):
+        self.calls.append(("get_product_detail", product_id))
+        for item in self.items:
+            if str(item["id"]) == str(product_id):
+                detail = dict(item)
+                detail["description"] = self.descriptions.get(str(product_id), "")
+                return detail
+        return None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "덱시부프로펜",
+        "덱시부프펜 계열",
+        "덱시부프로펜 있나요?",
+        "덱시부펜",
+        "덱시펜",
+        "dexibuprofen",
+        "이지엔 프로",
+        "탁센덱시",
+    ],
+)
+def test_off_dexibuprofen_family_lists_adult_and_child_by_category(
+    client, ai_off_default, install_fake, monkeypatch, text
+):
+    """'덱시부프로펜·덱시부프펜 계열·맥시부·dexibuprofen' → 성인/어린이로 나눠 카테고리 안내 (Claude 0회)."""
+    fake = install_fake([])
+    dk = _DexibuprofenFamilyDeliveryK()
+    monkeypatch.setattr(server, "client", dk)
+    data = _post(client, text, "med-family-dexibuprofen")
+
+    assert data["code"] == "medicine_lookup_found"
+    assert data["reply"] == DEXIBUPROFEN_FAMILY_REPLY
+    assert "덱시부프로펜 계열" in data["reply"]
+    assert data["categories"] == ["진통해열/소염제", "어린이 일반의약품/어린이 제품"]
+    assert data["needs_staff"] is False
+    assert fake.messages.calls == []
+    assert "이지엔 6 프로" in data["reply"] and "탁센 덱시연질캡슐" in data["reply"] and "맥시부 키즈" in data["reply"]
+    # 다른 성분(이부프로펜·나프록센)·숨김 상품은 제외
+    for excluded in ("이지엔 6 이브", "이지엔 6 애니", "탁센레이디", "탁센 400", "탁센 이지", "탁센 나프록센", "덱시부프로펜정"):
+        assert excluded not in data["reply"], excluded
+    # 배달K 실시간 검색을 계열 검색어로 돌렸다
+    queries = [call[1] for call in dk.calls if call[0] == "search_products"]
+    assert "이지엔" in queries and "탁센" in queries and "맥시부" in queries
+
+
+@pytest.mark.parametrize("text", ["맥시부키즈", "어린이 덱시부프로펜", "어린이 덱시부프로펜 있나요?"])
+def test_off_dexibuprofen_child_input_shows_child_only(client, ai_off_default, install_fake, monkeypatch, text):
+    """어린이/키즈가 명시된 입력은 어린이 대상만 먼저 보여준다."""
+    fake = install_fake([])
+    monkeypatch.setattr(server, "client", _DexibuprofenFamilyDeliveryK())
+    data = _post(client, text, "med-family-dex-child")
+    assert data["code"] == "medicine_lookup_found"
+    assert data["reply"] == DEXIBUPROFEN_CHILD_REPLY
+    assert data["categories"] == ["어린이 일반의약품/어린이 제품"]
+    assert data["needs_staff"] is False
+    assert fake.messages.calls == []
+
+
+@pytest.mark.parametrize("text", ["성인 덱시부프로펜", "성인기준 덱시부프로펜"])
+def test_off_dexibuprofen_adult_input_shows_adult_only(client, ai_off_default, install_fake, monkeypatch, text):
+    """성인이 명시된 입력은 성인 대상만 먼저 보여준다."""
+    fake = install_fake([])
+    monkeypatch.setattr(server, "client", _DexibuprofenFamilyDeliveryK())
+    data = _post(client, text, "med-family-dex-adult")
+    assert data["code"] == "medicine_lookup_found"
+    assert data["reply"] == DEXIBUPROFEN_ADULT_REPLY
+    assert data["categories"] == ["진통해열/소염제"]
+    assert data["needs_staff"] is False
+    assert fake.messages.calls == []
+
+
+# ---------------------------------------------------------------------------
+# ⑦ 나프록센 계열 — 성인 탁센 나프록센만 안내 (다른 성분 탁센 제외, 2026-12-23)
+# ---------------------------------------------------------------------------
+
+NAPROXEN_FAMILY_REPLY = (
+    "전체메뉴에 아래 카테고리 클릭하시면 나프록센 계열 약 및 가격 확인 가능합니다.\n"
+    "• 성인 (진통해열/소염제): 탁센 나프록센"
+)
+
+
+class _NaproxenFamilyDeliveryK:
+    """실제 배달K 처럼 탁센 나프록센 2개(1박스 10캡슐·1통 30캡슐)와 다른 성분 탁센이 섞여 나오는 스텁."""
+
+    shop_id = "7537"
+    cache_ttl = 45.0
+
+    def __init__(self) -> None:
+        self.calls: list[tuple] = []
+        self.items = [
+            {"id": "2154531", "name": "탁센 나프록센 1박스 10캡슐(진통소염제) 박스손상 있음 구매시 참고해주세요!", "category_name": "진통해열/소염제", "status": "판매중"},
+            {"id": "2267566", "name": "탁센 나프록센 1통 30캡슐 (진통소염제)", "category_name": "진통해열/소염제", "status": "판매중"},
+            # ↓ 다른 성분 탁센 — 나프록센 계열에서 제외되어야 한다
+            {"id": "2147907", "name": "탁센 400 이부프로펜(진통해열소염제)", "category_name": "진통해열/소염제", "status": "판매중"},
+            {"id": "2147915", "name": "탁센레이디연질캡슐(생리통효과) (유통기한 2027-06-18)", "category_name": "진통해열/소염제", "status": "판매중"},
+            {"id": "2147016", "name": "탁센 덱시연질캡슐(진통해열소염제)", "category_name": "진통해열/소염제", "status": "판매중"},
+            {"id": "8", "name": "탁센 이지연질캡슐(진통해열소염제)", "category_name": "진통해열/소염제", "status": "판매중"},
+            {"id": "2147920", "name": "이지엔 6 프로 1박스 10캡슐(진통해열소염제)", "category_name": "진통해열/소염제", "status": "판매중"},
+            # 숨김(판매중지) 상품은 노출하지 않는다
+            {"id": "99", "name": "탁센 나프록센정 1박스 10정", "category_name": "진통해열/소염제", "status": "판매중지"},
+        ]
+        self.descriptions = {
+            "2154531": "진통소염제\n성인: 나프록센으로서 1회 250~500mg 1일 2회(12시간마다) 경구투여하십시오",
+            "2267566": "진통소염제\n성인: 나프록센으로서 1회 250~500mg 1일 2회(12시간마다) 경구투여하십시오",
+            "2147016": "덱시부프로펜 300mg",
+            "2147920": "덱시부프로펜 300mg / 성인 : 1회 1캡슐, 1일 2~4회복용",
+            "8": "이부프로펜 200mg / 성인 1회 1캡슐",
+        }
+
+    def search_products(self, query, limit=10, *, with_description=True):
+        self.calls.append(("search_products", query, limit))
+        return {"items": [dict(item) for item in self.items]}
+
+    def get_product_detail(self, product_id):
+        self.calls.append(("get_product_detail", product_id))
+        for item in self.items:
+            if str(item["id"]) == str(product_id):
+                detail = dict(item)
+                detail["description"] = self.descriptions.get(str(product_id), "")
+                return detail
+        return None
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["나프록센", "나프록센 계열", "나프록센 있나요?", "성인 나프록센", "탁센나프록센", "naproxen"],
+)
+def test_off_naproxen_family_lists_only_naproxen_products(client, ai_off_default, install_fake, monkeypatch, text):
+    """'나프록센·탁센나프록센·naproxen' → 성인 (진통해열/소염제): 탁센 나프록센 (Claude 0회)."""
+    fake = install_fake([])
+    dk = _NaproxenFamilyDeliveryK()
+    monkeypatch.setattr(server, "client", dk)
+    data = _post(client, text, "med-family-naproxen")
+
+    assert data["code"] == "medicine_lookup_found"
+    assert data["reply"] == NAPROXEN_FAMILY_REPLY
+    assert "나프록센 계열" in data["reply"]
+    assert data["categories"] == ["진통해열/소염제"]
+    assert data["needs_staff"] is False
+    assert fake.messages.calls == []
+    # 1박스 10캡슐·1통 30캡슐 두 상품 → 같은 이름 '탁센 나프록센'으로 정리해 한 번만 표시
+    assert data["reply"].count("탁센 나프록센") == 1
+    # 다른 성분 탁센(이부프로펜·덱시부프로펜·나프록센 아님)은 제외
+    for excluded in ("탁센 400", "탁센레이디", "탁센 덱시", "탁센 이지", "이지엔 6 프로", "탁센 나프록센정"):
+        assert excluded not in data["reply"], excluded
+    queries = [call[1] for call in dk.calls if call[0] == "search_products"]
+    assert "나프록센" in queries and "탁센" in queries
+
+
+def test_detect_ingredient_family_priority_and_target_parsing():
+    # 덱시부프로펜·나프록센이 이부프로펜보다 먼저 판별된다 (부분 문자열 겹침 방지)
+    assert medicine_lookup._detect_ingredient_family("덱시부프로펜")["key"] == "dexibuprofen"
+    assert medicine_lookup._detect_ingredient_family("덱시부프펜 계열")["key"] == "dexibuprofen"
+    assert medicine_lookup._detect_ingredient_family("나프록센 계열")["key"] == "naproxen"
+    assert medicine_lookup._detect_ingredient_family("이부프로펜")["key"] == "ibuprofen"
+    # '어린이/성인' 대상 지정어
+    assert medicine_lookup._parse_family_query("어린이 덱시부프로펜")["target"] == "child"
+    assert medicine_lookup._parse_family_query("맥시부키즈")["target"] == "child"
+    assert medicine_lookup._parse_family_query("성인 덱시부프로펜")["target"] == "adult"
+    assert medicine_lookup._parse_family_query("나프록센 계열")["target"] is None
+    # 추천·부작용 질문은 계열 안내로 넘기지 않는다 (오탐 차단)
+    assert medicine_lookup._parse_family_query("나프록센 추천해줘") is None
+    assert medicine_lookup._parse_family_query("덱시부프로펜 부작용 있나요?") is None
+
+
+def test_off_naproxen_family_not_found(monkeypatch):
+    class _NoNaproxenDeliveryK:
+        def search_products(self, query, limit=10, *, with_description=True):
+            return {"items": [
+                {"id": "1", "name": "탁센 400 이부프로펜(진통해열소염제)", "category_name": "진통해열/소염제", "status": "판매중"},
+                {"id": "2", "name": "탁센 덱시연질캡슐(진통해열소염제)", "category_name": "진통해열/소염제", "status": "판매중"},
+            ]}
+
+        def get_product_detail(self, product_id):
+            return None
+
+    dk = _NoNaproxenDeliveryK()
+    result = medicine_lookup.lookup_medicine_message("나프록센 있나요?", dk)
+    assert result is not None and result["found"] is False
+    assert result["reply"] == "해당 약은 저희 약국에 없습니다."
+    assert medicine_lookup.lookup_medicine_message("나프록센", dk) is None
+
+
+# ---------------------------------------------------------------------------
+# ⑧ /chat 약 이름 조회 응답 강조 — '전체메뉴' 빨간 큰 글씨 · 카테고리명 진한 글씨
+# ---------------------------------------------------------------------------
+
+def test_chat_html_has_lookup_emphasis_css_and_safe_renderer(client):
+    html = client.get("/chat").text
+    # CSS — 전체메뉴는 한 사이즈 큰 빨간 글씨, 카테고리명은 진한 검은 글씨
+    assert ".bubble .lookup-menu-emph { font-size: 1.15em; color: #dc2626; font-weight: 700; }" in html
+    assert ".bubble .lookup-cat-emph { color: #111827; font-weight: 700; }" in html
+    # 어시스턴트 말풍선에서만 적용 (사용자·직원 말풍선은 그대로)
+    assert 'bubble.innerHTML = formatReply(text, { lookupEmphasis: role === "assistant" });' in html
+    assert "function emphasizeLookupReply(escapedLine, isBullet, isLookupReply)" in html
+    # esc(escapeHtml) 적용 뒤에만 치환하고, '전체메뉴보기' 버튼 문구는 건드리지 않는다
+    assert "esc(line)" in html
+    assert "전체메뉴(?!보기)" in html
+    assert '<span class="lookup-menu-emph">전체메뉴</span>' in html
+    assert '<strong class="lookup-cat-emph">' in html
+    # 약 이름 조회 응답 형태(첫 줄 '전체메뉴에 아래 카테고리...' / '전체메뉴에 카테고리...')에만 카테고리 강조
+    assert "isLookupReply = allowLookupEmphasis && /^전체메뉴에\\s*(?:아래\\s*카테고리|카테고리)/.test(raw);" in html
+    # 한 줄 안내는 '... 클릭하시면'과 '... 에서 보시고'(조제약 안내) 둘 다 카테고리명을 강조한다
+    assert "(?:클릭하시면|에서\\s*보시고)" in html
+
+
+def _render_lookup_line_js_port(line: str, is_bullet: bool) -> str:
+    """web/chat.html emphasizeLookupReply 를 파이썬으로 옮긴 테스트용 렌더러 (같은 정규식 사용)."""
+    escaped = (
+        line.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        .replace('"', "&quot;").replace("'", "&#39;")
+    )
+    out = re.sub(r"전체메뉴(?!보기)", '<span class="lookup-menu-emph">전체메뉴</span>', escaped)
+    if is_bullet:
+        target = re.match(r"^((?:성인|어린이)\s*\()(.+)(\)\s*:)", out)
+        if target:
+            return (
+                target.group(1) + '<strong class="lookup-cat-emph">' + target.group(2) + "</strong>"
+                + target.group(3) + out[target.end():]
+            )
+        plain = re.match(r"^([^:<>{}\[\]]+?)(\s*:)(?=\s|$)", out)
+        if plain:
+            return (
+                '<strong class="lookup-cat-emph">' + plain.group(1).strip() + "</strong>"
+                + plain.group(2) + out[plain.end():]
+            )
+        return out
+    return re.sub(
+        r"(카테고리\s+)(.+?)(\s*(?:클릭하시면|에서\s*보시고))",
+        lambda m: m.group(1) + '<strong class="lookup-cat-emph">' + m.group(2).strip() + "</strong>" + m.group(3),
+        out,
+    )
+
+
+def test_lookup_emphasis_rendering_matches_requested_style():
+    # 덱시부프로펜 계열 — 카테고리별 두 줄
+    assert _render_lookup_line_js_port(DEXIBUPROFEN_HEADER, False) == (
+        '<span class="lookup-menu-emph">전체메뉴</span>에 아래 카테고리 클릭하시면 덱시부프로펜 계열 약 및 가격 확인 가능합니다.'
+    )
+    assert _render_lookup_line_js_port("성인 (진통해열/소염제): 이지엔 6 프로, 탁센 덱시연질캡슐", True) == (
+        '성인 (<strong class="lookup-cat-emph">진통해열/소염제</strong>): 이지엔 6 프로, 탁센 덱시연질캡슐'
+    )
+    assert _render_lookup_line_js_port("어린이 (어린이 일반의약품/어린이 제품): 맥시부 키즈", True) == (
+        '어린이 (<strong class="lookup-cat-emph">어린이 일반의약품/어린이 제품</strong>): 맥시부 키즈'
+    )
+    # 이부프로펜 계열 — '• 카테고리명: 약' 형태
+    assert _render_lookup_line_js_port("진통해열/소염제: 탁센레이디연질캡슐, 탁센 400 이부프로펜", True) == (
+        '<strong class="lookup-cat-emph">진통해열/소염제</strong>: 탁센레이디연질캡슐, 탁센 400 이부프로펜'
+    )
+    # 한 줄 안내 — '전체메뉴에 카테고리 {카테고리명} 클릭하시면 ...'
+    assert _render_lookup_line_js_port(
+        "전체메뉴에 카테고리 진통해열/소염제 클릭하시면 해당 약 및 가격 확인 가능합니다.", False
+    ) == (
+        '<span class="lookup-menu-emph">전체메뉴</span>에 카테고리 '
+        '<strong class="lookup-cat-emph">진통해열/소염제</strong> 클릭하시면 해당 약 및 가격 확인 가능합니다.'
+    )
+    # 조제약 안내 한 줄 — '전체메뉴에 카테고리 {카테고리명}에서 보시고 ...' 도 카테고리명 검은 볼드
+    assert _render_lookup_line_js_port(
+        "전체메뉴에 카테고리 증상별15세이상성인조제약(전문의약품)에서 보시고 해당 증상 조제약으로 주문하시면 됩니다.", False
+    ) == (
+        '<span class="lookup-menu-emph">전체메뉴</span>에 카테고리 '
+        '<strong class="lookup-cat-emph">증상별15세이상성인조제약(전문의약품)</strong>에서 보시고 해당 증상 조제약으로 주문하시면 됩니다.'
+    )
+    # '전체메뉴보기' 버튼 문구는 강조하지 않는다
+    assert _render_lookup_line_js_port("📋 전체메뉴보기", False) == "📋 전체메뉴보기"
+    # XSS — 이스케이프 후에만 치환하므로 태그가 그대로 살아나지 않는다
+    evil = '<img src=x onerror=alert(1)>: 약'
+    rendered = _render_lookup_line_js_port(evil, True)
+    assert "<img" not in rendered and "&lt;img" in rendered
+    evil_header = "전체메뉴에 아래 카테고리 클릭하시면 <script>alert(1)</script> 약 및 가격 확인 가능합니다."
+    rendered_header = _render_lookup_line_js_port(evil_header, False)
+    assert "<script" not in rendered_header and "&lt;script&gt;" in rendered_header
+
+
+# ---------------------------------------------------------------------------
+# ⑨ 알러지약 안내 — 시로제노·지르텍을 판매 카테고리별로 안내 (2026-12-23)
+# ---------------------------------------------------------------------------
+
+ALLERGY_FAMILY_REPLY = (
+    "전체메뉴에 아래 카테고리 클릭하시면 알러지 약 및 가격 확인 가능합니다.\n"
+    "• 코감기약/알러지비염/알러지약/코세척제: 시로제노, 지르텍 10mg, 한국 지르텍 정\n"
+    "• 어린이 일반의약품/어린이 제품: 지르텍 시럽"
+)
+
+
+class _AllergyFamilyDeliveryK:
+    """실제 배달K 등록명·카테고리(2026-12-23 공개 API 확인) 기준 알러지약 스텁.
+
+    - 시로제노 1박스 10캡슐 알러지약 (코감기약/알러지비염/알러지약/코세척제)
+    - 지르텍 Zyrtec 10mg … 1박스 10정 (코감기약/…)
+    - 한국 지르텍 정 1 박스10정 (코감기약/…)
+    - 지르텍 Zyrtec 시럽 60ml (어린이 일반의약품/어린이 제품)
+    - 조제약 '알러지약 1일 3회 1일분 (L17)'·챔프 알러논 등은 포함하지 않는다
+    """
+
+    shop_id = "7537"
+    cache_ttl = 45.0
+
+    def __init__(self) -> None:
+        self.calls: list[tuple] = []
+        self.items = [
+            {"id": "2148158", "name": "시로제노 1박스 10캡슐 알러지약", "category_name": "코감기약/알러지비염/알러지약/코세척제", "status": "판매중"},
+            {"id": "2148169", "name": "한국 지르텍 정 1 박스10정", "category_name": "코감기약/알러지비염/알러지약/코세척제", "status": "판매중"},
+            {"id": "825059", "name": "지르텍 Zyrtec 10mg (세티리진 10mg) 1박스 10정 (유통기한 2030-01-08)", "category_name": "코감기약/알러지비염/알러지약/코세척제", "status": "판매중"},
+            {"id": "825043", "name": "지르텍 Zyrtec 시럽 (세티리진 0.1%) 60ml (유통기한 2028-11-24)", "category_name": "어린이 일반의약품/어린이 제품", "status": "판매중"},
+            # ↓ 알러지약 안내에서 빠져야 하는 상품들
+            {"id": "818880", "name": "알러지약 1일 3회 1일분 (L17)", "category_name": "증상별15세이상성인조제약(전문의약품)", "status": "판매중"},
+            {"id": "2303114", "name": "챔프 알러논 1 박스 10포(알러지비염,두드러기,결막염)", "category_name": "어린이 일반의약품/어린이 제품", "status": "판매중"},
+            {"id": "825036", "name": "에리우스 Aerius 시럽 0.5mg/ml (데스로라타딘) 60ml", "category_name": "어린이 일반의약품/어린이 제품", "status": "판매중"},
+            {"id": "99", "name": "지르텍 Zyrtec 10mg 1박스 10정", "category_name": "코감기약/알러지비염/알러지약/코세척제", "status": "판매중지"},
+        ]
+        self.descriptions = {
+            "2148158": "성인 및 6세이상의 소아 : 취침전 1일 1회 1캡슐\n알레르기성 비염(코염), 결막염, 두드러기, 피부가려움 효과",
+            "825043": "2세~12세까지 복용",
+            "2303114": "알레르기성 비염, 결막염, 두드러기 등 알러지 증상 완화\n만 2세이상 복용가능",
+        }
+
+    def search_products(self, query, limit=10, *, with_description=True):
+        self.calls.append(("search_products", query, limit))
+        return {"items": [dict(item) for item in self.items]}
+
+    def get_product_detail(self, product_id):
+        self.calls.append(("get_product_detail", product_id))
+        for item in self.items:
+            if str(item["id"]) == str(product_id):
+                detail = dict(item)
+                detail["description"] = self.descriptions.get(str(product_id), "")
+                return detail
+        return None
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["알러지약", "알레르기약 있나요?", "알러지약 있나요?", "알레르기약", "알러지", "알레르기", "지르텍", "시로제노"],
+)
+def test_off_allergy_query_lists_sirozeno_and_zyrtec_by_category(
+    client, ai_off_default, install_fake, monkeypatch, text
+):
+    """'알러지약·알레르기약·지르텍·시로제노' → 시로제노·지르텍을 카테고리별로 안내 (Claude 0회)."""
+    fake = install_fake([])
+    dk = _AllergyFamilyDeliveryK()
+    monkeypatch.setattr(server, "client", dk)
+    data = _post(client, text, "med-family-allergy")
+
+    assert data["code"] == "medicine_lookup_found"
+    assert data["reply"] == ALLERGY_FAMILY_REPLY
+    assert data["categories"] == ["코감기약/알러지비염/알러지약/코세척제", "어린이 일반의약품/어린이 제품"]
+    assert data["needs_staff"] is False
+    assert fake.messages.calls == []
+    # 조제약(L17)·챔프 알러논·에리우스·숨김 상품은 포함하지 않는다
+    for excluded in ("L17", "알러지약 1일", "챔프 알러논", "에리우스"):
+        assert excluded not in data["reply"], excluded
+    queries = [call[1] for call in dk.calls if call[0] == "search_products"]
+    assert "시로제노" in queries and "지르텍" in queries
+
+
+@pytest.mark.parametrize("text", ["온몸에 두드러기가 나고 간지러워요", "눈이 가려워요", "알러지 때문에 온몸이 가려워요"])
+def test_off_allergy_symptom_description_still_goes_to_staff(client, ai_off_default, install_fake, stub_dk, text):
+    """증상 설명(두드러기·가려움 등)은 알러지약 안내가 아니라 기존 직원 답변 대기로 간다."""
+    fake = install_fake([])
+    data = _post(client, text, "med-allergy-symptom")
+    assert data["code"] == "staff_reply_off"
+    assert data["reply"] == ai_chat.STAFF_REPLY_OFF_GUIDE_MESSAGE
+    assert data["needs_staff"] is True
+    assert fake.messages.calls == []
+    assert stub_dk.calls == []
+
+
+# ---------------------------------------------------------------------------
+# ⑩ 조제약·제조약 안내 — '전체메뉴 > 증상별15세이상성인조제약' (2026-12-23)
+# ---------------------------------------------------------------------------
+
+COMPOUNDED_CATEGORY = "증상별15세이상성인조제약(전문의약품)"
+COMPOUNDED_REPLY = (
+    "전체메뉴에 카테고리 증상별15세이상성인조제약(전문의약품)에서 보시고 해당 증상 조제약으로 주문하시면 됩니다."
+)
+COMPOUNDED_CHILD_REPLY = (
+    "전체메뉴에 카테고리 어린이조제약(만3세이상~만15세미만)에서 보시고 해당 증상 조제약으로 주문하시면 됩니다."
+)
+
+
+@pytest.mark.parametrize("text", COMPOUNDED_INQUIRIES)
+def test_off_compounded_query_guides_deliveryk_category(client, ai_off_default, install_fake, stub_dk, text):
+    """'조제약·제조약' 문의 → '전체메뉴 > 증상별15세이상성인조제약' 안내 (Claude 0회 · 직원 대기 아님)."""
+    fake = install_fake([])
+    sid = "med-compounded-0001"
+    data = _post(client, text, sid)
+
+    assert data["ok"] is True
+    assert data["code"] == "medicine_lookup_found"
+    assert data["reply"] == COMPOUNDED_REPLY
+    assert data["categories"] == [COMPOUNDED_CATEGORY]
+    assert data["medicine_lookup"] is True and data["medicine_lookup_found"] is True
+    assert data["needs_staff"] is False
+    assert fake.messages.calls == []
+    # 배달K 실시간 카테고리 목록에서 실제 등록명을 확인해 안내한다
+    assert any(call[0] == "get_categories" for call in stub_dk.calls)
+    session = server.chat_session_store.get_session(sid)
+    assert session["needs_staff"] is False
+
+
+@pytest.mark.parametrize("text", ["어린이 조제약", "아이 조제약 있나요?"])
+def test_off_child_compounded_query_guides_child_category(client, ai_off_default, install_fake, stub_dk, text):
+    fake = install_fake([])
+    data = _post(client, text, "med-compounded-child")
+    assert data["code"] == "medicine_lookup_found"
+    assert data["reply"] == COMPOUNDED_CHILD_REPLY
+    assert data["categories"] == ["어린이조제약(만3세이상~만15세미만)"]
+    assert data["needs_staff"] is False
+    assert fake.messages.calls == []
+
+
+def test_off_compounded_query_falls_back_to_default_category_name(monkeypatch):
+    class _NoCategoriesDK:
+        def search_products(self, query, limit=10, *, with_description=True):
+            return {"items": []}
+
+    result = medicine_lookup.lookup_medicine_message("조제약 있나요?", _NoCategoriesDK())
+    assert result is not None and result["found"] is True
+    assert result["reply"] == (
+        "전체메뉴에 카테고리 증상별15세이상성인조제약에서 보시고 해당 증상 조제약으로 주문하시면 됩니다."
+    )
+
+
+def test_off_negated_compounded_query_is_not_compounded_guidance():
+    assert medicine_lookup._parse_compounded_query("조제약 말고 알약으로 주세요") is None
+    assert medicine_lookup._parse_compounded_query("두통약 추천해줘") is None

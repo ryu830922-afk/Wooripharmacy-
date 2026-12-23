@@ -250,6 +250,8 @@ STAFF_REPLY_OFF_GUIDE_MESSAGE = (
     "문의가 접수되었습니다. 약국 직원이 확인 후 곧 답변드리겠습니다.\n"
     "바로 주문하시려면 아래 [📋 전체메뉴보기]를 이용해 주세요."
 )
+# 이미 직원 답변을 기다리는 중에 추가 문의가 들어왔을 때 보내는 짧은 안내 (무응답 방지)
+STAFF_WAITING_ACK_MESSAGE = "약국 직원이 확인 후 답변드리겠습니다."
 
 
 def is_quick_reply_request(

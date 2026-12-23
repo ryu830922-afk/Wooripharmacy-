@@ -16,6 +16,17 @@
   배달K 실시간 검색 결과 중 실제 그 성분인 상품만 카테고리별로 안내
     · "전체메뉴에 아래 카테고리 클릭하시면 이부프로펜 계열 약 및 가격 확인 가능합니다."
       + "• {카테고리명}: 약1, 약2" 목록
+- 덱시부프로펜 계열 동의어(덱시부프로펜·덱시부프펜·덱시부펜·덱시펜·맥시부·dexibuprofen,
+  '이지엔 프로'·'탁센덱시'·'맥시부키즈' 같은 단일 제품명 포함) → 성인/어린이로 나눠 안내
+    · "전체메뉴에 아래 카테고리 클릭하시면 덱시부프로펜 계열 약 및 가격 확인 가능합니다."
+      + "• 성인 (진통해열/소염제): 이지엔 6 프로, 탁센 덱시연질캡슐"
+      + "• 어린이 (어린이 일반의약품/어린이 제품): 맥시부 키즈"
+- 나프록센 계열 동의어(나프록센·탁센나프록센·naproxen) → 다른 성분 탁센(이부프로펜·덱시부프로펜)은 빼고 안내
+    · "전체메뉴에 아래 카테고리 클릭하시면 나프록센 계열 약 및 가격 확인 가능합니다."
+      + "• 성인 (진통해열/소염제): 탁센 나프록센"
+- 알러지약 문의(알러지약·알레르기약·알러지·알레르기, 단일 제품명 시로제노·지르텍 포함) → 시로제노·지르텍을 카테고리별로 안내
+    · "전체메뉴에 아래 카테고리 클릭하시면 알러지 약 및 가격 확인 가능합니다."
+      + "• {카테고리명}: 시로제노, 지르텍 10mg, 한국 지르텍 정" 등
 - 배달K 메뉴에 없는 약 → "해당 약은 저희 약국에 없습니다."
 
 처럼 바로 답한다. Claude API 는 전혀 호출하지 않는다.
@@ -43,6 +54,10 @@ MEDICINE_FOUND_SINGLE_TEMPLATE = "전체메뉴에 카테고리 {category} 클릭
 MEDICINE_FOUND_MULTI_HEADER = "전체메뉴에 아래 카테고리 클릭하시면 해당 약 및 가격 확인 가능합니다."
 MEDICINE_FOUND_FAMILY_HEADER = "전체메뉴에 아래 카테고리 클릭하시면 {family} 약 및 가격 확인 가능합니다."
 MEDICINE_NOT_FOUND_MESSAGE = "해당 약은 저희 약국에 없습니다."
+# 조제약·제조약 문의 — 배달K '증상별15세이상성인조제약' 카테고리 안내 (2026-12-23 사장님 요청 문구)
+COMPOUNDED_GUIDE_TEMPLATE = "전체메뉴에 카테고리 {category}에서 보시고 해당 증상 조제약으로 주문하시면 됩니다."
+COMPOUNDED_CATEGORY_FALLBACK = "증상별15세이상성인조제약"
+COMPOUNDED_CHILD_CATEGORY_FALLBACK = "어린이조제약"
 
 CODE_FOUND = "medicine_lookup_found"
 CODE_NOT_FOUND = "medicine_lookup_not_found"
@@ -151,7 +166,68 @@ _KNOWN_UNAVAILABLE_NAMES = (
 # 손님이 성분을 줄임말·다른 표기로 물어도(예: '이부펜', '부르펜 있어요?') 같은 계열 약으로 묶어 안내한다.
 # 상품 목록은 항상 **배달K 실시간 검색 결과**에서만 가져오고, 여기에는 어떤 배달K 상품이 그 성분인지
 # 가려내는 기준만 둔다. (배달K 상품명·상품설명으로 확인한 것 + 식약처 허가 성분으로 확인한 상품)
+# 순서 주의: 덱시부프로펜('덱시부프로펜' 안에 '부프로펜'이 들어 있음)·나프록센을 이부프로펜보다 먼저 검사한다.
 _INGREDIENT_FAMILIES: tuple[dict, ...] = (
+    {
+        "key": "dexibuprofen",
+        "name": "덱시부프로펜",
+        "label": "덱시부프로펜 계열",
+        # 손님이 쓰는 동의어 (정규화 후 부분 일치로 판별) — 띄어쓰기 무시, 오타 변형 포함.
+        # '이지엔 프로'·'탁센덱시'·'맥시부키즈'처럼 단일 제품명을 직접 입력해도 이 계열로 안내한다.
+        "aliases": (
+            "덱시부프로펜", "덱시부프펜", "덱시부펜", "덱시펜", "dexibuprofen",
+            "이지엔6프로", "이지엔프로", "탁센덱시", "맥시부펜", "맥시부",
+        ),
+        # 배달K 실시간 검색에 넣을 검색어 — 실제 배달K 에 등록된 덱시부프로펜 성분 상품이 걸리도록
+        "search_queries": ("덱시부프로펜", "이지엔", "탁센", "맥시부"),
+        # 상품명·상품설명에 이 단어가 있으면 해당 성분
+        "ingredient_keywords": ("덱시부프로펜", "덱시부펜", "dexibuprofen"),
+        # 다른 성분(혼동 주의) — 상품명·상품설명에 이 단어가 있으면 제외한다.
+        "exclude_keywords": ("이부프로펜", "이부펜", "나프록센", "아스피린", "아세트아미노펜", "케토프로펜"),
+        # 배달K 상품명·상품설명으로 확인된 덱시부프로펜 성분 상품 (2026-12-23 확인)
+        "known_products": {
+            "이지엔 6 프로": "덱시부프로펜 300mg",        # 배달K 상품설명: 덱시부프로펜 300mg / 성인 1회 1캡슐
+            "탁센 덱시": "덱시부프로펜 300mg",            # 배달K 상품설명: 덱시부프로펜 300mg
+            "맥시부 키즈": "덱시부프로펜",                # 어린이 덱시부프로펜 시럽 (어린이 일반의약품)
+        },
+        # 이름만 보면 헷갈리지만 다른 성분인 배달K 상품 — 절대 포함하지 않는다.
+        "known_non_products": {
+            "이지엔 6 애니": "이부프로펜 200mg",
+            "이지엔 6 이브": "이부프로펜 200mg",
+            "탁센레이디": "이부프로펜 200mg",
+            "탁센 400": "이부프로펜",
+            "탁센 이지": "이부프로펜",
+            "탁센 나프록센": "나프록센",
+        },
+        # 상품 상세설명까지 확인해 볼 카테고리 — 엉뚱한 카테고리 상품의 상세 조회를 줄인다.
+        "detail_category_keywords": ("진통", "소염", "해열", "어린이"),
+        # '• 성인 (카테고리명): 약1, 약2' · '• 어린이 (카테고리명): 약' 형태로 대상별 표시
+        "show_target": True,
+    },
+    {
+        "key": "naproxen",
+        "name": "나프록센",
+        "label": "나프록센 계열",
+        "aliases": ("나프록센", "탁센나프록센", "naproxen"),
+        "search_queries": ("나프록센", "탁센"),
+        "ingredient_keywords": ("나프록센", "naproxen"),
+        # 다른 성분 — 탁센 400 이부프로펜·탁센레이디·탁센 덱시연질캡슐 등은 나프록센 계열이 아니다.
+        "exclude_keywords": ("이부프로펜", "이부펜", "덱시부프로펜", "덱시부펜", "아스피린", "아세트아미노펜", "케토프로펜"),
+        "known_products": {
+            "탁센 나프록센": "나프록센",              # 배달K 상품설명: 나프록센으로서 1회 250~500mg
+        },
+        "known_non_products": {
+            "탁센레이디": "이부프로펜 200mg",
+            "탁센 400": "이부프로펜",
+            "탁센 이지": "이부프로펜",
+            "탁센 덱시": "덱시부프로펜 300mg",
+            "이지엔 6 프로": "덱시부프로펜 300mg",
+            "이지엔 6 애니": "이부프로펜 200mg",
+            "이지엔 6 이브": "이부프로펜 200mg",
+        },
+        "detail_category_keywords": ("진통", "소염", "해열", "어린이"),
+        "show_target": True,
+    },
     {
         "key": "ibuprofen",
         "name": "이부프로펜",
@@ -181,6 +257,37 @@ _INGREDIENT_FAMILIES: tuple[dict, ...] = (
         },
         # 상품 상세설명까지 확인해 볼 카테고리 — 엉뚱한 카테고리 상품의 상세 조회를 줄인다.
         "detail_category_keywords": ("진통", "소염", "해열", "어린이", "감기"),
+    },
+    # 알러지약 문의 — 시로제노·지르텍(성인용 정·어린이 시럽)을 판매 노출 중인 카테고리별로 안내한다.
+    # (증상 설명인 '두드러기가 나요'·'눈이 가려워요' 등은 기존처럼 직원 답변 대기로 보낸다)
+    {
+        "key": "allergy",
+        "name": "알러지약",
+        "label": "알러지",
+        # 띄어쓰기 무시 · 단일 제품명 '시로제노'·'지르텍'도 이 안내로 처리
+        "aliases": ("알러지약", "알레르기약", "알러지", "알레르기", "지르텍", "zyrtec", "시로제노"),
+        "search_queries": ("시로제노", "지르텍", "알레르기", "알러지"),
+        # 상품명·상품설명에 이 단어가 있으면 알러지약으로 안내 (조제약 L17 등은 해당 없음)
+        "ingredient_keywords": ("지르텍", "시로제노", "zyrtec"),
+        "exclude_keywords": (),
+        "known_products": {
+            "시로제노": "알러지약",
+            "지르텍": "알러지약",
+            "zyrtec": "알러지약",
+        },
+        "known_non_products": {
+            "알러지약 1일": "조제약(L17)",
+        },
+        "detail_category_keywords": ("코감기", "알러지", "어린이", "피부"),
+        # 배달K 등록명 → 손님 안내용 깔끔한 이름
+        "display_names": {
+            "시로제노": "시로제노",
+            "한국 지르텍": "한국 지르텍 정",
+            "지르텍 Zyrtec 10mg": "지르텍 10mg",
+            "지르텍 Zyrtec 시럽": "지르텍 시럽",
+        },
+        # 카테고리 안에서 보여줄 상품 순서 (검색 결과 순서와 무관하게 항상 같게)
+        "product_order": ("시로제노", "지르텍 10mg", "한국 지르텍 정", "지르텍 시럽"),
     },
 )
 
@@ -461,10 +568,17 @@ def _is_distinguishing_token(token: str, query_norms: list[str]) -> bool:
     return bool(remainder)
 
 
-def _group_category_products(matched: list[dict], query_tokens: list[str] | None = None) -> list[dict]:
+def _group_category_products(
+    matched: list[dict],
+    query_tokens: list[str] | None = None,
+    display_names: dict | None = None,
+    product_order: tuple | list | None = None,
+) -> list[dict]:
     """일치 상품을 카테고리별로 묶는다. (상품 많은 카테고리 우선, 같으면 검색 결과 먼저 나온 순서)
 
     반환: [{"category": 카테고리명, "products": [표시용 약 이름, ...]}] — 같은 카테고리 안 중복 표기는 제거.
+    display_names 가 있으면 상품명에 패턴이 들어간 상품은 그 이름으로 표시한다 (계열별 깔끔한 이름).
+    product_order 로 카테고리 안 상품 순서를 고정한다.
     """
     groups: dict[str, dict] = {}
     first_seen: dict[str, int] = {}
@@ -475,11 +589,29 @@ def _group_category_products(matched: list[dict], query_tokens: list[str] | None
         if category not in groups:
             groups[category] = {"category": category, "products": [], "_seen": set()}
             first_seen[category] = index
-        display = _clean_display_name(item.get("name"), query_tokens) or str(item.get("name") or "").strip()
+        display = ""
+        name_norm = _normalize_name(item.get("name"))
+        for pattern, label in (display_names or {}).items():
+            pattern_norm = _normalize_name(pattern)
+            if pattern_norm and pattern_norm in name_norm:
+                display = str(label)
+                break
+        if not display:
+            display = _clean_display_name(item.get("name"), query_tokens) or str(item.get("name") or "").strip()
         key = _normalize_name(display)
         if display and key not in groups[category]["_seen"]:
             groups[category]["_seen"].add(key)
             groups[category]["products"].append(display)
+    order_keys = [_normalize_name(label) for label in (product_order or ())]
+    if order_keys:
+        def _order_index(label: str) -> int:
+            key = _normalize_name(label)
+            for idx, order_key in enumerate(order_keys):
+                if order_key and (order_key in key or key in order_key):
+                    return idx
+            return len(order_keys)
+        for group in groups.values():
+            group["products"].sort(key=_order_index)
     ordered = sorted(groups.values(), key=lambda g: (-len(g["products"]), first_seen[g["category"]]))
     return [{"category": g["category"], "products": g["products"]} for g in ordered]
 
@@ -533,14 +665,57 @@ def _detect_ingredient_family(text: Any) -> dict | None:
     return None
 
 
+def _strip_family_target_words(text: Any) -> str:
+    """'어린이 덱시부프로펜' → '덱시부프로펜' — 성인/어린이 대상 지정어를 빼고 본다."""
+    return re.sub(r"(?:성인용?|어린이용?|소아용?|유아용?)", " ", str(text or ""))
+
+
+def _strip_alias_words(text: str, family: dict) -> str:
+    """계열을 가리키는 입력어(예: '알러지약'·'덱시부프로펜')를 뺀 나머지 문자열."""
+    out = str(text or "")
+    for alias in sorted(family["aliases"], key=len, reverse=True):
+        chars = [re.escape(ch) for ch in alias if not ch.isspace()]
+        if not chars:
+            continue
+        out = re.sub(r"\s*".join(chars), " ", out, flags=re.IGNORECASE)
+    return out
+
+
+def _detect_family_target(text: Any) -> str | None:
+    """입력어에 성인/어린이 중 한쪽이 명시됐는지 — 'adult' / 'child' / None(둘 다)."""
+    normalized = _normalize_name(text)
+    if not normalized:
+        return None
+    wants_child = any(word in normalized for word in ("어린이", "소아", "유아", "키즈"))
+    wants_adult = "성인" in normalized
+    if wants_child and not wants_adult:
+        return "child"
+    if wants_adult and not wants_child:
+        return "adult"
+    return None
+
+
+def _family_group_target(category: str, family: dict) -> str:
+    """카테고리명으로 성인/어린이 구분 — '어린이'·'소아'·'유아'가 들어 있으면 어린이."""
+    keywords = family.get("child_category_keywords") or ("어린이", "소아", "유아")
+    return "child" if any(word in str(category or "") for word in keywords) else "adult"
+
+
 def _parse_family_query(text: Any) -> dict | None:
     """성분·계열 동의어 질의인지 판별한다. 인사·증상·주문·의도 질문 등은 None."""
     raw = str(text or "").strip()
-    if not raw or _is_excluded_message(raw):
+    if not raw:
         return None
     family = _detect_ingredient_family(raw)
     if family is None:
         return None
+    # '어린이 덱시부프로펜'·'성인 나프록센'처럼 대상(성인/어린이)만 붙인 입력,
+    # '알러지약 있어요?'처럼 증상 단어('알러지'·'알레르기')가 계열 별칭에 포함된 입력은 계열 안내로 처리한다.
+    # 계열 별칭·대상 지정어를 뗀 나머지가 여전히 제외 대상(증상 설명·나이 확인 등)이면 기존 규칙으로 보낸다.
+    if _is_excluded_message(raw):
+        residual = _strip_family_target_words(_strip_alias_words(raw, family))
+        if _compact(residual) and _is_excluded_message(residual):
+            return None
     tokens, has_marker = _clean_tokens(raw)
     compact = "".join(tokens)
     if not compact:
@@ -557,6 +732,7 @@ def _parse_family_query(text: Any) -> dict | None:
         "compact": compact,
         "has_marker": bool(has_marker),
         "query": " ".join(tokens),
+        "target": _detect_family_target(raw),
     }
 
 
@@ -639,6 +815,19 @@ def _search_family_items(dk_client: Any, family: dict, extra_queries: list[str] 
     return items
 
 
+def _build_target_family_reply(category_products: list[dict], family: dict) -> str:
+    """'• 성인 (진통해열/소염제): 약1, 약2' · '• 어린이 (어린이 일반의약품/어린이 제품): 약' 형태로 안내."""
+    lines = [MEDICINE_FOUND_FAMILY_HEADER.format(family=family["label"])]
+    for group in category_products:
+        label = "어린이" if _family_group_target(group["category"], family) == "child" else "성인"
+        products = group.get("products") or []
+        if products:
+            lines.append(f"• {label} ({group['category']}): {', '.join(products)}")
+        else:
+            lines.append(f"• {label} ({group['category']})")
+    return "\n".join(lines)
+
+
 def _lookup_family(parsed: dict, dk_client: Any) -> dict | None:
     """성분·계열 동의어 조회 — 배달K 실시간 검색 결과 중 실제 그 성분인 상품만 카테고리별로 안내."""
     family = parsed["family"]
@@ -648,13 +837,29 @@ def _lookup_family(parsed: dict, dk_client: Any) -> dict | None:
             continue  # 메뉴에 노출되지 않는 상품
         if _family_ingredient(item, family, dk_client):
             matched.append(item)
-    category_products = _group_category_products(matched, parsed["tokens"])
+    category_products = _group_category_products(
+        matched, parsed["tokens"], family.get("display_names"), family.get("product_order")
+    )
+    if category_products and family.get("show_target"):
+        # '어린이 덱시부프로펜'·'성인 나프록센'처럼 대상이 명시되면 그 대상만 먼저 보여준다.
+        target = parsed.get("target")
+        if target:
+            filtered = [
+                group for group in category_products
+                if _family_group_target(group["category"], family) == target
+            ]
+            if filtered:
+                category_products = filtered
     if category_products:
         header = MEDICINE_FOUND_FAMILY_HEADER.format(family=family["label"])
+        if family.get("show_target"):
+            reply = _build_target_family_reply(category_products, family)
+        else:
+            reply = build_found_reply(category_products, header=header, always_header=True)
         return {
             "found": True,
             "code": CODE_FOUND,
-            "reply": build_found_reply(category_products, header=header, always_header=True),
+            "reply": reply,
             "categories": [group["category"] for group in category_products],
             "category_products": category_products,
             "matched_products": [str(item.get("name") or "") for item in matched],
@@ -675,6 +880,75 @@ def _lookup_family(parsed: dict, dk_client: Any) -> dict | None:
     return None
 
 
+def _find_compounded_category(dk_client: Any, *, child: bool = False) -> str:
+    """배달K 실시간 카테고리 목록에서 조제약 카테고리의 실제 등록명을 찾는다."""
+    getter = getattr(dk_client, "get_categories", None)
+    if callable(getter):
+        try:
+            data = getter()
+        except Exception:  # noqa: BLE001 - 카테고리 조회 실패는 기본 이름으로 안내
+            log.warning("조제약 카테고리 조회 실패 — 기본 이름으로 안내")
+            data = None
+        categories = data.get("categories") if isinstance(data, dict) else None
+        for category in categories or []:
+            if not isinstance(category, dict) or category.get("is_hidden"):
+                continue
+            name = str(category.get("name") or "").strip()
+            compact = _compact(name)
+            if not compact:
+                continue
+            if child:
+                if any(word in compact for word in ("어린이조제약", "소아조제약", "유아조제약")):
+                    return name
+            elif "성인조제약" in compact or "증상별15세이상성인조제약" in compact:
+                return name
+    return COMPOUNDED_CHILD_CATEGORY_FALLBACK if child else COMPOUNDED_CATEGORY_FALLBACK
+
+
+def _parse_compounded_query(text: Any) -> dict | None:
+    """'조제약'·'제조약' 문의인지 판별한다. (띄어쓰기 무시 · '제조약' 오타 포함)"""
+    raw = str(text or "").strip()
+    if not raw:
+        return None
+    compact = _compact(raw)
+    if "조제약" not in compact and "제조약" not in compact:
+        return None
+    # '조제약 말고 알약'처럼 조제약을 부정하는 말은 조제약 문의가 아니다
+    if ai_chat._has_negated_compounded(compact):
+        return None
+    # 배달비·직원 연결 등 서비스 문의는 기존 규칙으로 보낸다
+    if ai_chat.is_delivery_fee_question(raw) or ai_chat.is_pharmacist_connect_request(raw):
+        return None
+    tokens, has_marker = _clean_tokens(raw)
+    child = (
+        _detect_family_target(raw) == "child"
+        or ai_chat.mentions_child_keyword(raw)
+        or ai_chat.has_child_age(raw)
+    )
+    return {
+        "raw": raw,
+        "tokens": tokens,
+        "query": " ".join(tokens) or ("조제약" if "조제약" in compact else "제조약"),
+        "has_marker": bool(has_marker),
+        "child": bool(child),
+    }
+
+
+def _lookup_compounded(parsed: dict, dk_client: Any) -> dict:
+    """조제약/제조약 문의 — 배달K 실시간 카테고리명으로 '전체메뉴 > 조제약' 위치를 안내한다."""
+    category = _find_compounded_category(dk_client, child=parsed["child"])
+    return {
+        "found": True,
+        "code": CODE_FOUND,
+        "reply": COMPOUNDED_GUIDE_TEMPLATE.format(category=category),
+        "categories": [category],
+        "category_products": [{"category": category, "products": []}],
+        "matched_products": [],
+        "ingredient_family": "조제약",
+        "query": parsed["query"],
+    }
+
+
 def _is_category_question(categories: list[str], compact_query: str) -> bool:
     """'진통해열/소염제 있어요?'처럼 카테고리 이름 자체를 물은 것은 약 이름 조회가 아니다."""
     if not compact_query:
@@ -692,6 +966,11 @@ def lookup_medicine_message(text: Any, dk_client: Any) -> dict | None:
     약 이름 조회 대상이 아니면 None (호출부가 기존 직원 답변 대기로 넘긴다).
     배달K 조회 오류(DeliveryKError 등)는 호출부에서 잡아 직원 답변 대기로 처리한다.
     """
+    # 조제약·제조약 문의는 '전체메뉴 > 조제약 카테고리' 위치 안내로 처리한다 (Claude 0회 · 직원 대기 아님).
+    compounded_parsed = _parse_compounded_query(text)
+    if compounded_parsed is not None:
+        return _lookup_compounded(compounded_parsed, dk_client)
+
     # 성분·계열 동의어(이부펜·부르펜·이부프로펜 등)는 일반 약 이름 검색보다 먼저 계열 안내로 처리한다.
     # (배달K 검색에서 '이부펜'은 엉뚱한 상품이 걸리므로 계열 검색어로 다시 모아 성분을 확인한다)
     if _detect_ingredient_family(text) is not None:

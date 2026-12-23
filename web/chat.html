@@ -109,6 +109,9 @@
   .bubble p:last-child { margin-bottom: 0; }
   .bubble ul { margin: 4px 0 6px; padding-left: 18px; }
   .bubble li { margin: 2px 0; }
+  /* 약 이름 조회 응답 — '전체메뉴'는 한 사이즈 큰 빨간 글씨, 카테고리명은 진한 검은 글씨 */
+  .bubble .lookup-menu-emph { font-size: 1.15em; color: #dc2626; font-weight: 700; }
+  .bubble .lookup-cat-emph { color: #111827; font-weight: 700; }
   .bubble code { background: rgba(15,118,110,.09); padding: 1px 5px; border-radius: 5px; font-size: 13px; }
   .msg.user .bubble code { background: rgba(255,255,255,.2); }
   /* 사장님이 /admin [AI 답변 설정]에서 저장한 첫 인사 공지 박스 */
@@ -1233,25 +1236,57 @@
   }
 
   // ---- markdown-lite (escape first, then format) ----
-  function formatReply(text) {
+  // 약 이름 조회 응답(전체메뉴 카테고리 안내)만 — escapeHtml(esc)로 이스케이프한 뒤 안전한 패턴만 강조한다.
+  //   - '전체메뉴' (버튼 문구 '전체메뉴보기' 는 제외): 한 사이즈 큰 빨간 글씨 (.lookup-menu-emph)
+  //   - 카테고리명: 진한 검은 글씨 (.lookup-cat-emph)
+  function emphasizeLookupReply(escapedLine, isBullet, isLookupReply) {
+    if (!isLookupReply) return escapedLine;
+    let out = escapedLine.replace(/전체메뉴(?!보기)/g, '<span class="lookup-menu-emph">전체메뉴</span>');
+    if (isBullet) {
+      // '성인 (카테고리명): 약1, 약2' · '어린이 (카테고리명): 약' (대상별 표시)
+      const target = out.match(/^((?:성인|어린이)\s*\()(.+)(\)\s*:)/);
+      if (target) {
+        return target[1] + '<strong class="lookup-cat-emph">' + target[2] + "</strong>" + target[3] + out.slice(target[0].length);
+      }
+      // '카테고리명: 약1, 약2'
+      const plain = out.match(/^([^:<>{}\[\]]+?)(\s*:)(?=\s|$)/);
+      if (plain) {
+        return '<strong class="lookup-cat-emph">' + plain[1].trim() + "</strong>" + plain[2] + out.slice(plain[0].length);
+      }
+      return out;
+    }
+    // 한 줄 안내: '전체메뉴에 카테고리 {카테고리명} 클릭하시면 ...' / '... 에서 보시고 ...' (조제약 안내)
+    return out.replace(/(카테고리\s+)(.+?)(\s*(?:클릭하시면|에서\s*보시고))/, function (_m, pre, cat, post) {
+      return pre + '<strong class="lookup-cat-emph">' + cat.trim() + "</strong>" + post;
+    });
+  }
+
+  function formatReply(text, opts) {
     const raw = String(text || "").replace(/\r\n/g, "\n").trim();
     if (!raw) return "";
+    const allowLookupEmphasis = !!(opts && opts.lookupEmphasis);
+    // 약 이름 조회·조제약 안내 응답 형태(첫 줄이 '전체메뉴에 아래 카테고리...' / '전체메뉴에 카테고리...')일 때만 적용
+    const isLookupReply = allowLookupEmphasis && /^전체메뉴에\s*(?:아래\s*카테고리|카테고리)/.test(raw);
     const lines = raw.split("\n");
     let html = "";
     let inList = false;
-    const inline = (line) => esc(line)
-      .replace(/`([^`]+)`/g, "<code>$1</code>")
-      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    const inline = (line, isBullet) => emphasizeLookupReply(
+      esc(line)
+        .replace(/`([^`]+)`/g, "<code>$1</code>")
+        .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>"),
+      !!isBullet,
+      isLookupReply
+    );
     for (const line of lines) {
       const trimmed = line.trim();
       const bullet = trimmed.match(/^[-•*]\s+(.*)$/);
       if (bullet) {
         if (!inList) { html += "<ul>"; inList = true; }
-        html += "<li>" + inline(bullet[1]) + "</li>";
+        html += "<li>" + inline(bullet[1], true) + "</li>";
         continue;
       }
       if (inList) { html += "</ul>"; inList = false; }
-      if (trimmed) html += "<p>" + inline(trimmed) + "</p>";
+      if (trimmed) html += "<p>" + inline(trimmed, false) + "</p>";
     }
     if (inList) html += "</ul>";
     return html || "<p></p>";
@@ -1439,7 +1474,7 @@
       body.appendChild(el("div", "staff-label", STAFF_MESSAGE_LABEL));
     }
     const bubble = el("div", "bubble");
-    bubble.innerHTML = formatReply(text);
+    bubble.innerHTML = formatReply(text, { lookupEmphasis: role === "assistant" });
     if (role === "assistant" && notice) {
       // 첫 인사 말풍선 안에 눈에 잘 띄는 공지 박스로 표시
       const box = el("div", "welcome-notice");
@@ -2562,6 +2597,12 @@
       if (typeof data.user_message_id === "number") rememberServerMessage({ id: data.user_message_id });
       if (data.skip_ai_reply) {
         // 사장님 직접 답변 모드(AI 일시정지) — AI 답변 없이 손님 메시지만 세션에 저장됐다.
+        // 단, 이미 직원 답변을 기다리는 손님에게 짧은 접수 안내(reply)가 있으면 그 말풍선은 보여준다.
+        if (data.reply) {
+          addMessage("assistant", data.reply);
+          history.push({ role: "assistant", content: data.reply });
+          if (typeof data.assistant_message_id === "number") rememberServerMessage({ id: data.assistant_message_id });
+        }
         return;
       }
       const reply = data.reply || "답변을 받지 못했어요. 잠시 후 다시 시도해 주세요.";
