@@ -376,6 +376,18 @@ COMPLETION_THANKS_CHAT_MESSAGE = "우리약국을 이용해주셔서 감사합�
 # 👋 기사 도착 후 손님 응답(확인) · 5분 미응답 경고
 CUSTOMER_ARRIVAL_ACK_EVENT_LABEL = "✅ 도착 확인"
 ARRIVAL_UNANSWERED_SECONDS = 300  # 기사 도착 후 5분 동안 손님 확인·메시지가 없으면 빨간 경고
+# 🔔 기사 도착 후 무응답 자동 에스컬레이션 — 5분(알림음+안내) → 7분(알림음만) → 10분(취소 예고 안내+배지)
+ARRIVAL_NOTICE_5M_SECONDS = ARRIVAL_UNANSWERED_SECONDS  # 300초
+ARRIVAL_PING_7M_SECONDS = 420  # 도착 후 총 7분 (추가 2분 뒤) — 알림음만
+ARRIVAL_NOTICE_10M_SECONDS = 600  # 도착 후 총 10분 무응답 — 취소 예고 안내 + /admin 빨간 배지
+ARRIVAL_UNANSWERED_10M_SECONDS = ARRIVAL_NOTICE_10M_SECONDS
+ARRIVAL_5M_CHAT_MESSAGE = "🔔 배달기사 도착 후 5분이 지났습니다. 10분 이상 지연 시 배달주문 취소됩니다."
+ARRIVAL_10M_CHAT_MESSAGE = "🚨 10분째 무응답으로 인해 배달 주문 취소하겠습니다. 재주문 시 배달료 추가 청구됩니다."
+ARRIVAL_5M_NOTICE_EVENT_LABEL = "🔔 도착 후 5분 무응답 자동 안내"
+ARRIVAL_7M_PING_EVENT_LABEL = "🔔 도착 후 7분 무응답 자동 알림음"
+ARRIVAL_10M_NOTICE_EVENT_LABEL = "🚨 도착 후 10분 무응답 취소 예고 안내"
+ARRIVAL_AUTO_CANCEL_EVENT_LABEL = "자동 취소 (10분 무응답)"
+ARRIVAL_AUTO_CANCEL_REASON = "무응답"
 
 # 🔔 사장님 주문판 '도착 알림' — 누르면 손님 /chat 카드에서 알림음·진동이 울린다.
 MANUAL_ARRIVAL_PING_EVENT_LABEL = "🔔 도착 알림 발송"
@@ -1352,6 +1364,9 @@ CREATE TABLE IF NOT EXISTS orders (
     driver_arrival_photo_data_url TEXT NOT NULL DEFAULT '',
     driver_arrival_photo_at TEXT NOT NULL DEFAULT '',
     customer_arrival_ack_at TEXT NOT NULL DEFAULT '',
+    arrival_notice_5m_sent INTEGER NOT NULL DEFAULT 0,
+    arrival_ping_7m_sent INTEGER NOT NULL DEFAULT 0,
+    arrival_notice_10m_sent INTEGER NOT NULL DEFAULT 0,
     manual_arrival_ping_at TEXT NOT NULL DEFAULT '',
     manual_arrival_ping_count INTEGER NOT NULL DEFAULT 0,
     cancel_reason TEXT NOT NULL DEFAULT '',
@@ -1416,6 +1431,9 @@ _ORDER_EXTRA_COLUMNS: tuple[tuple[str, str], ...] = (
     ("driver_arrival_photo_data_url", "TEXT NOT NULL DEFAULT ''"),
     ("driver_arrival_photo_at", "TEXT NOT NULL DEFAULT ''"),
     ("customer_arrival_ack_at", "TEXT NOT NULL DEFAULT ''"),
+    ("arrival_notice_5m_sent", "INTEGER NOT NULL DEFAULT 0"),
+    ("arrival_ping_7m_sent", "INTEGER NOT NULL DEFAULT 0"),
+    ("arrival_notice_10m_sent", "INTEGER NOT NULL DEFAULT 0"),
     ("manual_arrival_ping_at", "TEXT NOT NULL DEFAULT ''"),
     ("manual_arrival_ping_count", "INTEGER NOT NULL DEFAULT 0"),
     ("cancel_reason", "TEXT NOT NULL DEFAULT ''"),
@@ -1668,6 +1686,21 @@ class OrderStore:
         arrival_elapsed_seconds, arrival_unanswered_5m = arrival_answer_state(
             arrived_at, ack_at, status, now=now
         )
+        arrival_unanswered_10m = bool(
+            arrival_unanswered_5m
+            and arrival_elapsed_seconds is not None
+            and arrival_elapsed_seconds >= ARRIVAL_UNANSWERED_10M_SECONDS
+        )
+        arrival_notice_5m_sent = bool(row["arrival_notice_5m_sent"]) if "arrival_notice_5m_sent" in row.keys() else False
+        arrival_ping_7m_sent = bool(row["arrival_ping_7m_sent"]) if "arrival_ping_7m_sent" in row.keys() else False
+        arrival_notice_10m_sent = bool(row["arrival_notice_10m_sent"]) if "arrival_notice_10m_sent" in row.keys() else False
+        cancel_reason_value = (row["cancel_reason"] or "") if "cancel_reason" in row.keys() else ""
+        # 도착 후 10분 무응답으로 자동 취소된 주문 — /admin 카드 빨간 배지용
+        arrival_auto_cancelled = bool(
+            status == "cancelled"
+            and arrival_notice_10m_sent
+            and str(cancel_reason_value).strip() == ARRIVAL_AUTO_CANCEL_REASON
+        )
         return {
             "order_id": row["order_id"],
             "customer_name": row["customer_name"],
@@ -1715,6 +1748,11 @@ class OrderStore:
             ),
             "arrival_elapsed_seconds": arrival_elapsed_seconds,
             "arrival_unanswered_5m": arrival_unanswered_5m,
+            "arrival_unanswered_10m": arrival_unanswered_10m,
+            "arrival_auto_cancelled": arrival_auto_cancelled,
+            "arrival_notice_5m_sent": arrival_notice_5m_sent,
+            "arrival_ping_7m_sent": arrival_ping_7m_sent,
+            "arrival_notice_10m_sent": arrival_notice_10m_sent,
             "manual_arrival_ping_at": (
                 (row["manual_arrival_ping_at"] or "") if "manual_arrival_ping_at" in row.keys() else ""
             ),
@@ -2296,6 +2334,137 @@ class OrderStore:
                     )
                 return self._fetch(conn, row["order_id"], now=now)
         return None
+
+    # -- 🔔 기사 도착 후 무응답 자동 에스컬레이션 (5분 안내 → 7분 취소 예고) ---------
+
+    def pending_arrival_escalation_order_ids(self) -> list[str]:
+        """자동 에스컬레이션 확인 대상 — 기사 도착 기록이 있고 손님 확인 전이며 5분/7분/10분 단계가 아직 안 끝난 진행 중 주문."""
+        with self._lock:
+            conn = self._db()
+            rows = conn.execute(
+                """
+                SELECT order_id FROM orders
+                 WHERE TRIM(COALESCE(driver_arrived_at, '')) <> ''
+                   AND TRIM(COALESCE(customer_arrival_ack_at, '')) = ''
+                   AND status NOT IN ('completed', 'cancelled')
+                   AND (COALESCE(arrival_notice_5m_sent, 0) = 0
+                        OR COALESCE(arrival_ping_7m_sent, 0) = 0
+                        OR COALESCE(arrival_notice_10m_sent, 0) = 0)
+                 ORDER BY seq DESC
+                """
+            ).fetchall()
+            return [str(r["order_id"]) for r in rows]
+
+    def claim_arrival_escalation(self, order_id: str, *, now: datetime | None = None) -> dict | None:
+        """기사 도착 후 무응답 3단계(5분 → 7분 소리만 → 10분 취소 예고+자동 취소)를 원자적으로 1회씩 선점한다.
+
+        - 5분(>=300초): 알림음 트리거(+1) + 손님 채팅 안내 1회
+        - 7분(>=420초): 알림음 트리거(+1)만 — 채팅 안내 없음
+        - 10분(>=600초): 손님 채팅 취소 예고 안내 1회 + 주문을 cancelled(사유: 무응답)로 자동 전환
+          (order_events 에 '자동 취소 (10분 무응답)' 기록). 기존 '배달 출발 후 수동 취소 불가' 정책은 그대로 두고
+          이 자동 취소만 예외로 한다.
+        - 응답 인정(손님 확인·채팅 메시지·완료·취소)이 하나라도 있으면 None.
+        - 이미 선점한 단계는 다시 보내지 않는다(중복 폴링 안전).
+        반환: {"order": 갱신된 주문, "stages": [{"stage": "5m"|"7m"|"10m", "message": str, "ping": bool}], "ping_count": int, "auto_cancelled": bool} 또는 None
+        """
+        order_id = str(order_id or "").strip()
+        if not order_id:
+            return None
+        with self._lock:
+            conn = self._db()
+            row = conn.execute("SELECT * FROM orders WHERE order_id = ?", (order_id,)).fetchone()
+            if row is None:
+                return None
+            if str(row["status"]) in ("completed", "cancelled"):
+                return None
+            if not (row["driver_arrived_at"] or "").strip():
+                return None
+            if (row["customer_arrival_ack_at"] or "").strip():
+                return None
+            elapsed, unanswered_5m = arrival_answer_state(
+                row["driver_arrived_at"], row["customer_arrival_ack_at"], row["status"], now=now
+            )
+            if elapsed is None or not unanswered_5m or elapsed < ARRIVAL_NOTICE_5M_SECONDS:
+                return None
+            keys = set(row.keys())
+            sent5 = bool(row["arrival_notice_5m_sent"]) if "arrival_notice_5m_sent" in keys else False
+            ping7 = bool(row["arrival_ping_7m_sent"]) if "arrival_ping_7m_sent" in keys else False
+            sent10 = bool(row["arrival_notice_10m_sent"]) if "arrival_notice_10m_sent" in keys else False
+            stages: list[dict[str, Any]] = []
+            if elapsed >= ARRIVAL_NOTICE_5M_SECONDS and not sent5:
+                sent5 = True
+                stages.append({"stage": "5m", "message": ARRIVAL_5M_CHAT_MESSAGE, "ping": True})
+            if elapsed >= ARRIVAL_PING_7M_SECONDS and not ping7:
+                ping7 = True
+                stages.append({"stage": "7m", "message": "", "ping": True})
+            auto_cancel = False
+            if elapsed >= ARRIVAL_NOTICE_10M_SECONDS and not sent10:
+                sent10 = True
+                auto_cancel = True
+                stages.append({"stage": "10m", "message": ARRIVAL_10M_CHAT_MESSAGE, "ping": False})
+            if not stages:
+                return None
+            at = now_vn(now)
+            prev_count = int(row["manual_arrival_ping_count"] or 0) if "manual_arrival_ping_count" in keys else 0
+            pings = sum(1 for s in stages if s["ping"])
+            count = prev_count + pings
+            new_status = "cancelled" if auto_cancel else row["status"]
+            with conn:
+                conn.execute(
+                    """
+                    UPDATE orders
+                       SET arrival_notice_5m_sent = ?, arrival_ping_7m_sent = ?, arrival_notice_10m_sent = ?,
+                           manual_arrival_ping_at = ?, manual_arrival_ping_count = ?, updated_at = ?
+                     WHERE order_id = ?
+                    """,
+                    (
+                        1 if sent5 else 0,
+                        1 if ping7 else 0,
+                        1 if sent10 else 0,
+                        at if pings else (row["manual_arrival_ping_at"] or ""),
+                        count,
+                        at,
+                        order_id,
+                    ),
+                )
+                if auto_cancel:
+                    conn.execute(
+                        "UPDATE orders SET status = ?, cancel_reason = ? WHERE order_id = ?",
+                        (new_status, ARRIVAL_AUTO_CANCEL_REASON, order_id),
+                    )
+                labels = {
+                    "5m": ARRIVAL_5M_NOTICE_EVENT_LABEL,
+                    "7m": ARRIVAL_7M_PING_EVENT_LABEL,
+                    "10m": ARRIVAL_AUTO_CANCEL_EVENT_LABEL,
+                }
+                for s in stages:
+                    if s["stage"] == "10m":
+                        conn.execute(
+                            "INSERT INTO order_events (order_id, status, at, label, note) VALUES (?, ?, ?, ?, ?)",
+                            (order_id, "cancelled", at, labels["10m"], ARRIVAL_AUTO_CANCEL_REASON),
+                        )
+                    else:
+                        conn.execute(
+                            "INSERT INTO order_events (order_id, status, at, label, note) VALUES (?, ?, ?, ?, ?)",
+                            (order_id, new_status, at, labels[s["stage"]], ""),
+                        )
+            updated = self._fetch(conn, order_id, now=now)
+        if updated is None:
+            return None
+        return {"order": updated, "stages": stages, "ping_count": count, "auto_cancelled": auto_cancel}
+
+    def reset_arrival_escalation(self, order_id: str, stage: str) -> None:
+        """채팅 저장 실패 시 해당 단계 발송 플래그를 되돌려 다음 폴링에 다시 보낼 수 있게 한다."""
+        columns = {
+            "5m": "arrival_notice_5m_sent",
+            "7m": "arrival_ping_7m_sent",
+            "10m": "arrival_notice_10m_sent",
+        }
+        column = columns.get(str(stage), "arrival_notice_5m_sent")
+        with self._lock:
+            conn = self._db()
+            with conn:
+                conn.execute(f"UPDATE orders SET {column} = 0 WHERE order_id = ?", (str(order_id or "").strip(),))
 
     # -- 🔔 사장님 도착 알림 (손님 /chat 에서 소리·진동으로 울림) -----------------
 

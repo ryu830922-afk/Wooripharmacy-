@@ -358,7 +358,12 @@
     font-size: clamp(13px, 3.8vw, 14.5px); font-weight: 800; letter-spacing: -.3px; white-space: nowrap;
   }
   .menu-quick-btn:active { transform: scale(.985); }
-  .menu-quick-btn:disabled { opacity: .55; }
+  /* 🚚 주문 진행 중 — 하단 3버튼(지금 주문·예약주문·다음에) 비활성화(회색) */
+  .menu-quick-btn:disabled, .menu-quick-btn.locked {
+    opacity: .55; background: #f1f5f9 !important; color: #94a3b8 !important;
+    border-color: #cbd5e1 !important; box-shadow: none !important; cursor: not-allowed;
+    transform: none;
+  }
   .menu-quick-btn.order {
     border: 1.5px solid #0f766e; background: #ffffff; color: #0f766e;
     box-shadow: 0 2px 8px rgba(15,118,110,.12);
@@ -1551,7 +1556,7 @@
   let aiAutoReplyEnabled = false; // /api/shop 이 준 전역 AI 자동 답변 스위치 (기본 OFF = 빠른질문만 AI 답변)
   let aiConfigured = true;
   let sending = false;
-  let tracker = { orderId: null, token: null, order: null, timer: null, addTimer: null, finishedNotified: new Set(), lastArrivedAt: "", lastNotifiedStatus: "", notifiedKeys: new Set(), lastManualPingCount: null };
+  let tracker = { orderId: null, token: null, order: null, timer: null, addTimer: null, finishedNotified: new Set(), lastArrivedAt: "", lastNotifiedStatus: "", notifiedKeys: new Set(), lastManualPingCount: null, lastArrivalNotice5m: null, lastArrivalPing7m: null, lastArrivalNotice10m: null };
   // 🔒 사장님 전용 상태 버튼 — /api/admin/me 의 authenticated 가 true 일 때만 노출 (일반 손님은 hidden 그대로)
   let adminSession = { isAdmin: false, checked: false, busy: false };
   // 🛵 배달 출발 — 도착 예정 시간(분) 확인 모달 상태 (사장님 전용)
@@ -1898,6 +1903,9 @@
     tracker.lastArrivedAt = "";
     tracker.lastNotifiedStatus = "";
     tracker.lastManualPingCount = null;
+    tracker.lastArrivalNotice5m = null;
+    tracker.lastArrivalPing7m = null;
+    tracker.lastArrivalNotice10m = null;
     tracker.notifiedKeys = new Set();
     tracker.finishedNotified = new Set();
     try {
@@ -1983,9 +1991,32 @@
     } catch (e) { /* ignore */ }
   }
 
+  // 🚚 주문 진행 중(접수 대기·준비 중·배달 출발·포장 완료, 또는 주문 접수 직후 트래커 열린 상태) 판정
+  const ORDER_IN_PROGRESS_TIP = "주문 진행 중에는 이용할 수 없어요";
+  function isOrderInProgress() {
+    if (!tracker.orderId || !tracker.token) return false;
+    const order = tracker.order;
+    if (!order) return true;   // 주문 정보를 불러오는 중 — 종료 확인 전까지 진행 중으로 간주
+    return isActiveOrderStatus(order.status);
+  }
+  // 🛒 지금 주문할게요 · 📅 예약주문 · 👋 다음에 주문할게요 — 진행 중이면 3버튼 모두 비활성화, 종료·없음이면 재활성화
+  function syncQuickOrderButtons() {
+    const busy = isOrderInProgress();
+    ["orderNowBtn", "scheduleOrderBtn", "leaveChatBtn"].forEach((id) => {
+      const btn = $(id);
+      if (!btn) return;
+      if (id === "leaveChatBtn" && leavingChat) return;   // 나가기 요청 처리 중에는 그대로 둔다
+      btn.disabled = busy;
+      btn.title = busy ? ORDER_IN_PROGRESS_TIP : "";
+      btn.classList.toggle("locked", busy);
+      btn.setAttribute("aria-disabled", busy ? "true" : "false");
+    });
+  }
+
   // 🛒 [지금 주문할게요] — 장바구니에 약이 있으면 바로 주문서(장바구니)를 열고,
   // 비어 있으면 안내한 뒤 [📋 전체메뉴보기] 모달을 연다. (예약 모드가 켜져 있으면 해제)
   function handleOrderNow() {
+    if (isOrderInProgress()) return;
     if (scheduledFor) clearSchedule(true);
     if (cart.length) { openDrawer(); return; }
     toast(EMPTY_CART_ORDER_GUIDE);
@@ -1996,6 +2027,7 @@
   // 📅 [예약주문] — 예약 날짜·시간 선택 모달을 연다.
   // (영업·배달 가능 시간 외에는 예약주문도 받지 않으므로 안내만 띄우고 모달을 열지 않는다)
   function openScheduleModal() {
+    if (isOrderInProgress()) return;
     const modal = $("scheduleOrderModal");
     if (!modal) return;
     if (shopOpen === false) {
@@ -2125,6 +2157,7 @@
   // (나중에 다시 메시지를 보내면 서버가 세션을 다시 열어 새 문의로 이어진다)
   async function leaveChat() {
     if (leavingChat) return;
+    if (isOrderInProgress()) return;
     if (scheduledFor) clearSchedule(true);
     leavingChat = true;
     const btn = $("leaveChatBtn");
@@ -2151,6 +2184,7 @@
     scrollToBottom();
     leavingChat = false;
     if (btn) btn.disabled = false;
+    syncQuickOrderButtons();
   }
 
   function handlePolledMessage(msg) {
@@ -3443,6 +3477,8 @@
       if (!data) {
         throw new Error("서버 응답을 읽지 못했어요");
       }
+      // 👋 기사 도착 후 보낸 채팅 메시지는 도착 확인으로 기록된다 — 버튼·타이머를 즉시 동기화
+      if (data.ok) syncArrivalAckAfterCustomerMessage();
       updateStaffTakeover(!!data.staff_takeover);
       if (typeof data.user_message_id === "number") rememberServerMessage({ id: data.user_message_id });
       if (data.skip_ai_reply) {
@@ -5205,13 +5241,50 @@
     toast("🔔 약국에서 도착 알림을 보냈어요!");
     flashManualPingNotice(count, pingAt);
   }
+  // 🔔 기사 도착 후 무응답 자동 알림음(5분·7분) — 기존 도착 알림 소리·진동으로 울린다
+  function playArrivalAlert() {
+    playPingChime();
+    vibratePing();
+  }
+  const ARRIVAL_5M_TOAST = "🔔 배달기사 도착 후 5분이 지났습니다. 10분 이상 지연 시 배달주문 취소됩니다.";
+  const ARRIVAL_7M_TOAST = "🔔 배달기사 도착 후 7분이 지났습니다 — 10분째 무응답 시 배달주문이 취소됩니다. 지금 확인해 주세요!";
+  const ARRIVAL_10M_TOAST = "🚨 10분째 무응답으로 인해 배달 주문 취소하겠습니다. 재주문 시 배달료 추가 청구됩니다.";
+  function fireArrivalAutoAlert(orderId, stage) {
+    const key = orderId + ":arrival-auto:" + stage;
+    if (tracker.notifiedKeys.has(key)) return;
+    tracker.notifiedKeys.add(key);
+    if (stage === "10m") {
+      // 10분 단계는 채팅 말풍선으로 취소 예고 안내가 간다 — 추가 알림음 없이 토스트만 띄운다
+      toast(ARRIVAL_10M_TOAST);
+      return;
+    }
+    playArrivalAlert();
+    if (stage === "7m") {
+      // 7분 단계는 알림음만 — 채팅 메시지는 보내지 않는다
+      showBrowserNotification("🔔 배달기사 도착 후 7분이 지났습니다", "10분째 무응답 시 배달주문이 취소됩니다. 지금 확인해 주세요!", key);
+      toast(ARRIVAL_7M_TOAST);
+    } else {
+      showBrowserNotification("🔔 배달기사 도착 후 5분이 지났습니다", "10분 이상 지연 시 배달주문 취소됩니다.", key);
+      toast(ARRIVAL_5M_TOAST);
+    }
+  }
   function renderManualPingNotice(count, pingAt) {
     const box = $("trManualPing");
     if (!box) return;
     const n = Number(count || 0) || 0;
     if (!n) { box.classList.add("hidden"); box.classList.remove("ringing"); box.textContent = ""; return; }
-    const hhmm = String(pingAt || "").replace("T", " ").slice(11, 16);
-    box.textContent = "🔔 약국에서 도착 알림을 보냈어요" + (n > 1 ? " (" + n + "회)" : "") + (hhmm ? " · " + hhmm : "") + " — 지금 확인해 주세요!";
+    const order = tracker.order || null;
+    const acked = !!(order && String(order.customer_arrival_ack_at || "").trim());
+    if (order && !acked && order.arrival_notice_10m_sent) {
+      box.textContent = "🚨 10분째 무응답으로 인한 배달주문 취소 예고 — 재주문 시 배달료 추가 청구됩니다.";
+    } else if (order && !acked && order.arrival_ping_7m_sent) {
+      box.textContent = "🔔 배달기사 도착 후 7분이 지났습니다 — 지금 확인해 주세요!";
+    } else if (order && !acked && order.arrival_notice_5m_sent) {
+      box.textContent = "🔔 배달기사 도착 후 5분이 지났습니다. 10분 이상 지연 시 배달주문 취소됩니다.";
+    } else {
+      const hhmm = String(pingAt || "").replace("T", " ").slice(11, 16);
+      box.textContent = "🔔 약국에서 도착 알림을 보냈어요" + (n > 1 ? " (" + n + "회)" : "") + (hhmm ? " · " + hhmm : "") + " — 지금 확인해 주세요!";
+    }
     box.classList.remove("hidden");
   }
   function flashManualPingNotice(count, pingAt) {
@@ -5230,13 +5303,36 @@
       tracker.lastArrivedAt = arrivedAt;
       fireOrderAlert("🛵 배달기사가 도착했습니다!", "배달기사님이 도착했어요. 주문번호 " + orderId, orderId + ":arrived:" + arrivedAt);
     }
+    // 🔔 기사 도착 후 무응답 자동 에스컬레이션 — 5분(알림음+안내) · 7분(알림음만) · 10분(취소 예고 안내)
+    //    손님이 확인(확인했습니다 · 채팅 메시지 · 배달 완료 · 취소)하면 서버가 이후 단계를 모두 중단한다.
+    const notice5 = !!order.arrival_notice_5m_sent;
+    const ping7 = !!order.arrival_ping_7m_sent;
+    const notice10 = !!order.arrival_notice_10m_sent;
+    let autoAlertFired = "";
+    if (tracker.lastArrivalNotice5m == null) {
+      tracker.lastArrivalNotice5m = notice5;
+      tracker.lastArrivalPing7m = ping7;
+      tracker.lastArrivalNotice10m = notice10;
+    } else {
+      if (notice5 && !tracker.lastArrivalNotice5m) {
+        fireArrivalAutoAlert(orderId, "5m");
+        autoAlertFired = "5m";
+        tracker.notifiedKeys.add(orderId + ":unanswered5m");   // 같은 순간 기존 5분 경고 차임과 겹치지 않게
+      }
+      if (ping7 && !tracker.lastArrivalPing7m) { fireArrivalAutoAlert(orderId, "7m"); autoAlertFired = "7m"; }
+      if (notice10 && !tracker.lastArrivalNotice10m) { fireArrivalAutoAlert(orderId, "10m"); autoAlertFired = "10m"; }
+      tracker.lastArrivalNotice5m = notice5;
+      tracker.lastArrivalPing7m = ping7;
+      tracker.lastArrivalNotice10m = notice10;
+    }
     // 🔔 사장님 도착 알림 — 처음 본 횟수는 기준값으로만 저장하고, 늘어난 경우에만 소리를 낸다
+    //    같은 폴링에서 자동 에스컬레이션 알림음이 울렸으면 소리가 겹치지 않게 자동 알림만 울린다
     const pingCount = Number(order.manual_arrival_ping_count || 0) || 0;
     if (tracker.lastManualPingCount == null) {
       tracker.lastManualPingCount = pingCount;
     } else if (pingCount > tracker.lastManualPingCount) {
       tracker.lastManualPingCount = pingCount;
-      fireManualArrivalPing(orderId, pingCount, order.manual_arrival_ping_at);
+      if (!autoAlertFired) fireManualArrivalPing(orderId, pingCount, order.manual_arrival_ping_at);
     }
     const status = String(order.status || "");
     if (status === "completed" && tracker.lastNotifiedStatus !== "completed") {
@@ -5245,6 +5341,15 @@
     } else if (status && status !== "completed") {
       tracker.lastNotifiedStatus = status;
     }
+  }
+
+  // 👋 기사 도착 후 손님이 채팅 메시지를 보내면 서버가 '도착 확인'으로 기록한다 — 즉시 ✅ 확인 완료로 동기화·추가 알람 차단
+  function syncArrivalAckAfterCustomerMessage() {
+    const order = tracker.order;
+    if (!order || !tracker.orderId || !tracker.token) return;
+    if (!String(order.driver_arrived_at || "").trim()) return;
+    if (String(order.customer_arrival_ack_at || "").trim()) return;
+    pollOrder();
   }
 
   // 👋 말풍선 속 '확인했습니다' 버튼 — 기사 도착 확인(ack-arrival) 상태를 현재 주문과 맞춘다
@@ -5482,11 +5587,15 @@
       tracker.lastNotifiedStatus = "";
       tracker.notifiedKeys = new Set();
       tracker.lastManualPingCount = null;
+      tracker.lastArrivalNotice5m = null;
+      tracker.lastArrivalPing7m = null;
+      tracker.lastArrivalNotice10m = null;
     }
     tracker.orderId = orderId;
     tracker.token = token;
     tracker.order = order || null;
     saveTracker();
+    syncQuickOrderButtons();
     if (order) {
       // 방금 접수·약 추가된 주문 — 채팅 말풍선들 아래(맨 끝)에 인라인 카드를 붙이고 보여 준다
       mountTrackerCard();
@@ -5513,8 +5622,10 @@
     if (clearSaved) {
       tracker.orderId = null; tracker.token = null; tracker.order = null;
       tracker.lastManualPingCount = null;
+      tracker.lastArrivalNotice5m = null; tracker.lastArrivalPing7m = null; tracker.lastArrivalNotice10m = null;
       saveTracker();
     }
+    syncQuickOrderButtons();
     updateWakeLock();
   }
 
@@ -5539,6 +5650,7 @@
     tracker.lastArrivedAt = "";
     tracker.lastNotifiedStatus = "";
     tracker.lastManualPingCount = null;
+    tracker.lastArrivalNotice5m = null; tracker.lastArrivalPing7m = null; tracker.lastArrivalNotice10m = null;
     tracker.notifiedKeys = new Set();
     // localStorage 에 남은 추적 정보가 이 사라진 주문이면 자동으로 지운다 (다른 진행 중 주문이 저장돼 있으면 그대로 둔다)
     try {
@@ -5550,6 +5662,7 @@
     hideTrackerCard();
     updateOrderStatusBar(null);
     updateWakeLock();
+    syncQuickOrderButtons();
     addMessage("assistant", ORDER_NOT_FOUND_NOTICE_TEXT);
   }
 
@@ -6037,6 +6150,7 @@
     $("trOrderId").textContent = tracker.orderId || "-";
     updateTrackerAddWindow();
     updateWakeLock();
+    syncQuickOrderButtons();
     if (!order) return;
     const status = order.status || "pending";
     const isPickup = order.order_type === "pickup";
@@ -6211,7 +6325,13 @@
     const urgent = !!(order && order.arrival_unanswered_5m);
     box.classList.toggle("urgent", urgent);
     const urgentBox = $("trArrivalUrgent");
-    if (urgentBox) urgentBox.classList.toggle("hidden", !urgent);
+    if (urgentBox) {
+      const unanswered10m = !!(order && order.arrival_unanswered_10m);
+      urgentBox.textContent = unanswered10m
+        ? "🚨 10분째 무응답 — 배달주문이 취소될 수 있어요! 바로 확인해 주세요."
+        : "🚨 기사님 도착 후 5분이 지났어요! 바로 확인해 주세요.";
+      urgentBox.classList.toggle("hidden", !urgent);
+    }
     const ackBtn = $("trArrivalAckBtn");
     const ackBadge = $("trArrivalAckBadge");
     if (ackBtn) {
@@ -6484,6 +6604,7 @@
         tracker.token = saved.token;
         tracker.order = null;
         tracker.lastManualPingCount = null;
+        tracker.lastArrivalNotice5m = null; tracker.lastArrivalPing7m = null; tracker.lastArrivalNotice10m = null;
         // 카드는 첫 폴링이 성공해야 보여 준다 — 삭제된 주문이면 '불러오는 중…' 카드 없이 404 정리 + 안내 말풍선만 남는다.
         pollOrder();
         if (tracker.timer) clearInterval(tracker.timer);
@@ -6748,6 +6869,7 @@
       } else if (!resetOnLoad) {
         restoreTracker();
       }
+      syncQuickOrderButtons();
     });
   // 3초마다 새 메시지(약국 직원 답장 포함) · staff_takeover 상태를 확인한다.
   setInterval(pollSessionMessages, 3000);

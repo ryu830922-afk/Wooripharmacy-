@@ -1996,6 +1996,54 @@ async def _send_delivering_notice(order: dict) -> bool:
         return False
 
 
+async def _send_arrival_escalation_notices(order_id: str) -> dict | None:
+    """기사 도착 후 무응답 3단계 자동 처리 — 5분(알림음+안내) · 7분(알림음만) · 10분(취소 예고 안내).
+
+    orders.claim_arrival_escalation 으로 도래한 단계를 원자적으로 1회만 선점한 뒤
+    손님 채팅 세션에 assistant 메시지(5분·10분)를 저장한다. 7분 단계는 manual_arrival_ping_count
+    증가(알림음 트리거)만 하고 채팅 메시지는 보내지 않는다.
+    """
+    try:
+        claimed = await run_in_threadpool(order_store.claim_arrival_escalation, order_id)
+    except Exception as exc:  # noqa: BLE001 - 자동 안내 실패로 폴링 응답을 막지 않는다
+        log.warning("도착 후 무응답 자동 처리 실패(무시): %s", exc)
+        return None
+    if not claimed:
+        return None
+    order = claimed["order"]
+    session_id = str(order.get("session_id") or "")
+    for stage in claimed["stages"]:
+        message = str(stage.get("message") or "")
+        if not message or not session_id:
+            continue
+        try:
+            await run_in_threadpool(chat_session_store.append_message, session_id, "assistant", message)
+        except Exception as exc:  # noqa: BLE001 - 저장 실패 시 해당 단계 플래그를 되돌려 다음 폴링에 다시 시도
+            log.warning("도착 후 %s 무응답 안내 채팅 저장 실패(무시): %s", stage.get("stage"), exc)
+            try:
+                await run_in_threadpool(order_store.reset_arrival_escalation, order_id, stage.get("stage"))
+            except Exception:  # noqa: BLE001
+                pass
+            return None
+    return claimed
+
+
+async def _process_arrival_escalations(order_id: str | None = None) -> None:
+    """폴링 요청 시점마다 기사 도착 후 무응답 주문의 자동 알림음·안내를 1회씩 처리한다.
+
+    Render 단일 워커 + claim_arrival_escalation 의 원자적 UPDATE 로 중복 발송이 없다.
+    """
+    try:
+        if order_id:
+            ids = [str(order_id)]
+        else:
+            ids = await run_in_threadpool(order_store.pending_arrival_escalation_order_ids)
+        for oid in ids:
+            await _send_arrival_escalation_notices(oid)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("도착 후 무응답 자동 처리 목록 조회 실패(무시): %s", exc)
+
+
 def _blocked_customer_response() -> JSONResponse:
     """주문 차단 손님의 재주문 거부 응답 — 403 customer_blocked."""
     return JSONResponse(
@@ -2713,8 +2761,8 @@ async def api_chat(request: Request) -> Response:
                 break
     user_text = last_user or "[사진 첨부]"
 
-    # 👋 기사 도착 후 손님이 채팅으로 메시지를 보내면 '도착 확인'으로 기록한다 (5분 미응답 경고 해제).
-    if session_id and last_user:
+    # 👋 기사 도착 후 손님이 채팅으로 메시지를 보내면 '도착 확인'으로 기록한다 (자동 알림·취소 예고 즉시 중단).
+    if session_id and (last_user or image_base64):
         try:
             await run_in_threadpool(order_store.ack_arrival_by_session, session_id)
         except Exception as exc:  # noqa: BLE001 - 도착 확인 기록 실패로 채팅 응답을 막지 않는다
@@ -3035,6 +3083,9 @@ async def api_chat_session_messages(request: Request) -> Response:
         after_id = max(0, int(raw_after))
     except (TypeError, ValueError):
         return JSONResponse({"ok": False, "code": "invalid_after_id", "error": "after_id 형식이 올바르지 않습니다."}, status_code=400)
+    # 🔔 폴링 시점마다 기사 도착 후 무응답 자동 알림음·안내(5분→7분→10분)를 1회씩 처리한다 — 먼저 처리해
+    #    이번 응답에 새 안내 메시지가 바로 포함되게 한다.
+    await _process_arrival_escalations()
     session = await run_in_threadpool(chat_session_store.get_session, session_id)
     items = await run_in_threadpool(chat_session_store.messages, session_id, after_id)
     # 🧹 완료된 주문으로 끝난 세션인지 알려 준다 — /chat 새 접속 시에는 이전 기록 대신 깨끗한 새 세션으로 시작하도록.
@@ -3072,6 +3123,11 @@ async def api_chat_session_staff_request(request: Request) -> Response:
     payload = await _read_json_object(request) or {}
     raw_text = payload.get("text")
     user_text = raw_text.strip() if isinstance(raw_text, str) and raw_text.strip() else "약국 직원상담"
+    # 👋 기사 도착 후 손님이 채팅으로 직원상담을 보내도 '도착 확인'으로 인정한다 (자동 알림·취소 예고 중단)
+    try:
+        await run_in_threadpool(order_store.ack_arrival_by_session, session_id)
+    except Exception as exc:  # noqa: BLE001 - 도착 확인 기록 실패로 상담 접수를 막지 않는다
+        log.warning("도착 확인 자동 기록 실패(무시): %s", exc)
     try:
         saved = await run_in_threadpool(
             chat_session_store.record_messages,
@@ -3161,6 +3217,12 @@ async def api_chat_session_record_messages(request: Request) -> Response:
             for flag in ("show_delivery_fee_button", "show_severe_symptom_button", "show_child_info_button"):
                 entry[flag] = bool(raw.get(flag))
         entries.append(entry)
+    # 👋 기사 도착 후 손님이 채팅창에 메시지(role=user)를 남기면 '도착 확인'으로 인정한다
+    if any(entry.get("role") == "user" for entry in entries):
+        try:
+            await run_in_threadpool(order_store.ack_arrival_by_session, session_id)
+        except Exception as exc:  # noqa: BLE001 - 도착 확인 기록 실패로 메시지 저장을 막지 않는다
+            log.warning("도착 확인 자동 기록 실패(무시): %s", exc)
     try:
         saved = await run_in_threadpool(chat_session_store.record_messages, session_id, entries)
     except chat_sessions.ChatSessionError as exc:
@@ -3403,6 +3465,14 @@ async def api_get_order(request: Request) -> Response:
             {"ok": False, "code": "not_found", "error": "주문을 찾을 수 없습니다. 주문번호와 토큰을 확인해 주세요."},
             status_code=404,
         )
+    # 🔔 기사 도착 후 무응답 자동 알림음·안내(5분→7분→10분) — 이 주문에서 도래한 단계를 1회씩 처리
+    await _process_arrival_escalations(order_id)
+    order = order_store.get_order(order_id, token=token)
+    if order is None:
+        return JSONResponse(
+            {"ok": False, "code": "not_found", "error": "주문을 찾을 수 없습니다. 주문번호와 토큰을 확인해 주세요."},
+            status_code=404,
+        )
     return JSONResponse({"ok": True, "order": _public_order(order), "server_time": now_iso()})
 
 
@@ -3595,6 +3665,8 @@ async def api_driver_order(request: Request) -> Response:
             status_code=exc.status_code,
             headers={"Cache-Control": "no-store"},
         )
+    # 🔔 기사 도착 후 무응답 자동 알림음·안내(5분→7분→10분) — 도래한 단계를 1회씩 처리
+    await _process_arrival_escalations(order_id)
     return JSONResponse(
         {"ok": True, "order": _driver_order(order), "server_time": now_iso()},
         headers={"Cache-Control": "no-store"},
@@ -3817,6 +3889,8 @@ async def admin_orders(request: Request) -> Response:
         limit = int(request.query_params.get("limit") or 200)
     except ValueError:
         limit = 200
+    # 🔔 사장님 주문판 폴링마다 기사 도착 후 무응답 자동 알림음·안내(5분→7분→10분)를 1회씩 처리
+    await _process_arrival_escalations()
     try:
         items = order_store.list_orders(status=status, limit=limit)
     except orders.OrderError as exc:

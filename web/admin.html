@@ -2747,7 +2747,9 @@
     const status = order.status || "pending";
     const isPickup = order.order_type === "pickup";
     const arrivalUnanswered = order.arrival_unanswered_5m === true;
-    const card = el("article", "order-card status-" + status + (arrivalUnanswered ? " arrival-unanswered" : ""));
+    // 🚨 도착 후 10분 무응답 — 아직 취소 전이거나 10분 무응답 자동 취소된 주문
+    const arrivalNoResponse10m = order.arrival_unanswered_10m === true || order.arrival_auto_cancelled === true;
+    const card = el("article", "order-card status-" + status + (arrivalUnanswered || arrivalNoResponse10m ? " arrival-unanswered" : ""));
     card.dataset.orderId = order.order_id;
 
     // head
@@ -2758,6 +2760,7 @@
     if (isPickup) headLeft.appendChild(el("span", "otype-badge pickup", "🛍️ 포장·방문예약"));
     if (order.customer_blocked) headLeft.appendChild(el("span", "blocked-badge", "🚫 차단됨"));
     if (arrivalUnanswered) headLeft.appendChild(el("span", "arrival-unanswered-badge", "🚨 도착 후 5분 미응답"));
+    if (arrivalNoResponse10m) headLeft.appendChild(el("span", "arrival-unanswered-badge arrival-10m-badge", "🚨 10분 무응답 — 취소 사유(무응답) 확인 필요"));
     head.appendChild(headLeft);
     head.appendChild(el("span", "otime", shortTime(order.created_at) + " · " + relativeTime(order.created_at)));
     card.appendChild(head);
@@ -2783,6 +2786,11 @@
       const arrivedHHMM = String(order.driver_arrived_at || "").replace("T", " ").slice(11, 16);
       card.appendChild(el("div", "arrival-unanswered-box",
         "🚨 기사님 도착 후 5분 동안 손님 응답이 없어요!" + (arrivedHHMM ? " (도착 " + arrivedHHMM + ")" : "")));
+    }
+    // 🚨 도착 후 10분 무응답 — 빨간 배지·박스 (10분 무응답 자동 취소 포함)
+    if (arrivalNoResponse10m) {
+      card.appendChild(el("div", "arrival-unanswered-box arrival-10m-box",
+        "🚨 10분 무응답 — 취소 사유(무응답) 확인 필요" + (order.arrival_auto_cancelled ? " · 자동 취소 (10분 무응답)" : "")));
     }
 
     // 🚫 취소된 주문 — 취소 사유(무응답 / 재고소진)를 카드에 명확하게 표시
@@ -3098,6 +3106,16 @@
       });
     }
     card.appendChild(actions);
+    // 🚨 도착 후 10분 무응답 — 아직 취소 전이면 사유 '무응답'으로 바로 취소할 수 있는 버튼
+    if (arrivalNoResponse10m && status !== "completed" && status !== "cancelled") {
+      const noRespBtn = el("button", "act danger cancel-noresponse-act", "주문 취소(무응답)");
+      noRespBtn.type = "button";
+      noRespBtn.dataset.orderId = order.order_id;
+      noRespBtn.disabled = state.updating.has(order.order_id + ":cancelled");
+      noRespBtn.title = "도착 후 10분 무응답 — 취소 사유 '무응답'으로 주문을 취소합니다";
+      noRespBtn.addEventListener("click", () => openCancelModal(order, "무응답"));
+      actions.appendChild(noRespBtn);
+    }
     // 🔔 도착 알림 — 누르면 손님 /chat 주문 진행 카드에서 알림음·진동이 울린다 (완료·취소 주문 제외 · 여러 번 보낼 수 있음)
     if (status !== "completed" && status !== "cancelled") {
       const pingKey = order.order_id + ":ping";
@@ -3539,14 +3557,16 @@
   }
 
   // ---- 🚫 주문 취소 사유 선택 모달 (무응답 / 재고소진) ----
-  function openCancelModal(order) {
-    state.cancelModal = { orderId: order.order_id, saving: false, reason: "" };
-    $("cancelModalOrder").textContent = order.order_id + " · " + (order.customer_name || "-") + " (" + (order.phone || "-") + ")";
+  function openCancelModal(order, presetReason) {
+    const preset = CANCEL_REASONS.indexOf(presetReason) >= 0 ? presetReason : "";
+    state.cancelModal = { orderId: order.order_id, saving: false, reason: "", preset: preset };
+    $("cancelModalOrder").textContent = order.order_id + " · " + (order.customer_name || "-") + " (" + (order.phone || "-") + ")"
+      + (preset ? " · 10분 무응답 취소 — [" + preset + "]를 누르면 취소가 확정됩니다" : "");
     $("cancelModal").classList.remove("hidden");
   }
 
   function closeCancelModal() {
-    state.cancelModal = { orderId: "", saving: false, reason: "" };
+    state.cancelModal = { orderId: "", saving: false, reason: "", preset: "" };
     $("cancelModal").classList.add("hidden");
   }
 
