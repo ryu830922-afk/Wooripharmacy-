@@ -27,6 +27,11 @@
 - 알러지약 문의(알러지약·알레르기약·알러지·알레르기, 단일 제품명 시로제노·지르텍 포함) → 시로제노·지르텍을 카테고리별로 안내
     · "전체메뉴에 아래 카테고리 클릭하시면 알러지 약 및 가격 확인 가능합니다."
       + "• {카테고리명}: 시로제노, 지르텍 10mg, 한국 지르텍 정" 등
+- 코감기 키워드 문의(콧물·콧물약·코막힘·코막힘약·재채기·재채기약·코감기·코감기약, 띄어쓰기 무시)
+  → 설명글 전체 스캔(종합감기약·기침,가래 목 감기약 등)으로 넘기지 않고
+    배달K '코감기약/알러지비염/알러지약/코세척제' 카테고리 1개만 안내
+    · "전체메뉴에 카테고리 코감기약/알러지비염/알러지약/코세척제 클릭하시면 해당 약 및 가격 확인 가능합니다."
+    · '콧물이 계속 나고 머리가 아파요' 같은 문장형 증상 설명은 기존 직원 대기로 보낸다
 - 배달K 메뉴에 없는 약 → "해당 약은 저희 약국에 없습니다."
 
 처럼 바로 답한다. Claude API 는 전혀 호출하지 않는다.
@@ -60,6 +65,10 @@ MEDICINE_NOT_FOUND_MESSAGE = "해당 약은 저희 약국에 없습니다."
 COMPOUNDED_GUIDE_TEMPLATE = "전체메뉴에 카테고리 {category}에서 보시고 해당 증상 조제약으로 주문하시면 됩니다."
 COMPOUNDED_CATEGORY_FALLBACK = "증상별15세이상성인조제약"
 COMPOUNDED_CHILD_CATEGORY_FALLBACK = "어린이조제약"
+# 코감기(콧물·코막힘·재채기) 키워드 문의 — 배달K '코감기약/알러지비염/알러지약/코세척제' 카테고리 1개만 안내 (2026-12-23 사장님 요청)
+NOSE_COLD_CATEGORY_FALLBACK = "코감기약/알러지비염/알러지약/코세척제"
+# '~약'을 뗀 기본 키워드 — '콧물'·'콧물약'·'코막힘 약'·'재채기약'·'코감기' 모두 이 카테고리로
+_NOSE_COLD_KEYWORD_BASES = ("콧물", "코막힘", "재채기", "코감기")
 
 CODE_FOUND = "medicine_lookup_found"
 CODE_NOT_FOUND = "medicine_lookup_not_found"
@@ -951,6 +960,61 @@ def _lookup_compounded(parsed: dict, dk_client: Any) -> dict:
     }
 
 
+def _is_nose_cold_keyword_tokens(tokens: list[str]) -> bool:
+    """'콧물'·'콧물약'·'코막힘 약'·'재채기'·'코감기약'·'콧물, 재채기'처럼 코감기 키워드만으로 된 입력인지."""
+    cores: list[str] = []
+    for token in tokens:
+        tok = str(token or "").strip()
+        if not tok or tok == "약":
+            continue
+        if tok.endswith("약") and len(tok) > 1:
+            tok = tok[:-1]
+        cores.append(tok)
+    if not cores:
+        return False
+    return all(core in _NOSE_COLD_KEYWORD_BASES for core in cores)
+
+
+def _parse_nose_cold_query(text: Any) -> dict | None:
+    """'콧물'·'콧물약'·'코막힘 약'·'재채기'·'코감기약' 등 코감기 키워드 문의인지 판별한다.
+
+    문장형 증상 설명('콧물이 계속 나고 머리가 아파요')·서비스 문의·아이 문의·의도 질문은
+    _parse_category_terms 가 걸러 None → 기존 직원 대기 규칙으로 보낸다.
+    """
+    parsed = _parse_category_terms(text)
+    if parsed is None:
+        return None
+    if not _is_nose_cold_keyword_tokens(parsed["tokens"]):
+        return None
+    return parsed
+
+
+def _find_nose_cold_category(dk_client: Any) -> str:
+    """배달K 실시간 카테고리 목록에서 코감기 카테고리의 실제 등록명을 찾는다."""
+    names = [category["name"] for category in _visible_categories(dk_client)]
+    for keyword in ("코감기", "코세척"):
+        for name in names:
+            if keyword in _compact(name):
+                return name
+    return NOSE_COLD_CATEGORY_FALLBACK
+
+
+def _lookup_nose_cold(parsed: dict, dk_client: Any) -> dict:
+    """코감기 키워드 문의 — 배달K '코감기약/알러지비염/알러지약/코세척제' 카테고리 1개만 한 줄로 안내한다."""
+    category = _find_nose_cold_category(dk_client)
+    return {
+        "found": True,
+        "code": CODE_FOUND,
+        "reply": MEDICINE_FOUND_SINGLE_TEMPLATE.format(category=category),
+        "categories": [category],
+        "category_products": [{"category": category, "products": []}],
+        "matched_products": [],
+        "ingredient_family": "코감기",
+        "query": parsed["query"],
+        "match_source": "nose_cold_keyword",
+    }
+
+
 # ---------------------------------------------------------------------------
 # ⑪ 배달K 실시간 카테고리명 · 메뉴 설명 매칭 (2026-12-23 연욱님 요청)
 #   "카테고리에 있는 문구 손님이 치면 바로 안내" · "전체메뉴 상품, 메뉴설명글씨 다 스캔해놔"
@@ -1330,7 +1394,10 @@ def _rank_description_matches(entries: list[dict], term: str, query_tokens: list
 
 
 def _lookup_menu_description(parsed: dict, dk_client: Any) -> dict | None:
-    """메뉴 설명글 인덱스 매칭 — '콧물약'·'재채기'·'속쓰림'·'숙취'·'근육통'·'가래약' 등."""
+    """메뉴 설명글 인덱스 매칭 — '속쓰림'·'숙취'·'근육통'·'가래약' 등.
+
+    ('콧물'·'코막힘'·'재채기'·'코감기' 키워드는 앞의 코감기 맞춤 규칙이 먼저 처리한다)
+    """
     if not _menu_index_is_ready(dk_client):
         # 인덱스가 없으면 백그라운드에서 스캔만 시작하고 이번 요청은 기존 검색 결과로 답한다.
         if MENU_INDEX_AUTO_WARM:
@@ -1362,10 +1429,10 @@ def lookup_medicine_message(text: Any, dk_client: Any) -> dict | None:
     """약 이름 조회 — 배달K 실시간 메뉴 기준 카테고리 안내 또는 미보유 안내.
 
     우선순위
-      1) 맞춤 규칙 (조제약·제조약 / 덱시부프로펜·나프록센·이부프로펜·알러지약)
+      1) 맞춤 규칙 (조제약·제조약 / 덱시부프로펜·나프록센·이부프로펜·알러지약 / 코감기 키워드)
       2) 배달K 실시간 상품명 검색
       3) 배달K 실시간 카테고리명 문구 매칭 (지사제·감기약·소화제·변비약·파스 등)
-      4) 배달K 전체메뉴 설명글 인덱스 매칭 (콧물약·재채기·속쓰림·숙취·근육통 등)
+      4) 배달K 전체메뉴 설명글 인덱스 매칭 (속쓰림·숙취·근육통 등 — 코감기 키워드는 1)에서 먼저 처리)
       5) 미보유 약 이름 안내 / 그 밖의 문의는 None(호출부가 직원 답변 대기로 넘긴다)
     배달K 조회 오류(DeliveryKError 등)는 호출부에서 잡아 직원 답변 대기로 처리한다.
     """
@@ -1373,6 +1440,13 @@ def lookup_medicine_message(text: Any, dk_client: Any) -> dict | None:
     compounded_parsed = _parse_compounded_query(text)
     if compounded_parsed is not None:
         return _lookup_compounded(compounded_parsed, dk_client)
+
+    # ① 코감기 키워드(콧물·콧물약·코막힘·코막힘약·재채기·재채기약·코감기·코감기약) 문의는
+    #    설명글 전체 스캔(종합감기약·기침,가래 목 감기약 등)까지 넘기지 않고
+    #    배달K '코감기약/알러지비염/알러지약/코세척제' 카테고리 1개만 안내한다(2026-12-23 연욱님 요청).
+    nose_cold_parsed = _parse_nose_cold_query(text)
+    if nose_cold_parsed is not None:
+        return _lookup_nose_cold(nose_cold_parsed, dk_client)
 
     # ① 성분·계열 동의어(이부펜·부르펜·이부프로펜 등)는 일반 약 이름 검색보다 먼저 계열 안내로 처리한다.
     # (배달K 검색에서 '이부펜'은 엉뚱한 상품이 걸리므로 계열 검색어로 다시 모아 성분을 확인한다)

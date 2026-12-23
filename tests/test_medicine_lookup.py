@@ -1422,40 +1422,130 @@ class _DescriptionIndexDeliveryK(_CategoryListDeliveryK):
         ]
 
 
-def test_menu_description_index_matches_konmul_and_ranks_normal_categories_first(client, ai_off_default, install_fake, monkeypatch):
-    """'콧물약' → 메뉴 설명글 인덱스에서 '콧물' 상품이 많은 코감기약 카테고리가 1순위로 안내된다."""
+def test_menu_description_index_ranks_matching_categories_normal_first(client, ai_off_default, install_fake, monkeypatch):
+    """'속쓰림' → 메뉴 설명글 인덱스에서 '속쓰림' 상품이 많은 제산제/소화제 카테고리가 안내된다."""
     fake = install_fake([])
     dk = _DescriptionIndexDeliveryK()
     monkeypatch.setattr(server, "client", dk)
     # 인덱스가 아직 없을 때 첫 요청: 백그라운드 워밍만 트리거 목록에 없고 이번 요청은 직원 대기(폴백)
-    first = _post(client, "콧물약", "med-desc-cold-0")
+    first = _post(client, "속쓰림", "med-desc-stomach-0")
     assert first["code"] == "staff_reply_off"
     # 인덱스 준비(동기 워밍 — 실제로는 백그라운드 데몬 스레드가 15분마다 준비)
     assert medicine_lookup.warm_menu_description_index(dk, background=False) is True
 
-    data = _post(client, "콧물약", "med-desc-cold-1")
+    data = _post(client, "속쓰림", "med-desc-stomach-1")
     assert data["code"] == "medicine_lookup_found"
-    assert data["categories"][0] == "코감기약/알러지비염/알러지약/코세척제"
-    assert "코감기약/알러지비염/알러지약/코세척제" in data["reply"]
-    assert data["reply"].startswith("전체메뉴에 아래 카테고리 클릭하시면 해당 약 및 가격 확인 가능합니다.")
-    assert "• 코감기약/알러지비염/알러지약/코세척제: 노즈클리어, 콘택 600 노즈, 코앤쿨 스프레이" in data["reply"]
-    # 조제약 코너는 일반약 카테고리보다 뒤로 정렬 (콧물 1개뿐인 종합감기약보다 뒤)
-    assert data["categories"].index("코감기약/알러지비염/알러지약/코세척제") == 0
-    if "증상별15세이상성인조제약(전문의약품)" in data["categories"]:
-        assert data["categories"].index("증상별15세이상성인조제약(전문의약품)") > data["categories"].index(
-            "종합감기약/에키나포스(감기증상치료제)"
-        )
-    # 판매중지 상품(콧물 3개)은 인덱스에서 빠진다
-    assert "콧물 판매중지약" not in data["reply"]
+    assert data["categories"] == ["제산제/역류성식도염/소화제"]
+    assert data["reply"] == (
+        "전체메뉴에 아래 카테고리 클릭하시면 해당 약 및 가격 확인 가능합니다.\n"
+        "• 제산제/역류성식도염/소화제: 개비스콘더블액션, 겔포스엠"
+    )
     assert data["needs_staff"] is False
     assert fake.messages.calls == []
+
+
+# ---------------------------------------------------------------------------
+# ⑫ 코감기(콧물·코막힘·재채기) 키워드는 코감기약 카테고리 1개만 (2026-12-23 연욱님 요청)
+#   "콧물, 코막힘, 재채기에 관련된거는 코감기약 카테고리만 알려줘"
+# ---------------------------------------------------------------------------
+
+NOSE_COLD_CATEGORY = "코감기약/알러지비염/알러지약/코세척제"
+NOSE_COLD_SINGLE_REPLY = (
+    "전체메뉴에 카테고리 코감기약/알러지비염/알러지약/코세척제 클릭하시면 해당 약 및 가격 확인 가능합니다."
+)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "콧물",
+        "콧물약",
+        "콧물약 있나요?",
+        "콧물약있어요",
+        "코막힘",
+        "코막힘약",
+        "코막힘 약",
+        "재채기",
+        "재채기약",
+        "재채기 있나요",
+        "코감기",
+        "코감기약",
+        "콧물, 코막힘, 재채기",
+    ],
+)
+def test_nose_cold_keywords_guide_only_cold_rhinitis_category(text):
+    """콧물·코막힘·재채기·코감기 키워드 → 설명글 인덱스(3개 카테고리)로 넘기지 않고 코감기약 카테고리 1개만 안내."""
+    dk = _DescriptionIndexDeliveryK()
+    # 설명 인덱스가 준비돼 있어도(원래 '콧물'이면 3개 카테고리가 나오던 상태) 코감기약 1개만
+    assert medicine_lookup.warm_menu_description_index(dk, background=False) is True
+    result = medicine_lookup.lookup_medicine_message(text, dk)
+    assert result is not None and result["found"] is True, text
+    assert result["code"] == "medicine_lookup_found"
+    assert result["match_source"] == "nose_cold_keyword"
+    assert result["categories"] == [NOSE_COLD_CATEGORY]
+    assert [g["category"] for g in result["category_products"]] == [NOSE_COLD_CATEGORY]
+    assert result["reply"] == NOSE_COLD_SINGLE_REPLY
+    # 종합감기약·기침,가래 목 감기약은 포함하지 않는다
+    assert "종합감기약" not in result["reply"]
+    assert "기침,가래" not in result["reply"]
+    # 설명 인덱스 스캔 상품으로 3개 카테고리가 나온 흔적이 없어야 한다
+    assert "menu_description" != result.get("match_source")
+
+
+def test_nose_cold_keyword_http_single_category(client, ai_off_default, install_fake, monkeypatch):
+    """HTTP /api/chat — '콧물약 있나요?' → 코감기약 카테고리 1개만(Claude 0회 · 직원 대기 아님)."""
+    fake = install_fake([])
+    dk = _CategoryListDeliveryK()
+    monkeypatch.setattr(server, "client", dk)
+    data = _post(client, "콧물약 있나요?", "med-nose-cold-0")
+    assert data["code"] == "medicine_lookup_found"
+    assert data["reply"] == NOSE_COLD_SINGLE_REPLY
+    assert data["categories"] == [NOSE_COLD_CATEGORY]
+    assert data["needs_staff"] is False
+    assert fake.messages.calls == []
+    assert any(call[0] == "get_categories" for call in dk.calls)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "콧물이 계속 나고 머리가 아파요",
+        "콧물 나요",
+        "재채기가 나고 목이 아파요",
+        "코막힘이 심해서 잠을 못 자요",
+    ],
+)
+def test_nose_cold_symptom_narrative_stays_staff(text):
+    """'콧물이 계속 나고 머리가 아파요' 같은 문장형 증상 설명은 코감기 키워드 규칙을 쓰지 않고 직원 대기로."""
+    assert medicine_lookup._parse_nose_cold_query(text) is None
+
+
+def test_other_rules_unchanged_by_nose_cold_rule():
+    """기존 규칙(알러지약·조제약·지사제·감기약·설명 인덱스)은 그대로 동작한다."""
+    dk = _DescriptionIndexDeliveryK()
+    assert medicine_lookup.warm_menu_description_index(dk, background=False) is True
+    # 알러지약은 코감기 규칙에 걸리지 않고 기존 알러지 패밀리 규칙으로 간다
+    assert medicine_lookup._parse_nose_cold_query("알러지약") is None
+    assert medicine_lookup._detect_ingredient_family("알러지약")["key"] == "allergy"
+    # 조제약 → 기존 조제약 카테고리 안내
+    compounded = medicine_lookup.lookup_medicine_message("조제약", dk)
+    assert compounded is not None and compounded["ingredient_family"] == "조제약"
+    # 감기약 → 기존 카테고리명 매칭(3개 카테고리)
+    cold = medicine_lookup.lookup_medicine_message("감기약", dk)
+    assert cold is not None and cold.get("match_source") == "category_name"
+    assert len(cold["categories"]) == 3
+    # 지사제 → 기존 카테고리명 매칭
+    diarrhea = medicine_lookup.lookup_medicine_message("지사제", dk)
+    assert diarrhea is not None and diarrhea["categories"] == ["설사 지사제/위경련 및 복통약"]
+    # 설명 인덱스 키워드(속쓰림·근육통) → 기존처럼 설명 매칭
+    for keyword in ("속쓰림", "근육통"):
+        desc = medicine_lookup.lookup_medicine_message(keyword, dk)
+        assert desc is not None and desc.get("match_source") == "menu_description"
 
 
 @pytest.mark.parametrize(
     "text, expected_first_category, expected_source",
     [
-        ("콧물", "코감기약/알러지비염/알러지약/코세척제", "menu_description"),
-        ("재채기", "코감기약/알러지비염/알러지약/코세척제", "menu_description"),
         ("속쓰림", "제산제/역류성식도염/소화제", "menu_description"),
         # '가래약'·'숙취'는 카테고리명에 이미 들어 있어 카테고리명 매칭(3순위)이 먼저 잡는다 — 결과 카테고리는 같다
         ("가래약", "기침,가래 목 감기약", "category_name"),
