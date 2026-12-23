@@ -55,10 +55,11 @@ def test_polled_staff_and_assistant_messages_ding_except_arrival_notice(client):
     # ① 직원 답장(staff) → 띵
     staff_branch = fn[fn.index('if (msg.role === "staff") {'):fn.index('if (msg.role === "user") {')]
     assert "notifyCustomerDing();" in staff_branch
-    # ② 새 assistant 메시지 → 띵, 단 도착 알림 메시지(기존 도착 알림음)는 중복 금지
+    # ② 새 assistant 메시지 → 띵, 단 도착 알림 메시지(기존 도착 알림음)·5분 무응답 안내(3초 긴급 알람+5분 팝업)는 중복 금지
     assert "if (isArrivalNotice) scrollToBottom(true);" in fn
-    assert "if (!isArrivalNotice) notifyCustomerDing();" in fn
-    assert fn.index("if (!isArrivalNotice) notifyCustomerDing();") > fn.index('if (msg.role === "assistant" && (!sending || isArrivalNotice)) {')
+    assert "} else if (!isArrivalNotice) {" in fn
+    assert "notifyCustomerDing();" in fn
+    assert fn.index("} else if (!isArrivalNotice) {") > fn.index('if (msg.role === "assistant" && (!sending || isArrivalNotice || isArrival5mNotice)) {')
     # 미러 모드의 메시지 복원(rememberMirrorMessage)은 띵을 울리지 않는다
     mirror_msg = html[html.index("function rememberMirrorMessage(m)"):html.index("function applyMirrorPayload(data, opts)")]
     assert "playDingSound" not in mirror_msg and "notifyCustomerDing" not in mirror_msg

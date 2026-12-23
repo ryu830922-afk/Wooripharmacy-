@@ -1996,6 +1996,12 @@
     return !!(msg && msg.role === "assistant" && String(msg.text || "").indexOf("배달기사가 도착했습니다") >= 0);
   }
 
+  // 🔔 '배달기사 도착 후 5분이 지났습니다.' 5분 무응답 안내 말풍선인지 — 폴링으로 이 말풍선이 먼저 들어와도
+  //    3초 긴급 도착 알람 + 5분 팝업을 반드시 울려서, 주문 폴링(checkOrderAlertTransitions)과의 타이밍 경쟁에서 소리가 빠지지 않게 한다
+  function isArrival5mNoticeMessage(msg) {
+    return !!(msg && msg.role === "assistant" && String(msg.text || "").indexOf("도착 후 5분이 지났습니다") >= 0);
+  }
+
   // ---- 손님 세션 ID · 3초 폴링 (약국 직원 답장 · AI 일시정지 상태) ----
   function isSessionIdFormat(value) {
     return /^[A-Za-z0-9_-]{8,64}$/.test(String(value || ""));
@@ -2072,6 +2078,7 @@
     tracker.timer = null;
     stopTrackerAddTimer();
     destroyTrackerMap();
+    stopUrgentAlarm();
     tracker.orderId = null;
     tracker.token = null;
     tracker.order = null;
@@ -2411,16 +2418,24 @@
     }
     // 🛵 도착 메시지는 전송 중(sending)이어도 절대 건너뛰지 않는다 — 인라인 카드에 가리지 않게 맨 아래로 강제 스크롤
     const isArrivalNotice = isArrivalNoticeMessage(msg);
+    // 🔔 5분 무응답 안내도 전송 중(sending)이어도 절대 건너뛰지 않는다 — 3초 긴급 도착 알람 + 5분 팝업을 직접 울린다
+    const isArrival5mNotice = isArrival5mNoticeMessage(msg);
     // AI 답변은 /api/chat 응답에서 그리므로, 전송 중이 아닐 때 폴링으로 먼저 보이면(응답 유실) 그려 준다.
     // (전송 중이라 건너뛴 AI 답변은 lastMessageId 를 올리지 않아 유실되지 않는다 — 응답에서 그리거나 다음 폴링에 그린다)
-    if (msg.role === "assistant" && (!sending || isArrivalNotice)) {
+    if (msg.role === "assistant" && (!sending || isArrivalNotice || isArrival5mNotice)) {
       rememberServerMessage(msg);
       addMessage("assistant", msg.text, msg.products || [], null, !!msg.show_delivery_fee_button, !!msg.show_severe_symptom_button);
       if (msg.show_child_info_button) attachChildInfoButton();
       history.push({ role: "assistant", content: msg.text });
       if (isArrivalNotice) scrollToBottom(true);   // 🛵 도착 말풍선 + [확인했습니다] 버튼을 즉시 화면에 보여 준다
-      // 🔔 새 안내 메시지 — 도착 메시지는 기존 도착 알림소리가 따로 울리므로 띵을 중복으로 울리지 않는다
-      if (!isArrivalNotice) notifyCustomerDing();
+      if (isArrival5mNotice) {
+        // 🔔 도착 후 5분 무응답 — 주문 폴링을 기다리지 않고 지금 바로 3초 긴급 도착 알람 + 5분 팝업 (일반 띵은 중복으로 울리지 않는다)
+        scrollToBottom(true);
+        fireArrival5mAlertFromChatMessage();
+      } else if (!isArrivalNotice) {
+        // 🔔 새 안내 메시지 — 도착 메시지는 기존 도착 알림소리가 따로 울리므로 띵을 중복으로 울리지 않는다
+        notifyCustomerDing();
+      }
     }
   }
 
@@ -5857,6 +5872,43 @@
     playPingChime();
     playWavFallback("arrival");
   }
+  // 🔔🔔 도착 후 5분·7분 무응답 긴급 알람 — 약 3초간(0.0s·0.75s·1.5s·2.25s) 도착 알람을 반복 재생하고 진동도 같이 울린다.
+  //      손님이 확인(✅ 확인했습니다)하거나 팝업을 닫으면 stopUrgentAlarm()으로 즉시 멈춘다.
+  let urgentAlarm = { active: false, timers: [] };
+  const URGENT_ALARM_TICKS_MS = [0, 750, 1500, 2250];
+  function stopUrgentAlarm() {
+    urgentAlarm.active = false;
+    const timers = urgentAlarm.timers || [];
+    urgentAlarm.timers = [];
+    timers.forEach((id) => { try { clearTimeout(id); } catch (e) { /* ignore */ } });
+    try { if (navigator.vibrate) navigator.vibrate(0); } catch (e) { /* ignore */ }
+    try {
+      const el = getWavEl("arrival");
+      if (el) { try { el.pause(); } catch (e0) { /* ignore */ } try { el.currentTime = 0; } catch (e1) { /* ignore */ } }
+    } catch (e) { /* ignore */ }
+  }
+  function playUrgent3sAlarm() {
+    if (mirror.active) return;   // 👁 미러 모드에서는 소리·진동 없이 화면만 보여 준다
+    stopUrgentAlarm();   // 이미 울리고 있던 알람·타이머가 있으면 겹치지 않게 정리
+    urgentAlarm.active = true;
+    // 진동도 3초 동안 연속 패턴으로 울린다 (웹오디오·WAV 백업이 막혀도 진동으로 알린다)
+    try { if (navigator.vibrate) navigator.vibrate([350, 150, 350, 150, 350, 150, 350, 150, 350]); } catch (e) { /* ignore */ }
+    URGENT_ALARM_TICKS_MS.forEach((delay, idx) => {
+      const fire = () => {
+        if (!urgentAlarm.active) return;
+        playPingChime();   // 웹오디오 3음 도착 차임 (0.0s·0.75s·1.5s·2.25s 총 4회 → ~3초)
+        playWavFallback("arrival");   // AudioContext 잠김·실패 대비 인라인 ARRIVAL_WAV_DATA_URI <audio> 백업도 같은 3초 동안 반복 재생
+        if (idx === URGENT_ALARM_TICKS_MS.length - 1) {
+          // 마지막 틱의 WAV 길이(~0.7초)만큼 더 울린 뒤 스스로 정리한다
+          const endId = setTimeout(() => { if (urgentAlarm.active) stopUrgentAlarm(); }, 700);
+          urgentAlarm.timers.push(endId);
+        }
+      };
+      if (delay === 0) { fire(); return; }
+      const id = setTimeout(fire, delay);
+      urgentAlarm.timers.push(id);
+    });
+  }
   // 🔔 손님 화면 '띵' 알림 — 새 채팅 메시지·주문 상태 변경을 밝은 2음 차임(E6→A6)으로 알려 준다 (도착 알림의 3음 큰 소리와 구분)
   let customerDingArmed = false;   // 첫 페이지 로드(초기 복원) 중에는 울리지 않는다
   function playDingSound() {
@@ -5965,6 +6017,7 @@
     statusPopup.open = false;
     const modal = $("statusPopupModal");
     if (modal) modal.classList.add("hidden");
+    stopUrgentAlarm();   // 🔕 팝업을 닫으면(닫기 버튼·바깥 탭·Esc) 울고 있던 3초 긴급 알람도 즉시 멈춘다
   }
   // 팝업 공통 버튼 — 도착 팝업이면 도착 확인(ack-arrival) 전송 + 카드·말풍선 '✅ 확인 완료' 동기화, 그 외에는 닫기만
   async function confirmStatusPopup() {
@@ -5973,6 +6026,7 @@
   }
   async function confirmArrivalAckFromPopup() {
     if (mirror.active) { closeStatusPopup(); return; }
+    stopUrgentAlarm();   // ✅ 확인했습니다 — 울고 있는 3초 긴급 알람을 즉시 멈춘다
     const btn = $("statusPopupAck");
     if (!btn || btn.disabled) return;
     btn.disabled = true;
@@ -6058,7 +6112,8 @@
       toast(ARRIVAL_10M_TOAST);
       return;
     }
-    playArrivalAlert();
+    // 🔊 5분·7분 무응답 — 0.68초 단발음 대신 약 3초간 반복되는 긴급 도착 알람(웹오디오 4회 + WAV 백업 + 진동)
+    playUrgent3sAlarm();
     showStatusPopup({ kind: stage });   // 🛵 5분/7분 무응답 — 화면 중앙 팝업 (미러 모드·확인 완료 주문에는 뜨지 않는다)
     if (stage === "7m") {
       // 7분 단계는 알림음만 — 채팅 메시지는 보내지 않는다 (팝업·같은 제목·본문 브라우저 알림은 showStatusPopup 안에서)
@@ -6115,23 +6170,46 @@
     const notice5 = !!order.arrival_notice_5m_sent;
     const ping7 = !!order.arrival_ping_7m_sent;
     const notice10 = !!order.arrival_notice_10m_sent;
+    const arrivalAcked = !!String(order.customer_arrival_ack_at || "").trim();
+    const orderStatus = String(order.status || "");
+    const activeDelivery = orderStatus === "delivering";
     let autoAlertFired = "";
     if (tracker.lastArrivalNotice5m == null) {
-      tracker.lastArrivalNotice5m = notice5;
-      tracker.lastArrivalPing7m = ping7;
-      tracker.lastArrivalNotice10m = notice10;
-    } else {
-      if (notice5 && !tracker.lastArrivalNotice5m) {
+      // 🕒 첫 관측(새로고침·탭 복귀·재연결 직후)이라도 이 화면에서 추적을 시작한 뒤에 생긴 신선한 5분/7분/10분 알림은 건너뛰지 않는다.
+      //    (이미 확인(ack)했거나, 도착 후 경과 시점이 추적 시작 120초 전보다 오래된 묵은 알림만 조용히 기준값으로 저장하고 넘긴다)
+      if (!arrivalAcked && activeDelivery && notice5 && !tracker.notifiedKeys.has(orderId + ":arrival-auto:5m")
+          && arrivalStageIsFreshSinceWatch(order, "5m", snapshot)) {
         fireArrivalAutoAlert(orderId, "5m");
         autoAlertFired = "5m";
         tracker.notifiedKeys.add(orderId + ":unanswered5m");   // 같은 순간 기존 5분 경고 차임과 겹치지 않게
       }
-      if (ping7 && !tracker.lastArrivalPing7m) { fireArrivalAutoAlert(orderId, "7m"); autoAlertFired = "7m"; }
-      if (notice10 && !tracker.lastArrivalNotice10m) { fireArrivalAutoAlert(orderId, "10m"); autoAlertFired = "10m"; }
+      if (!arrivalAcked && activeDelivery && ping7 && !tracker.notifiedKeys.has(orderId + ":arrival-auto:7m")
+          && arrivalStageIsFreshSinceWatch(order, "7m", snapshot)) {
+        fireArrivalAutoAlert(orderId, "7m");
+        autoAlertFired = "7m";
+      }
+      if (!arrivalAcked && (activeDelivery || orderStatus === "cancelled") && notice10 && !tracker.notifiedKeys.has(orderId + ":arrival-auto:10m")
+          && arrivalStageIsFreshSinceWatch(order, "10m", snapshot)) {
+        fireArrivalAutoAlert(orderId, "10m");
+        autoAlertFired = "10m";
+      }
+      tracker.lastArrivalNotice5m = notice5;
+      tracker.lastArrivalPing7m = ping7;
+      tracker.lastArrivalNotice10m = notice10;
+    } else {
+      if (!arrivalAcked && notice5 && !tracker.lastArrivalNotice5m) {
+        fireArrivalAutoAlert(orderId, "5m");
+        autoAlertFired = "5m";
+        tracker.notifiedKeys.add(orderId + ":unanswered5m");   // 같은 순간 기존 5분 경고 차임과 겹치지 않게
+      }
+      if (!arrivalAcked && ping7 && !tracker.lastArrivalPing7m) { fireArrivalAutoAlert(orderId, "7m"); autoAlertFired = "7m"; }
+      if (!arrivalAcked && notice10 && !tracker.lastArrivalNotice10m && (activeDelivery || orderStatus === "cancelled")) { fireArrivalAutoAlert(orderId, "10m"); autoAlertFired = "10m"; }
       tracker.lastArrivalNotice5m = notice5;
       tracker.lastArrivalPing7m = ping7;
       tracker.lastArrivalNotice10m = notice10;
     }
+    // 👋 손님이 이미 확인(채팅 응답 포함)한 주문이면 울리고 있던 3초 긴급 알람도 즉시 멈춘다
+    if (arrivalAcked) stopUrgentAlarm();
     // 🔔 사장님 도착 알림 — 처음 본 횟수는 기준값으로 저장하되, 이 화면을 열어 둔 뒤(추적 시작 이후) 들어온 알림이면 첫 관측 때도 반드시 울린다.
     //    (첫 폴링 지연·실패 사이에 들어온 첫 알림을 기준값으로 삼아 건너뛰지 않도록 · 오래 전 묵은 알림은 울리지 않는다)
     //    같은 폴링에서 자동 에스컬레이션 알림음이 울렸으면 소리·진동만 겹치지 않게 하고 팝업·안내는 그대로 띄운다
@@ -6193,12 +6271,39 @@
     return pingMs >= startedMs - 3000;
   }
 
+  // 🔔 도착 후 5분·7분·10분 자동 알림이 '이 화면에서 추적을 시작한 뒤'에 울려야 할 신선한 알림인지 —
+  //    첫 관측(새로고침·탭 복귀 직후)이라도 도착 후 단계별 경과 시점(5분 300초·7분 420초·10분 600초)이
+  //    추적 시작 120초 전 이후면 신선한 알림으로 보고 울린다. (그보다 오래 전 묵은 알림만 건너뛴다)
+  function arrivalStageIsFreshSinceWatch(order, stage, isFirstSnapshot) {
+    if (!isFirstSnapshot) return true;   // 첫 관측이 아니면 방금 전환된 알림 — 그대로 울린다
+    const stageSeconds = stage === "10m" ? 600 : (stage === "7m" ? 420 : 300);
+    const arrivedMs = Date.parse(String((order && order.driver_arrived_at) || ""));
+    const startedMs = Number(tracker.watchStartedServerMs || 0);
+    if (!isFinite(arrivedMs) || !startedMs) return false;
+    return (arrivedMs + stageSeconds * 1000) >= (startedMs - 120000);
+  }
+
+  // 🔔 5분 무응답 안내가 채팅 폴링(handlePolledMessage)으로 먼저 들어왔을 때 — 주문 폴링의 전환 감지를 기다리지 않고
+  //    바로 3초 긴급 도착 알람 + 5분 팝업을 울린다. 미러 모드·이미 확인(ack)·끝난 주문에서는 울리지 않는다.
+  //    (같은 주문의 5분 알림은 fireArrivalAutoAlert 내부 notifiedKeys 로 주문당 1회만 울린다)
+  function fireArrival5mAlertFromChatMessage() {
+    if (mirror.active) return;
+    const order = tracker.order || null;
+    const orderId = String((order && order.order_id) || tracker.orderId || "");
+    if (!orderId) return;
+    if (order && String(order.customer_arrival_ack_at || "").trim()) return;   // 이미 확인 완료된 주문
+    const status = String((order && order.status) || "");
+    if (status === "completed" || status === "cancelled") return;
+    fireArrivalAutoAlert(orderId, "5m");
+  }
+
   // 👋 기사 도착 후 손님이 채팅 메시지를 보내면 서버가 '도착 확인'으로 기록한다 — 즉시 ✅ 확인 완료로 동기화·추가 알람 차단
   function syncArrivalAckAfterCustomerMessage() {
     const order = tracker.order;
     if (!order || !tracker.orderId || !tracker.token) return;
     if (!String(order.driver_arrived_at || "").trim()) return;
     if (String(order.customer_arrival_ack_at || "").trim()) return;
+    stopUrgentAlarm();   // 💬 채팅으로 응답했으니 울고 있는 3초 긴급 알람은 바로 멈춘다
     pollOrder();
   }
 
@@ -6243,6 +6348,7 @@
     if (mirror.active) { toast("👁 손님 화면 미러 보기에서는 손님이 직접 확인합니다."); return; }
     if (!btn || btn.disabled || btn.dataset.busy) return;
     if (!arrivalAckState().canAck) return;
+    stopUrgentAlarm();   // 👋 확인했습니다 — 울고 있는 3초 긴급 알람을 즉시 멈춘다
     const orderId = tracker.orderId;
     const token = tracker.token;
     btn.dataset.busy = "1";
@@ -6279,6 +6385,7 @@
   async function ackDriverArrival() {
     if (mirror.active) { toast("👁 손님 화면 미러 보기에서는 손님이 직접 확인합니다."); return; }
     if (!tracker.orderId || !tracker.token) return;
+    stopUrgentAlarm();   // 👋 확인했어요 — 울고 있는 3초 긴급 알람을 즉시 멈춘다
     const btn = $("trArrivalAckBtn");
     if (btn) {
       btn.dataset.busy = "1";
@@ -6472,6 +6579,7 @@
     tracker.timer = null;
     stopTrackerAddTimer();
     destroyTrackerMap();
+    stopUrgentAlarm();
     const trBox = $("trTracking");
     if (trBox) trBox.classList.add("hidden");
     hideTrackerCard();
@@ -6704,6 +6812,7 @@
     if (tracker.finishedNotified.has(key)) return;
     tracker.finishedNotified.add(key);
     destroyTrackerMap();
+    stopUrgentAlarm();
     const trBox = $("trTracking");
     if (trBox) trBox.classList.add("hidden");
     if ($("tracker").classList.contains("hidden")) return;

@@ -215,8 +215,8 @@ def test_chat_html_polled_arrival_message_renders_even_while_sending_and_force_s
 
     fn = html[html.index("function handlePolledMessage(msg)"):html.index("async function pollSessionMessages()")]
     assert "const isArrivalNotice = isArrivalNoticeMessage(msg);" in fn
-    # 전송 중(sending)이어도 도착 메시지는 절대 건너뛰지 않는다
-    assert 'if (msg.role === "assistant" && (!sending || isArrivalNotice)) {' in fn
+    # 전송 중(sending)이어도 도착 메시지·5분 무응답 안내는 절대 건너뛰지 않는다
+    assert 'if (msg.role === "assistant" && (!sending || isArrivalNotice || isArrival5mNotice)) {' in fn
     # 도착 말풍선을 그린 직후 채팅창 맨 아래로 강제 스크롤
     assert "if (isArrivalNotice) scrollToBottom(true);" in fn
     assert fn.index('addMessage("assistant", msg.text') < fn.index("if (isArrivalNotice) scrollToBottom(true);")

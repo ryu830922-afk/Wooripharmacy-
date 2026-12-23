@@ -265,9 +265,9 @@ def test_status_popup_triggers_for_every_transition_with_sound(client):
     # 3) 기사 도착 — playArrivalAlert + 팝업
     arrived = check[check.index("if (arrivedAt && arrivedAt !== tracker.lastArrivedAt) {"):check.index("// 🔔 기사 도착 후 무응답 자동 에스컬레이션")]
     assert "playArrivalAlert();" in arrived and 'showStatusPopup({ kind: "arrived" });' in arrived
-    # 4) 5분/7분 자동 알림 — playArrivalAlert + 팝업
+    # 4) 5분/7분 자동 알림 — 약 3초 긴급 알람(playUrgent3sAlarm) + 팝업
     auto = _block(html, "function fireArrivalAutoAlert(orderId, stage) {", "function renderManualPingNotice(count, pingAt) {")
-    assert "playArrivalAlert();" in auto and "showStatusPopup({ kind: stage });" in auto
+    assert "playUrgent3sAlarm();" in auto and "showStatusPopup({ kind: stage });" in auto
     # 5) 10분 무응답 자동 취소 — 띵 + 팝업
     assert 'if (stage === "10m") {' in auto and "notifyUnanswered10m(orderId);" in auto
     ten = _block(html, "function notifyUnanswered10m(orderId) {", "// 🔔 '이 화면에서 주문 추적을 시작한 뒤'")
