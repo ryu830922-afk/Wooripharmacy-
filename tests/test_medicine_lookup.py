@@ -346,8 +346,6 @@ GENERAL_INQUIRIES = [
     "포장 되나요",
     "영수증 되나요",
     "할인 되나요",
-    "머리가 아파요",
-    "열이 나요",
     "기침해요",
     "설사해요",
     "눈이 건조해요",
@@ -686,7 +684,7 @@ class _ExplodingDeliveryK:
 
 def test_lookup_returns_none_without_deliveryk_call_for_non_medicine_messages():
     dk = _ExplodingDeliveryK()
-    for text in ("안녕하세요", "입금했어요", "머리가 아파요", "감기약 있어요", "카드 되나요?"):
+    for text in ("안녕하세요", "입금했어요", "기침이 심해요", "감기약 있어요", "카드 되나요?"):
         assert medicine_lookup.lookup_medicine_message(text, dk) is None
 
 
@@ -1600,8 +1598,9 @@ def test_deliverykclient_categories_maps_api_desc_to_description():
         "설사가 멈추지 않아요",
         "배가 너무 아프고 설사해요",
         "배가 너무 아파요",
-        "머리가 아파요",
-        "열이 나요",
+        "위통이 너무 심해서 피가 나요",
+        "위가 쪼이듯이 아픈가요?",
+        "목이 칼칼하고 목이 아파요",
         "설사해요",
         "온몸에 두드러기가 나고 간지러워요",
         "눈이 가려워요",
@@ -2191,3 +2190,279 @@ def test_digestive_category_rules_keep_existing_rules():
     for keyword in ("위산", "근육통"):
         desc = medicine_lookup.lookup_medicine_message(keyword, dk)
         assert desc is not None and desc.get("match_source") == "menu_description"
+
+
+# ---------------------------------------------------------------------------
+# ⑯ 위통증 오분류 수정 · 짧은 자연어 증상 문장 매칭 (2026-12-23 연욱님 실서버 스크린샷)
+#   - '위통' → 설사 지사제/위경련 및 복통약 (정상) / '위통증' → 역류성식도염/소화제/ 위장장애약 (오분류)
+#   - '위가 아파요'·'명치쪽이 아파요'·'목이 칼칼해요' → '약국 직원이 확인 후 답변드리겠습니다.' (미인식)
+# ---------------------------------------------------------------------------
+
+PAIN_FEVER_CATEGORY = "진통해열/소염제"
+LIVE_INFLAMMATION_CATEGORY = "역류성식도염/소화제/ 위장장애약"
+
+
+class _CurrentLiveCategoryDeliveryK(_DescriptionIndexDeliveryK):
+    """2026-12-23 실서버 배달K 카테고리 — '역류성식도염/소화제/ 위장장애약' 설명글에 '위염, 위통' 포함."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        for category in self.categories:
+            if category["id"] == "52589":
+                category["name"] = LIVE_INFLAMMATION_CATEGORY
+                category["description"] = "속쓰림, 소화불량, 복부팽만,구토,구역, 위염, 위통 증상"
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["위통", "위통증", "위 통증", "위장 통증", "위장통증", "위통증상", "위통증이", "위 통증이"],
+)
+def test_stomach_pain_variants_do_not_leak_to_inflammation_category(text):
+    """'위통증'·'위 통증'·'위장 통증' → 위염 카테고리 설명글의 '위통' 조각에 새지 않고 위통·복통약 1개만."""
+    dk = _CurrentLiveCategoryDeliveryK()
+    medicine_lookup.reset_menu_index()
+    # 설명 인덱스가 준비돼 있어도 1순위 맞춤 규칙이 먼저 처리한다
+    assert medicine_lookup.warm_menu_description_index(dk, background=False) is True
+    result = medicine_lookup.lookup_medicine_message(text, dk)
+    assert result is not None and result["found"] is True, text
+    assert result["code"] == "medicine_lookup_found"
+    assert result["match_source"] == "stomach_pain_keyword"
+    assert result["categories"] == [STOMACH_PAIN_CATEGORY]
+    assert result["reply"] == STOMACH_PAIN_SINGLE_REPLY
+    assert "역류성식도염" not in result["reply"]
+    assert "위장장애" not in result["reply"]
+
+
+NATURAL_SYMPTOM_SENTENCE_CASES = [
+    # (입력, match_source, 기대 카테고리) — _CategoryDescriptionDeliveryK 기준
+    ("목이 칼칼해요", "throat_cough_sentence", THROAT_COUGH_CATEGORY),
+    ("목 칼칼", "throat_cough_sentence", THROAT_COUGH_CATEGORY),
+    ("목이 따가워요", "throat_cough_sentence", THROAT_COUGH_CATEGORY),
+    ("목 따가", "throat_cough_sentence", THROAT_COUGH_CATEGORY),
+    ("목이 아파요", "throat_cough_sentence", THROAT_COUGH_CATEGORY),
+    ("목 아파요", "throat_cough_sentence", THROAT_COUGH_CATEGORY),
+    ("목이 부었어요", "throat_cough_sentence", THROAT_COUGH_CATEGORY),
+    ("목 부음", "throat_cough_sentence", THROAT_COUGH_CATEGORY),
+    ("목 쉼", "throat_cough_sentence", THROAT_COUGH_CATEGORY),
+    ("기침이 나요", "throat_cough_sentence", THROAT_COUGH_CATEGORY),
+    ("가래가", "throat_cough_sentence", THROAT_COUGH_CATEGORY),
+    ("목감기", "throat_cough_sentence", THROAT_COUGH_CATEGORY),
+    ("콧물이 나요", "nose_cold_sentence", NOSE_COLD_CATEGORY),
+    ("코가 막혀요", "nose_cold_sentence", NOSE_COLD_CATEGORY),
+    ("코 막혀", "nose_cold_sentence", NOSE_COLD_CATEGORY),
+    ("재채기가 나요", "nose_cold_sentence", NOSE_COLD_CATEGORY),
+    ("코가 간질", "nose_cold_sentence", NOSE_COLD_CATEGORY),
+    ("비염", "nose_cold_sentence", NOSE_COLD_CATEGORY),
+    ("위가 아파요", "stomach_pain_sentence", STOMACH_PAIN_CATEGORY),
+    ("위 아파요", "stomach_pain_sentence", STOMACH_PAIN_CATEGORY),
+    ("위가 아프", "stomach_pain_sentence", STOMACH_PAIN_CATEGORY),
+    ("명치쪽이 아파요", "stomach_pain_sentence", STOMACH_PAIN_CATEGORY),
+    ("명치가 아파요", "stomach_pain_sentence", STOMACH_PAIN_CATEGORY),
+    ("명치 아파", "stomach_pain_sentence", STOMACH_PAIN_CATEGORY),
+    ("명치 통증", "stomach_pain_sentence", STOMACH_PAIN_CATEGORY),
+    ("배가 아파요", "stomach_pain_sentence", STOMACH_PAIN_CATEGORY),
+    ("배 아파요", "stomach_pain_sentence", STOMACH_PAIN_CATEGORY),
+    ("배탈", "stomach_pain_sentence", STOMACH_PAIN_CATEGORY),
+    ("배가 살살", "stomach_pain_sentence", STOMACH_PAIN_CATEGORY),
+    ("윗배", "stomach_pain_sentence", STOMACH_PAIN_CATEGORY),
+    ("아랫배", "stomach_pain_sentence", STOMACH_PAIN_CATEGORY),
+    ("묽은변", "stomach_pain_sentence", STOMACH_PAIN_CATEGORY),
+    ("역류", "stomach_inflammation_sentence", STOMACH_INFLAMMATION_CATEGORY),
+    ("신물", "stomach_inflammation_sentence", STOMACH_INFLAMMATION_CATEGORY),
+    ("속이 쓰려요", "stomach_inflammation_sentence", STOMACH_INFLAMMATION_CATEGORY),
+    ("속쓰려", "stomach_inflammation_sentence", STOMACH_INFLAMMATION_CATEGORY),
+    ("속 쓰림", "stomach_inflammation_sentence", STOMACH_INFLAMMATION_CATEGORY),
+    ("속이 더부룩", "stomach_inflammation_sentence", STOMACH_INFLAMMATION_CATEGORY),
+    ("더부룩", "stomach_inflammation_sentence", STOMACH_INFLAMMATION_CATEGORY),
+    ("소화가 안돼요", "stomach_inflammation_sentence", STOMACH_INFLAMMATION_CATEGORY),
+    ("소화 안돼", "stomach_inflammation_sentence", STOMACH_INFLAMMATION_CATEGORY),
+    ("체했어요", "stomach_inflammation_sentence", STOMACH_INFLAMMATION_CATEGORY),
+    ("체한", "stomach_inflammation_sentence", STOMACH_INFLAMMATION_CATEGORY),
+    ("울렁", "stomach_inflammation_sentence", STOMACH_INFLAMMATION_CATEGORY),
+    ("메스꺼", "stomach_inflammation_sentence", STOMACH_INFLAMMATION_CATEGORY),
+    ("토할 것 같아요", "stomach_inflammation_sentence", STOMACH_INFLAMMATION_CATEGORY),
+    ("감기 기운", "comprehensive_cold_sentence", COMPREHENSIVE_COLD_CATEGORY),
+    ("몸살", "comprehensive_cold_sentence", COMPREHENSIVE_COLD_CATEGORY),
+    ("몸이 으슬으슬", "comprehensive_cold_sentence", COMPREHENSIVE_COLD_CATEGORY),
+    ("으슬으슬", "comprehensive_cold_sentence", COMPREHENSIVE_COLD_CATEGORY),
+    ("오한", "comprehensive_cold_sentence", COMPREHENSIVE_COLD_CATEGORY),
+    ("머리가 아파요", "pain_fever_sentence", PAIN_FEVER_CATEGORY),
+    ("머리 아파요", "pain_fever_sentence", PAIN_FEVER_CATEGORY),
+    ("열이 나요", "pain_fever_sentence", PAIN_FEVER_CATEGORY),
+    ("미열", "pain_fever_sentence", PAIN_FEVER_CATEGORY),
+    ("고열", "pain_fever_sentence", PAIN_FEVER_CATEGORY),
+    ("생리통", "pain_fever_sentence", PAIN_FEVER_CATEGORY),
+    ("치통", "pain_fever_sentence", PAIN_FEVER_CATEGORY),
+    ("이가 아파요", "pain_fever_sentence", PAIN_FEVER_CATEGORY),
+    ("이 아파", "pain_fever_sentence", PAIN_FEVER_CATEGORY),
+    ("관절이 아파요", "pain_fever_sentence", PAIN_FEVER_CATEGORY),
+]
+
+
+@pytest.mark.parametrize("text, expected_source, expected_category", NATURAL_SYMPTOM_SENTENCE_CASES)
+def test_natural_symptom_sentence_guides_single_category(text, expected_source, expected_category):
+    """짧은 자연어 증상 문장 → 증상 카테고리 1개만 한 줄로 안내(Claude 0회 · 직원 대기 아님)."""
+    dk = _CategoryDescriptionDeliveryK()
+    medicine_lookup.reset_menu_index()
+    result = medicine_lookup.lookup_medicine_message(text, dk)
+    assert result is not None and result["found"] is True, text
+    assert result["code"] == "medicine_lookup_found"
+    assert result["match_source"] == expected_source, text
+    assert result["categories"] == [expected_category], text
+    assert [g["category"] for g in result["category_products"]] == [expected_category]
+    assert result["reply"] == (
+        f"전체메뉴에 카테고리 {expected_category} 클릭하시면 해당 증상/약 및 가격 확인이 가능합니다."
+    )
+
+
+@pytest.mark.parametrize(
+    "text, expected_category",
+    [
+        ("속이 쓰려요", LIVE_INFLAMMATION_CATEGORY),
+        ("소화가 안돼요", LIVE_INFLAMMATION_CATEGORY),
+        ("체했어요", LIVE_INFLAMMATION_CATEGORY),
+        ("목이 칼칼해요", THROAT_COUGH_CATEGORY),
+        ("콧물이 나요", NOSE_COLD_CATEGORY),
+        ("머리가 아파요", PAIN_FEVER_CATEGORY),
+        ("몸살", COMPREHENSIVE_COLD_CATEGORY),
+    ],
+)
+def test_natural_symptom_sentence_uses_live_category_name(text, expected_category):
+    """실서버 카테고리명(예: '역류성식도염/소화제/ 위장장애약')을 그대로 써서 안내한다."""
+    dk = _CurrentLiveCategoryDeliveryK()
+    medicine_lookup.reset_menu_index()
+    result = medicine_lookup.lookup_medicine_message(text, dk)
+    assert result is not None and result["found"] is True, text
+    assert result["categories"] == [expected_category]
+    assert expected_category in result["reply"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "위통이 너무 심해서 피가 나요",
+        "복통이 며칠째 계속돼요",
+        "설사가 멈추지 않아요",
+        "배가 너무 아프고 설사해요",
+        "배가 너무 아파요",
+        "위가 쪼이듯이 아픈가요?",
+        "위염이 있어서 약 먹는데 어떤 게 좋을까요?",
+        "속쓰림이 너무 심해요",
+        "소화불량이 며칠째 계속돼요",
+        "구토를 했어요",
+        "콧물이 계속 나고 머리가 아파요",
+        "콧물 나요",
+        "재채기가 나고 목이 아파요",
+        "코막힘이 심해서 잠을 못 자요",
+        "오한이 들고 몸살이 났어요",
+        "콧물, 기침, 열이 나요",
+        "목이 칼칼하고 목이 아파요",
+        "설사해요",
+        "기침해요",
+        "아이 열이 나요",
+    ],
+)
+def test_natural_symptom_narratives_stay_staff(text):
+    """서술형·복합 상담 문장은 짧은 증상 문장 규칙을 쓰지 않고 기존 직원 대기로."""
+    assert medicine_lookup._parse_symptom_sentence(text) is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "위가 쪼이듯이 아픈가요? 아니면 통증만 있나요?",
+        "콧물이 계속 나고 머리가 아파요",
+        "배가 너무 아파요",
+        "위염이 있어서 약 먹는데 어떤 게 좋을까요?",
+    ],
+)
+def test_natural_symptom_narrative_http_stays_staff(client, ai_off_default, install_fake, stub_dk, text):
+    """HTTP /api/chat — 서술형·복합 상담은 직원 대기(needs_staff=True · Claude 0회 · 배달K 조회 없음)."""
+    fake = install_fake([])
+    data = _post(client, text, "med-natural-narrative")
+    assert data["code"] == "staff_reply_off", f"{text!r} → {data.get('code')}"
+    assert data["needs_staff"] is True
+    assert fake.messages.calls == []
+    assert stub_dk.calls == []
+
+
+@pytest.mark.parametrize(
+    "text, expected_category",
+    [
+        ("위통증", STOMACH_PAIN_CATEGORY),
+        ("위가 아파요", STOMACH_PAIN_CATEGORY),
+        ("명치쪽이 아파요", STOMACH_PAIN_CATEGORY),
+        ("목이 칼칼해요", THROAT_COUGH_CATEGORY),
+        ("속이 쓰려요", LIVE_INFLAMMATION_CATEGORY),
+        ("소화가 안돼요", LIVE_INFLAMMATION_CATEGORY),
+        ("머리가 아파요", PAIN_FEVER_CATEGORY),
+        ("콧물이 나요", NOSE_COLD_CATEGORY),
+        ("배가 아파요", STOMACH_PAIN_CATEGORY),
+        ("몸살", COMPREHENSIVE_COLD_CATEGORY),
+    ],
+)
+def test_natural_symptom_sentence_http_single_category(
+    client, ai_off_default, install_fake, monkeypatch, text, expected_category
+):
+    """HTTP /api/chat — 스크린샷의 미인식 문장 → 증상 카테고리 1개 안내(Claude 0회 · 직원 대기 아님)."""
+    fake = install_fake([])
+    dk = _CurrentLiveCategoryDeliveryK()
+    monkeypatch.setattr(server, "client", dk)
+    sid = "med-natural-sentence-http"
+    data = _post(client, text, sid)
+    assert data["code"] == "medicine_lookup_found", f"{text!r} → {data.get('code')}"
+    assert data["categories"] == [expected_category]
+    assert data["reply"] == (
+        f"전체메뉴에 카테고리 {expected_category} 클릭하시면 해당 증상/약 및 가격 확인이 가능합니다."
+    )
+    assert data["needs_staff"] is False
+    assert fake.messages.calls == []
+    assert any(call[0] == "get_categories" for call in dk.calls)
+    session = server.chat_session_store.get_session(sid)
+    assert session["needs_staff"] is False
+
+
+def test_staff_reply_takeover_skips_lookup_and_leaves_guest_message_for_staff(
+    client, ai_off_default, install_fake, monkeypatch
+):
+    """직원 답변 후(staff_takeover) 손님 메시지는 봇이 끼어들지 않는다 — 스크린샷의 '목이 칼칼해요' 무응답 원인.
+
+    /admin 에서 직원이 답장하면 세션이 staff_takeover=True(직원 직접 상담)가 되고,
+    /api/chat 은 약 이름·증상 조회조차 하지 않고 code='staff_takeover' · reply='' · skip_ai_reply=True 로
+    손님 메시지만 저장한다(직원이 /admin 에서 확인해 답변). 이후 손님 말풍선에 봇 응답이 없어 화면상 무응답이 된다.
+    """
+    fake = install_fake([])
+    dk = _CurrentLiveCategoryDeliveryK()
+    monkeypatch.setattr(server, "client", dk)
+    sid = "med-staff-takeover-after-reply"
+    first = _post(client, "위가 아파요", sid)
+    assert first["code"] == "medicine_lookup_found"
+
+    login(client)
+    reply = client.post(
+        f"/api/admin/chats/{sid}/reply",
+        json={"text": "위가 쪼이듯이 아픈가요? 아니면 통증만 있나요?"},
+    )
+    assert reply.status_code == 200 and reply.json()["staff_takeover"] is True
+    calls_before = len(dk.calls)
+
+    # 직원 상담 중 손님이 '목이 칼칼해요' → 봇/카테고리 조회 없이 손님 메시지만 저장된다
+    after = _post(client, "목이 칼칼해요", sid)
+    assert after["ok"] is True
+    assert after["code"] == "staff_takeover"
+    assert after["reply"] == ""
+    assert after["skip_ai_reply"] is True
+    assert after["staff_takeover"] is True
+    assert fake.messages.calls == []
+    assert len(dk.calls) == calls_before  # 약/카테고리 조회조차 하지 않는다
+    session = server.chat_session_store.get_session(sid)
+    assert session["staff_takeover"] is True and session["unread_by_staff"] == 1
+    polled = client.get(f"/api/chat/session/{sid}/messages", params={"after_id": 0}).json()
+    assert polled["staff_takeover"] is True
+    pairs = [(m["role"], m["text"]) for m in polled["messages"]]
+    assert pairs[0] == ("user", "위가 아파요")
+    assert pairs[1][0] == "assistant"
+    assert pairs[2] == ("staff", "위가 쪼이듯이 아픈가요? 아니면 통증만 있나요?")
+    assert pairs[-1] == ("user", "목이 칼칼해요")
+    # 봇 응답은 더 저장되지 않는다 — '목이 칼칼해요' 뒤에 assistant 말풍선이 없다
+    assert [p for p in pairs if p[0] == "assistant"] == [pairs[1]]

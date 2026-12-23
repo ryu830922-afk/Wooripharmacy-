@@ -278,7 +278,7 @@ def test_off_second_free_text_does_not_repeat_guide(client, ai_off_default, inst
 
 def test_off_free_text_without_session_returns_guide_without_claude(client, ai_off_default, install_fake):
     fake = install_fake([])
-    data = client.post("/api/chat", json=_user_msg("기침이 나요")).json()
+    data = client.post("/api/chat", json=_user_msg("두통약 추천해줘")).json()
     assert data["ok"] is True
     assert data["code"] == "staff_reply_off"
     assert data["reply"] == ai_chat.STAFF_REPLY_OFF_GUIDE_MESSAGE

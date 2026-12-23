@@ -32,10 +32,15 @@
     배달K '코감기약/알러지비염/알러지약/코세척제' 카테고리 1개만 안내
     · "전체메뉴에 카테고리 코감기약/알러지비염/알러지약/코세척제 클릭하시면 해당 증상/약 및 가격 확인이 가능합니다."
     · '콧물이 계속 나고 머리가 아파요' 같은 문장형 증상 설명은 기존 직원 대기로 보낸다
-- 위통·복통 키워드 문의(위통·복통·위경련·설사·위통약·복통약, '위통, 복통' 같은 짧은 조합 포함)
+- 위통·복통 키워드 문의(위통·복통·위경련·설사·위통약·복통약, '위통, 복통' 같은 짧은 조합, '위통증'·'위 통증'·'위장 통증' 포함)
   → 배달K '설사 지사제/위경련 및 복통약' 카테고리 1개만 안내
     · "전체메뉴에 카테고리 설사 지사제/위경련 및 복통약 클릭하시면 해당 증상/약 및 가격 확인이 가능합니다."
     · '위통이 너무 심해서 피가 나요' 같은 문장형 증상 설명은 기존 직원 대기로 보낸다
+- 짧은 자연어 증상 문장('위가 아파요'·'명치쪽이 아파요'·'목이 칼칼해요'·'속이 쓰려요'·'소화가 안돼요'·
+  '머리가 아파요'·'콧물이 나요'·'몸살' 등) → 증상별 카테고리 1개만 안내 (2026-12-23 연욱님 요청)
+    · '목이 아파요'는 '기침,가래 목 감기약', '위가/명치/배가 아파요'는 '설사 지사제/위경련 및 복통약',
+      '머리가 아파요'·'열이 나요'는 '진통해열/소염제'
+    · 입력 전체가 짧은 단일 증상 표현일 때만 매칭 — '위가 쪼이듯이 아픈가요?'·'콧물이 계속 나고 머리가 아파요'는 직원 대기
 - 위염·속쓰림·소화불량 키워드 문의(위염·위염증상·위염약·역류성식도염·속쓰림·속쓰림약·소화불량·복부팽만·체함·체했을때·구역·구토, 짧은 조합 포함)
   → 배달K '제산제/역류성식도염/소화제' 카테고리 1개만 안내
     · "전체메뉴에 카테고리 제산제/역류성식도염/소화제 클릭하시면 해당 증상/약 및 가격 확인이 가능합니다."
@@ -83,6 +88,12 @@ _NOSE_COLD_KEYWORD_BASES = ("콧물", "코막힘", "재채기", "코감기")
 STOMACH_PAIN_CATEGORY_FALLBACK = "설사 지사제/위경련 및 복통약"
 # '~약'을 뗀 기본 키워드 — '위통'·'위통약'·'복통'·'복통약'·'위경련'·'설사' 모두 이 카테고리로
 _STOMACH_PAIN_KEYWORD_BASES = ("위통", "복통", "위경련", "설사")
+# 띄어쓰기 무시한 표기 — '위통증'·'위 통증'·'위장 통증'도 위통·복통 카테고리로 (2026-12-23 연욱님 신고)
+#   '위통증'이 위염 카테고리 설명글의 '위통' 조각에 역포함(chunk in term)으로 먼저 걸리던 오분류 수정
+_STOMACH_PAIN_COMPACT_PHRASES = ("위통증", "위통증상", "위장통증", "위장통증상")
+
+# 진통해열/소염제 — '머리가 아파요'·'열이 나요'·'생리통'·'치통' 같은 짧은 증상 문장 (2026-12-23 연욱님 요청)
+PAIN_FEVER_CATEGORY_FALLBACK = "진통해열/소염제"
 
 # 🔥 위염·속쓰림·소화불량 키워드 문의 — 배달K '제산제/역류성식도염/소화제' 카테고리 1개만 안내 (2026-12-23 연욱님 요청)
 #   "위염증상은 카테고리 제산제/역류성식도염/소화제 추천해줘"
@@ -1196,7 +1207,7 @@ def _is_stomach_inflammation_keyword_tokens(tokens: list[str]) -> bool:
 
 
 def _parse_stomach_pain_query(text: Any) -> dict | None:
-    """'위통'·'복통'·'위통약'·'복통약' 등 위통·복통 키워드 문의인지 판별한다.
+    """'위통'·'복통'·'위통약'·'복통약'·'위통증'·'위 통증' 등 위통·복통 키워드 문의인지 판별한다.
 
     문장형 증상 설명('위통이 너무 심해서 피가 나요'·'복통이 며칠째 계속돼요')·서비스 문의·아이 문의·
     의도 질문은 _parse_category_terms 가 걸러 None → 기존 직원 대기 규칙으로 보낸다.
@@ -1204,6 +1215,10 @@ def _parse_stomach_pain_query(text: Any) -> dict | None:
     parsed = _parse_category_terms(text)
     if parsed is None:
         return None
+    # '위통증'·'위 통증'·'위장 통증'은 토큰이 '위'+'통증' 등으로 쪼개져도 띄어쓰기 무시 표기로 먼저 잡는다
+    # (위염 카테고리 설명글의 '위통' 조각에 category_description 으로 새는 것을 막는다)
+    if parsed["compact"] in _STOMACH_PAIN_COMPACT_PHRASES:
+        return parsed
     if not _is_stomach_pain_keyword_tokens(parsed["tokens"]):
         return None
     return parsed
@@ -1257,6 +1272,194 @@ def _lookup_stomach_inflammation(parsed: dict, dk_client: Any) -> dict:
         "query": parsed["query"],
         "match_source": "stomach_inflammation_keyword",
     }
+
+
+# ---------------------------------------------------------------------------
+# ⑯ 짧은 자연어 증상 문장 — '위가 아파요'·'명치쪽이 아파요'·'목이 칼칼해요' (2026-12-23 연욱님 요청)
+#   - 입력 전체가 '증상 하나'인 짧은 문장(존댓말·물음표만 붙음)일 때만 매칭한다 — 앵커드 fullmatch.
+#   - '위통이 너무 심해서 피가 나요'·'위가 쪼이듯이 아픈가요?'·'콧물이 계속 나고 머리가 아파요' 같은
+#     서술형·복합 상담 문장은 매칭하지 않고 기존 직원 대기로 보낸다.
+#   - 순서: 목·기침(throat) → 코(nose) → 위통·복통(stomach_pain) → 위염·소화(stomach_inflammation)
+#           → 종합감기(comprehensive_cold) → 진통해열(pain_fever)  ('목이 아파요'가 진통해열로 새지 않게)
+# ---------------------------------------------------------------------------
+
+def _symptom_sentence_patterns(*patterns: str) -> tuple[re.Pattern[str], ...]:
+    return tuple(re.compile(pattern) for pattern in patterns)
+
+
+_SYMPTOM_SENTENCE_GROUPS: tuple[tuple[str, tuple[re.Pattern[str], ...]], ...] = (
+    (
+        "throat_cough",
+        _symptom_sentence_patterns(
+            r"목(?:이|가)?칼칼(?:해요|해|하다|하고|하네요)?",
+            r"목(?:이|가)?따가(?:워요|워|움|와요|워서)?",
+            r"목(?:이|가)?아파(?:요)?",
+            r"목(?:이|가)?아프(?:다|네요|네)?",
+            r"목(?:이|가)?부었(?:어요|어|네요|네|음)?",
+            r"목부음",
+            r"목(?:이)?붓(?:다|어|어요)?",
+            r"목(?:이)?쉬었(?:어요|어|음|네요)?",
+            r"목쉼",
+            r"기침(?:이|을)?(?:나요|나|나와요|나와|남|난다)",
+            r"가래가(?:나와요|나와|나요|나|껴요|껴|있어요|있어|많아요|많아)?",
+            r"인후통(?:이|을|증상|증상이)?",
+            r"목감기(?:증상|증상이|걸린것같아요|인것같아요)?",
+        ),
+    ),
+    (
+        "nose_cold",
+        _symptom_sentence_patterns(
+            r"콧물이(?:나요|나|나와요|나와|흐르|흘러요|흘러)",
+            r"코(?:가|이)?막혀(?:요|서)?",
+            r"코(?:가|이)?막힘(?:이)?",
+            r"코(?:가|이)?막혔(?:어요|어)?",
+            r"재채기(?:가|를)?(?:나요|나|나와요|나와|해요|해)",
+            r"코(?:가|이)?간질(?:간질|거려요|거려|거림|대요|대)?",
+            r"비염(?:증상|증상이|이)?",
+            r"알러지비염",
+            r"코감기(?:약)?",
+        ),
+    ),
+    (
+        "stomach_pain",
+        _symptom_sentence_patterns(
+            r"위통(?:증|증상)?",
+            r"위장통증(?:증상)?",
+            r"위(?:가|이)?아파(?:요)?",
+            r"위(?:가|이)?아프(?:다|네요|네)?",
+            r"명치(?:쪽)?(?:이|가)?(?:아파(?:요)?|아프(?:다|네요|네)?|통증(?:이)?)",
+            r"배(?:가|이)?(?:아파(?:요)?|아프(?:다|네요|네)?)",
+            r"배탈(?:이나요|이나|이났어요|이났어|이에요|났어요|났어|이)?",
+            r"배(?:가|이)?살살(?:아파요|아파|아프다|아프|거려요|거려)?",
+            r"윗배(?:가|이)?(?:아파(?:요)?|아프(?:다|네요|네)?|통증(?:이)?)?",
+            r"아랫배(?:가|이)?(?:아파(?:요)?|아프(?:다|네요|네)?|통증(?:이)?)?",
+            r"설사",
+            r"묽은변(?:을|이)?",
+            r"복통(?:이|을)?",
+            r"위경련(?:이|을)?",
+        ),
+    ),
+    (
+        "stomach_inflammation",
+        _symptom_sentence_patterns(
+            r"위염(?:증상|증상이|이)?",
+            r"역류성식도염(?:증상|증상이|이)?",
+            r"역류(?:성식도염)?",
+            r"신물(?:이|이올라와요|이올라와|이올라옴|이올라오)?",
+            r"속(?:이|가)?쓰려(?:요|서)?",
+            r"속(?:이|가)?쓰림",
+            r"속(?:이|가)?쓰려워(?:요)?",
+            r"속(?:이|가)?더부룩(?:해요|해|하다|하고|하네요)?",
+            r"더부룩(?:해요|해|하다|하네요)?",
+            r"소화(?:가|이)?안돼(?:요|는|는데)?",
+            r"소화(?:가|이)?안되(?:요|는|는데)?",
+            r"소화불량(?:증상|증상이|이)?",
+            r"체했(?:어요|어|다|네요|네)",
+            r"체한(?:것같아요|것같아|것같음)?",
+            r"체함",
+            r"체했을때",
+            r"울렁(?:거려요|거려|거림|대요|대|해요|해)?",
+            r"메스꺼(?:워요|워|움|워서|워하다)?",
+            r"구역(?:질)?(?:이|나요|나|해요|해)?",
+            r"구토(?:가나요|가나|가)?",
+            r"토할것같(?:아요|아|네요|네|음)?",
+        ),
+    ),
+    (
+        "comprehensive_cold",
+        _symptom_sentence_patterns(
+            r"감기기운(?:이있어요|이있어|이있는것같아요|이있는것같아|있는것같아요|이|을)?",
+            r"몸살(?:이나요|이나|나요|났어요|났어|이|을)?",
+            r"(?:몸이)?으슬으슬(?:해요|해|하다|하고|하네요)?",
+            r"오한(?:이나요|이나|나요|이들어요|들어요|이)?",
+        ),
+    ),
+    (
+        "pain_fever",
+        _symptom_sentence_patterns(
+            r"머리(?:가|를)?(?:아파(?:요)?|아프(?:다|네요|네)?)",
+            r"열(?:이|을)?나(?:요|네요|네)?",
+            r"미열(?:이나요|이나|이)?",
+            r"고열(?:이나요|이나|이에요|이)?",
+            r"생리통(?:이심해요|심해요|이있어요|있어요|이)?",
+            r"치통(?:이심해요|심해요|이있어요|있어요|이)?",
+            r"이(?:가|를)?(?:아파(?:요)?|아프(?:다|네요|네)?)",
+            r"관절(?:이|을)?(?:아파(?:요)?|아프(?:다|네요|네)?|시려요|시려|시큼해요)?",
+        ),
+    ),
+)
+
+# 증상 문장 매칭 앞에서 거르는 서비스·잡담 단어 ('소화가 안돼요'의 '돼요' 등 증상 표현에 붙는 말은 넣지 않는다)
+_SYMPTOM_SENTENCE_BLOCK_WORDS = (
+    "입금", "계좌", "도착", "배달", "배송", "주문", "취소", "환불", "교환", "주소", "영수증",
+    "결제", "카드", "현금", "할인", "포장", "주차", "직원", "약사", "상담", "예약", "기사",
+    "위치", "지도", "전화", "번호", "영업", "휴무", "문의", "질문", "답변", "사진", "조제",
+    "병원", "진료", "처방", "클리닉", "안녕", "감사",
+)
+
+
+def _parse_symptom_sentence(text: Any) -> dict | None:
+    """'위가 아파요'·'명치쪽이 아파요'·'목이 칼칼해요'처럼 짧은 단일 증상 문장인지 판별한다.
+
+    입력 전체(띄어쓰기·문장부호 무시)가 증상 표현 하나와 정확히 맞을 때만 반환하고,
+    '위통이 너무 심해서 피가 나요'·'위가 쪼이듯이 아픈가요?' 같은 서술형·복합 상담 문장은 None.
+    """
+    raw = str(text or "").strip()
+    if not raw:
+        return None
+    if ai_chat.is_pharmacist_connect_request(raw) or ai_chat.is_delivery_fee_question(raw):
+        return None
+    if ai_chat.is_compounded_request(raw) or ai_chat.is_hospital_recommendation_question(raw):
+        return None
+    if ai_chat.mentions_child_keyword(raw) or ai_chat.has_child_age(raw) or ai_chat.is_under3_child_inquiry(raw):
+        return None
+    compact = _normalize_name(raw)
+    if not compact or len(compact) > MAX_QUERY_LENGTH:
+        return None
+    if any(word in compact for word in _SYMPTOM_SENTENCE_BLOCK_WORDS):
+        return None
+    if any(word in compact for word in _INTENT_WORDS):
+        return None
+    for group, patterns in _SYMPTOM_SENTENCE_GROUPS:
+        for pattern in patterns:
+            if pattern.fullmatch(compact):
+                return {"group": group, "raw": raw, "query": raw, "compact": compact}
+    return None
+
+
+def _lookup_pain_fever(parsed: dict, dk_client: Any) -> dict:
+    """진통해열 증상 문장 — 배달K '진통해열/소염제' 카테고리 1개만 한 줄로 안내한다."""
+    category = _find_cold_category(dk_client, ("진통해열", "소염제"), PAIN_FEVER_CATEGORY_FALLBACK)
+    return {
+        "found": True,
+        "code": CODE_FOUND,
+        "reply": MEDICINE_FOUND_SINGLE_TEMPLATE.format(category=category),
+        "categories": [category],
+        "category_products": [{"category": category, "products": []}],
+        "matched_products": [],
+        "ingredient_family": "진통해열·소염",
+        "query": parsed["query"],
+        "match_source": "pain_fever_sentence",
+    }
+
+
+def _lookup_symptom_sentence(parsed: dict, dk_client: Any) -> dict:
+    """짧은 자연어 증상 문장 → 해당 증상 카테고리 1개만 한 줄로 안내한다 (Claude 0회)."""
+    group = parsed["group"]
+    if group == "throat_cough":
+        result = _lookup_throat_cough(parsed, dk_client)
+    elif group == "nose_cold":
+        result = _lookup_nose_cold(parsed, dk_client)
+    elif group == "stomach_pain":
+        result = _lookup_stomach_pain(parsed, dk_client)
+    elif group == "stomach_inflammation":
+        result = _lookup_stomach_inflammation(parsed, dk_client)
+    elif group == "comprehensive_cold":
+        result = _lookup_comprehensive_cold(parsed, dk_client)
+    else:
+        return _lookup_pain_fever(parsed, dk_client)
+    result["match_source"] = f"{group}_sentence"
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -1820,6 +2023,13 @@ def lookup_medicine_message(text: Any, dk_client: Any) -> dict | None:
     stomach_inflammation_parsed = _parse_stomach_inflammation_query(text)
     if stomach_inflammation_parsed is not None:
         return _lookup_stomach_inflammation(stomach_inflammation_parsed, dk_client)
+
+    # ① 짧은 자연어 증상 문장('위가 아파요'·'명치쪽이 아파요'·'목이 칼칼해요'·'속이 쓰려요'·'머리가 아파요' 등)은
+    #    해당 증상 카테고리 1개만 안내한다(2026-12-23 연욱님 요청).
+    #    서술형·복합 상담('위통이 너무 심해서 피가 나요'·'위가 쪼이듯이 아픈가요?')은 걸러 기존 직원 대기로 보낸다.
+    symptom_sentence = _parse_symptom_sentence(text)
+    if symptom_sentence is not None:
+        return _lookup_symptom_sentence(symptom_sentence, dk_client)
 
     # ① 성분·계열 동의어(이부펜·부르펜·이부프로펜 등)는 일반 약 이름 검색보다 먼저 계열 안내로 처리한다.
     # (배달K 검색에서 '이부펜'은 엉뚱한 상품이 걸리므로 계열 검색어로 다시 모아 성분을 확인한다)
