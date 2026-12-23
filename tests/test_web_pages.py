@@ -399,17 +399,25 @@ def test_chat_page_shows_amount_adjustment_in_tracker(client):
 
 
 def test_chat_tracker_has_no_manual_refresh_button(client):
-    """주문 진행 상태 모달에서 '지금 확인' 수동 새로고침 버튼을 제거 — 자동 새로고침·마지막 확인·약 추가 버튼만 유지."""
+    """주문 진행 상태는 팝업 모달이 아니라 채팅창 안 인라인 카드 — 수동 새로고침 없이 자동 갱신·약 추가 버튼만 유지."""
     html = client.get("/chat").text
-    start = html.index('<div id="tracker"')
-    end = html.index("<!-- 상품 옵션 선택", start)
+    start = html.index('<section id="tracker"')
+    end = html.index("<!-- 📋 내 주문 찾기", start)
     tracker_html = html[start:end]
+    # 차단형 팝업 모달(#trackerModal)이 아니다 — 인라인 카드
+    assert tracker_html.startswith('<section id="tracker" class="inline-tracker-card hidden"')
+    assert "data-modal=\"trackerModal\"" not in html
+    assert 'aria-modal="true"' not in tracker_html
+    assert 'class="modal"' not in tracker_html and 'class="modal ' not in tracker_html
+    assert 'class="modal-card' not in tracker_html
     assert "trRefresh" not in tracker_html
     assert "지금 확인" not in tracker_html
     assert "새 주문하기" not in tracker_html
     # 약 추가 버튼: modal-actions 안의 primary-btn 하나가 하단 가로 폭을 채운다
     assert '<button id="trAddBtn" class="primary-btn slim" type="button" disabled>약 추가</button>' in tracker_html
     assert 'id="trAddNotice"' in tracker_html
+    # 도착 알림 받기 버튼은 손님 화면에서 제거 (사장님 주문판에서 보낸다)
+    assert "🔔 도착 알림 받기" not in html and "trNotifyBtn" not in html
     # 버튼 전용 이벤트 리스너도 제거됨
     assert "trRefresh" not in html and "trClose" not in html
     # 5초 자동 새로고침과 마지막 확인 문구는 유지
@@ -440,7 +448,7 @@ def test_chat_tracker_add_medicine_only_within_10_minutes(client):
     assert 'btn.textContent = "약 추가 마감";' in upd
     assert "주문 후 10분이 지나 약 추가가 마감되었습니다." in upd
     assert 'notice.classList.add("closed")' in upd
-    # 클릭: 남은 시간을 한 번 더 확인 → 10분 이내면 진행 상태 모달만 닫고 약 추가 모드로 전체메뉴 열기
+    # 클릭: 남은 시간을 한 번 더 확인 → 10분 이내면 약 추가 모드로 전체메뉴 열기
     click = html[html.index("function handleTrackerAddMedicine()"):html.index("// ---- ➕ 약 추가 모드")]
     assert "if (remaining == null || remaining <= 0)" in click
     assert "enterAddToOrder();" in click
@@ -450,10 +458,10 @@ def test_chat_tracker_add_medicine_only_within_10_minutes(client):
     assert "openMenu();" in enter
     assert '$("orderForm").classList.add("hidden");' in enter
     assert 'addToOrder = {' in enter
-    # 진행 상태 모달만 숨기고 주문 저장 정보·5초 폴링은 유지 (새 주문하기처럼 지우지 않음)
-    hide = html[html.index("function hideTrackerForAddMedicine()"):html.index("async function pollOrder()")]
-    assert '$("tracker").classList.add("hidden");' in hide
+    # 인라인 카드는 그대로 두고 주문 저장 정보·5초 폴링은 유지 (새 주문하기처럼 지우지 않음)
+    hide = html[html.index("function hideTrackerForAddMedicine()"):html.index("// 🗑️ 사라진 주문", html.index("function hideTrackerForAddMedicine()"))]
     assert "saveTracker()" not in hide and "clearInterval(tracker.timer)" not in hide
+    assert "stopTracker" not in hide
     # 버튼 리스너 교체
     assert '$("trAddBtn").addEventListener("click", handleTrackerAddMedicine);' in html
 
@@ -883,7 +891,7 @@ def test_chat_order_countdown_ui_and_3s_timer(client):
     assert "잠시 후 주문이 접수됩니다 (3초)" in html
     assert ">주문 취소 (3)</button>" in html
     # 빨간색 취소 버튼 + 3초 동안 부드럽게 줄어드는 진행 바
-    countdown_css = html[html.index("/* ⏱️ 주문 후 3초 주문 취소 유예"):html.index("/* ---- tracker modal ---- */")]
+    countdown_css = html[html.index("/* ⏱️ 주문 후 3초 주문 취소 유예"):html.index("/* ---- inline order tracker card")]
     assert ".order-countdown {" in countdown_css
     assert ".order-countdown-bar { height: 100%; width: 100%; border-radius: 999px; background: var(--red); transition: width 3000ms linear; }" in countdown_css
     assert ".order-countdown-bar.shrink { width: 0%; }" in countdown_css

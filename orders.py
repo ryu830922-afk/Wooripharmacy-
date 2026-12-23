@@ -212,6 +212,9 @@ COMPLETION_THANKS_CHAT_MESSAGE = "우리약국을 이용해주셔서 감사합�
 CUSTOMER_ARRIVAL_ACK_EVENT_LABEL = "✅ 도착 확인"
 ARRIVAL_UNANSWERED_SECONDS = 300  # 기사 도착 후 5분 동안 손님 확인·메시지가 없으면 빨간 경고
 
+# 🔔 사장님 주문판 '도착 알림' — 누르면 손님 /chat 카드에서 알림음·진동이 울린다.
+MANUAL_ARRIVAL_PING_EVENT_LABEL = "🔔 도착 알림 발송"
+
 # 진행 중인 주문 상태 — 화면 꺼짐 방지·닫기 경고·내 주문 찾기에서 '진행 중'으로 본다.
 ACTIVE_ORDER_STATUSES = ("pending", "preparing", "delivering", "ready_for_pickup")
 # 내 주문 찾기 — 진행 중 주문이 없을 때 최근 완료 주문을 찾아 주는 시간(24시간)
@@ -967,6 +970,8 @@ CREATE TABLE IF NOT EXISTS orders (
     driver_arrival_photo_data_url TEXT NOT NULL DEFAULT '',
     driver_arrival_photo_at TEXT NOT NULL DEFAULT '',
     customer_arrival_ack_at TEXT NOT NULL DEFAULT '',
+    manual_arrival_ping_at TEXT NOT NULL DEFAULT '',
+    manual_arrival_ping_count INTEGER NOT NULL DEFAULT 0,
     cancel_reason TEXT NOT NULL DEFAULT '',
     thanks_notice_sent INTEGER NOT NULL DEFAULT 0,
     tracking_url TEXT NOT NULL DEFAULT '',
@@ -1019,6 +1024,8 @@ _ORDER_EXTRA_COLUMNS: tuple[tuple[str, str], ...] = (
     ("driver_arrival_photo_data_url", "TEXT NOT NULL DEFAULT ''"),
     ("driver_arrival_photo_at", "TEXT NOT NULL DEFAULT ''"),
     ("customer_arrival_ack_at", "TEXT NOT NULL DEFAULT ''"),
+    ("manual_arrival_ping_at", "TEXT NOT NULL DEFAULT ''"),
+    ("manual_arrival_ping_count", "INTEGER NOT NULL DEFAULT 0"),
     ("cancel_reason", "TEXT NOT NULL DEFAULT ''"),
     ("thanks_notice_sent", "INTEGER NOT NULL DEFAULT 0"),
 )
@@ -1301,6 +1308,12 @@ class OrderStore:
             ),
             "arrival_elapsed_seconds": arrival_elapsed_seconds,
             "arrival_unanswered_5m": arrival_unanswered_5m,
+            "manual_arrival_ping_at": (
+                (row["manual_arrival_ping_at"] or "") if "manual_arrival_ping_at" in row.keys() else ""
+            ),
+            "manual_arrival_ping_count": (
+                int(row["manual_arrival_ping_count"] or 0) if "manual_arrival_ping_count" in row.keys() else 0
+            ),
             "cancel_reason": (row["cancel_reason"] or "") if "cancel_reason" in row.keys() else "",
             "thanks_notice_sent": bool(row["thanks_notice_sent"]) if "thanks_notice_sent" in row.keys() else False,
             "tracking_url": (row["tracking_url"] or "") if "tracking_url" in row.keys() else "",
@@ -1680,6 +1693,51 @@ class OrderStore:
                     )
                 return self._fetch(conn, row["order_id"], now=now)
         return None
+
+    # -- 🔔 사장님 도착 알림 (손님 /chat 에서 소리·진동으로 울림) -----------------
+
+    def ping_arrival(self, order_id: str, *, now: datetime | None = None) -> tuple[dict, bool]:
+        """사장님이 주문판에서 '도착 알림'을 누름 — manual_arrival_ping_at·count 갱신 + 이력 1건.
+
+        손님 /chat 은 주문 폴링에서 manual_arrival_ping_count 가 늘어난 것을 보고
+        알림음·진동·카드 내 도착 안내를 띄운다. 누를 때마다 count 가 1씩 늘어 다시 울릴 수 있다.
+        - 없는 주문 404
+        - completed / cancelled 주문 → 409 invalid_status_transition
+        """
+        order_id = str(order_id or "").strip()
+        if not order_id:
+            raise OrderError("주문을 찾을 수 없습니다.", code="not_found", status_code=404)
+        with self._lock:
+            conn = self._db()
+            row = conn.execute("SELECT * FROM orders WHERE order_id = ?", (order_id,)).fetchone()
+            if row is None:
+                raise OrderError("주문을 찾을 수 없습니다.", code="not_found", status_code=404)
+            status = row["status"]
+            if status in ("completed", "cancelled"):
+                raise OrderError(
+                    "이미 완료되거나 취소된 주문입니다.",
+                    code="invalid_status_transition",
+                    status_code=409,
+                )
+            at = now_vn(now)
+            prev_count = int(row["manual_arrival_ping_count"] or 0) if "manual_arrival_ping_count" in row.keys() else 0
+            count = prev_count + 1
+            with conn:
+                conn.execute(
+                    """
+                    UPDATE orders
+                       SET manual_arrival_ping_at = ?, manual_arrival_ping_count = ?, updated_at = ?
+                     WHERE order_id = ?
+                    """,
+                    (at, count, at, order_id),
+                )
+                conn.execute(
+                    "INSERT INTO order_events (order_id, status, at, label, note) VALUES (?, ?, ?, ?, ?)",
+                    (order_id, status, at, MANUAL_ARRIVAL_PING_EVENT_LABEL + f" ({count}회)", ""),
+                )
+            updated = self._fetch(conn, order_id, now=now)
+        assert updated is not None
+        return updated, True
 
     def update_tracking_url(self, order_id: str, tracking_url: Any) -> dict:
         """그랩 등 외부 배달 추적 링크를 저장한다. 빈 문자열이면 삭제."""

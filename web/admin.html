@@ -168,6 +168,10 @@
   .act.chat-act { background: #eef2ff; color: #3730a3; border: 1px solid #c7d2fe; }
   .act.chat-act:disabled { background: #f1f5f9; color: #94a3b8; border-color: var(--line); }
   .act.share-act { background: #e0f2fe; color: #075985; border: 1px solid #7dd3fc; }
+  /* 🔔 도착 알림 — 누르면 손님 /chat 카드에서 알림음·진동이 울린다 */
+  .act.ping-act { background: #fff7e6; color: #92400e; border: 1px solid #f59e0b; font-weight: 800; }
+  .act.ping-act:disabled { background: #f1f5f9; color: #94a3b8; border-color: var(--line); }
+  .ping-status { color: #92400e; font-weight: 800; }
   .chat-modal { position: fixed; inset: 0; z-index: 96; background: rgba(15, 23, 42, .64); display: flex; align-items: center; justify-content: center; padding: 12px; }
   .chat-modal-card { width: min(560px, 100%); max-height: 90dvh; background: #fff; border-radius: 18px; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 20px 50px rgba(15, 23, 42, .35); }
   .chat-modal-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 11px 13px; border-bottom: 1px solid var(--line); background: #f8fafc; }
@@ -934,6 +938,8 @@
     seenChatAlertKeys: new Set(), chatAlertTimer: null, chatAlertSessionId: "",
     // 🚨 기사 도착 후 5분 미응답 — 이미 알림을 보낸 주문 ID(새로 진입한 주문만 1회 알림)
     seenArrivalUnanswered: new Set(),
+    // 🔔 도착 알림 — 지금 보내는 중인 주문 키(order_id + ":ping")
+    pinging: new Set(),
     showAiChats: false,
     selectedChatId: null, chatDetail: null, chatMessages: [],
     // 💬 주문 카드 내 손님 바로 채팅 모달
@@ -2700,6 +2706,14 @@
       card.appendChild(el("div", "amount-adj", "✅ 손님 도착 확인 완료 (" + ackAtText + ")"));
     }
 
+    // 🔔 사장님이 보낸 도착 알림 횟수 · 마지막 시각
+    const pingCount = Number(order.manual_arrival_ping_count || 0) || 0;
+    const pingAt = String(order.manual_arrival_ping_at || "").trim();
+    if (pingCount > 0) {
+      const pingHHMM = pingAt ? pingAt.replace("T", " ").slice(11, 16) : "";
+      card.appendChild(el("div", "amount-adj ping-status", "🔔 도착 알림 보냄 " + pingCount + "회" + (pingHHMM ? " (마지막 " + pingHHMM + ")" : "")));
+    }
+
     // items
     const items = el("ul", "items");
     (order.items || []).forEach((it) => {
@@ -2881,6 +2895,17 @@
       });
     }
     card.appendChild(actions);
+    // 🔔 도착 알림 — 누르면 손님 /chat 주문 진행 카드에서 알림음·진동이 울린다 (완료·취소 주문 제외 · 여러 번 보낼 수 있음)
+    if (status !== "completed" && status !== "cancelled") {
+      const pingKey = order.order_id + ":ping";
+      const pingBtn = el("button", "act ping-act", "🔔 도착 알림" + (pingCount > 0 ? " (" + pingCount + "회)" : ""));
+      pingBtn.type = "button";
+      pingBtn.dataset.orderId = order.order_id;
+      pingBtn.disabled = state.pinging.has(pingKey);
+      pingBtn.title = "손님 채팅창의 주문 진행 카드에 도착 알림음·진동을 보냅니다";
+      pingBtn.addEventListener("click", () => sendArrivalPing(order, pingBtn));
+      actions.appendChild(pingBtn);
+    }
     // 💬 손님 채팅 — 주문에 연결된 /chat 세션이 있으면 주문 카드 위 모달에서 바로 대화
     const chatBtn = el("button", "act chat-act", "💬 손님 채팅");
     chatBtn.type = "button";
@@ -3056,6 +3081,35 @@
       edit.saving = false;
       toast((res.data && res.data.error) || "금액을 수정하지 못했어요.");
       renderOrders();
+    }
+  }
+
+  // ---- 🔔 도착 알림 — 사장님 주문판에서 누르면 손님 /chat 카드에서 소리·진동이 울린다 ----
+  async function sendArrivalPing(order, btn) {
+    const orderId = order.order_id;
+    const key = orderId + ":ping";
+    if (state.pinging.has(key)) return;
+    state.pinging.add(key);
+    if (btn) { btn.disabled = true; btn.textContent = "알림 보내는 중…"; }
+    try {
+      const res = await api("/api/admin/orders/" + encodeURIComponent(orderId) + "/ping-arrival", {
+        method: "POST",
+        body: JSON.stringify({})
+      });
+      if (res.status === 401) { showLogin("세션이 만료되었습니다. 다시 로그인해 주세요."); return; }
+      if (res.status === 200 && res.data && res.data.ok) {
+        const updated = res.data.order;
+        const idx = state.orders.findIndex((o) => o.order_id === orderId);
+        if (idx >= 0 && updated) state.orders[idx] = updated;
+        const count = Number(res.data.manual_arrival_ping_count || (updated && updated.manual_arrival_ping_count) || 0);
+        toast("✅ 도착 알림을 보냈어요 (" + count + "회)");
+        renderOrders();
+      } else {
+        toast((res.data && res.data.error) || "도착 알림을 보내지 못했어요.");
+        renderOrders();
+      }
+    } finally {
+      state.pinging.delete(key);
     }
   }
 

@@ -305,10 +305,16 @@ def test_chat_page_has_wakelock_unload_guard_notifications_and_lookup(client):
     assert "beforeunload" in html
     assert 'ev.returnValue = "";' in html
     assert "hasActiveTrackedOrder()" in html
-    # 🔔 도착 알림 (Notification + 차임 + 진동)
-    assert "Notification.requestPermission" in html
-    assert "🔔 도착 알림 받기" in html and "✅ 도착 알림 켜짐" in html
-    assert "trNotifyBtn" in html
+    # 🔔 도착 알림은 사장님 주문판에서 보낸다 — 손님 화면에는 '도착 알림 받기' 버튼·권한 요청이 없다
+    assert "Notification.requestPermission" not in html
+    assert "🔔 도착 알림 받기" not in html and "trNotifyBtn" not in html
+    assert "✅ 도착 알림 켜짐" not in html
+    # 손님 제스처로 Web Audio(AudioContext)를 조용히 깨워 두고, 사장님 도착 알림 신호에 차임 + 진동 + 카드 안내
+    assert "unlockAudioOnGesture" in html and '"pointerdown"' in html and '"touchstart"' in html
+    assert "function playPingChime()" in html and "function fireManualArrivalPing(" in html
+    assert "manual_arrival_ping_at" in html and "manual_arrival_ping_count" in html
+    assert "🔔 약국에서 도착 알림을 보냈어요" in html
+    assert 'id="trManualPing"' in html and "📦 주문 진행 상태" in html
     assert "new Notification" in html and "showNotification" in html
     assert "playChime" in html and "navigator.vibrate([200, 100, 200])" in html
     assert "배달기사가 도착했습니다!" in html and "✅ 배달 완료" in html
@@ -387,3 +393,184 @@ def test_sw_js_parses_with_esprima(client):
     resp = client.get("/sw.js")
     assert resp.status_code == 200
     esprima.parseScript(resp.text)
+
+
+# ---------------------------------------------------------------------------
+# 5. 🔔 사장님 도착 알림(ping-arrival) — 손님 /chat 카드에서 소리·진동으로 울림
+# ---------------------------------------------------------------------------
+
+def test_admin_ping_arrival_requires_auth_and_updates_order(client, tmp_store, stub_dk):
+    created = _create(client)
+    order_id = created["order_id"]
+    token = created["order_token"]
+
+    # 인증 없으면 401
+    unauth = client.post(f"/api/admin/orders/{order_id}/ping-arrival", json={})
+    assert unauth.status_code == 401
+    assert unauth.json()["code"] == "unauthorized"
+
+    # 초기값
+    polled = client.get(f"/api/orders/{order_id}", params={"token": token}).json()["order"]
+    assert polled["manual_arrival_ping_at"] == ""
+    assert polled["manual_arrival_ping_count"] == 0
+
+    _admin_login(client)
+    first = client.post(f"/api/admin/orders/{order_id}/ping-arrival", json={})
+    assert first.status_code == 200, first.text
+    body = first.json()
+    assert body["ok"] is True
+    assert body["manual_arrival_ping_count"] == 1
+    assert body["manual_arrival_ping_at"].endswith("+07:00")
+    assert body["order"]["manual_arrival_ping_count"] == 1
+
+    # 공개 주문 조회 응답에도 반영 — 손님 /chat 폴링이 이 값으로 알림을 울린다
+    polled_resp = client.get(f"/api/orders/{order_id}", params={"token": token})
+    assert "driver_token" not in polled_resp.text
+    polled = polled_resp.json()["order"]
+    assert polled["manual_arrival_ping_count"] == 1
+    assert polled["manual_arrival_ping_at"] == body["manual_arrival_ping_at"]
+
+    # 여러 번 다시 울릴 수 있다 — 누를 때마다 count 증가 + 이력 1건씩
+    second = client.post(f"/api/admin/orders/{order_id}/ping-arrival", json={})
+    assert second.status_code == 200, second.text
+    assert second.json()["manual_arrival_ping_count"] == 2
+
+    stored = tmp_store.get_order(order_id)
+    pings = [
+        h for h in stored["history"]
+        if str(h.get("label", "")).startswith(orders_mod.MANUAL_ARRIVAL_PING_EVENT_LABEL)
+    ]
+    assert len(pings) == 2
+    assert "(1회)" in pings[0]["label"] and "(2회)" in pings[1]["label"]
+
+    # 사장님 주문판 목록에도 반영
+    card = [o for o in client.get("/api/admin/orders").json()["orders"] if o["order_id"] == order_id][0]
+    assert card["manual_arrival_ping_count"] == 2
+
+    # 없는 주문 → 404
+    missing = client.post("/api/admin/orders/WR-00000000-999/ping-arrival", json={})
+    assert missing.status_code == 404
+
+    # 완료·취소된 주문은 409
+    assert client.post(f"/api/admin/orders/{order_id}/status", json={"status": "cancelled"}).status_code == 200
+    done = client.post(f"/api/admin/orders/{order_id}/ping-arrival", json={})
+    assert done.status_code == 409
+    assert done.json()["code"] == "invalid_status_transition"
+
+
+def test_ping_arrival_columns_migrate_existing_db(tmp_path):
+    """예전 orders.db (manual_arrival_ping_* 열이 없는 DB) 에도 자동 마이그레이션으로 열이 더해진다."""
+    import sqlite3
+
+    import server as server_mod
+
+    db_path = tmp_path / "old_orders.db"
+    # 현재 스키마로 주문 1건을 만든 뒤 새 열만 빼서 '예전 DB' 상태를 만든다
+    store = orders_mod.OrderStore(str(db_path))
+    created, _order = store.create_order(
+        {
+            "customer_name": "홍길동",
+            "phone": "090 123 4567",
+            "address": "푸미흥 Happy Valley Block I, B-12-05, Quận 7",
+            "payment_method": "bank_transfer",
+            "items": [{"id": "101", "name": "타이레놀 500mg", "price_vnd": 15000, "qty": 7}],
+            "subtotal_vnd": 105000,
+        }
+    )
+    order_id = created["order_id"]
+    conn = sqlite3.connect(db_path)
+    conn.execute("ALTER TABLE orders DROP COLUMN manual_arrival_ping_at")
+    conn.execute("ALTER TABLE orders DROP COLUMN manual_arrival_ping_count")
+    conn.commit()
+    conn.close()
+
+    migrated = orders_mod.OrderStore(str(db_path))
+    order, changed = migrated.ping_arrival(order_id)
+    assert changed is True
+    assert order["manual_arrival_ping_count"] == 1
+    assert order["manual_arrival_ping_at"].endswith("+07:00")
+    public = server_mod._public_order(order)
+    assert public["manual_arrival_ping_count"] == 1
+    assert public["manual_arrival_ping_at"] == order["manual_arrival_ping_at"]
+
+
+# ---------------------------------------------------------------------------
+# 6. /chat · /admin HTML — 채팅창 인라인 주문 진행 상태 카드 (팝업 모달 제거) · 404 정리 · 채팅 가능
+# ---------------------------------------------------------------------------
+
+def test_chat_page_inline_order_tracker_without_modal_and_404_cleanup(client):
+    html = client.get("/chat").text
+
+    # ① 차단형 팝업 모달(#trackerModal) 제거 → 채팅창(#chatList) 안 인라인 카드
+    assert "trackerModal" not in html
+    assert 'id="trackerModal"' not in html
+    start = html.index('<section id="tracker"')
+    end = html.index("<!-- 📋 내 주문 찾기", start)
+    card = html[start:end]
+    assert card.startswith('<section id="tracker" class="inline-tracker-card hidden"')
+    assert 'aria-modal="true"' not in card
+    assert 'class="modal"' not in card and 'class="modal ' not in card and 'class="modal-card' not in card
+    for marker in [
+        'id="trOrderId"', 'id="trStatus"', 'id="trSteps"', 'id="trSummary"', 'id="trMeta"',
+        'id="trAddBtn"', 'id="trAddNotice"', 'id="trCopyLinkBtn"', 'id="wakeLockBadge"', 'id="wakeLockToggle"',
+        'id="trDriverArrival"', 'id="trArrivalAckBtn"', 'id="trArrivalUrgent"', 'id="trThankYou"',
+        'id="trManualPing"', "우리약국을 이용해주셔서 감사합니다",
+    ]:
+        assert marker in card, marker
+    # 도착 알림 받기 버튼은 손님 화면에 없다 — 사장님 주문판에서 보낸다
+    assert "도착 알림 받기" not in html and "trNotifyBtn" not in html
+
+    # ② 채팅창 위 얇은 고정 상태 바 — WR-... · 상태 · [진행 상태 보기]
+    assert 'id="orderStatusBar"' in html and 'id="osbOrderId"' in html and 'id="osbStatus"' in html
+    assert 'id="osbViewBtn"' in html and "진행 상태 보기" in html
+    assert "function updateOrderStatusBar(order)" in html
+    assert "scrollToTrackerCard(true)" in html
+
+    # ③ 404(사라진 주문) → 폴링 중단 · localStorage 정리 · 닫기 경고/화면 꺼짐 방지 해제 · 안내 말풍선 1줄
+    fn = html[html.index("function handleOrderNotFound(orderId)"):html.index("async function pollOrder()")]
+    assert "clearInterval(tracker.timer)" in fn
+    assert "localStorage.removeItem(ORDER_KEY)" in fn
+    assert "updateWakeLock()" in fn
+    assert 'addMessage("assistant", ORDER_NOT_FOUND_NOTICE_TEXT)' in fn
+    assert "이전 주문 정보를 찾을 수 없어요. 새로 주문하시거나 아래 채팅으로 문의해 주세요." in html
+    poll = html[html.index("async function pollOrder()"):html.index("// ---- 🛵 배달 기사 실시간 위치", html.index("async function pollOrder()"))]
+    assert "resp.status === 404" in poll
+    assert 'data.code === "not_found"' in poll and 'data.code === "order_not_found"' in poll
+    assert "handleOrderNotFound(polledId)" in poll
+    # 복원 시 '불러오는 중…' 카드를 먼저 띄우지 않는다 (첫 폴링 성공 후에만 카드 표시)
+    restore = html[html.index("function restoreTracker()"):html.index("// ---- welcome ----")]
+    assert 'document.body.style.overflow' not in restore
+    assert 'classList.remove("hidden")' not in restore
+
+    # ④ 주문 진행 중에도 채팅 가능 — 트래커가 body 스크롤을 잠그지 않고, 채팅 입력창은 그대로
+    start_fn = html[html.index("function startTracker(orderId, token, order)"):html.index("function stopTracker(clearSaved)")]
+    assert "document.body.style.overflow" not in start_fn
+    assert "mountTrackerCard();" in start_fn
+    assert 'id="chatInput"' in html and 'id="sendBtn"' in html
+    assert 'id="chatPhotoBtn"' in html and 'id="quickChips"' in html
+    assert 'id="chatForm"' in html
+    # 카드 중복 생성 방지 · 제자리 업데이트 (이미 보이면 다시 붙이지 않고 스크롤도 안 한다)
+    mount = html[html.index("function mountTrackerCard(opts)"):html.index("function scrollToTrackerCard(smooth)")]
+    assert "if (!wasShown) list.appendChild(card);" in mount
+    assert "if (!wasShown && !options.silentScroll) scrollToTrackerCard(false);" in mount
+    assert "list.appendChild(card)" in mount and mount.count("appendChild") == 1
+    # 📋 내 주문 → 인라인 카드로 부드럽게 스크롤, 없으면 전화번호로 내 주문 찾기 모달
+    my = html[html.index("function openMyOrder()"):html.index("function openLookupModal()")]
+    assert "mountTrackerCard({ silentScroll: true });" in my
+    assert "scrollToTrackerCard(true);" in my
+    assert "openLookupModal();" in my
+
+    # ⑤ 화면 꺼짐 방지 — 진행 중 주문이 있으면 페이지가 열려 있는 동안 유지
+    assert "return hasActiveTrackedOrder() && !wakeLock.userDisabled;" in html
+
+
+def test_admin_page_has_ping_arrival_button(client):
+    html = client.get("/admin").text
+    assert "/ping-arrival" in html
+    assert "🔔 도착 알림" in html
+    assert "sendArrivalPing" in html
+    assert "✅ 도착 알림을 보냈어요" in html
+    assert "manual_arrival_ping_count" in html and "manual_arrival_ping_at" in html
+    assert "ping-act" in html
+    # 진행 중 주문(preparing / ready_for_pickup / delivering 등)에만 표시 — 완료·취소 제외
+    assert 'if (status !== "completed" && status !== "cancelled") {' in html

@@ -3729,6 +3729,32 @@ async def admin_order_tracking(request: Request) -> Response:
     return JSONResponse({"ok": True, "order": _admin_order(order), "server_time": now_iso()})
 
 
+@mcp.custom_route("/api/admin/orders/{order_id}/ping-arrival", methods=["POST"])
+async def admin_order_ping_arrival(request: Request) -> Response:
+    """🔔 사장님이 손님 /chat 으로 도착 알림을 보낸다 — manual_arrival_ping_at·count 갱신.
+
+    손님 화면은 5초 폴링에서 manual_arrival_ping_count 가 늘어난 것을 보고 알림음·진동으로 알린다.
+    완료·취소된 주문이면 409, 없는 주문이면 404, 관리자 인증이 없으면 401.
+    """
+    if not _admin_authed(request):
+        return _unauthorized()
+    order_id = request.path_params.get("order_id", "")
+    try:
+        order, changed = await run_in_threadpool(order_store.ping_arrival, order_id)
+    except orders.OrderError as exc:
+        return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
+    return JSONResponse(
+        {
+            "ok": True,
+            "changed": changed,
+            "order": _admin_order(order),
+            "manual_arrival_ping_at": order.get("manual_arrival_ping_at", ""),
+            "manual_arrival_ping_count": int(order.get("manual_arrival_ping_count") or 0),
+            "server_time": now_iso(),
+        }
+    )
+
+
 # -- 🚫 주문 차단 손님 관리자 API (관리자 세션 인증 필수) -----------------------
 
 @mcp.custom_route("/api/admin/blocked-customers", methods=["GET", "POST"])
