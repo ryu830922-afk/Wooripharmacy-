@@ -160,7 +160,8 @@ def preparing_chat_notice(payment_method: Any) -> str:
 
 
 # 🛵 '배달 출발'(delivering) 전환 시 손님 채팅창에 1회 자동 발송하는 안내
-# (도착 예정 시간(분)이 있으면 2번째 줄에 넣고, 없으면 그 줄을 빼고 보낸다)
+# (도착 예정 시간(분)이 있으면 2번째 줄에, 기사 오토바이 번호가 있으면 그다음 줄에 넣고,
+#  없으면 그 줄을 각각 빼고 보낸다)
 DELIVERING_CHAT_NOTICE_WITH_ETA_TEMPLATE = (
     "🛵 배달이 출발했습니다!\n"
     "도착 예정 시간: 약 {eta_minutes}분\n"
@@ -170,17 +171,29 @@ DELIVERING_CHAT_NOTICE_WITHOUT_ETA = (
     "🛵 배달이 출발했습니다!\n"
     "교통 및 날씨 상황에 따라 도착예정 시간보다 늦게 도착 할 수 있습니다. 배달기사가 도착 후 도착메세지 보내드리면 확인 후 내려오시기 바랍니다."
 )
+# 🛵 배달 출발 안내에 기사 오토바이 번호가 있으면 넣는 줄 (마지막 교통·날씨 안내 줄 바로 위)
+DELIVERING_CHAT_NOTICE_DRIVER_PLATE_TEMPLATE = "기사오토바이 번호 {driver_plate}입니다."
 
 
-def delivering_chat_notice(eta_minutes: Any = None) -> str:
-    """'배달 출발' 전환 안내 — 도착 예정 시간(분)이 있으면 넣고, 없으면 그 줄 없이 보낸다."""
+def delivering_chat_notice(eta_minutes: Any = None, driver_plate: Any = None) -> str:
+    """'배달 출발' 전환 안내 — 도착 예정 시간(분)·기사 오토바이 번호가 있으면 각 줄을 넣고, 없으면 뺀다."""
     try:
         minutes = clean_eta_minutes(eta_minutes)
     except OrderError:
         minutes = None
     if minutes is not None:
-        return DELIVERING_CHAT_NOTICE_WITH_ETA_TEMPLATE.format(eta_minutes=minutes)
-    return DELIVERING_CHAT_NOTICE_WITHOUT_ETA
+        text = DELIVERING_CHAT_NOTICE_WITH_ETA_TEMPLATE.format(eta_minutes=minutes)
+    else:
+        text = DELIVERING_CHAT_NOTICE_WITHOUT_ETA
+    try:
+        plate = clean_driver_plate(driver_plate)
+    except OrderError:
+        plate = ""
+    if plate:
+        lines = text.split("\n")
+        lines.insert(len(lines) - 1, DELIVERING_CHAT_NOTICE_DRIVER_PLATE_TEMPLATE.format(driver_plate=plate))
+        text = "\n".join(lines)
+    return text
 
 
 def add_items_bank_account_notice(payment_method: Any) -> str:
@@ -322,6 +335,15 @@ MAX_AMOUNT_REASON = 200
 # 🛵 배달 출발 시 사장님이 입력하는 도착 예정 시간(분) 범위
 MAX_ETA_MINUTES = 600
 INVALID_ETA_MINUTES_MESSAGE = "도착 예정 시간은 1~600분 사이의 정수로 입력해 주세요."
+# 🛵 기사 오토바이 번호 3칸 — settings 테이블(driver_plates, JSON 배열)에 저장.
+# 저장된 적이 없으면 1번 칸에 연욱님이 알려 준 번호(65HA-06273)를 기본값으로 쓴다.
+MAX_DRIVER_PLATES = 3
+MAX_DRIVER_PLATE_LEN = 30
+DEFAULT_DRIVER_PLATES: tuple[str, ...] = ("65HA-06273", "", "")
+DRIVER_PLATES_SETTING_KEY = "driver_plates"
+DRIVER_PLATES_UPDATED_KEY = "driver_plates_updated_at"
+INVALID_DRIVER_PLATE_MESSAGE = f"기사 오토바이 번호는 {MAX_DRIVER_PLATE_LEN}자 이하의 문자로 입력해 주세요."
+INVALID_DRIVER_PLATES_MESSAGE = "기사 오토바이 번호는 목록(plates)으로 보내 주세요."
 # ➕ 약 추가 — 주문 시각(created_at) 기준 10분 이내 + 접수 대기/준비 중 상태에서만 가능
 ADD_ITEMS_WINDOW_SECONDS = 10 * 60
 ADD_ITEMS_EXPIRED_MESSAGE = "주문 후 10분이 지나 약 추가가 마감되었습니다."
@@ -485,6 +507,64 @@ def clean_eta_minutes(raw: Any) -> int | None:
     if value < 1 or value > MAX_ETA_MINUTES:
         raise OrderError(INVALID_ETA_MINUTES_MESSAGE, code="invalid_eta_minutes", status_code=400)
     return value
+
+
+def clean_driver_plate(raw: Any) -> str:
+    """🛵 기사 오토바이 번호 1칸 정리 — None/빈 값은 '', 앞뒤·연속 공백 정리, 30자 초과는 400."""
+    if raw is None:
+        return ""
+    if not isinstance(raw, str):
+        raise OrderError(INVALID_DRIVER_PLATE_MESSAGE, code="invalid_driver_plate", status_code=400)
+    text = re.sub(r"\s+", " ", raw.replace("\r", " ").replace("\n", " ")).strip()
+    if len(text) > MAX_DRIVER_PLATE_LEN:
+        raise OrderError(INVALID_DRIVER_PLATE_MESSAGE, code="invalid_driver_plate", status_code=400)
+    return text
+
+
+def clean_driver_plates(raw: Any) -> list[str]:
+    """🛵 기사 오토바이 번호 3칸 정리 — 빈 칸·중복 제거 후 앞에서 최대 3개, 남는 칸은 '' 로 채운다."""
+    if raw is None:
+        raw = []
+    if not isinstance(raw, list):
+        raise OrderError(INVALID_DRIVER_PLATES_MESSAGE, code="invalid_plates", status_code=400)
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in raw:
+        plate = clean_driver_plate(item)
+        if not plate or plate in seen:
+            continue
+        seen.add(plate)
+        out.append(plate)
+        if len(out) >= MAX_DRIVER_PLATES:
+            break
+    while len(out) < MAX_DRIVER_PLATES:
+        out.append("")
+    return out
+
+
+def _parse_driver_plates(raw: Any) -> list[str]:
+    """settings 테이블에 JSON 으로 저장된 기사 오토바이 번호 3칸을 읽는다 — 없거나 깨졌으면 기본값."""
+    try:
+        parsed = json.loads(str(raw or ""))
+    except (TypeError, ValueError):
+        return list(DEFAULT_DRIVER_PLATES)
+    if not isinstance(parsed, list):
+        return list(DEFAULT_DRIVER_PLATES)
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in parsed:
+        if not isinstance(item, str):
+            continue
+        text = re.sub(r"\s+", " ", item).strip()[:MAX_DRIVER_PLATE_LEN]
+        if not text or text in seen:
+            continue
+        seen.add(text)
+        out.append(text)
+        if len(out) >= MAX_DRIVER_PLATES:
+            break
+    while len(out) < MAX_DRIVER_PLATES:
+        out.append("")
+    return out
 
 
 class OrderError(ValueError):
@@ -1279,9 +1359,14 @@ CREATE TABLE IF NOT EXISTS orders (
     preparing_notice_sent INTEGER NOT NULL DEFAULT 0,
     delivering_notice_sent INTEGER NOT NULL DEFAULT 0,
     eta_minutes INTEGER,
+    driver_plate TEXT NOT NULL DEFAULT '',
     tracking_url TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS order_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1338,6 +1423,7 @@ _ORDER_EXTRA_COLUMNS: tuple[tuple[str, str], ...] = (
     ("preparing_notice_sent", "INTEGER NOT NULL DEFAULT 0"),
     ("delivering_notice_sent", "INTEGER NOT NULL DEFAULT 0"),
     ("eta_minutes", "INTEGER"),
+    ("driver_plate", "TEXT NOT NULL DEFAULT ''"),
 )
 
 # blocked_customers 표에 차단 이유 메모(reason) 열이 없는 예전 DB 도 안전하게 올린다.
@@ -1648,6 +1734,7 @@ class OrderStore:
                 if "eta_minutes" in row.keys() and row["eta_minutes"] is not None
                 else None
             ),
+            "driver_plate": (row["driver_plate"] or "") if "driver_plate" in row.keys() else "",
             "tracking_url": (row["tracking_url"] or "") if "tracking_url" in row.keys() else "",
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
@@ -2475,19 +2562,22 @@ class OrderStore:
         *,
         reason: Any = None,
         eta_minutes: Any = None,
+        driver_plate: Any = None,
         now: datetime | None = None,
     ) -> tuple[dict, bool]:
         """상태를 바꾸고 (주문 dict, 실제로 바뀌었는지)를 돌려준다.
 
         cancelled 로 바꿀 때 reason('무응답' / '재고소진')을 주면 orders.cancel_reason 과
         order_events.note 에 함께 저장하고 이력 라벨을 '취소 (사유)'로 남긴다.
-        delivering 으로 바꿀 때 eta_minutes(양의 정수, 선택)를 주면 orders.eta_minutes 에 저장한다.
+        delivering 으로 바꿀 때 eta_minutes(양의 정수, 선택)·driver_plate(기사 오토바이 번호, 선택)를
+        주면 orders.eta_minutes·orders.driver_plate 에 저장한다.
         """
         code = normalize_status(new_status)
         cancel_reason = ""
         if code == "cancelled":
             cancel_reason = clean_cancel_reason(reason)
         eta_value = clean_eta_minutes(eta_minutes) if code == "delivering" else None
+        plate_value = clean_driver_plate(driver_plate) if code == "delivering" else ""
         order_id = str(order_id or "").strip()
         with self._lock:
             conn = self._db()
@@ -2527,8 +2617,8 @@ class OrderStore:
                 else:
                     if code == "delivering":
                         conn.execute(
-                            "UPDATE orders SET status = ?, updated_at = ?, eta_minutes = ? WHERE order_id = ?",
-                            (code, at, eta_value, order_id),
+                            "UPDATE orders SET status = ?, updated_at = ?, eta_minutes = ?, driver_plate = ? WHERE order_id = ?",
+                            (code, at, eta_value, plate_value, order_id),
                         )
                     else:
                         conn.execute(
@@ -2542,6 +2632,38 @@ class OrderStore:
             updated = self._fetch(conn, order_id)
         assert updated is not None
         return updated, True
+
+    # -- 🛵 기사 오토바이 번호 3칸 (settings 테이블 · driver_plates JSON) ----------
+
+    def get_driver_plates(self) -> list[str]:
+        """기사 오토바이 번호 3칸 — 저장된 적이 없으면 기본값 ["65HA-06273", "", ""]."""
+        with self._lock:
+            conn = self._db()
+            row = conn.execute(
+                "SELECT value FROM settings WHERE key = ?", (DRIVER_PLATES_SETTING_KEY,)
+            ).fetchone()
+            if row is None:
+                return list(DEFAULT_DRIVER_PLATES)
+            return _parse_driver_plates(row["value"])
+
+    def set_driver_plates(self, plates: Any) -> list[str]:
+        """기사 오토바이 번호 3칸을 정리해 저장하고 저장된 3칸 목록을 돌려준다."""
+        cleaned = clean_driver_plates(plates)
+        at = now_vn()
+        with self._lock:
+            conn = self._db()
+            with conn:
+                conn.execute(
+                    "INSERT INTO settings (key, value) VALUES (?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (DRIVER_PLATES_SETTING_KEY, json.dumps(cleaned, ensure_ascii=False)),
+                )
+                conn.execute(
+                    "INSERT INTO settings (key, value) VALUES (?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (DRIVER_PLATES_UPDATED_KEY, at),
+                )
+        return cleaned
 
     # -- 금액 수정 ----------------------------------------------------------
 

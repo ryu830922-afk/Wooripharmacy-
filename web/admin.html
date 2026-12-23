@@ -397,6 +397,12 @@
   .bm-reason-btn { display: block; width: 100%; margin-top: 8px; padding: 15px 12px; font-size: 16px; font-weight: 900; border-radius: 13px; }
   .bm-actions { display: flex; gap: 8px; margin-top: 12px; }
   .bm-actions .act { flex: 1 1 auto; padding: 12px; font-size: 14.5px; }
+  /* ---- 🛵 기사 오토바이 번호 선택 (배달 출발 모달 · 기사 번호 설정 모달) ---- */
+  .plate-chips { display: flex; flex-wrap: wrap; gap: 7px; margin: 4px 0 8px; }
+  .plate-chip { border: 1.5px solid #99d5cc; background: #fff; color: var(--teal-dark); border-radius: 999px; padding: 9px 13px; font-family: inherit; font-size: 13.5px; font-weight: 800; cursor: pointer; }
+  .plate-chip.selected { background: var(--teal); border-color: var(--teal); color: #fff; box-shadow: 0 0 0 3px rgba(15,118,110,.18); }
+  .plate-chip:active { transform: scale(.97); }
+  .driver-plate-info { color: var(--teal-dark); }
   .bm-close { background: #f1f5f9; color: #334155; border: 1px solid var(--line); }
   .bm-head-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
   .bm-close-x { width: 34px; height: 34px; border: none; border-radius: 50%; background: #e2e8f0; color: #0f172a; font-size: 15px; font-weight: 800; }
@@ -486,6 +492,7 @@
       <button id="chatsBtn" class="ctrl-btn" type="button" aria-pressed="false">💬 손님 실시간 채팅<span id="chatsBtnBadge" class="ctrl-badge hidden"></span></button>
       <button id="settingsBtn" class="ctrl-btn" type="button" aria-pressed="false">⚙️ AI 답변 설정</button>
       <button id="zonesBtn" class="ctrl-btn" type="button" aria-pressed="false">🗺️ 배달 구역 설정</button>
+      <button id="driverPlatesBtn" class="ctrl-btn" type="button">🛵 기사 번호 설정</button>
       <button id="blockedBtn" class="ctrl-btn" type="button" aria-pressed="false">🚫 주문 차단 리스트<span id="blockedBtnBadge" class="ctrl-badge hidden">0</span></button>
       <button id="orderSearchBtn" class="ctrl-btn" type="button" aria-pressed="false">🔍 주문 내역 검색</button>
       <button id="refreshBtn" class="ctrl-btn" type="button">↻ 새로고침</button>
@@ -742,9 +749,35 @@
     <div class="bm-label">도착 예정 시간(분)</div>
     <input id="deliverEtaInput" class="bm-input" type="number" min="1" max="600" step="1" inputmode="numeric" placeholder="예: 30">
     <div id="deliverEtaHint" class="bm-sub" style="margin-top:8px"></div>
+    <div class="bm-label">🛵 기사 오토바이 번호 선택</div>
+    <div id="deliverEtaPlateChips" class="plate-chips" role="group" aria-label="기사 오토바이 번호 선택"></div>
+    <input id="deliverEtaPlateInput" class="bm-input" type="text" maxlength="30" autocomplete="off" placeholder="직접 입력 (예: 65HA-06273)" aria-label="기사 오토바이 번호 직접 입력">
+    <div id="deliverEtaPlateHint" class="bm-sub" style="margin-top:6px">번호를 클릭하면 손님 안내에 &quot;기사오토바이 번호 …입니다.&quot; 가 들어갑니다. (선택 안 함이면 번호 없이 안내)</div>
     <div class="bm-actions">
       <button id="deliverEtaCancel" class="act bm-close" type="button">취소</button>
       <button id="deliverEtaConfirm" class="act blue" type="button">배달 출발 + 안내 발송</button>
+    </div>
+  </div>
+</div>
+
+<!-- 🛵 기사 오토바이 번호 설정 (최대 3칸 · 배달 출발 모달에서 클릭 선택) -->
+<div id="driverPlatesModal" class="bm-modal hidden" role="dialog" aria-modal="true" aria-labelledby="driverPlatesTitle">
+  <div class="bm-card">
+    <div class="bm-head-row">
+      <h2 id="driverPlatesTitle">🛵 기사 오토바이 번호 설정</h2>
+      <button id="driverPlatesClose" class="bm-close-x" type="button" aria-label="기사 번호 설정 모달 닫기">✕</button>
+    </div>
+    <div class="bm-sub">배달 출발 때 여기 저장한 번호를 클릭해 선택하면 손님 안내에 &quot;기사오토바이 번호 …입니다.&quot; 가 들어갑니다. (최대 3칸 · 언제든 수정 가능)</div>
+    <div class="bm-label">기사 1</div>
+    <input id="driverPlateInput1" class="bm-input" type="text" maxlength="30" autocomplete="off" placeholder="예: 65HA-06273">
+    <div class="bm-label">기사 2</div>
+    <input id="driverPlateInput2" class="bm-input" type="text" maxlength="30" autocomplete="off" placeholder="비어 있어도 됩니다">
+    <div class="bm-label">기사 3</div>
+    <input id="driverPlateInput3" class="bm-input" type="text" maxlength="30" autocomplete="off" placeholder="비어 있어도 됩니다">
+    <div id="driverPlatesHint" class="bm-sub" style="margin-top:8px"></div>
+    <div class="bm-actions">
+      <button id="driverPlatesCancel" class="act bm-close" type="button">취소</button>
+      <button id="driverPlatesSave" class="act blue" type="button">저장</button>
     </div>
   </div>
 </div>
@@ -1042,7 +1075,9 @@
     // 🚫 주문 취소 사유 모달 · 주문 차단 모달 · 차단 리스트
     cancelModal: { orderId: "", saving: false, reason: "" },
     // 🛵 배달 출발 — 도착 예정 시간(분) 확인 모달 (사장님 전용)
-    deliverEta: { orderId: "", order: null, busy: false, seq: 0 },
+    deliverEta: { orderId: "", order: null, busy: false, seq: 0, plate: "" },
+    // 🛵 기사 오토바이 번호 3칸 (배달 출발 모달에서 클릭 선택 · /api/admin/driver-plates)
+    driverPlates: ["", "", ""], driverPlatesLoaded: false, driverPlatesSaving: false,
     blockModal: { orderId: "", name: "", phone: "", reason: "", saving: false },
     blocked: { open: false, items: [], loading: false, adding: false, editingId: null, editReason: "" },
     // 🔁 재주문 손님 이전 주문내역 모달 · 🔍 주문 내역 검색 모달
@@ -2819,6 +2854,12 @@
     addKv("결제", document.createTextNode(order.payment_label || order.payment_method || "-"));
     card.appendChild(kv);
 
+    // 🛵 기사 오토바이 번호 — 배달 출발 때 선택한 번호가 있으면 카드에 작게 보여준다
+    const driverPlateText = String(order.driver_plate || "").trim();
+    if (driverPlateText) {
+      card.appendChild(el("div", "amount-adj driver-plate-info", "🛵 기사 오토바이: " + driverPlateText));
+    }
+
     const noteBody = stripHandoffNotePrefix(order.note);
     if (noteBody) {
       const noteBox = el("div", "note-box");
@@ -3289,6 +3330,11 @@
       if (newStatus === "cancelled" && cancelReason) body.reason = cancelReason;
       // 🛵 배달 출발이면 사장님이 확인·수정한 도착 예정 시간(분)을 함께 보낸다 (없으면 시간 없이 출발 안내만)
       if (newStatus === "delivering" && Number.isInteger(etaMinutes) && etaMinutes > 0) body.eta_minutes = etaMinutes;
+      // 🛵 배달 출발 때 선택(또는 직접 입력)한 기사 오토바이 번호 — 없으면 번호 줄 없이 안내
+      const deliverPlate = newStatus === "delivering" && state.deliverEta && state.deliverEta.orderId === order.order_id
+        ? String(state.deliverEta.plate || "").trim()
+        : "";
+      if (newStatus === "delivering" && deliverPlate) body.driver_plate = deliverPlate;
       const res = await api("/api/admin/orders/" + encodeURIComponent(order.order_id) + "/status", {
         method: "POST",
         body: JSON.stringify(body)
@@ -3313,17 +3359,113 @@
     }
   }
 
+  // ---- 🛵 기사 오토바이 번호 3칸 (설정 모달 · 배달 출발 모달의 클릭 선택) ----
+  function setDriverPlates(plates) {
+    const list = Array.isArray(plates) ? plates.slice(0, 3) : [];
+    while (list.length < 3) list.push("");
+    state.driverPlates = list;
+    state.driverPlatesLoaded = true;
+  }
+
+  async function loadDriverPlates() {
+    const res = await api("/api/admin/driver-plates", { method: "GET" });
+    if (res.status === 401) { return null; }
+    if (res.status === 200 && res.data && res.data.ok && Array.isArray(res.data.plates)) {
+      setDriverPlates(res.data.plates);
+      return state.driverPlates;
+    }
+    return null;
+  }
+
+  function renderDeliverEtaPlateChips(plates, selected) {
+    const box = $("deliverEtaPlateChips");
+    if (!box) return;
+    box.innerHTML = "";
+    const list = Array.isArray(plates) ? plates : [];
+    const addChip = (value, label) => {
+      const chip = el("button", "plate-chip" + (selected === value ? " selected" : ""), label);
+      chip.type = "button";
+      chip.dataset.plate = value;
+      chip.setAttribute("aria-pressed", selected === value ? "true" : "false");
+      chip.addEventListener("click", () => {
+        state.deliverEta.plate = value;
+        const plateInput = $("deliverEtaPlateInput");
+        if (plateInput) plateInput.value = value;
+        renderDeliverEtaPlateChips(list, value);
+      });
+      box.appendChild(chip);
+    };
+    list.forEach((p) => {
+      const text = String(p || "").trim();
+      if (text) addChip(text, "🛵 " + text);
+    });
+    addChip("", "선택 안 함");
+  }
+
+  function openDriverPlatesModal() {
+    const modal = $("driverPlatesModal");
+    if (!modal) return;
+    $("driverPlatesHint").textContent = "";
+    [1, 2, 3].forEach((n) => { $("driverPlateInput" + n).value = (state.driverPlates || [])[n - 1] || ""; });
+    modal.classList.remove("hidden");
+    loadDriverPlates().then((plates) => {
+      if (!plates || $("driverPlatesModal").classList.contains("hidden")) return;
+      [1, 2, 3].forEach((n) => { $("driverPlateInput" + n).value = plates[n - 1] || ""; });
+    });
+    setTimeout(() => { try { $("driverPlateInput1").focus(); } catch (e) { /* ignore */ } }, 40);
+  }
+
+  function closeDriverPlatesModal() {
+    const modal = $("driverPlatesModal");
+    if (modal) modal.classList.add("hidden");
+  }
+
+  async function saveDriverPlatesModal() {
+    if (state.driverPlatesSaving) return;
+    const plates = [1, 2, 3].map((n) => String($("driverPlateInput" + n).value || "").trim());
+    state.driverPlatesSaving = true;
+    const btn = $("driverPlatesSave");
+    btn.disabled = true;
+    btn.textContent = "저장 중…";
+    try {
+      const res = await api("/api/admin/driver-plates", {
+        method: "POST",
+        body: JSON.stringify({ plates: plates })
+      });
+      if (res.status === 401) { showLogin("세션이 만료되었습니다. 다시 로그인해 주세요."); return; }
+      if (res.status === 200 && res.data && res.data.ok) {
+        setDriverPlates(res.data.plates || []);
+        toast("✅ 기사 오토바이 번호를 저장했어요");
+        closeDriverPlatesModal();
+      } else {
+        $("driverPlatesHint").textContent = (res.data && res.data.error) || "기사 오토바이 번호를 저장하지 못했어요.";
+      }
+    } finally {
+      state.driverPlatesSaving = false;
+      btn.disabled = false;
+      btn.textContent = "저장";
+    }
+  }
+
   // ---- 🛵 배달 출발 · 도착 예정 시간(분) 확인 모달 (사장님 전용) ----
   function openDeliverEtaModal(order) {
     const modal = $("deliverEtaModal");
     if (!modal || !order) return;
     const seq = (state.deliverEta.seq || 0) + 1;
-    state.deliverEta = { orderId: order.order_id, order: order, busy: false, seq: seq };
+    state.deliverEta = { orderId: order.order_id, order: order, busy: false, seq: seq, plate: "" };
     $("deliverEtaOrder").textContent = order.order_id + " · " + (order.customer_name || "-") + " (" + (order.phone || "-") + ")";
     const input = $("deliverEtaInput");
     input.value = "";
     input.disabled = false;
     $("deliverEtaHint").textContent = "자동 측정 중...";
+    // 🛵 기사 오토바이 번호 선택 칸 — 저장된 번호를 불러와 클릭 버튼으로 보여 준다
+    const plateInput = $("deliverEtaPlateInput");
+    if (plateInput) plateInput.value = "";
+    renderDeliverEtaPlateChips(state.driverPlates, "");
+    loadDriverPlates().then((plates) => {
+      if (state.deliverEta.orderId !== order.order_id || state.deliverEta.seq !== seq) return;
+      if (plates) renderDeliverEtaPlateChips(plates, state.deliverEta.plate || "");
+    });
     const confirmBtn = $("deliverEtaConfirm");
     confirmBtn.disabled = false;
     confirmBtn.textContent = "배달 출발 + 안내 발송";
@@ -3358,7 +3500,7 @@
   function closeDeliverEtaModal() {
     const modal = $("deliverEtaModal");
     if (modal) modal.classList.add("hidden");
-    state.deliverEta = { orderId: "", order: null, busy: false, seq: (state.deliverEta.seq || 0) + 1 };
+    state.deliverEta = { orderId: "", order: null, busy: false, seq: (state.deliverEta.seq || 0) + 1, plate: "" };
   }
 
   async function confirmDeliverEtaModal() {
@@ -3376,6 +3518,10 @@
       }
       eta = n;
     }
+    // 🛵 선택(클릭)했거나 직접 입력한 기사 오토바이 번호 — 비어 있으면 번호 없이 안내
+    const plateInput = $("deliverEtaPlateInput");
+    const plate = plateInput ? String(plateInput.value || "").trim() : "";
+    etaState.plate = plate;
     etaState.busy = true;
     const confirmBtn = $("deliverEtaConfirm");
     confirmBtn.disabled = true;
@@ -3830,6 +3976,32 @@
   $("deliverEtaInput").addEventListener("keydown", (ev) => {
     if (ev.key === "Enter" && !ev.isComposing) { ev.preventDefault(); confirmDeliverEtaModal(); }
   });
+  // 🛵 배달 출발 모달의 직접 입력 — 클릭 선택 강조를 해제한다
+  $("deliverEtaPlateInput").addEventListener("input", () => {
+    const value = String($("deliverEtaPlateInput").value || "").trim();
+    state.deliverEta.plate = value;
+    const chips = $("deliverEtaPlateChips");
+    if (chips) chips.querySelectorAll(".plate-chip").forEach((c) => {
+      const on = !!value && c.dataset.plate === value;
+      c.classList.toggle("selected", on);
+      c.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+  });
+  // 🛵 기사 오토바이 번호 설정 모달
+  $("driverPlatesBtn").addEventListener("click", openDriverPlatesModal);
+  $("driverPlatesClose").addEventListener("click", closeDriverPlatesModal);
+  $("driverPlatesCancel").addEventListener("click", closeDriverPlatesModal);
+  $("driverPlatesSave").addEventListener("click", saveDriverPlatesModal);
+  $("driverPlatesModal").addEventListener("click", (ev) => { if (ev.target === $("driverPlatesModal")) closeDriverPlatesModal(); });
+  $("driverPlateInput1").addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" && !ev.isComposing) { ev.preventDefault(); try { $("driverPlateInput2").focus(); } catch (e) { /* ignore */ } }
+  });
+  $("driverPlateInput2").addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" && !ev.isComposing) { ev.preventDefault(); try { $("driverPlateInput3").focus(); } catch (e) { /* ignore */ } }
+  });
+  $("driverPlateInput3").addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" && !ev.isComposing) { ev.preventDefault(); saveDriverPlatesModal(); }
+  });
   $("blockModalClose").addEventListener("click", closeBlockModal);
   $("blockModalSubmit").addEventListener("click", submitBlockModal);
   $("blockModal").addEventListener("click", (ev) => { if (ev.target === $("blockModal")) closeBlockModal(); });
@@ -3853,6 +4025,7 @@
   document.addEventListener("keydown", (ev) => {
     if (ev.key !== "Escape") return;
     if (!$("deliverEtaModal").classList.contains("hidden")) closeDeliverEtaModal();
+    else if (!$("driverPlatesModal").classList.contains("hidden")) closeDriverPlatesModal();
     else if (!$("photoModal").classList.contains("hidden")) closePhotoModal();
     else if (!$("orderSearchModal").classList.contains("hidden")) closeOrderSearch();
     else if (!$("previousOrdersModal").classList.contains("hidden")) closePreviousOrders();

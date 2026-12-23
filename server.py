@@ -1984,7 +1984,7 @@ async def _send_delivering_notice(order: dict) -> bool:
             chat_session_store.append_message,
             session_id,
             "assistant",
-            orders.delivering_chat_notice(order.get("eta_minutes")),
+            orders.delivering_chat_notice(order.get("eta_minutes"), order.get("driver_plate")),
         )
         return True
     except Exception as exc:  # noqa: BLE001 - 저장 실패 시 표시를 되돌려 다음에 다시 보낼 수 있게 한다
@@ -4031,9 +4031,11 @@ async def admin_order_status(request: Request) -> Response:
                 break
     # 🛵 배달 출발 시 사장님이 확인·수정한 도착 예정 시간(분) — 없으면 시간 없이 출발 안내만 보낸다
     eta_minutes = payload.get("eta_minutes") if isinstance(payload, dict) else None
+    # 🛵 배달 출발 때 선택한 기사 오토바이 번호 — 없으면 번호 줄 없이 안내한다
+    driver_plate = payload.get("driver_plate") if isinstance(payload, dict) else None
     try:
         order, changed = order_store.update_status(
-            order_id, new_status, reason=cancel_reason, eta_minutes=eta_minutes
+            order_id, new_status, reason=cancel_reason, eta_minutes=eta_minutes, driver_plate=driver_plate
         )
     except orders.OrderError as exc:
         return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
@@ -4255,6 +4257,55 @@ async def admin_blocked_customer_item(request: Request) -> Response:
             "server_time": now_iso(),
         }
     )
+
+
+# -- 🛵 기사 오토바이 번호 3칸 설정 (관리자 세션 인증 필수) ---------------------
+
+@mcp.custom_route("/api/admin/driver-plates", methods=["GET", "POST"])
+async def admin_driver_plates(request: Request) -> Response:
+    """사장님 기사 오토바이 번호 3칸 조회(GET) · 저장(POST {plates: [...]}) — 관리자 세션 인증 필요.
+
+    저장은 settings 테이블(driver_plates, JSON 배열)에 하며 최대 3개·중복 제거·빈 칸 제거 후
+    항상 길이 3 목록으로 돌려준다. 저장된 적이 없으면 기본값 ["65HA-06273", "", ""].
+    """
+    if not _admin_authed(request):
+        return _unauthorized()
+    if request.method == "GET":
+        try:
+            plates = await run_in_threadpool(order_store.get_driver_plates)
+        except Exception:  # noqa: BLE001
+            log.exception("기사 오토바이 번호 조회 실패")
+            return JSONResponse(
+                {"ok": False, "code": "driver_plates_error", "error": "기사 오토바이 번호를 불러오지 못했습니다."},
+                status_code=500,
+            )
+        return JSONResponse(
+            {"ok": True, "plates": plates, "server_time": now_iso()},
+            headers={"Cache-Control": "no-store"},
+        )
+    try:
+        payload = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse(
+            {"ok": False, "code": "bad_json", "error": "요청 형식이 올바르지 않습니다."},
+            status_code=400,
+        )
+    if not isinstance(payload, dict) or "plates" not in payload:
+        return JSONResponse(
+            {"ok": False, "code": "invalid_plates", "error": orders.INVALID_DRIVER_PLATES_MESSAGE},
+            status_code=400,
+        )
+    try:
+        plates = await run_in_threadpool(order_store.set_driver_plates, payload.get("plates"))
+    except orders.OrderError as exc:
+        return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
+    except Exception:  # noqa: BLE001
+        log.exception("기사 오토바이 번호 저장 실패")
+        return JSONResponse(
+            {"ok": False, "code": "driver_plates_error", "error": "기사 오토바이 번호를 저장하지 못했습니다."},
+            status_code=500,
+        )
+    return JSONResponse({"ok": True, "plates": plates, "server_time": now_iso()})
 
 
 @mcp.custom_route("/api/admin/ai-settings", methods=["GET", "PUT"])

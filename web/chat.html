@@ -821,6 +821,19 @@
     color: var(--teal-dark); border-radius: 12px; padding: 10px 12px; font-size: 13.5px; font-weight: 800; text-align: center;
   }
   .fee-chat-btn:active { transform: scale(.98); }
+  /* 👋 '배달기사가 도착했습니다.' 말풍선 옆 [확인했습니다] 버튼 — 누르면 도착 확인(ack-arrival) 전송 */
+  .msg-ack-btn {
+    display: block; width: 100%; margin-top: 8px; border: 1px solid #0f766e; background: #0f766e; color: #fff;
+    border-radius: 12px; padding: 10px 12px; font-family: inherit; font-size: 13.5px; font-weight: 800; text-align: center;
+  }
+  .msg-ack-btn:active { background: #115e59; }
+  .msg-ack-btn:disabled { background: #94a3b8; border-color: #94a3b8; cursor: default; }
+  .msg-ack-btn.done { background: #dcfce7; border-color: #86efac; color: #166534; }
+  /* 🛵 기사 오토바이 번호 선택 (배달 출발 모달 · 사장님 전용) */
+  .plate-chips { display: flex; flex-wrap: wrap; gap: 7px; margin: 4px 0 8px; }
+  .plate-chip { border: 1.5px solid #99d5cc; background: #fff; color: var(--teal-dark); border-radius: 999px; padding: 9px 13px; font-family: inherit; font-size: 13.5px; font-weight: 800; cursor: pointer; }
+  .plate-chip.selected { background: var(--teal); border-color: var(--teal); color: #fff; box-shadow: 0 0 0 3px rgba(15,118,110,.18); }
+  .plate-chip:active { transform: scale(.97); }
   .severe-symptom-btn {
     display: block; width: 100%; margin-top: 8px; border: 1px solid #f0b86e; background: var(--amber-soft);
     color: #78350f; border-radius: 12px; padding: 10px 12px; font-size: 13.5px; font-weight: 800; text-align: center;
@@ -1322,6 +1335,12 @@
       <input id="deliverEtaInput" type="number" min="1" max="600" step="1" inputmode="numeric" placeholder="예: 30" aria-label="도착 예정 시간(분)">
     </div>
     <div id="deliverEtaHint" class="order-id" style="margin-bottom:8px"></div>
+    <div class="lookup-field">
+      <label>🛵 기사 오토바이 번호 선택</label>
+      <div id="deliverEtaPlateChips" class="plate-chips" role="group" aria-label="기사 오토바이 번호 선택"></div>
+      <input id="deliverEtaPlateInput" type="text" maxlength="30" autocomplete="off" placeholder="직접 입력 (예: 65HA-06273)" aria-label="기사 오토바이 번호 직접 입력" style="margin-bottom:8px">
+      <div class="order-id">번호를 클릭하면 손님 안내에 &quot;기사오토바이 번호 …입니다.&quot; 가 들어갑니다. (선택 안 함이면 번호 없이 안내)</div>
+    </div>
     <div class="modal-actions">
       <button id="deliverEtaCancel" class="ghost-btn" type="button">취소</button>
       <button id="deliverEtaConfirm" class="primary-btn slim" type="button">배달 출발 + 안내 발송</button>
@@ -1536,7 +1555,7 @@
   // 🔒 사장님 전용 상태 버튼 — /api/admin/me 의 authenticated 가 true 일 때만 노출 (일반 손님은 hidden 그대로)
   let adminSession = { isAdmin: false, checked: false, busy: false };
   // 🛵 배달 출발 — 도착 예정 시간(분) 확인 모달 상태 (사장님 전용)
-  const deliverEta = { orderId: "", busy: false, seq: 0 };
+  const deliverEta = { orderId: "", busy: false, seq: 0, plate: "" };
   // 🛡️ 화면 꺼짐 방지(Screen Wake Lock) · 🔔 도착 알림(Notification+차임+진동) 상태
   const ACTIVE_ORDER_STATUSES = ["pending", "preparing", "delivering", "ready_for_pickup"];
   const ORDER_LOOKUP_PATH = "/api/orders/lookup";
@@ -2224,6 +2243,11 @@
       bubble.appendChild(box);
     }
     body.appendChild(bubble);
+
+    // 👋 '배달기사가 도착했습니다.' 말풍선 옆 [확인했습니다] 버튼 — 누르면 도착 확인(ack-arrival)을 보낸다
+    if (role === "assistant" && String(text || "").indexOf("배달기사가 도착했습니다") >= 0) {
+      body.appendChild(buildArrivalAckButton());
+    }
 
     if (role === "assistant" && feeButton) {
       const feeBtn = el("button", "fee-chat-btn", "📍 배달 주소 입력 / 지도에서 배달료 확인");
@@ -5223,6 +5247,78 @@
     }
   }
 
+  // 👋 말풍선 속 '확인했습니다' 버튼 — 기사 도착 확인(ack-arrival) 상태를 현재 주문과 맞춘다
+  function arrivalAckState() {
+    const order = tracker.order || null;
+    const acked = !!(order && String(order.customer_arrival_ack_at || "").trim());
+    const status = order ? String(order.status || "") : "";
+    const finished = status === "completed" || status === "cancelled";
+    const canAck = !!(tracker.orderId && tracker.token && order && !acked && !finished);
+    return { acked: acked, finished: finished, canAck: canAck };
+  }
+
+  function syncArrivalAckButton(btn) {
+    if (!btn || btn.dataset.busy) return;
+    const st = arrivalAckState();
+    if (st.acked) {
+      btn.textContent = "✅ 확인 완료";
+      btn.classList.add("done");
+      btn.disabled = true;
+    } else {
+      btn.textContent = "확인했습니다";
+      btn.classList.remove("done");
+      btn.disabled = !st.canAck;
+    }
+  }
+
+  function syncArrivalAckButtons() {
+    document.querySelectorAll(".msg-ack-btn").forEach((btn) => { syncArrivalAckButton(btn); });
+  }
+
+  function buildArrivalAckButton() {
+    const btn = el("button", "msg-ack-btn", "확인했습니다");
+    btn.type = "button";
+    btn.setAttribute("aria-label", "배달기사 도착 확인");
+    btn.addEventListener("click", () => ackDriverArrivalFromBubble(btn));
+    syncArrivalAckButton(btn);
+    return btn;
+  }
+
+  async function ackDriverArrivalFromBubble(btn) {
+    if (!btn || btn.disabled || btn.dataset.busy) return;
+    if (!arrivalAckState().canAck) return;
+    const orderId = tracker.orderId;
+    const token = tracker.token;
+    btn.dataset.busy = "1";
+    btn.disabled = true;
+    btn.textContent = "확인 중…";
+    try {
+      const resp = await fetch("/api/orders/" + encodeURIComponent(orderId) + "/ack-arrival", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: token })
+      });
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok || !data || !data.ok) {
+        toast((data && (data.message || data.error)) || "도착 확인을 저장하지 못했어요. 잠시 후 다시 시도해 주세요.");
+        delete btn.dataset.busy;
+        syncArrivalAckButton(btn);
+        return;
+      }
+      delete btn.dataset.busy;
+      if (data.order) {
+        tracker.order = data.order;
+        renderTracker();
+      }
+      syncArrivalAckButtons();
+      toast("도착 확인이 전달되었어요!");
+    } catch (e) {
+      delete btn.dataset.busy;
+      syncArrivalAckButton(btn);
+      toast("네트워크 연결이 원활하지 않아요. 다시 시도해 주세요.");
+    }
+  }
+
   // 👋 기사 도착 확인 ('확인했어요') — 5분 미응답 경고를 바로 해제한다
   async function ackDriverArrival() {
     if (!tracker.orderId || !tracker.token) return;
@@ -6013,6 +6109,11 @@
         summary.appendChild(el("div", "t-opt", "🏠 수령: 직접 받을게요"));
       }
     }
+    // 🛵 기사 오토바이 번호 — 배달 출발 때 선택한 번호가 있으면 진행 카드에 작게 표시
+    const driverPlateText = String(order.driver_plate || "").trim();
+    if (driverPlateText && !isPickup) {
+      summary.appendChild(el("div", "t-opt t-driver-plate", "🛵 기사 오토바이: " + driverPlateText));
+    }
     (order.items || []).forEach((it) => {
       const box = el("div", "titem");
       const row = el("div", "trow");
@@ -6051,6 +6152,8 @@
     updateTrackerArrival(order);
     updateTrackerTracking(order);
     updateAdminControls(order);
+    // 👋 말풍선 [확인했습니다] 버튼도 현재 주문의 도착 확인 상태와 맞춘다
+    syncArrivalAckButtons();
   }
 
   // 채팅창 위 얇은 고정 상태 바 — 진행 중인 주문이 있을 때만 보이고, 누르면 인라인 카드로 스크롤한다
@@ -6207,6 +6310,8 @@
       const isArrived = action === "mark-arrived";
       const url = "/api/admin/orders/" + encodeURIComponent(orderId) + (isArrived ? "/mark-arrived" : "/status");
       const requestBody = isArrived ? {} : Object.assign({ status: action }, extraBody || {});
+      // 🛵 배달 출발이면 모달에서 클릭 선택(또는 직접 입력)한 기사 오토바이 번호를 함께 보낸다
+      if (!isArrived && action === "delivering" && !requestBody.driver_plate && deliverEta.plate) requestBody.driver_plate = deliverEta.plate;
       const resp = await fetch(url, {
         method: "POST",
         credentials: "same-origin",
@@ -6251,12 +6356,38 @@
   }
 
   // ---- 🛵 배달 출발 · 도착 예정 시간(분) 확인 모달 (사장님 전용) ----
+  function renderDeliverEtaPlateChips(plates, selected) {
+    const box = $("deliverEtaPlateChips");
+    if (!box) return;
+    box.innerHTML = "";
+    const list = Array.isArray(plates) ? plates : [];
+    const addChip = (value, label) => {
+      const chip = el("button", "plate-chip" + (selected === value ? " selected" : ""), label);
+      chip.type = "button";
+      chip.dataset.plate = value;
+      chip.setAttribute("aria-pressed", selected === value ? "true" : "false");
+      chip.addEventListener("click", () => {
+        deliverEta.plate = value;
+        const plateInput = $("deliverEtaPlateInput");
+        if (plateInput) plateInput.value = value;
+        renderDeliverEtaPlateChips(list, value);
+      });
+      box.appendChild(chip);
+    };
+    list.forEach((p) => {
+      const text = String(p || "").trim();
+      if (text) addChip(text, "🛵 " + text);
+    });
+    addChip("", "선택 안 함");
+  }
+
   function openDeliverEtaModal(orderId) {
     if (!adminSession.isAdmin || !orderId) return;
     const modal = $("deliverEtaModal");
     if (!modal) return;
     deliverEta.orderId = orderId;
     deliverEta.busy = false;
+    deliverEta.plate = "";
     deliverEta.seq += 1;
     const seq = deliverEta.seq;
     const order = tracker.order || {};
@@ -6265,6 +6396,20 @@
     input.value = "";
     input.disabled = false;
     $("deliverEtaHint").textContent = "자동 측정 중...";
+    // 🛵 기사 오토바이 번호 선택 칸 — 저장된 번호를 불러와 클릭 버튼으로 보여 준다
+    const plateInput = $("deliverEtaPlateInput");
+    if (plateInput) plateInput.value = "";
+    renderDeliverEtaPlateChips([], "");
+    fetch("/api/admin/driver-plates", { credentials: "same-origin", cache: "no-store" })
+      .then((resp) => {
+        if (resp.status === 401) { adminSession.isAdmin = false; return null; }
+        return resp.json().catch(() => null);
+      })
+      .then((data) => {
+        if (deliverEta.orderId !== orderId || deliverEta.seq !== seq) return;
+        if (data && data.ok && Array.isArray(data.plates)) renderDeliverEtaPlateChips(data.plates, deliverEta.plate || "");
+      })
+      .catch(() => { /* 번호 목록을 못 불러와도 직접 입력으로 출발할 수 있다 */ });
     const confirmBtn = $("deliverEtaConfirm");
     confirmBtn.disabled = false;
     confirmBtn.textContent = "배달 출발 + 안내 발송";
@@ -6297,6 +6442,7 @@
     deliverEta.orderId = "";
     deliverEta.busy = false;
     deliverEta.seq += 1;
+    deliverEta.plate = "";
   }
 
   async function confirmDeliverEtaModal() {
@@ -6313,6 +6459,9 @@
       }
       eta = n;
     }
+    // 🛵 선택(클릭)했거나 직접 입력한 기사 오토바이 번호 — 비어 있으면 번호 없이 안내
+    const plateInput = $("deliverEtaPlateInput");
+    deliverEta.plate = plateInput ? String(plateInput.value || "").trim() : "";
     deliverEta.busy = true;
     const confirmBtn = $("deliverEtaConfirm");
     confirmBtn.disabled = true;
@@ -6530,6 +6679,17 @@
   $("deliverEtaModal").addEventListener("click", (ev) => { if (ev.target === $("deliverEtaModal")) closeDeliverEtaModal(); });
   $("deliverEtaInput").addEventListener("keydown", (ev) => {
     if (ev.key === "Enter" && !ev.isComposing) { ev.preventDefault(); confirmDeliverEtaModal(); }
+  });
+  // 🛵 배달 출발 모달의 직접 입력 — 클릭 선택 강조를 해제한다
+  $("deliverEtaPlateInput").addEventListener("input", () => {
+    const value = String($("deliverEtaPlateInput").value || "").trim();
+    deliverEta.plate = value;
+    const chips = $("deliverEtaPlateChips");
+    if (chips) chips.querySelectorAll(".plate-chip").forEach((c) => {
+      const on = !!value && c.dataset.plate === value;
+      c.classList.toggle("selected", on);
+      c.setAttribute("aria-pressed", on ? "true" : "false");
+    });
   });
   document.addEventListener("keydown", (ev) => {
     if (ev.key !== "Escape") return;
