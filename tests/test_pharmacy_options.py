@@ -112,12 +112,41 @@ def test_option_groups_parses_single_multi_and_extra_prices():
     ]
     assert groups[0]["type_code"] == "single" and groups[0]["type"] == "택1"
     assert groups[1]["type_code"] == "multi" and groups[1]["type"] == "복수선택"
+    # 단일 선택(택1) 그룹과 이름에 '증상'이 든 복수 선택 그룹(증상 및 약 추가)은 필수,
+    # '필요 시 체크' 같은 증상이 아닌 복수 선택은 선택형
+    assert [g["required"] for g in groups] == [True, True, True, False]
+    assert groups[1]["name"] == "증상 및 약 추가" and groups[1]["required"] is True
+    assert groups[2]["name"] == "항생제 추가 체크" and groups[2]["required"] is True
+    assert groups[3]["name"] == "필요 시 체크" and groups[3]["required"] is False
     assert groups[0]["id"] == "355178"
     assert groups[1]["option_count"] == 4
     assert groups[1]["options"][0] == {"id": "962542", "name": "열(sốt)", "extra_vnd": 0}
     assert groups[1]["options"][3]["disabled"] is True
     assert groups[2]["options"][1] == {"id": "1818998", "name": "항생제 추가함", "extra_vnd": 200000}
     assert groups[3]["options"][0]["extra_vnd"] == 170000
+
+
+def test_option_groups_required_only_single_and_symptom_multi():
+    """필수(required)는 단일 선택(택1)과 이름에 '증상'이 든 복수 선택 그룹에만 적용한다."""
+    detail = {
+        "id": "1",
+        "name": "테스트 상품",
+        "option_sets": [
+            {"id": "1", "type": "multi", "name": "증상 및 약 추가", "options": [{"id": "a", "name": "열", "price": 0}]},
+            {"id": "2", "type": "multi", "name": "필요 시 체크", "options": [{"id": "b", "name": "쌍화탕", "price": 0}]},
+            {"id": "3", "type": "multi", "name": "추가 선택", "options": [{"id": "c", "name": "마스크", "price": 0}]},
+            {"id": "4", "type": "multi", "name": "함께 구매", "options": [{"id": "d", "name": "물약컵", "price": 0}]},
+            {"id": "5", "type": "single", "name": "항생제 추가 체크", "options": [{"id": "e", "name": "안함", "price": 0}]},
+        ],
+    }
+    flags = {g["name"]: g["required"] for g in option_groups(detail)}
+    assert flags == {
+        "증상 및 약 추가": True,
+        "필요 시 체크": False,
+        "추가 선택": False,
+        "함께 구매": False,
+        "항생제 추가 체크": True,
+    }
 
 
 def test_product_item_has_structured_options_and_summary():
@@ -435,9 +464,26 @@ def test_chat_page_has_option_modal_and_option_order_fields(client):
     assert 'id="optionModal"' in html
     assert 'id="optBody"' in html and 'id="optAdd"' in html and "optSumTotal" in html and "optSumExtra" in html
     assert "복수 선택" in html and "택1" in html
-    # 단일 선택(택1) 배지는 빨간 글씨 '필수'로 표시(서버·배달K 원본 그룹 타입 '택1' 데이터는 그대로 유지)
-    assert 'group.type === "single" ? "필수" : "복수 선택"' in html
+    # 단일 선택(택1) 배지는 빨간 글씨 '필수', '증상' 복수 선택 그룹은 빨간 '1개 이상 체크 필수',
+    # 그 외 복수 선택은 초록 '복수 선택' 유지(서버·배달K 원본 그룹 타입 '택1' 데이터는 그대로 유지)
+    assert 'group.type === "single" ? "필수" : (group.required ? "1개 이상 체크 필수" : "복수 선택")' in html
     assert ".opt-badge.single { background: #fef2f2; color: #dc2626; border: 1px solid #fecaca; font-weight: 700; }" in html
+    assert ".opt-badge.req { background: #fef2f2; color: #dc2626; border: 1px solid #fecaca; font-weight: 700; }" in html
+    # 필수 검증: 단일 선택(택1) + 그룹명에 '증상'이 든 복수 선택 그룹만(증상 외 복수 선택은 제외)
+    assert 'const multiRequired = type === "multi" && compactName.includes("증상");' in html
+    assert '"약추가"' not in html.split("function normalizeOptionGroups")[1].split("function optionsTextFromGroups")[0]
+    assert ".opt-group.missing { border-color: #dc2626; box-shadow: 0 0 0 2px rgba(220,38,38,.18); }" in html
+    assert "function missingRequiredGroupIndexes(picker)" in html
+    assert "if (!group.required) continue;" in html
+    assert 'group.type === "single" && picker.single[gIdx] < 0' in html
+    assert 'group.type === "multi" && picker.multi[gIdx].size === 0' in html
+    assert "box.classList.add(\"missing\")" in html and "groupBox.classList.remove(\"missing\")" in html
+    assert "firstBox.scrollIntoView({ behavior: \"smooth\", block: \"center\" })" in html
+    assert "quotedWithObjectParticle(firstGroup.name) + \" 선택해 주세요.\"" in html
+    assert '"‘" + firstGroup.name + "’ 항목을 1개 이상 선택해 주세요."' in html
+    assert '"필수 옵션을 모두 선택해 주세요. ("' in html
+    # 복수 선택(증상 및 약 추가·필요 시 체크)은 체크박스 다중 선택 유지
+    assert "picker.multi[gIdx].add(oIdx)" in html
     assert "openOptionPicker" in html and "/api/product/" in html
     assert "selected_options" in html and "options_text" in html and "unit_price_vnd" in html
     assert "options_extra_vnd" in html and "증상·추가 약 선택" in html

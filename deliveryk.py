@@ -205,11 +205,16 @@ def option_groups(product: dict, max_options_per_group: int = 40) -> list[dict]:
             if opt.get("disabled"):
                 item["disabled"] = True
             options.append(item)
+        # 단일 선택(택1) 그룹과 이름에 '증상'이 들어간 복수 선택 그룹(예: 증상 및 약 추가)은 필수 선택.
+        # '필요 시 체크'·'추가 선택'·'함께 구매' 등 증상이 아닌 복수 선택 그룹은 선택형.
+        group_name = str(group.get("name") or "")
+        is_symptom_multi = type_code == "multi" and "증상" in group_name.replace(" ", "")
         groups.append({
             "id": str(group.get("id") or ""),
             "name": group.get("name") or "옵션",
             "type": "택1" if type_code == "single" else "복수선택",
             "type_code": type_code,
+            "required": type_code == "single" or is_symptom_multi,
             "option_count": len(group.get("options") or []),
             "options": options,
         })
