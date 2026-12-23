@@ -413,8 +413,8 @@ def test_chat_tracker_has_no_manual_refresh_button(client):
     assert "trRefresh" not in tracker_html
     assert "지금 확인" not in tracker_html
     assert "새 주문하기" not in tracker_html
-    # 약 추가 버튼: modal-actions 안의 primary-btn 하나가 하단 가로 폭을 채운다
-    assert '<button id="trAddBtn" class="primary-btn slim" type="button" disabled>약 추가</button>' in tracker_html
+    # 추가 약 구매 버튼: modal-actions 안의 primary-btn 하나가 하단 가로 폭을 채우고, 10분 이내 추가 가능 문구를 달고 있다
+    assert '<button id="trAddBtn" class="primary-btn slim tr-add-btn" type="button" disabled>추가 약 구매 (10분 이내 추가 가능)</button>' in tracker_html
     assert 'id="trAddNotice"' in tracker_html
     # 도착 알림 받기 버튼은 손님 화면에서 제거 (사장님 주문판에서 보낸다)
     assert "🔔 도착 알림 받기" not in html and "trNotifyBtn" not in html
@@ -439,15 +439,17 @@ def test_chat_tracker_add_medicine_only_within_10_minutes(client):
     assert "trackerServerOffsetMs = serverMs - Date.now();" in html
     # 1초 타이머로 남은 시간 실시간 갱신
     assert "tracker.addTimer = setInterval(updateTrackerAddWindow, 1000);" in html
-    # 활성: 남은 시간 M:SS 안내 + 버튼 활성 / 마감: 버튼 비활성 + '약 추가 마감' + 안내 문구
-    upd = html[html.index("function updateTrackerAddWindow()"):html.index("// '약 추가' 클릭")]
-    assert "주문 후 10분 이내 약 추가 가능 · " in upd
-    assert 'formatTrackerRemaining(remaining) + " 남음"' in upd
+    # 활성: 버튼 안에 '추가 약 구매 (10분 이내 추가 가능 · M:SS)' 카운트다운 + 버튼 활성 / 마감: 버튼 비활성 + 안내 문구
+    upd = html[html.index("function updateTrackerAddWindow()"):html.index("// '추가 약 구매' 클릭")]
+    assert '"추가 약 구매 (10분 이내 추가 가능 · " + formatTrackerRemaining(remaining) + ")"' in upd
+    assert '"추가 약 구매 (10분 이내 추가 가능 · 확인 중…)"' in upd
     assert "btn.disabled = false;" in upd
     assert "btn.disabled = true;" in upd
-    assert 'btn.textContent = "약 추가 마감";' in upd
-    assert "주문 후 10분이 지나 약 추가가 마감되었습니다." in upd
+    assert 'btn.textContent = "추가 약 구매";' in upd
+    assert 'notice.textContent = "추가 약 구매 가능 시간(10분)이 지났어요";' in upd
     assert 'notice.classList.add("closed")' in upd
+    # 버튼 위 중복 카운트다운 안내 박스는 비워 둔다 (표시 중에는 :empty 로 숨김)
+    assert 'notice.textContent = "";' in upd
     # 클릭: 남은 시간을 한 번 더 확인 → 10분 이내면 약 추가 모드로 전체메뉴 열기
     click = html[html.index("function handleTrackerAddMedicine()"):html.index("// ---- ➕ 약 추가 모드")]
     assert "if (remaining == null || remaining <= 0)" in click
@@ -466,6 +468,27 @@ def test_chat_tracker_add_medicine_only_within_10_minutes(client):
     assert '$("trAddBtn").addEventListener("click", handleTrackerAddMedicine);' in html
 
 
+def test_chat_add_medicine_blocked_once_delivering_or_packed(client):
+    """🚚 배달 출발·포장 완료 등 상태가 되면 10분이 남아 있어도 프론트에서 추가 약 구매를 막는다."""
+    html = client.get("/chat").text
+    assert 'const ADD_MEDICINE_ALLOWED_STATUSES = ["pending", "preparing"];' in html
+    assert "배달이 출발해 추가 약 구매가 마감되었어요." in html
+    assert "포장이 완료되어 추가 약 구매가 마감되었어요." in html
+    assert "function addMedicineAllowedForStatus(status)" in html
+    assert "function addMedicineBlockedMessage(order)" in html
+    upd = html[html.index("function updateTrackerAddWindow()"):html.index("// '추가 약 구매' 클릭")]
+    assert "if (!addMedicineAllowedForStatus(order.status)) {" in upd
+    assert "notice.textContent = addMedicineBlockedMessage(order);" in upd
+    assert "stopTrackerAddTimer();" in upd
+    click = html[html.index("function handleTrackerAddMedicine()"):html.index("// ---- ➕ 약 추가 모드")]
+    assert "if (!tracker.order || !addMedicineAllowedForStatus(tracker.order.status)) {" in click
+    timer = html[html.index("function startAddModeTimer()"):html.index("function renderAddModeBanner")]
+    assert "expireAddToOrder(addMedicineBlockedMessage(addToOrder.order));" in timer
+    sub = html[html.index("async function submitAddItems()"):html.index("// ---- 🛡️ 화면 꺼짐 방지")]
+    assert 'if (code === "invalid_status_transition") { expireAddToOrder(msg); return; }' in sub
+    assert "function expireAddToOrder(msg)" in html
+
+
 def test_chat_add_to_order_mode_banner_preview_and_api(client):
     """약 추가 모드 — 전체메뉴·장바구니 배너, 합산 자동 계산 미리보기(배달비 무료 적용), add-items API 호출."""
     html = client.get("/chat").text
@@ -475,14 +498,14 @@ def test_chat_add_to_order_mode_banner_preview_and_api(client):
     assert 'class="add-order-preview hidden"' in html
     # 배너 문구·남은 시간
     banner = html[html.index("function renderAddModeBanner(box, remaining)"):html.index("function updateAddModeBanners(remainingOverride)")]
-    assert '"에 약 추가 중 · 남은 시간 "' in banner
+    assert '"에 추가 약 구매 중 · 남은 시간 "' in banner
     assert "formatTrackerRemaining(remaining)" in banner
     # 모드 해제·만료
     clear = html[html.index("function clearAddToOrderMode(msg)"):html.index("function cancelAddToOrder()")]
     assert "addToOrder = null;" in clear
     assert "stopAddModeTimer();" in clear
     assert "resetAddOrderUI();" in clear
-    assert 'clearAddToOrderMode("주문 후 10분이 지나 약 추가가 마감되었습니다.")' in html
+    assert 'clearAddToOrderMode(msg || "주문 후 10분이 지나 추가 약 구매가 마감되었습니다.")' in html
     # 미리보기: 기존 약값 / 추가 약값 / 합산 약값 / 배달비 0동(무료 적용!) / 최종 총 금액
     preview = html[html.index("function renderAddOrderPreview()"):html.index("function renderTracker()")]
     assert '"기존 약값"' in preview

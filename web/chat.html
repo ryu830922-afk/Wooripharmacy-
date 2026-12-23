@@ -635,7 +635,6 @@
   .inline-tracker-card .tracker-summary { margin-top: 10px; padding-top: 8px; font-size: 12.5px; }
   .inline-tracker-card .tracker-summary .titem { margin: 3px 0 5px; }
   .inline-tracker-card .tracker-meta { margin-top: 6px; }
-  .inline-tracker-card .tr-tools { margin-top: 8px; }
   .inline-tracker-card .modal-actions { margin-top: 8px; }
   /* 🔒 사장님 전용 주문 상태 버튼 — 관리자 세션이 있을 때만 JS 가 hidden 을 떼고 보여 준다 */
   .tr-admin-controls {
@@ -699,6 +698,9 @@
   .tracker-add-notice { margin-top: 10px; padding: 7px 10px; border-radius: 10px; background: var(--teal-soft); color: var(--teal-dark); font-size: 12px; font-weight: 700; text-align: center; line-height: 1.4; }
   .tracker-add-notice:empty { display: none; }
   .tracker-add-notice.closed { background: var(--amber-soft); color: var(--amber); }
+  /* ➕ 추가 약 구매 버튼 — 버튼 안에 10분 이내 추가 가능 · 남은 시간(M:SS) 카운트다운을 같이 보여 준다 */
+  .tr-add-btn { line-height: 1.35; white-space: normal; word-break: keep-all; font-variant-numeric: tabular-nums; }
+  .tr-add-btn:disabled { line-height: 1.35; }
   /* ➕ 약 추가 모드 (전체메뉴·장바구니 배너 + 합산 자동 계산 미리보기) */
   .add-mode-banner { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 8px 0 0; padding: 8px 10px; border-radius: 11px; background: var(--teal-soft); color: var(--teal-dark); font-size: 12.5px; font-weight: 800; line-height: 1.4; }
   .add-mode-banner .add-mode-text { flex: 1 1 auto; min-width: 0; }
@@ -854,7 +856,7 @@
   }
   #toast.show { opacity: .95; transform: translateX(-50%) translateY(0); }
 
-  /* 🛡️ 화면 꺼짐 방지 · 도착 알림 · 주문 링크 복사 · 내 주문 찾기 */
+  /* 🛡️ 화면 꺼짐 방지 · 도착 알림 · 내 주문 찾기 */
   .top-actions { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
   .wake-badge {
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -867,15 +869,6 @@
     flex: 0 0 auto; border: 1px solid #99d5cc; background: #fff; color: var(--teal-dark);
     border-radius: 8px; padding: 5px 9px; font-size: 11.5px; font-weight: 800;
   }
-  .tr-tools { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-  .tr-tool-btn {
-    flex: 1 1 auto; border: 1px solid #cbd5e1; background: #fff; color: #334155;
-    border-radius: 11px; padding: 9px 10px; font-size: 12.5px; font-weight: 800; line-height: 1.3;
-  }
-  .tr-tool-btn:active { transform: scale(.98); }
-  .tr-tool-btn.notify-on { background: var(--teal-soft); border-color: #99d5cc; color: var(--teal-dark); }
-  .tr-tool-btn.notify-denied { color: #64748b; background: #f8fafc; }
-  .link-copy-hint { font-size: 11.5px; color: var(--muted); margin-top: 6px; line-height: 1.4; }
   /* 🚨 기사 도착 후 5분 미응답 — 손님 주문창 빨간 긴급 경고 + 확인했어요 버튼 */
   .tr-arrival.urgent { background: #fef2f2; border-color: #dc2626; }
   .tr-arrival.urgent .tr-arrival-text { color: #b91c1c; }
@@ -1158,12 +1151,8 @@
   </div>
   <div id="trAddNotice" class="tracker-add-notice" aria-live="polite"></div>
   <div id="trThankYou" class="tr-thank hidden" role="note">우리약국을 이용해주셔서 감사합니다</div>
-  <div class="tr-tools">
-    <button id="trCopyLinkBtn" class="tr-tool-btn" type="button">🔗 주문 링크 복사</button>
-  </div>
-  <div id="trCopyHint" class="link-copy-hint hidden">복사한 링크를 다른 브라우저·카톡에서 열면 이 주문 진행 상태가 바로 열려요.</div>
   <div class="modal-actions">
-    <button id="trAddBtn" class="primary-btn slim" type="button" disabled>약 추가</button>
+    <button id="trAddBtn" class="primary-btn slim tr-add-btn" type="button" disabled>추가 약 구매 (10분 이내 추가 가능)</button>
   </div>
 </section>
 
@@ -1404,8 +1393,24 @@
   // 🏢 건물명 또는 동/호수 — 배달 주문 필수 상세 주소(새로고침해도 유지)
   const ADDRESS_DETAIL_KEY = "woori_address_detail_v1";
   const ADDRESS_DETAIL_REQUIRED_MESSAGE = "건물명 또는 동/호수를 입력해 주세요.";
-  // ⏱️ 주문 시각(created_at)으로부터 10분 이내에만 '약 추가' 가능
+  // ⏱️ 주문 시각(created_at)으로부터 10분 이내 + 접수 대기·준비 중 상태에서만 '추가 약 구매' 가능
   const ADD_MEDICINE_WINDOW_MS = 10 * 60 * 1000;
+  // 🚚 배달 출발·포장 완료·완료·취소 상태면 10분이 남아 있어도 즉시 마감
+  const ADD_MEDICINE_ALLOWED_STATUSES = ["pending", "preparing"];
+  const ADD_MEDICINE_BLOCKED_MESSAGES = {
+    delivering: "배달이 출발해 추가 약 구매가 마감되었어요.",
+    ready_for_pickup: "포장이 완료되어 추가 약 구매가 마감되었어요.",
+    completed: "배달이 완료되어 추가 약 구매가 마감되었어요.",
+    cancelled: "취소된 주문에는 추가 약 구매를 할 수 없어요."
+  };
+  function addMedicineAllowedForStatus(status) {
+    return ADD_MEDICINE_ALLOWED_STATUSES.indexOf(String(status || "")) >= 0;
+  }
+  function addMedicineBlockedMessage(order) {
+    const status = String((order && order.status) || "");
+    if (status === "completed" && order && order.order_type === "pickup") return "수령이 완료되어 추가 약 구매가 마감되었어요.";
+    return ADD_MEDICINE_BLOCKED_MESSAGES[status] || "추가 약 구매가 마감되었어요.";
+  }
   // 우리약국 자체 주문 정책 (서버 shop_policy.py 와 같은 내용 — 매장 정보를 못 불러와도 안내한다)
   const DELIVERY_FEE_TEXT = "호치민 전역 배달 가능 · 2.5km 이내 무료 · 지정 구역 500,000동 이상 무료 · 그 외 도로거리 2.5km 초과 시 기본 30,000동 + 추가 2km당 10,000동 · 빈홈 그랜드파크 80,000동 · 지정 무료구역 500,000동 미만 시 최대 100,000동";
   const MIN_ORDER_VND = 100000;
@@ -3622,7 +3627,7 @@
         updateAddModeBanners();
         ensureAddOrderPreview();
         renderAddOrderPreview();
-        $("orderSubmit").textContent = "약 추가 접수하기";
+        $("orderSubmit").textContent = "추가 약 구매 접수하기";
       }
       return;
     }
@@ -3688,7 +3693,7 @@
       ensureAddOrderPreview();
       renderAddOrderPreview();
       $("orderSubmit").disabled = false;
-      $("orderSubmit").textContent = "약 추가 접수하기";
+      $("orderSubmit").textContent = "추가 약 구매 접수하기";
       hideKrwCalc();
       return;
     }
@@ -4915,7 +4920,7 @@
     });
     const btn = $("orderSubmit");
     btn.disabled = true;
-    btn.textContent = "약 추가 접수 중…";
+    btn.textContent = "추가 약 구매 접수 중…";
     try {
       const resp = await fetch("/api/orders/" + encodeURIComponent(mode.orderNo) + "/add-items", {
         method: "POST",
@@ -4924,8 +4929,11 @@
       });
       const data = await resp.json().catch(() => null);
       if (!resp.ok || !data || !data.ok) {
-        const msg = (data && (data.message || data.error)) || "약 추가에 실패했어요. 잠시 후 다시 시도해 주세요.";
-        if (data && data.code === "add_window_expired") { expireAddToOrder(); return; }
+        const code = data && data.code;
+        const msg = (data && (data.message || data.error)) || "추가 약 구매에 실패했어요. 잠시 후 다시 시도해 주세요.";
+        if (code === "add_window_expired") { expireAddToOrder(); return; }
+        // 🚚 배달 출발·포장 완료 등으로 마감된 주문 — 서버 409 안내를 보여 주고 추가 약 구매 모드를 끝낸다
+        if (code === "invalid_status_transition") { expireAddToOrder(msg); return; }
         showAddOrderError(msg);
         return;
       }
@@ -4945,7 +4953,7 @@
       const feeText = fee > 0 ? fmtVnd(fee) : (isPickup ? "0동 (포장·방문예약)" : "0동 (무료 적용!)");
       const totalVnd = bd.total != null ? Number(bd.total) : Number((updatedOrder && updatedOrder.total_vnd) || 0);
       const lines = [
-        "➕ 약 추가가 접수되었습니다 · 주문번호 " + mode.orderNo,
+        "➕ 추가 약 구매가 접수되었습니다 · 주문번호 " + mode.orderNo,
         "기존 약값 " + fmtVnd(bd.previous_subtotal || 0) + " + 추가 약값 " + fmtVnd(bd.added_subtotal || 0) + " = 합산 약값 " + fmtVnd(bd.combined_subtotal || 0),
         "배달비 " + feeText,
         "총 금액 " + fmtVnd(totalVnd)
@@ -4962,14 +4970,14 @@
         history.push({ role: "assistant", content: msg });
       }
       if (notice) rememberServerMessage(notice);
-      toast("약 추가 완료 · 총 금액 " + fmtVnd(totalVnd));
+      toast("추가 약 구매 완료 · 총 금액 " + fmtVnd(totalVnd));
       startTracker(mode.orderNo, mode.token, updatedOrder);
     } catch (err) {
       showAddOrderError("네트워크 연결이 원활하지 않아요. 다시 시도해 주세요.");
     } finally {
       if (addToOrder === mode) {
         btn.disabled = cart.length === 0;
-        btn.textContent = "약 추가 접수하기";
+        btn.textContent = "추가 약 구매 접수하기";
       }
     }
   }
@@ -5190,41 +5198,6 @@
     } else if (status && status !== "completed") {
       tracker.lastNotifiedStatus = status;
     }
-  }
-
-  // 🔗 주문 링크 복사 — /chat?order=...&token=... 를 다른 브라우저/카톡에서 열면 진행 상태 카드가 바로 보인다
-  function buildOrderShareUrl() {
-    if (!tracker.orderId || !tracker.token) return "";
-    return location.origin + "/chat?order=" + encodeURIComponent(tracker.orderId) + "&token=" + encodeURIComponent(tracker.token);
-  }
-  async function copyText(text) {
-    let ok = false;
-    try {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        await navigator.clipboard.writeText(text);
-        ok = true;
-      }
-    } catch (e) { ok = false; }
-    if (!ok) {
-      try {
-        const ta = document.createElement("textarea");
-        ta.value = text;
-        ta.style.position = "fixed"; ta.style.opacity = "0";
-        document.body.appendChild(ta);
-        ta.select();
-        ok = document.execCommand("copy");
-        document.body.removeChild(ta);
-      } catch (e) { ok = false; }
-    }
-    return ok;
-  }
-  async function handleCopyOrderLink() {
-    const url = buildOrderShareUrl();
-    if (!url) { toast("복사할 주문 링크가 없어요"); return; }
-    const ok = await copyText(url);
-    const hint = $("trCopyHint");
-    if (hint) hint.classList.toggle("hidden", !ok);
-    toast(ok ? "🔗 주문 링크를 복사했어요" : "링크 복사에 실패했어요");
   }
 
   // 👋 기사 도착 확인 ('확인했어요') — 5분 미응답 경고를 바로 해제한다
@@ -5476,7 +5449,11 @@
       if (data && data.ok && data.order) {
         tracker.order = data.order;
         checkOrderAlertTransitions(data.order);
-        if (addToOrder && addToOrder.orderNo === tracker.orderId) addToOrder.order = data.order;
+        if (addToOrder && addToOrder.orderNo === tracker.orderId) {
+          addToOrder.order = data.order;
+          // 🚚 추가 약 구매 모드 중 배달 출발·포장 완료·취소로 바뀌면 즉시 종료하고 안내한다
+          if (!addMedicineAllowedForStatus(data.order.status)) expireAddToOrder(addMedicineBlockedMessage(data.order));
+        }
         applyTrackerTime(data.server_time);
         // 복원·링크 진입처럼 아직 카드가 없을 때만 처음 붙이고(그때만 맨 아래로 스크롤), 이미 보이면 제자리 업데이트만 한다
         mountTrackerCard();
@@ -5685,30 +5662,51 @@
     const btn = $("trAddBtn");
     const notice = $("trAddNotice");
     if (!btn || !notice) return;
+    const order = tracker.order;
+    if (!order) {
+      btn.disabled = true;
+      btn.textContent = "추가 약 구매 (10분 이내 추가 가능 · 확인 중…)";
+      notice.textContent = "";
+      notice.classList.remove("closed");
+      return;
+    }
+    // 🚚 배달 출발·포장 완료·완료·취소 상태면 10분이 남아 있어도 즉시 마감
+    if (!addMedicineAllowedForStatus(order.status)) {
+      btn.disabled = true;
+      btn.textContent = "추가 약 구매";
+      notice.textContent = addMedicineBlockedMessage(order);
+      notice.classList.add("closed");
+      stopTrackerAddTimer();
+      return;
+    }
     const remaining = trackerAddRemainingMs();
     if (remaining == null) {
       btn.disabled = true;
-      btn.textContent = "약 추가";
-      notice.textContent = "약 추가 가능 시간을 확인하고 있어요…";
+      btn.textContent = "추가 약 구매 (10분 이내 추가 가능 · 확인 중…)";
+      notice.textContent = "";
       notice.classList.remove("closed");
       return;
     }
     if (remaining > 0) {
       btn.disabled = false;
-      btn.textContent = "약 추가";
-      notice.textContent = "주문 후 10분 이내 약 추가 가능 · " + formatTrackerRemaining(remaining) + " 남음";
+      btn.textContent = "추가 약 구매 (10분 이내 추가 가능 · " + formatTrackerRemaining(remaining) + ")";
+      notice.textContent = "";
       notice.classList.remove("closed");
       return;
     }
     btn.disabled = true;
-    btn.textContent = "약 추가 마감";
-    notice.textContent = "주문 후 10분이 지나 약 추가가 마감되었습니다.";
+    btn.textContent = "추가 약 구매";
+    notice.textContent = "추가 약 구매 가능 시간(10분)이 지났어요";
     notice.classList.add("closed");
     stopTrackerAddTimer();
   }
 
-  // '약 추가' 클릭 — 남은 시간을 한 번 더 확인한 뒤, 10분 이내면 약 추가 모드로 전체메뉴를 연다.
+  // '추가 약 구매' 클릭 — 상태·남은 시간을 한 번 더 확인한 뒤, 접수 대기·준비 중이고 10분 이내면 추가 약 구매 모드로 전체메뉴를 연다.
   function handleTrackerAddMedicine() {
+    if (!tracker.order || !addMedicineAllowedForStatus(tracker.order.status)) {
+      updateTrackerAddWindow();
+      return;
+    }
     const remaining = trackerAddRemainingMs();
     if (remaining == null || remaining <= 0) {
       updateTrackerAddWindow();
@@ -5731,6 +5729,11 @@
     stopAddModeTimer();
     addModeTimer = setInterval(() => {
       if (!addToOrder) { stopAddModeTimer(); return; }
+      // 🚚 추가 약 구매 모드 중에 배달 출발 등으로 상태가 바뀌면 바로 모드를 종료한다
+      if (!addMedicineAllowedForStatus(addToOrder.order && addToOrder.order.status)) {
+        expireAddToOrder(addMedicineBlockedMessage(addToOrder.order));
+        return;
+      }
       const remaining = addToOrderRemainingMs();
       if (remaining == null || remaining <= 0) { expireAddToOrder(); return; }
       updateAddModeBanners(remaining);
@@ -5742,7 +5745,7 @@
     box.innerHTML = "";
     if (!addToOrder) { box.classList.add("hidden"); return; }
     box.classList.remove("hidden");
-    box.appendChild(el("span", "add-mode-text", "➕ 주문번호 " + addToOrder.orderNo + "에 약 추가 중 · 남은 시간 " + formatTrackerRemaining(remaining)));
+    box.appendChild(el("span", "add-mode-text", "➕ 주문번호 " + addToOrder.orderNo + "에 추가 약 구매 중 · 남은 시간 " + formatTrackerRemaining(remaining)));
     const cancel = el("button", "add-mode-cancel", "취소");
     cancel.type = "button";
     cancel.addEventListener("click", cancelAddToOrder);
@@ -5775,6 +5778,7 @@
 
   function enterAddToOrder() {
     if (!tracker.orderId || !tracker.token) return false;
+    if (tracker.order && !addMedicineAllowedForStatus(tracker.order.status)) { updateTrackerAddWindow(); return false; }
     const remaining = trackerAddRemainingMs();
     if (remaining == null || remaining <= 0) { updateTrackerAddWindow(); return false; }
     addToOrder = {
@@ -5786,7 +5790,7 @@
     addPreview = { key: "", loading: false, fee: null, reason: "" };
     hideTrackerForAddMedicine();
     $("orderForm").classList.add("hidden");
-    $("orderSubmit").textContent = "약 추가 접수하기";
+    $("orderSubmit").textContent = "추가 약 구매 접수하기";
     showFormError("");
     showAddOrderError("");
     updateAddModeBanners(remaining);
@@ -5816,8 +5820,8 @@
     clearAddToOrderMode("");
   }
 
-  function expireAddToOrder() {
-    clearAddToOrderMode("주문 후 10분이 지나 약 추가가 마감되었습니다.");
+  function expireAddToOrder(msg) {
+    clearAddToOrderMode(msg || "주문 후 10분이 지나 추가 약 구매가 마감되었습니다.");
   }
 
   function addOrderCombinedSubtotal() {
@@ -5886,7 +5890,7 @@
     const total = combined + (feeKnown ? fee : 0);
     box.innerHTML = "";
     box.classList.remove("hidden");
-    box.appendChild(el("div", "ap-title", "➕ 주문번호 " + addToOrder.orderNo + "에 약 추가 — 자동 합산 계산"));
+    box.appendChild(el("div", "ap-title", "➕ 주문번호 " + addToOrder.orderNo + "에 추가 약 구매 — 자동 합산 계산"));
     const rowExist = el("div", "ap-row"); rowExist.appendChild(el("span", null, "기존 약값")); rowExist.appendChild(el("b", null, fmtVnd(existing))); box.appendChild(rowExist);
     const rowAdd = el("div", "ap-row"); rowAdd.appendChild(el("span", null, "추가 약값")); rowAdd.appendChild(el("b", null, fmtVnd(added))); box.appendChild(rowAdd);
     const rowSum = el("div", "ap-row ap-sum"); rowSum.appendChild(el("span", null, "합산 약값")); rowSum.appendChild(el("b", null, fmtVnd(combined))); box.appendChild(rowSum);
@@ -6014,7 +6018,7 @@
     if (order.amount_adjustment_reason) {
       summary.appendChild(el("div", "t-opt", "금액 조정: " + order.amount_adjustment_reason));
     } else if (order.original_total_vnd != null) {
-      summary.appendChild(el("div", "t-opt", "금액 조정: 약 추가 등으로 총 금액이 조정되었습니다"));
+      summary.appendChild(el("div", "t-opt", "금액 조정: 추가 약 구매 등으로 총 금액이 조정되었습니다"));
     }
     if (order.original_total_vnd != null) {
       summary.appendChild(el("div", "t-opt", "원래 금액: " + fmtVnd(order.original_total_vnd)));
@@ -6312,9 +6316,8 @@
       runAdminStateAction(btn.getAttribute("data-admin-action") || "", btn);
     });
   }
-  // 🛡️ 화면 꺼짐 방지 토글 · 🔗 주문 링크 복사 · 👋 도착 확인 · 📋 내 주문 찾기 · 진행 상태 보기(인라인 카드로 스크롤)
+  // 🛡️ 화면 꺼짐 방지 토글 · 👋 도착 확인 · 📋 내 주문 찾기 · 진행 상태 보기(인라인 카드로 스크롤)
   $("wakeLockToggle").addEventListener("click", toggleWakeLock);
-  $("trCopyLinkBtn").addEventListener("click", handleCopyOrderLink);
   $("trArrivalAckBtn").addEventListener("click", ackDriverArrival);
   $("osbViewBtn").addEventListener("click", () => {
     if (isTrackerCardShown()) scrollToTrackerCard(true);
@@ -6456,7 +6459,7 @@
     .then(() => { addWelcome(); return restoreChatSession(!!orderFromUrl); })
     .catch(() => { /* 매장 정보를 못 불러와도 주문 추적은 이어간다 */ })
     .then(() => {
-      // 🔗 /chat?order=...&token=... 로 들어오면 해당 주문 진행 상태를 인라인 카드로 보여 준다 (복사한 주문 링크)
+      // 🔗 /chat?order=...&token=... 로 들어오면 해당 주문 진행 상태를 인라인 카드로 보여 준다 (주문 링크로 바로 진입)
       if (orderFromUrl) {
         startTracker(orderFromUrl.order_id, orderFromUrl.token, null);
         try {

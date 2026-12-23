@@ -273,7 +273,7 @@ def test_chat_guest_inline_features_preserved(client):
     html = client.get("/chat").text
     for marker in [
         'id="trSteps"', 'id="trSummary"', 'id="trMeta"', 'id="trArrivalAckBtn"',
-        'id="trAddBtn"', 'id="trCopyLinkBtn"', 'id="wakeLockToggle"',
+        'id="trAddBtn"', 'id="wakeLockToggle"',
         "checkOrderAlertTransitions", "arrival_unanswered_5m", "manual_arrival_ping_count",
     ]:
         assert marker in html, marker

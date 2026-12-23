@@ -247,16 +247,83 @@ def test_add_items_rejected_for_completed_cancelled_delivering(client, tmp_store
     resp = client.post(f"/api/orders/{oid}/add-items", json=_add_payload(50000, token=token))
     assert resp.status_code == 409, resp.text
     assert resp.json()["code"] == "invalid_status_transition"
+    assert resp.json()["error"] == "배달이 출발해 추가 약 구매가 마감되었어요."
     tmp_store.update_status(oid, "completed")
     resp = client.post(f"/api/orders/{oid}/add-items", json=_add_payload(50000, token=token))
     assert resp.status_code == 409
+    assert resp.json()["error"] == "배달이 완료되어 추가 약 구매가 마감되었어요."
     assert tmp_store.get_order(oid, token=token)["subtotal_vnd"] == 450000
 
     oid2, token2 = _order(client)
     tmp_store.update_status(oid2, "cancelled")
     resp2 = client.post(f"/api/orders/{oid2}/add-items", json=_add_payload(50000, token=token2))
     assert resp2.status_code == 409
+    assert resp2.json()["error"] == "취소된 주문에는 추가 약 구매를 할 수 없어요."
     assert tmp_store.get_order(oid2, token=token2)["subtotal_vnd"] == 450000
+
+
+def test_add_items_blocked_when_delivering_even_within_window(client, tmp_store, stub_dk):
+    """🚚 주문 직후(1분 경과)라도 배달 출발(delivering) 상태면 추가 약 구매는 409 로 즉시 차단된다."""
+    oid, token = _order(client)
+    tmp_store.update_status(oid, "preparing")
+    tmp_store.update_status(oid, "delivering")
+    _backdate_created_at(tmp_store, oid, 1)   # 10분 창은 한참 남아 있다
+    resp = client.post(f"/api/orders/{oid}/add-items", json=_add_payload(50000, token=token))
+    assert resp.status_code == 409, resp.text
+    data = resp.json()
+    assert data["ok"] is False
+    assert data["code"] == "invalid_status_transition"
+    assert data["error"] == "배달이 출발해 추가 약 구매가 마감되었어요."
+    assert data["message"] == "배달이 출발해 추가 약 구매가 마감되었어요."
+    order = tmp_store.get_order(oid, token=token)
+    assert order["subtotal_vnd"] == 450000 and len(order["items"]) == 1 and order["added_note"] == ""
+
+
+def test_add_items_blocked_when_ready_for_pickup_even_within_window(client, tmp_store, stub_dk):
+    """📦 포장·방문예약 주문이 포장 완료(ready_for_pickup)되면 10분이 남아 있어도 409 로 차단된다."""
+    created = client.post(
+        "/api/orders",
+        json=_payload(450000, order_type="pickup", address="", visit_date="2026-12-24", visit_time="15:30"),
+    )
+    assert created.status_code == 201, created.text
+    data = created.json()
+    oid, token = data["order_id"], data["order_token"]
+    tmp_store.update_status(oid, "preparing")
+    tmp_store.update_status(oid, "ready_for_pickup")
+    _backdate_created_at(tmp_store, oid, 1)
+    resp = client.post(f"/api/orders/{oid}/add-items", json=_add_payload(50000, token=token))
+    assert resp.status_code == 409, resp.text
+    body = resp.json()
+    assert body["code"] == "invalid_status_transition"
+    assert body["error"] == "포장이 완료되어 추가 약 구매가 마감되었어요."
+    assert tmp_store.get_order(oid, token=token)["subtotal_vnd"] == 450000
+
+
+def test_add_items_allowed_in_pending_and_preparing_within_window(client, tmp_store, stub_dk):
+    """접수 대기(pending)·준비 중(preparing) + 10분 이내는 정상 허용된다."""
+    oid, token = _order(client)
+    assert tmp_store.get_order(oid, token=token)["status"] == "pending"
+    r1 = client.post(f"/api/orders/{oid}/add-items", json=_add_payload(25000, token=token))
+    assert r1.status_code == 200, r1.text
+    assert r1.json()["order"]["subtotal_vnd"] == 475000
+
+    oid2, token2 = _order(client)
+    tmp_store.update_status(oid2, "preparing")
+    _backdate_created_at(tmp_store, oid2, 5)
+    r2 = client.post(f"/api/orders/{oid2}/add-items", json=_add_payload(50000, token=token2))
+    assert r2.status_code == 200, r2.text
+    assert r2.json()["order"]["subtotal_vnd"] == 500000
+
+
+def test_add_items_blocked_messages_and_status_sets():
+    """상태별 409 안내 문구 + 허용/차단 상태 목록."""
+    assert orders_mod.ADD_ITEMS_ALLOWED_STATUSES == ("pending", "preparing")
+    assert "ready_for_pickup" in orders_mod.ADD_ITEMS_BLOCKED_STATUSES
+    assert orders_mod.add_items_blocked_message("delivering") == "배달이 출발해 추가 약 구매가 마감되었어요."
+    assert orders_mod.add_items_blocked_message("ready_for_pickup") == "포장이 완료되어 추가 약 구매가 마감되었어요."
+    assert orders_mod.add_items_blocked_message("completed") == "배달이 완료되어 추가 약 구매가 마감되었어요."
+    assert orders_mod.add_items_blocked_message("completed", orders_mod.ORDER_TYPE_PICKUP) == "수령이 완료되어 추가 약 구매가 마감되었어요."
+    assert orders_mod.add_items_blocked_message("cancelled") == "취소된 주문에는 추가 약 구매를 할 수 없어요."
 
 
 def _order(client):

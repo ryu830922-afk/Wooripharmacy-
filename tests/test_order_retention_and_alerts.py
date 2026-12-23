@@ -329,11 +329,13 @@ def test_chat_page_has_wakelock_unload_guard_notifications_and_lookup(client):
     assert 'id="myOrderBtn"' not in html and "myorder-btn" not in html
     assert 'id="myOrderBtn"' not in header and "📋 내 주문" not in header
     assert 'id="cartBtn"' in header and "장바구니" in header
-    # 🔗 주문 링크 복사 · 전화번호로 내 주문 찾기(모달·API)는 그대로 유지
+    # 🔗 '주문 링크 복사' 버튼·안내 문구는 제거됨 · 전화번호로 내 주문 찾기(모달·API)와 주문 링크 진입·복구는 그대로 유지
     assert "/api/orders/lookup" in html and 'id="lookupModal"' in html
-    assert "🔗 주문 링크 복사" in html and "trCopyLinkBtn" in html
+    assert "🔗 주문 링크 복사" not in html and "trCopyLinkBtn" not in html and "trCopyHint" not in html
+    assert "복사한 링크를 다른 브라우저" not in html and "handleCopyOrderLink" not in html
+    assert "location.origin + \"/chat?order=\"" not in html
     assert "/chat?order=" in html and "history.replaceState" in html
-    assert "readOrderFromUrl" in html
+    assert "readOrderFromUrl" in html and "startTracker(orderFromUrl.order_id, orderFromUrl.token, null)" in html
     # 표준 manifest + 경량 Service Worker
     assert 'rel="manifest" href="/manifest.json"' in html
     assert 'navigator.serviceWorker.register("/sw.js", { scope: "/" })' in html
@@ -517,11 +519,13 @@ def test_chat_page_inline_order_tracker_without_modal_and_404_cleanup(client):
     assert 'class="modal"' not in card and 'class="modal ' not in card and 'class="modal-card' not in card
     for marker in [
         'id="trOrderId"', 'id="trStatus"', 'id="trSteps"', 'id="trSummary"', 'id="trMeta"',
-        'id="trAddBtn"', 'id="trAddNotice"', 'id="trCopyLinkBtn"', 'id="wakeLockBadge"', 'id="wakeLockToggle"',
+        'id="trAddBtn"', 'id="trAddNotice"', 'id="wakeLockBadge"', 'id="wakeLockToggle"',
         'id="trDriverArrival"', 'id="trArrivalAckBtn"', 'id="trArrivalUrgent"', 'id="trThankYou"',
         'id="trManualPing"', "우리약국을 이용해주셔서 감사합니다",
     ]:
         assert marker in card, marker
+    # '주문 링크 복사' 버튼은 인라인 카드에서 제거됨
+    assert 'id="trCopyLinkBtn"' not in card and "🔗 주문 링크 복사" not in card
     # 도착 알림 받기 버튼은 손님 화면에 없다 — 사장님 주문판에서 보낸다
     assert "도착 알림 받기" not in html and "trNotifyBtn" not in html
 

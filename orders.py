@@ -274,10 +274,19 @@ MAX_OPTION_EXTRA_VND = 50_000_000
 MAX_OPTIONS_TEXT = 500
 MAX_TOTAL_VND = 100_000_000  # 사장님이 수정할 수 있는 총 결제 금액 상한
 MAX_AMOUNT_REASON = 200
-# ➕ 약 추가 — 주문 시각(created_at) 기준 10분 이내에만 가능
+# ➕ 약 추가 — 주문 시각(created_at) 기준 10분 이내 + 접수 대기/준비 중 상태에서만 가능
 ADD_ITEMS_WINDOW_SECONDS = 10 * 60
 ADD_ITEMS_EXPIRED_MESSAGE = "주문 후 10분이 지나 약 추가가 마감되었습니다."
-ADD_ITEMS_BLOCKED_STATUSES = ("delivering", "completed", "cancelled")
+# 접수 대기(pending)·준비 중(preparing)만 허용 — 배달 출발·포장 완료·완료·취소는 10분이 남아 있어도 즉시 차단
+ADD_ITEMS_ALLOWED_STATUSES = ("pending", "preparing")
+ADD_ITEMS_BLOCKED_STATUSES = ("delivering", "ready_for_pickup", "completed", "cancelled")
+# 상태별 '추가 약 구매 마감' 안내
+ADD_ITEMS_BLOCKED_MESSAGES = {
+    "delivering": "배달이 출발해 추가 약 구매가 마감되었어요.",
+    "ready_for_pickup": "포장이 완료되어 추가 약 구매가 마감되었어요.",
+    "completed": "배달이 완료되어 추가 약 구매가 마감되었어요.",
+    "cancelled": "취소된 주문에는 추가 약 구매를 할 수 없어요.",
+}
 MAX_ADDED_NOTE = 300
 MAX_PHOTO_BYTES = 2 * 1024 * 1024  # 주문서 첨부 사진(리사이즈 후) 최대 2MB
 ALLOWED_PHOTO_MEDIA_TYPES = ("image/jpeg", "image/png", "image/webp", "image/gif")
@@ -457,6 +466,16 @@ def _default_db_path() -> str:
 def status_label(status: str, order_type: str = ORDER_TYPE_DELIVERY) -> str:
     flow = PICKUP_STATUS_FLOW if order_type == ORDER_TYPE_PICKUP else STATUS_FLOW
     return (flow.get(status) or STATUS_FLOW.get(status) or {}).get("label", status)
+
+
+def add_items_blocked_message(status: str, order_type: str = ORDER_TYPE_DELIVERY) -> str:
+    """➕ 약 추가가 안 되는 주문 상태를 손님에게 알려 주는 한국어 안내."""
+    status = str(status or "").strip()
+    if status == "completed" and order_type == ORDER_TYPE_PICKUP:
+        return "수령이 완료되어 추가 약 구매가 마감되었어요."
+    if status in ADD_ITEMS_BLOCKED_MESSAGES:
+        return ADD_ITEMS_BLOCKED_MESSAGES[status]
+    return f"'{status_label(status, order_type)}' 상태에서는 추가 약 구매를 할 수 없어요."
 
 
 def allowed_next_statuses(current: str, order_type: str = ORDER_TYPE_DELIVERY) -> list[str]:
@@ -2127,7 +2146,8 @@ class OrderStore:
 
         - token 은 주문 생성 시 받은 order_token 과 일치해야 한다 (다른 주문에 무단 추가 방지).
         - 주문 시각(created_at) 기준 10분(600초)을 넘으면 409 add_window_expired 로 거부.
-        - 배달 출발·완료·취소 상태면 409 invalid_status_transition 로 거부.
+        - 접수 대기·준비 중 상태에서만 허용 — 배달 출발·포장 완료·완료·취소 상태면
+          10분이 남아 있어도 409 invalid_status_transition 로 거부.
         - 기존 items 뒤에 추가 품목(added=True)을 붙이고 subtotal·delivery_fee·total 을 다시 계산한다.
           delivery: {"reason": str, "distance_km": float|None} — 새 합산 금액 기준 배달비 계산 결과.
         """
@@ -2155,9 +2175,9 @@ class OrderStore:
             if order_type not in ORDER_TYPE_LABELS:
                 order_type = ORDER_TYPE_DELIVERY
             current_status = row["status"]
-            if current_status in ADD_ITEMS_BLOCKED_STATUSES:
+            if current_status not in ADD_ITEMS_ALLOWED_STATUSES:
                 raise OrderError(
-                    f"'{status_label(current_status, order_type)}' 상태에서는 약을 추가할 수 없습니다.",
+                    add_items_blocked_message(current_status, order_type),
                     code="invalid_status_transition",
                     status_code=409,
                 )
