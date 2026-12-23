@@ -63,7 +63,7 @@ def test_admin_html_has_admin_status_bar_with_four_buttons_like_chat(client):
     assert 'if (stateName === "current") btn.classList.add("current");' in bar
     assert 'if (stateName === "arrived") btn.classList.add("arrived");' in bar
     assert 'if (status === "completed" || status === "cancelled") hintText = "완료·취소된 주문은 상태를 바꿀 수 없어요.";' in bar
-    assert 'else if (arrived) hintText = "🛵 배달 도착 기록됨";' in bar
+    assert 'else if (arrived) hintText = "🛵 배달 도착 기록됨 · " + (String(order.customer_arrival_ack_at || "").trim() ? "✅ 손님 확인 완료" : "⏳ 손님 확인 전");' in bar
     assert ".tr-admin-btn.current { border-color: #0f766e; background: var(--teal-soft); color: var(--teal-dark); }" in html
     assert ".tr-admin-btn.arrived { border-color: #2563eb; background: #eff6ff; color: #1e40af; }" in html
     # 버튼 동작 — 준비 중·배달 완료는 /status, 배달 출발은 ETA·오토바이 번호 모달, 배달 도착은 mark-arrived

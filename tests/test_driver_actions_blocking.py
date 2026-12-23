@@ -86,9 +86,9 @@ def test_driver_arrive_records_time_and_saves_customer_chat_notice(client, tmp_s
     assert polled["driver_arrived_at"] == body["driver_arrived_at"]
     assert "driver_token" not in polled
 
-    # 손님 채팅 세션에 '배달기사가 도착했습니다.' 가 assistant 메시지로 저장된다
+    # 손님 채팅 세션에 '배달기사가 도착했습니다. (도착 HH:MM)' 가 assistant 메시지로 저장된다
     msgs = _session_messages(client, sid)
-    notices = [m for m in msgs if m["text"] == "배달기사가 도착했습니다."]
+    notices = [m for m in msgs if orders_mod.is_driver_arrived_chat_message(m["text"])]
     assert len(notices) == 1 and notices[0]["role"] == "assistant"
 
     # 두 번 눌러도 중복 이력·중복 알림이 생기지 않는다
@@ -96,7 +96,7 @@ def test_driver_arrive_records_time_and_saves_customer_chat_notice(client, tmp_s
     assert again.status_code == 200
     assert again.json()["changed"] is False
     assert again.json()["chat_notice_sent"] is False
-    assert len([m for m in _session_messages(client, sid) if m["text"] == "배달기사가 도착했습니다."]) == 1
+    assert len([m for m in _session_messages(client, sid) if orders_mod.is_driver_arrived_chat_message(m["text"])]) == 1
     assert len([h for h in tmp_store.get_order(order_id)["history"] if h["label"] == orders_mod.DRIVER_ARRIVED_EVENT_LABEL]) == 1
 
 

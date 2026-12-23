@@ -315,7 +315,7 @@ def test_driver_plate_and_arrival_ack_flow_end_to_end(client, tmp_store, stub_dk
     assert arrived.status_code == 200, arrived.text
 
     msgs = [m["text"] for m in _session_messages(client, sid)]
-    assert orders_mod.DRIVER_ARRIVED_CHAT_MESSAGE in msgs
+    assert any(orders_mod.is_driver_arrived_chat_message(t) for t in msgs)
     assert any("기사오토바이 번호 65HA-06273입니다." in t for t in msgs)
 
     ack = client.post(f"/api/orders/{order_id}/ack-arrival", json={"token": token})
@@ -647,7 +647,7 @@ def test_full_flow_preparing_delivering_plate_change_arrived_completed(client, t
     texts = [m["text"] for m in texts_msgs]
     assert any("기사오토바이 번호 65HA-06273입니다." in t for t in texts)
     assert len(_plate_notices(texts_msgs, "59X1-12345")) == 1
-    assert orders_mod.DRIVER_ARRIVED_CHAT_MESSAGE in texts
+    assert any(orders_mod.is_driver_arrived_chat_message(t) for t in texts)
     assert orders_mod.COMPLETION_THANKS_CHAT_MESSAGE in texts
     assert any("배달이 출발했습니다" in t and "도착 예정 시간: 약 25분" in t for t in texts)
 

@@ -212,7 +212,7 @@ def test_admin_controls_sequence_preparing_delivering_arrived_completed(client, 
 
     # 손님 채팅 세션에 기존 기사 도착 알림과 같은 문구가 1회 저장된다
     msgs = _session_messages(client, sid)
-    notices = [m for m in msgs if m["text"] == orders_mod.DRIVER_ARRIVED_CHAT_MESSAGE]
+    notices = [m for m in msgs if orders_mod.is_driver_arrived_chat_message(m["text"])]
     assert len(notices) == 1 and notices[0]["role"] == "assistant"
 
     # 두 번 눌러도(이미 도착 기록) changed=False — 중복 이력·중복 알림 없음
@@ -220,7 +220,7 @@ def test_admin_controls_sequence_preparing_delivering_arrived_completed(client, 
     assert again.status_code == 200
     assert again.json()["changed"] is False
     assert again.json()["chat_notice_sent"] is False
-    assert len([m for m in _session_messages(client, sid) if m["text"] == orders_mod.DRIVER_ARRIVED_CHAT_MESSAGE]) == 1
+    assert len([m for m in _session_messages(client, sid) if orders_mod.is_driver_arrived_chat_message(m["text"])]) == 1
     assert len([
         h for h in tmp_store.get_order(order_id)["history"]
         if h["label"] == orders_mod.DRIVER_ARRIVED_EVENT_LABEL

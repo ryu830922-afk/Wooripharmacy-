@@ -52,7 +52,10 @@ def _session_messages(client, session_id):
 
 
 def _arrival_notices(client, session_id):
-    return [m for m in _session_messages(client, session_id) if m["text"] == orders_mod.DRIVER_ARRIVED_CHAT_MESSAGE]
+    return [
+        m for m in _session_messages(client, session_id)
+        if orders_mod.is_driver_arrived_chat_message(m["text"])
+    ]
 
 
 def _to_delivering(client, order_id):

@@ -2046,8 +2046,9 @@ def _notify_order_completed(order: dict) -> None:
 
 
 async def _send_driver_arrived_notice(order: dict) -> bool:
-    """기사 도착 알림('배달기사가 도착했습니다.')을 주문의 손님 채팅 세션에 딱 1회 저장한다.
+    """기사 도착 알림('배달기사가 도착했습니다. (도착 HH:MM)')을 주문의 손님 채팅 세션에 딱 1회 저장한다.
 
+    도착 시각은 driver_arrived_at(호치민 시간 HH:MM)을 붙이고, 없으면 현재 호치민 시각을 쓴다.
     기사 도착(/api/driver/{id}/arrive) · 사장님 배달 도착(mark-arrived) · 도착 알림(ping-arrival)
     어느 경로로 먼저 들어와도 orders.arrival_chat_notice_sent 플래그로 원자적으로 1회만 기록한다.
     """
@@ -2064,7 +2065,10 @@ async def _send_driver_arrived_notice(order: dict) -> bool:
         return False
     try:
         await run_in_threadpool(
-            chat_session_store.append_message, session_id, "assistant", orders.DRIVER_ARRIVED_CHAT_MESSAGE
+            chat_session_store.append_message,
+            session_id,
+            "assistant",
+            orders.driver_arrived_chat_message(order.get("driver_arrived_at")),
         )
         return True
     except Exception as exc:  # noqa: BLE001 - 채팅 알림 저장 실패로 도착 기록을 막지 않는다
@@ -4982,10 +4986,25 @@ async def admin_chat_detail(request: Request) -> Response:
         except chat_sessions.ChatSessionError as exc:
             return _invalid_chat_session(exc)
     items = await run_in_threadpool(chat_session_store.messages, session_id, 0, 500)
+    # 🛵 기사 도착 · 손님 확인 상태 — 채팅 모달의 '배달기사가 도착했습니다.' 말풍선 옆 '확인 전 / 확인 완료' 배지용
+    #    (customer_arrival_ack_at 기준 · 주문의 가장 최근 도착 정보를 내려준다)
+    arrival = {"order_id": "", "driver_arrived_at": "", "customer_arrival_ack_at": "", "order_status": ""}
+    try:
+        latest_order = await run_in_threadpool(order_store.latest_order_for_session, session_id)
+        if latest_order:
+            arrival = {
+                "order_id": str(latest_order.get("order_id") or ""),
+                "driver_arrived_at": str(latest_order.get("driver_arrived_at") or ""),
+                "customer_arrival_ack_at": str(latest_order.get("customer_arrival_ack_at") or ""),
+                "order_status": str(latest_order.get("status") or ""),
+            }
+    except Exception:  # noqa: BLE001 - 도착 정보 조회 실패로 대화 내역을 막지 않는다
+        log.exception("채팅 세션의 주문 도착 확인 상태를 읽지 못했습니다")
     return JSONResponse({
         "ok": True,
         "session": session,
         "messages": items,
+        "arrival": arrival,
         "server_time": now_iso(),
     })
 

@@ -389,6 +389,29 @@ DRIVER_ARRIVED_EVENT_LABEL = "🛵 배달기사 도착"
 DRIVER_ARRIVED_PHOTO_EVENT_LABEL = "📷 도착 위치 사진"
 DRIVER_ARRIVED_CHAT_MESSAGE = "배달기사가 도착했습니다."
 COMPLETION_THANKS_CHAT_MESSAGE = "우리약국을 이용해주셔서 감사합니다"
+# 🕒 연욱님 요청(2026-12-23): '배달기사가 도착했습니다.' 말풍선 옆에 도착 시각 표시 — '배달기사가 도착했습니다. (도착 HH:MM)'
+DRIVER_ARRIVED_CHAT_MESSAGE_TEMPLATE = "배달기사가 도착했습니다. (도착 {hhmm})"
+
+
+def driver_arrived_chat_message(arrived_at: Any = "", now: datetime | None = None) -> str:
+    """🛵 기사 도착 채팅 안내 문구 — '배달기사가 도착했습니다. (도착 HH:MM)'.
+
+    도착 시각(driver_arrived_at)을 호치민 현지시간(UTC+7) HH:MM 으로 붙인다.
+    driver_arrived_at 이 비었거나 해석할 수 없으면 now(기본 현재 호치민 시각)을 쓴다.
+    """
+    dt = _parse_iso_dt(arrived_at)
+    if dt is None:
+        base = now or datetime.now(VN_TZ)
+        if base.tzinfo is None:
+            base = base.replace(tzinfo=VN_TZ)
+        dt = base.astimezone(VN_TZ)
+    return DRIVER_ARRIVED_CHAT_MESSAGE_TEMPLATE.format(hhmm=dt.strftime("%H:%M"))
+
+
+def is_driver_arrived_chat_message(text: Any) -> bool:
+    """'배달기사가 도착했습니다.' 도착 안내인지 — 새 형식 '(도착 HH:MM)' 과 예전 형식 모두."""
+    return str(text or "").strip().startswith(DRIVER_ARRIVED_CHAT_MESSAGE)
+
 
 # 👋 기사 도착 후 손님 응답(확인) · 5분 미응답 경고
 CUSTOMER_ARRIVAL_ACK_EVENT_LABEL = "✅ 도착 확인"

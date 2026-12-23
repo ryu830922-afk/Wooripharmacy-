@@ -516,8 +516,11 @@ def test_admin_has_scheduled_tab_with_count_badge_and_sorting(client):
         '<span id="scheduledBadge" class="tab-badge hidden"></span></button>'
     ) in html
     assert 'id="scheduledBadge" class="tab-badge hidden"' in html
-    # 기존 탭·통계는 그대로
-    assert '<button class="tab active" data-filter="all" type="button">전체</button>' in html
+    # 기존 탭·통계는 그대로 (전체 탭에는 진행 중 주문 건수 배지 allBadge 가 붙는다)
+    assert (
+        '<button class="tab active" data-filter="all" type="button">전체'
+        '<span id="allBadge" class="tab-badge hidden"></span></button>'
+    ) in html
     assert '<button class="tab" data-filter="completed" type="button">배달 종료건</button>' in html
     # 탭 순서: 📅 예약주문건은 💬 손님 실시간 채팅 바로 오른쪽, 📦 포장 완료는 📅 예약주문건 바로 오른쪽(마지막) — 2026-12-23 연욱님 요청
     tabs_start = html.index('<div class="tabs" id="tabs"')

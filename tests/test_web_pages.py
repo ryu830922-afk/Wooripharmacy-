@@ -541,10 +541,13 @@ def test_admin_completed_tab_is_delivery_closed_and_excluded_from_all(client):
     html = client.get("/admin").text
     assert '<div class="lab">배달 종료건</div>' in html
     assert '<button class="tab" data-filter="completed" type="button">배달 종료건</button>' in html
-    assert 'data-filter="all" type="button">전체</button>' in html
+    assert (
+        'data-filter="all" type="button">전체'
+        '<span id="allBadge" class="tab-badge hidden"></span></button>'
+    ) in html
     render = html[html.index("function renderOrders()"):html.index("function buildOrderCard(order)")]
     assert 'state.filter === "all"' in render
-    assert '.filter((o) => o.status !== "completed")' in render
+    assert 'state.orders.filter((o) => isActiveOrder(o))' in render
     assert '.filter((o) => o.status === state.filter)' in render
     assert "배달 완료된 주문은 [배달 종료건] 탭에서 볼 수 있어요." in render
     # /admin 카드: 약 추가된 주문 표시(added_note) + 추가 품목 배지
