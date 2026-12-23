@@ -6,6 +6,9 @@
 <meta name="theme-color" content="#0f766e">
 <meta name="robots" content="noindex, nofollow">
 <title>우리약국(호치민) 주문판</title>
+<link rel="icon" href="/icon.svg?v=2" type="image/svg+xml">
+<link rel="icon" href="/icon-192.png?v=2" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
 <style>
   :root {
@@ -1242,12 +1245,12 @@
   }
   function showAdminBrowserNotification(title, body, tag) {
     if (typeof window === "undefined" || !("Notification" in window) || Notification.permission !== "granted") return;
-    const options = { body: body, tag: tag, icon: "/icon-192.png", badge: "/icon-192.png", renotify: true, vibrate: [200, 100, 200], data: { url: "/admin" } };
+    const options = { body: body, tag: tag, icon: "/icon-192.png?v=2", badge: "/icon-192.png?v=2", renotify: true, vibrate: [200, 100, 200], data: { url: "/admin" } };
     try {
       if (adminSwRegistration && typeof adminSwRegistration.showNotification === "function") {
         adminSwRegistration.showNotification(title, options);
       } else {
-        new Notification(title, { body: body, tag: tag, icon: "/icon-192.png" });
+        new Notification(title, { body: body, tag: tag, icon: "/icon-192.png?v=2" });
       }
     } catch (e) {
       try { new Notification(title, { body: body, tag: tag }); } catch (err) { /* ignore */ }

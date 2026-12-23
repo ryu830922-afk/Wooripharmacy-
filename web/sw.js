@@ -16,8 +16,8 @@ self.addEventListener("message", (event) => {
     self.registration.showNotification(data.title || "우리약국", {
       body: data.body || "",
       tag: data.tag || "",
-      icon: data.icon || "/icon-192.png",
-      badge: data.badge || "/icon-192.png",
+      icon: data.icon || "/icon-192.png?v=2",
+      badge: data.badge || "/icon-192.png?v=2",
       data: { url: data.url || "/chat" },
       vibrate: [200, 100, 200],
       renotify: true
@@ -37,8 +37,8 @@ self.addEventListener("push", (event) => {
   const url = data.url || "/admin";
   const options = {
     body: data.body || "",
-    icon: data.icon || "/icon-192.png",
-    badge: data.badge || "/icon-192.png",
+    icon: data.icon || "/icon-192.png?v=2",
+    badge: data.badge || "/icon-192.png?v=2",
     tag: data.tag || "",
     renotify: true,
     requireInteraction: true,

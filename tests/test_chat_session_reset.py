@@ -6,8 +6,8 @@
 검증:
 - GET /api/chat/session/{id}/messages — session_finished · latest_order_status · latest_order_id
   (최근 주문 completed → True, 진행 중 → False, 취소만 → False, 주문 없음 → False)
-- web/chat.html — handleTrackerFinished 에서 완료 시 localStorage 플래그(woori_reset_session_on_load) 설정,
-  페이지 로드 시(?order=...&token=... 링크가 아닐 때) 플래그 또는 서버 session_finished/감사 문구로
+- web/chat.html — handleTrackerFinished 에서 완료·취소 시 localStorage 플래그(woori_reset_session_on_load) 설정,
+  페이지 로드 시(?order=...&token=... 링크가 아닐 때) 플래그 또는 서버 session_finished/latest_order_status(완료·취소)/감사 문구로
   새 session_id 로 교체 + 채팅/트래커/예약/장바구니 정리 + 첫 인사만 표시
 - ?order=...&token=... 링크로 들어온 경우는 기존처럼 해당 주문 내역을 보여 준다
 """
@@ -122,12 +122,11 @@ def test_chat_sets_reset_flag_when_order_completed(client):
     assert 'const COMPLETION_THANKS_TEXT = "우리약국을 이용해주셔서 감사합니다";' in html
     assert "function setResetSessionOnLoad() {" in html
     assert 'localStorage.setItem(RESET_SESSION_FLAG_KEY, "1")' in html
-    # handleTrackerFinished 의 completed 분기에서 플래그를 남긴다 (취소 분기에서는 남기지 않음)
+    # handleTrackerFinished — 완료(completed)·취소(cancelled) 공통으로 플래그를 남긴다 (분기 전에 호출)
     fn = html[html.index("function handleTrackerFinished(order) {"):html.index("let trackerCheckedAt")]
-    completed_branch = fn[fn.index('if (status === "completed") {'):]
-    assert completed_branch.index("setResetSessionOnLoad();") < completed_branch.index("}, 1800);")
-    cancel_branch = fn[:fn.index('if (status === "completed") {')]
-    assert "setResetSessionOnLoad" not in cancel_branch
+    assert fn.index("tracker.finishedNotified.add(key);") < fn.index("setResetSessionOnLoad();")
+    assert fn.index("setResetSessionOnLoad();") < fn.index('if (status === "completed") {')
+    assert fn.index('if (status === "completed") {') < fn.index("}, 1800);")
 
 
 def test_chat_load_resets_session_when_flag_or_server_says_finished(client):

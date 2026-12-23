@@ -2321,9 +2321,17 @@ async def app_icon(request: Request) -> Response:
 
 @mcp.custom_route("/icon-192.png", methods=["GET"])
 @mcp.custom_route("/icon-512.png", methods=["GET"])
+@mcp.custom_route("/icon-maskable-512.png", methods=["GET"])
+@mcp.custom_route("/apple-touch-icon.png", methods=["GET"])
 async def app_icon_png(request: Request) -> Response:
-    """우리약국 앱 아이콘 PNG (web/icon-192.png · web/icon-512.png) — 매니페스트·홈 화면 아이콘."""
-    name = "icon-512.png" if request.url.path.endswith("512.png") else "icon-192.png"
+    """우리약국 앱 아이콘 PNG (web/icon-192.png · icon-512.png · icon-maskable-512.png · apple-touch-icon.png) — 매니페스트·홈 화면 아이콘."""
+    req_path = str(request.url.path)
+    if req_path.endswith("apple-touch-icon.png"):
+        name = "apple-touch-icon.png"
+    elif req_path.endswith("512.png"):
+        name = "icon-maskable-512.png" if "maskable" in req_path else "icon-512.png"
+    else:
+        name = "icon-192.png"
     path = WEB_DIR / name
     if not path.is_file():
         return JSONResponse({"ok": False, "code": "not_found", "error": "아이콘을 찾을 수 없습니다."}, status_code=404)
