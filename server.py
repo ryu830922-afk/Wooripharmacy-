@@ -39,6 +39,7 @@ import ai_chat
 import ai_settings
 import chat_sessions
 import delivery_fee
+import medicine_lookup
 import orders
 import shop_policy
 from ai_chat import PharmacyChat
@@ -2437,8 +2438,35 @@ async def api_chat(request: Request) -> Response:
                     "server_time": now_iso(),
                 })
             if free_text_goes_to_staff:
-                # 전역 AI 자동 답변 OFF — 자유 질문·사진은 Claude AI 를 호출하지 않고(크레딧 0)
-                # 세션을 /admin [💬 손님 실시간 채팅]의 직원 답변 대기(needs_staff)로 올린다.
+                # ③ 전역 AI 자동 답변 OFF — 자유 질문·사진은 Claude AI 를 호출하지 않는다(크레딧 0).
+                #    단, 사진 없는 텍스트가 '약 이름' 질문이면 배달K 실시간 메뉴로
+                #    카테고리 위치·미보유를 안내한다 (Anthropic API 미호출 · needs_staff=False).
+                if not image_base64:
+                    lookup = await _run_medicine_lookup(last_user)
+                    if lookup is not None:
+                        saved_user = await run_in_threadpool(
+                            chat_session_store.append_message,
+                            session_id,
+                            "user",
+                            user_text,
+                            mark_needs_staff=False,
+                        )
+                        saved_reply = await run_in_threadpool(
+                            chat_session_store.append_message,
+                            session_id,
+                            "assistant",
+                            lookup["reply"],
+                        )
+                        return JSONResponse(
+                            _medicine_lookup_response(
+                                lookup,
+                                session_id=session_id,
+                                user_message_id=saved_user["id"],
+                                assistant_message_id=saved_reply["id"],
+                            )
+                        )
+                # ④ 그 밖의 자유 문의·사진은 세션을 /admin [💬 손님 실시간 채팅]의
+                #    직원 답변 대기(needs_staff)로 올린다.
                 already_waiting = bool(session.get("needs_staff"))
                 saved_user = await run_in_threadpool(
                     chat_session_store.append_message,
@@ -2498,6 +2526,11 @@ async def api_chat(request: Request) -> Response:
             return JSONResponse({"ok": False, "code": exc.code, "reply": exc.message}, status_code=exc.status_code)
     elif free_text_goes_to_staff:
         # session_id 가 없는 자유 질문 요청 — AI 를 부르지 않고 같은 고정 안내만 돌려준다.
+        # 사진 없는 약 이름 질문은 배달K 실시간 메뉴로 안내한다(저장할 세션이 없어 응답만 돌려준다).
+        if not image_base64:
+            lookup = await _run_medicine_lookup(last_user)
+            if lookup is not None:
+                return JSONResponse(_medicine_lookup_response(lookup))
         return JSONResponse({
             "ok": True,
             "code": "staff_reply_off",
@@ -2583,6 +2616,54 @@ async def api_chat(request: Request) -> Response:
         result["ai_auto_reply_enabled"] = ai_auto_reply_enabled
         result["quick_reply"] = is_quick_reply
     return JSONResponse(result)
+
+
+async def _run_medicine_lookup(text: str) -> dict | None:
+    """배달K 실시간 메뉴 기준 약 이름 조회 (Claude API 미호출 · 크레딧 0).
+
+    약 이름 질문이 아니면 None. 배달K 조회가 실패해도 None 을 돌려줘
+    기존 직원 답변 대기(staff_reply_off)로 안전하게 넘긴다.
+    """
+    try:
+        return await run_in_threadpool(medicine_lookup.lookup_medicine_message, text, client)
+    except Exception:  # noqa: BLE001 - 배달K 오류가 나도 채팅은 직원 대기로 계속
+        log.exception("약 이름 조회 실패 — 직원 답변 대기로 진행")
+        return None
+
+
+def _medicine_lookup_response(
+    lookup: dict,
+    *,
+    session_id: str | None = None,
+    user_message_id: int | None = None,
+    assistant_message_id: int | None = None,
+) -> dict:
+    """약 이름 조회 응답 — Claude AI 미호출 · 직원 답변 대기 아님(needs_staff=False)."""
+    return {
+        "ok": True,
+        "code": lookup["code"],
+        "reply": lookup["reply"],
+        "products": [],
+        "shop": None,
+        "tools_used": [],
+        "configured": chat_service.is_configured(),
+        "model": chat_service.model,
+        "staff_takeover": False,
+        "skip_ai_reply": False,
+        "ai_auto_reply_enabled": False,
+        "quick_reply": False,
+        "show_delivery_fee_button": False,
+        "show_severe_symptom_button": False,
+        "show_child_info_button": False,
+        "session_id": session_id,
+        "user_message_id": user_message_id,
+        "assistant_message_id": assistant_message_id,
+        "needs_staff": False,
+        "medicine_lookup": True,
+        "medicine_lookup_found": bool(lookup["found"]),
+        "categories": lookup.get("categories") or [],
+        "server_time": now_iso(),
+    }
 
 
 def _read_ai_auto_reply_settings() -> tuple[bool, list[str]]:
