@@ -400,9 +400,41 @@
   /* ---- 🛵 기사 오토바이 번호 선택 (배달 출발 모달 · 기사 번호 설정 모달) ---- */
   .plate-chips { display: flex; flex-wrap: wrap; gap: 7px; margin: 4px 0 8px; }
   .plate-chip { border: 1.5px solid #99d5cc; background: #fff; color: var(--teal-dark); border-radius: 999px; padding: 9px 13px; font-family: inherit; font-size: 13.5px; font-weight: 800; cursor: pointer; }
-  .plate-chip.selected { background: var(--teal); border-color: var(--teal); color: #fff; box-shadow: 0 0 0 3px rgba(15,118,110,.18); }
+  .plate-chip.selected, .plate-chip.active { background: var(--teal); border-color: var(--teal); color: #fff; box-shadow: 0 0 0 3px rgba(15,118,110,.18); }
   .plate-chip:active { transform: scale(.97); }
+  .plate-chip:disabled { opacity: .7; }
   .driver-plate-info { color: var(--teal-dark); }
+  /* 🛵 배달 출발 주문 카드 — 저장된 기사 오토바이 번호 클릭 선택 (기사 위치 공유 바로 위) */
+  .delivering-plate-box { display: flex; flex-direction: column; gap: 4px; background: #f0fdfa; border: 1px solid #99d5cc; border-radius: 12px; padding: 9px 10px; }
+  .delivering-plate-title { font-size: 12.5px; font-weight: 800; color: var(--teal-dark); }
+  .delivering-plate-chips { margin: 0; }
+  .delivering-plate-empty { font-size: 12px; font-weight: 700; color: var(--muted); }
+  /* 📊 주문 진행 4단계 타임라인 — /chat 인라인 카드와 동일 (접수 대기 → 준비 중 → 배달 출발 → 배달 완료) */
+  .order-steps { display: flex; flex-direction: row; justify-content: space-between; gap: 4px; margin: 10px 0 2px; }
+  .order-steps .step { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 3px; position: relative; text-align: center; }
+  .order-steps .step::before { content: ""; position: absolute; left: auto; right: 50%; top: 9px; width: 100%; height: 2px; background: var(--line); }
+  .order-steps .step:last-child::before { display: block; }
+  .order-steps .step:first-child::before { display: none; }
+  .order-steps .step .sdot { width: 20px; height: 20px; border-radius: 50%; border: 2px solid #cbd5e1; background: #fff; flex: 0 0 auto; display: flex; align-items: center; justify-content: center; font-size: 11px; color: #fff; z-index: 1; }
+  .order-steps .step .slabel { font-size: 11px; line-height: 1.25; word-break: keep-all; color: var(--muted); font-weight: 600; }
+  .order-steps .step .stime { font-size: 10px; color: var(--muted); }
+  .order-steps .step.done .sdot { background: var(--teal); border-color: var(--teal); }
+  .order-steps .step.done::before { background: var(--teal); }
+  .order-steps .step.done .slabel { color: var(--text); }
+  .order-steps .step.current .sdot { box-shadow: 0 0 0 4px rgba(15,118,110,.18); }
+  .order-steps .step.current .slabel { color: var(--teal-dark); font-weight: 800; }
+  .order-steps .step.cancelled .sdot { background: var(--red); border-color: var(--red); }
+  /* 🔒 사장님 전용 주문 상태 버튼 4개 — /chat 인라인 카드와 완전히 동일한 규칙·스타일 */
+  .tr-admin-controls { margin-top: 10px; padding: 9px 10px 10px; border-radius: 12px; border: 1.5px dashed #d97706; background: #fffbeb; display: flex; flex-direction: column; gap: 7px; }
+  .tr-admin-label { font-size: 11.5px; font-weight: 800; color: #92400e; letter-spacing: .2px; }
+  .tr-admin-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .tr-admin-btn { border: 1px solid #0f766e; background: #fff; color: var(--teal-dark); border-radius: 10px; padding: 9px 4px; font-family: inherit; font-size: 12px; font-weight: 800; line-height: 1.25; word-break: keep-all; cursor: pointer; }
+  .tr-admin-btn:active { transform: scale(.97); }
+  .tr-admin-btn:disabled { border-color: #cbd5e1; background: #f1f5f9; color: #94a3b8; cursor: default; transform: none; }
+  .tr-admin-btn.current { border-color: #0f766e; background: var(--teal-soft); color: var(--teal-dark); }
+  .tr-admin-btn.arrived { border-color: #2563eb; background: #eff6ff; color: #1e40af; }
+  .tr-admin-hint { font-size: 11px; color: #92400e; line-height: 1.35; }
+  .tr-admin-hint:empty { display: none; }
   .bm-close { background: #f1f5f9; color: #334155; border: 1px solid var(--line); }
   .bm-head-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
   .bm-close-x { width: 34px; height: 34px; border: none; border-radius: 50%; background: #e2e8f0; color: #0f172a; font-size: 15px; font-weight: 800; }
@@ -865,6 +897,10 @@
   };
   // 🚫 주문 취소 사유 — 사장님 [주문 취소] 모달에서 둘 중 하나를 고른다.
   const CANCEL_REASONS = ["무응답", "재고소진"];
+  // 📊 주문 진행 4단계 타임라인 / 🔒 사장님 전용 4버튼 — /chat 인라인 카드와 완전히 동일
+  const STEP_FLOW = ["pending", "preparing", "delivering", "completed"];
+  const PICKUP_STEP_FLOW = ["pending", "preparing", "ready_for_pickup", "completed"];
+  const ADMIN_STATUS_LABELS = { preparing: "준비 중", delivering: "배달 출발", completed: "배달 완료", "mark-arrived": "배달 도착" };
   function actionsFor(order) {
     const status = (order && order.status) || "pending";
     const map = order && order.order_type === "pickup" ? PICKUP_ACTIONS : ACTIONS;
@@ -1078,6 +1114,8 @@
     deliverEta: { orderId: "", order: null, busy: false, seq: 0, plate: "" },
     // 🛵 기사 오토바이 번호 3칸 (배달 출발 모달에서 클릭 선택 · /api/admin/driver-plates)
     driverPlates: ["", "", ""], driverPlatesLoaded: false, driverPlatesSaving: false,
+    // 🛵 배달 출발 주문 카드에서 기사 오토바이 번호 칩 클릭 저장 중인 키 (order_id:번호)
+    driverPlateSaving: "",
     blockModal: { orderId: "", name: "", phone: "", reason: "", saving: false },
     blocked: { open: false, items: [], loading: false, adding: false, editingId: null, editReason: "" },
     // 🔁 재주문 손님 이전 주문내역 모달 · 🔍 주문 내역 검색 모달
@@ -1325,6 +1363,13 @@
     loadOrders(true);
     loadChats(false);
     loadBlockedCustomers(false);
+    // 🛵 배달 출발 주문 카드의 기사 오토바이 번호 클릭 칩 — 저장된 번호 3칸을 먼저 불러온다
+    state.driverPlates = ["", "", ""];
+    state.driverPlatesLoaded = false;
+    state.driverPlateSaving = "";
+    loadDriverPlates().then((plates) => {
+      if (plates && !$("boardView").classList.contains("hidden")) renderOrders();
+    });
     if (state.timer) clearInterval(state.timer);
     state.timer = setInterval(() => loadOrders(false), 5000);
     if (state.chatTimer) clearInterval(state.chatTimer);
@@ -2808,6 +2853,10 @@
       card.appendChild(visitBox);
     }
 
+    // 📊 손님 /chat 인라인 카드와 동일한 4단계 진행 타임라인 + 🔒 사장님 전용 4버튼 상태 바
+    card.appendChild(buildOrderSteps(order));
+    card.appendChild(buildAdminStatusBar(order));
+
     // customer info
     const handoffText = handoffLabel(order);
     if (handoffText) {
@@ -3064,6 +3113,8 @@
 
     // 🛵 기사 위치 공유 (배달 주문의 준비 중 · 배달 출발) — 기사님 링크 복사 + 그랩 추적 링크
     if (!isPickup && (status === "preparing" || status === "delivering")) {
+      // 🛵 배달 출발 상태에서는 기사 위치 공유 바로 위에서 기사 오토바이 번호를 클릭해 설정·변경할 수 있다
+      if (status === "delivering") card.appendChild(buildDeliveringDriverPlateBox(order));
       card.appendChild(buildDriverShareBox(order));
     }
 
@@ -3082,12 +3133,20 @@
 
     // actions
     const actions = el("div", "actions");
-    const actionList = actionsFor(order);
+    // 📊 4개 상태 버튼 바(buildAdminStatusBar)가 준비 중·배달 출발·배달 완료를 처리하므로
+    //    기존 상태 버튼 중 중복되는 것은 빼고, 주문 취소·포장 완료(픽업) 같은 전용 버튼만 남긴다.
+    const actionList = actionsFor(order).filter((act) => {
+      if (act.status === "cancelled") return true;
+      if (act.status === "preparing" || act.status === "delivering" || act.status === "completed") return false;
+      return true; // 🛍️ 포장·방문예약 [📦 포장 완료] (ready_for_pickup)
+    });
     if (!actionList.length) {
-      const doneText = status === "completed"
-        ? (isPickup ? "✅ 수령 완료된 주문입니다." : "✅ 배달 완료된 주문입니다.")
-        : "🚫 취소된 주문입니다.";
-      actions.appendChild(el("div", "done-label", doneText));
+      if (status === "completed" || status === "cancelled") {
+        const doneText = status === "completed"
+          ? (isPickup ? "✅ 수령 완료된 주문입니다." : "✅ 배달 완료된 주문입니다.")
+          : "🚫 취소된 주문입니다.";
+        actions.appendChild(el("div", "done-label", doneText));
+      }
     } else {
       actionList.forEach((act) => {
         const btn = el("button", "act " + act.cls, act.label);
@@ -3334,6 +3393,111 @@
     }
   }
 
+  // ---- 📊 주문 진행 4단계 타임라인 — /chat 인라인 카드와 동일 ----
+  function buildOrderSteps(order) {
+    const status = String((order && order.status) || "pending");
+    const isPickup = order && order.order_type === "pickup";
+    const cancelReason = String((order && order.cancel_reason) || "").trim();
+    const times = {};
+    (order.history || []).forEach((h) => { if (h && h.status && !times[h.status]) times[h.status] = h.at; });
+    const box = el("div", "steps order-steps");
+    if (status === "cancelled") {
+      const step = el("div", "step cancelled");
+      step.appendChild(el("div", "sdot", "✕"));
+      const txt = el("div");
+      txt.appendChild(el("div", "slabel", "취소" + (cancelReason ? " · " + cancelReason : "")));
+      if (times.cancelled) txt.appendChild(el("div", "stime", String(times.cancelled).replace("T", " ").slice(0, 16)));
+      step.appendChild(txt);
+      box.appendChild(step);
+      return box;
+    }
+    const stepFlow = isPickup ? PICKUP_STEP_FLOW : STEP_FLOW;
+    const currentIndex = stepFlow.indexOf(status);
+    stepFlow.forEach((code, idx) => {
+      const step = el("div", "step" + (idx <= currentIndex ? " done" : "") + (idx === currentIndex ? " current" : ""));
+      step.appendChild(el("div", "sdot", idx <= currentIndex ? "✓" : ""));
+      const txt = el("div");
+      txt.appendChild(el("div", "slabel", orderStatusLabel(order, code)));
+      if (times[code]) txt.appendChild(el("div", "stime", String(times[code]).replace("T", " ").slice(0, 16)));
+      step.appendChild(txt);
+      box.appendChild(step);
+    });
+    return box;
+  }
+
+  // ---- 🔒 사장님 전용 4버튼 상태 바 — /chat 인라인 카드의 🔒 사장님 전용 4버튼과 완전히 동일 ----
+  function buildAdminStatusBar(order) {
+    const box = el("div", "tr-admin-controls");
+    box.appendChild(el("div", "tr-admin-label", "🔒 사장님 전용"));
+    const row = el("div", "tr-admin-row");
+    const status = String(order.status || "pending");
+    const isPickup = order.order_type === "pickup";
+    const arrived = !!String(order.driver_arrived_at || "").trim();
+    const addBtn = (action, label, enabled, stateName) => {
+      const key = order.order_id + ":" + action;
+      const btn = el("button", "tr-admin-btn", label);
+      btn.type = "button";
+      btn.dataset.adminAction = action;
+      btn.dataset.orderId = order.order_id;
+      btn.disabled = !enabled || state.updating.has(key);
+      if (stateName === "current") btn.classList.add("current");
+      if (stateName === "arrived") btn.classList.add("arrived");
+      btn.setAttribute("aria-pressed", stateName === "current" || stateName === "arrived" ? "true" : "false");
+      btn.addEventListener("click", () => {
+        if (btn.disabled) return;
+        if (action === "preparing") updateStatus(order, "preparing", ADMIN_STATUS_LABELS.preparing, btn);
+        else if (action === "delivering") openDeliverEtaModal(order);
+        else if (action === "completed") updateStatus(order, "completed", ADMIN_STATUS_LABELS.completed, btn);
+        else if (action === "mark-arrived") markOrderArrived(order, btn);
+      });
+      row.appendChild(btn);
+    };
+    // /chat 🔒 사장님 전용 4버튼과 완전히 동일한 활성/비활성·현재 단계 강조 규칙
+    // 준비 중 — '접수 대기'에서만
+    addBtn("preparing", "준비 중", status === "pending", status === "preparing" ? "current" : "");
+    // 배달 출발 — '준비 중'에서만 (포장·방문예약 주문은 아래 [📦 포장 완료] 버튼으로)
+    addBtn("delivering", "배달 출발", status === "preparing" && !isPickup, status === "delivering" ? "current" : "");
+    // 배달 도착 — '배달 출발' 상태이고 도착 기록이 아직 없을 때만
+    addBtn("mark-arrived", "배달 도착", status === "delivering" && !isPickup && !arrived, arrived && !isPickup && status !== "cancelled" ? "arrived" : "");
+    // 배달 완료 — '배달 출발'(배달) 또는 '픽업 대기'(포장)에서만
+    addBtn("completed", "배달 완료", status === "delivering" || status === "ready_for_pickup", status === "completed" ? "current" : "");
+    box.appendChild(row);
+    let hintText = "";
+    if (status === "completed" || status === "cancelled") hintText = "완료·취소된 주문은 상태를 바꿀 수 없어요.";
+    else if (isPickup) hintText = "포장·방문예약 주문의 포장 완료는 아래 [📦 포장 완료] 버튼으로 처리해 주세요.";
+    else if (arrived) hintText = "🛵 배달 도착 기록됨";
+    if (hintText) box.appendChild(el("div", "tr-admin-hint", hintText));
+    return box;
+  }
+
+  // 🛵 배달 도착 — POST /api/admin/orders/{id}/mark-arrived (손님 /chat 사장님 버튼과 동일한 처리)
+  async function markOrderArrived(order, btn) {
+    const key = order.order_id + ":mark-arrived";
+    if (state.updating.has(key)) return;
+    state.updating.add(key);
+    if (btn) { btn.disabled = true; btn.textContent = "처리 중…"; }
+    try {
+      const res = await api("/api/admin/orders/" + encodeURIComponent(order.order_id) + "/mark-arrived", {
+        method: "POST",
+        body: JSON.stringify({})
+      });
+      if (res.status === 401) { showLogin("세션이 만료되었습니다. 다시 로그인해 주세요."); return; }
+      if (res.status === 200 && res.data && res.data.ok) {
+        const updated = res.data.order;
+        const idx = state.orders.findIndex((o) => o.order_id === order.order_id);
+        if (idx >= 0 && updated) state.orders[idx] = updated;
+        toast(res.data.changed ? "🛵 배달 도착으로 기록했어요" : "이미 배달 도착으로 기록되어 있어요");
+        renderOrders();
+      } else {
+        toast((res.data && res.data.error) || "배달 도착을 기록하지 못했어요.");
+        renderOrders();
+      }
+    } finally {
+      state.updating.delete(key);
+      if (btn) btn.textContent = "배달 도착";
+    }
+  }
+
   async function updateStatus(order, newStatus, label, btn, etaMinutes) {
     // 🚫 주문 취소 사유 모달에서 고른 사유(무응답/재고소진)를 함께 보낸다
     const cancelReason = (newStatus === "cancelled" && state.cancelModal && state.cancelModal.orderId === order.order_id)
@@ -3420,6 +3584,66 @@
     addChip("", "선택 안 함");
   }
 
+  // ---- 🛵 배달 출발 주문 카드 — 저장된 기사 오토바이 번호를 클릭해 설정·변경 ----
+  function buildDeliveringDriverPlateBox(order) {
+    const box = el("div", "delivering-plate-box");
+    box.appendChild(el("div", "delivering-plate-title", "🛵 기사 오토바이 번호"));
+    const list = (state.driverPlates || []).map((p) => String(p || "").trim()).filter((p) => !!p);
+    if (!state.driverPlatesLoaded && !list.length) {
+      box.appendChild(el("div", "delivering-plate-empty", "기사 오토바이 번호를 불러오는 중…"));
+      return box;
+    }
+    if (!list.length) {
+      box.appendChild(el("div", "delivering-plate-empty", "저장된 기사 오토바이 번호가 없어요. 상단 [🛵 기사 번호 설정]에서 추가해 주세요."));
+      return box;
+    }
+    const chips = el("div", "plate-chips delivering-plate-chips");
+    const current = String(order.driver_plate || "").trim();
+    list.forEach((plate) => {
+      const isActive = current === plate;
+      const busy = state.driverPlateSaving === order.order_id + ":" + plate;
+      const chip = el("button", "plate-chip delivering-plate-chip" + (isActive ? " active" : ""), busy ? "저장 중…" : ("🛵 " + plate + (isActive ? " ✓" : "")));
+      chip.type = "button";
+      chip.disabled = !!state.driverPlateSaving;
+      chip.dataset.orderId = order.order_id;
+      chip.dataset.plate = plate;
+      chip.setAttribute("aria-pressed", isActive ? "true" : "false");
+      chip.title = isActive ? "현재 이 주문의 기사 오토바이 번호예요" : "누르면 이 주문의 기사 오토바이 번호로 저장하고 손님에게 안내해요";
+      chip.addEventListener("click", () => saveOrderDriverPlate(order, plate));
+      chips.appendChild(chip);
+    });
+    box.appendChild(chips);
+    return box;
+  }
+
+  async function saveOrderDriverPlate(order, plate) {
+    if (state.driverPlateSaving) return;
+    state.driverPlateSaving = order.order_id + ":" + plate;
+    renderOrders();
+    let res;
+    try {
+      res = await api("/api/admin/orders/" + encodeURIComponent(order.order_id) + "/driver-plate", {
+        method: "POST",
+        body: JSON.stringify({ driver_plate: plate })
+      });
+    } finally {
+      state.driverPlateSaving = "";
+    }
+    if (res.status === 401) { showLogin("세션이 만료되었습니다. 다시 로그인해 주세요."); return; }
+    if (res.status === 200 && res.data && res.data.ok) {
+      const updated = res.data.order;
+      const idx = state.orders.findIndex((o) => o.order_id === order.order_id);
+      if (idx >= 0 && updated) state.orders[idx] = updated;
+      renderOrders();
+      const savedPlate = String(res.data.driver_plate || plate).trim();
+      if (res.data.changed) toast("🛵 기사오토바이 번호 " + savedPlate + " 저장·안내했어요!");
+      else toast("🛵 기사오토바이 번호 " + savedPlate + " 이미 선택된 번호예요");
+    } else {
+      toast((res.data && res.data.error) || "기사 오토바이 번호를 저장하지 못했어요.");
+      renderOrders();
+    }
+  }
+
   function openDriverPlatesModal() {
     const modal = $("driverPlatesModal");
     if (!modal) return;
@@ -3453,6 +3677,7 @@
       if (res.status === 401) { showLogin("세션이 만료되었습니다. 다시 로그인해 주세요."); return; }
       if (res.status === 200 && res.data && res.data.ok) {
         setDriverPlates(res.data.plates || []);
+        renderOrders();
         toast("✅ 기사 오토바이 번호를 저장했어요");
         closeDriverPlatesModal();
       } else {

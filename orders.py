@@ -173,6 +173,19 @@ DELIVERING_CHAT_NOTICE_WITHOUT_ETA = (
 )
 # 🛵 배달 출발 안내에 기사 오토바이 번호가 있으면 넣는 줄 (마지막 교통·날씨 안내 줄 바로 위)
 DELIVERING_CHAT_NOTICE_DRIVER_PLATE_TEMPLATE = "기사오토바이 번호 {driver_plate}입니다."
+# 🛵 이미 '배달 출발'한 주문에서 기사 오토바이 번호를 새 번호로 바꿀 때 손님 채팅에 1회 보내는 안내
+DRIVER_PLATE_CHAT_NOTICE_TEMPLATE = "🛵 기사오토바이 번호 {driver_plate}입니다."
+
+
+def driver_plate_chat_notice(driver_plate: Any) -> str:
+    """기사 오토바이 번호 설정·변경 안내 — 번호가 비어 있으면(해제) 빈 문자열을 돌려준다(발송 안 함)."""
+    try:
+        plate = clean_driver_plate(driver_plate)
+    except OrderError:
+        plate = ""
+    if not plate:
+        return ""
+    return DRIVER_PLATE_CHAT_NOTICE_TEMPLATE.format(driver_plate=plate)
 
 
 def delivering_chat_notice(eta_minutes: Any = None, driver_plate: Any = None) -> str:
@@ -2525,6 +2538,52 @@ class OrderStore:
             updated = self._fetch(conn, order_id)
         assert updated is not None
         return updated
+
+    def update_driver_plate(
+        self, order_id: str, driver_plate: Any, *, now: datetime | None = None
+    ) -> tuple[dict, bool]:
+        """🛵 이미 '배달 출발'(delivering)한 주문의 기사 오토바이 번호를 설정·변경·해제한다.
+
+        - driver_plate: 앞뒤 공백 정리, 30자 초과·문자열이 아니면 400 invalid_driver_plate, 빈 값은 해제.
+        - 없는 주문 404 not_found, 완료·취소 주문 409 invalid_status_transition.
+        - 기존 번호와 같으면 (주문, False) — DB·이력·손님 안내 모두 그대로.
+        - 다른 번호로 바뀌면 orders.driver_plate 갱신 + order_events 한 줄 기록 후 (주문, True).
+          손님 채팅 안내 발송 여부는 호출한 쪽(server)이 driver_plate_chat_notice 로 판단한다.
+        """
+        plate = clean_driver_plate(driver_plate)
+        order_id = str(order_id or "").strip()
+        with self._lock:
+            conn = self._db()
+            row = conn.execute("SELECT * FROM orders WHERE order_id = ?", (order_id,)).fetchone()
+            if row is None:
+                raise OrderError("주문을 찾을 수 없습니다.", code="not_found", status_code=404)
+            current_status = row["status"]
+            order_type = ((row["order_type"] or ORDER_TYPE_DELIVERY) if "order_type" in row.keys() else ORDER_TYPE_DELIVERY)
+            if order_type not in ORDER_TYPE_LABELS:
+                order_type = ORDER_TYPE_DELIVERY
+            if current_status in ("completed", "cancelled"):
+                raise OrderError(
+                    f"'{status_label(current_status, order_type)}' 주문은 기사 오토바이 번호를 변경할 수 없습니다.",
+                    code="invalid_status_transition",
+                    status_code=409,
+                )
+            current_plate = str(row["driver_plate"] or "").strip()
+            if plate == current_plate:
+                return self._row_to_order(conn, row), False
+            at = now_vn(now)
+            label = "🛵 기사 번호 변경" if plate else "🛵 기사 번호 해제"
+            with conn:
+                conn.execute(
+                    "UPDATE orders SET driver_plate = ?, updated_at = ? WHERE order_id = ?",
+                    (plate, at, order_id),
+                )
+                conn.execute(
+                    "INSERT INTO order_events (order_id, status, at, label, note) VALUES (?, ?, ?, ?, ?)",
+                    (order_id, current_status, at, label, plate),
+                )
+            updated = self._fetch(conn, order_id)
+        assert updated is not None
+        return updated, True
 
     # -- ➕ 약 추가 (주문 후 10분 이내) ------------------------------------
 

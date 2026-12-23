@@ -1996,6 +1996,20 @@ async def _send_delivering_notice(order: dict) -> bool:
         return False
 
 
+async def _send_driver_plate_notice(order: dict, driver_plate: str) -> bool:
+    """🛵 기사 오토바이 번호 설정·변경 안내('🛵 기사오토바이 번호 …입니다.')를 손님 채팅 세션에 1회 저장한다."""
+    session_id = str(order.get("session_id") or "")
+    text = orders.driver_plate_chat_notice(driver_plate)
+    if not session_id or not text:
+        return False
+    try:
+        await run_in_threadpool(chat_session_store.append_message, session_id, "assistant", text)
+        return True
+    except Exception as exc:  # noqa: BLE001 - 채팅 안내 저장 실패로 번호 저장을 막지 않는다
+        log.warning("기사 오토바이 번호 채팅 안내 저장 실패(무시): %s", exc)
+        return False
+
+
 async def _send_arrival_escalation_notices(order_id: str) -> dict | None:
     """기사 도착 후 무응답 3단계 자동 처리 — 5분(알림음+안내) · 7분(알림음만) · 10분(취소 예고 안내).
 
@@ -4131,6 +4145,46 @@ async def admin_order_status(request: Request) -> Response:
             "thanks_notice_sent": thanks_sent,
             "preparing_notice_sent": preparing_notice_sent,
             "delivering_notice_sent": delivering_notice_sent,
+            "order": _admin_order(order),
+            "server_time": now_iso(),
+        }
+    )
+
+
+@mcp.custom_route("/api/admin/orders/{order_id}/driver-plate", methods=["POST"])
+async def admin_order_driver_plate(request: Request) -> Response:
+    """🛵 사장님이 '배달 출발'한 주문 카드에서 기사 오토바이 번호를 클릭해 설정·변경한다.
+
+    body: {"driver_plate": "65HA-06273"} — 앞뒤 공백 정리·최대 30자, 빈 문자열이면 해제.
+    관리자 인증 없으면 401, 없는 주문 404, 완료·취소 주문 409.
+    기존과 다른 새 번호로 바뀐 경우에만 orders.driver_plate 저장 + order_events 1건 +
+    손님 채팅 세션에 '🛵 기사오토바이 번호 {번호}입니다.' 1회 안내. 빈 값으로 해제하면 안내 없음.
+    응답: {"ok": true, "changed": bool, "driver_plate": str, "chat_notice_sent": bool, "order": {...}}
+    """
+    if not _admin_authed(request):
+        return _unauthorized()
+    order_id = request.path_params.get("order_id", "")
+    payload = await _read_json_object(request)
+    if payload is None or "driver_plate" not in payload:
+        return JSONResponse(
+            {"ok": False, "code": "invalid_driver_plate", "error": orders.INVALID_DRIVER_PLATE_MESSAGE},
+            status_code=400,
+        )
+    try:
+        order, changed = await run_in_threadpool(
+            order_store.update_driver_plate, order_id, payload.get("driver_plate")
+        )
+    except orders.OrderError as exc:
+        return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
+    chat_notice_sent = False
+    if changed:
+        chat_notice_sent = await _send_driver_plate_notice(order, order.get("driver_plate", ""))
+    return JSONResponse(
+        {
+            "ok": True,
+            "changed": changed,
+            "driver_plate": order.get("driver_plate", ""),
+            "chat_notice_sent": chat_notice_sent,
             "order": _admin_order(order),
             "server_time": now_iso(),
         }

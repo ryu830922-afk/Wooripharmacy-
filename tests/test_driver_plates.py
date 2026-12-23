@@ -403,6 +403,312 @@ def test_chat_html_has_arrival_ack_button_next_to_driver_arrived_bubble(client):
 
 
 # ---------------------------------------------------------------------------
+# 3-2. 배달 출발 주문 카드에서 기사 오토바이 번호 클릭 — POST /api/admin/orders/{id}/driver-plate
+# ---------------------------------------------------------------------------
+
+
+def _delivering_order(client, sid, **status_extra):
+    """배달 출발(delivering)까지 진행한 주문을 만들고 order_id 를 돌려준다."""
+    created = _create(client, session_id=sid)
+    order_id = created["order_id"]
+    _admin_login(client)
+    assert client.post(f"/api/admin/orders/{order_id}/status", json={"status": "preparing"}).status_code == 200
+    delivering = {"status": "delivering", "eta_minutes": 20}
+    delivering.update(status_extra)
+    r = client.post(f"/api/admin/orders/{order_id}/status", json=delivering)
+    assert r.status_code == 200, r.text
+    return order_id, created["order_token"]
+
+
+def _plate_notices(messages, plate):
+    return [m for m in messages if m["text"] == f"🛵 기사오토바이 번호 {plate}입니다."]
+
+
+def test_driver_plate_endpoint_requires_admin_session(client, tmp_store, stub_dk):
+    sid = "plate-click-unauth-0001"
+    order_id, _ = _delivering_order(client, sid)
+    client.post("/api/admin/logout")
+    r = client.post(f"/api/admin/orders/{order_id}/driver-plate", json={"driver_plate": "65HA-06273"})
+    assert r.status_code == 401
+    assert r.json()["code"] == "unauthorized"
+    # 인증 없이 보낸 요청은 저장·안내를 바꾸지 않는다
+    assert tmp_store.get_order(order_id)["driver_plate"] == ""
+    assert _plate_notices(_session_messages(client, sid), "65HA-06273") == []
+
+
+def test_driver_plate_set_on_delivering_order_saves_and_notifies_once(client, tmp_store, stub_dk):
+    sid = "plate-click-set-0001"
+    order_id, token = _delivering_order(client, sid)
+    msgs_before = _session_messages(client, sid)
+    assert _plate_notices(msgs_before, "65HA-06273") == []
+    assert all("기사오토바이" not in m["text"] for m in msgs_before)
+    history_before = len(tmp_store.get_order(order_id)["history"])
+
+    r = client.post(f"/api/admin/orders/{order_id}/driver-plate", json={"driver_plate": " 65HA-06273 "})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["ok"] is True
+    assert body["changed"] is True
+    assert body["driver_plate"] == "65HA-06273"
+    assert body["chat_notice_sent"] is True
+    assert body["order"]["order_id"] == order_id
+    assert body["order"]["status"] == "delivering"
+    assert body["order"]["driver_plate"] == "65HA-06273"
+
+    stored = tmp_store.get_order(order_id)
+    assert stored["driver_plate"] == "65HA-06273"
+    # 기존 번호가 없었으니 order_events 가 한 줄 늘고 새 번호가 note 로 남는다
+    assert len(stored["history"]) == history_before + 1
+    assert stored["history"][-1]["note"] == "65HA-06273"
+
+    # 손님 주문 조회에도 새 번호가 내려간다
+    polled = client.get(f"/api/orders/{order_id}", params={"token": token}).json()["order"]
+    assert polled["driver_plate"] == "65HA-06273"
+
+    msgs = _session_messages(client, sid)
+    exact = _plate_notices(msgs, "65HA-06273")
+    assert len(exact) == 1
+    assert exact[0]["role"] == "assistant"
+    assert msgs[-1]["text"] == "🛵 기사오토바이 번호 65HA-06273입니다."
+
+
+def test_driver_plate_same_number_again_is_noop_without_chat(client, tmp_store, stub_dk):
+    sid = "plate-click-same-0001"
+    order_id, _ = _delivering_order(client, sid)
+    first = client.post(f"/api/admin/orders/{order_id}/driver-plate", json={"driver_plate": "65HA-06273"})
+    assert first.status_code == 200 and first.json()["changed"] is True
+    msgs_after_first = _session_messages(client, sid)
+    history_after_first = tmp_store.get_order(order_id)["history"]
+
+    again = client.post(f"/api/admin/orders/{order_id}/driver-plate", json={"driver_plate": "65HA-06273"})
+    assert again.status_code == 200, again.text
+    body = again.json()
+    assert body["ok"] is True
+    assert body["changed"] is False
+    assert body["driver_plate"] == "65HA-06273"
+    assert body["chat_notice_sent"] is False
+
+    # 중복 채팅 없음 · 이력 추가 없음
+    msgs = _session_messages(client, sid)
+    assert len(msgs) == len(msgs_after_first)
+    assert len(_plate_notices(msgs, "65HA-06273")) == 1
+    assert len(tmp_store.get_order(order_id)["history"]) == len(history_after_first)
+
+
+def test_driver_plate_change_to_other_number_updates_and_notifies_new_once(client, tmp_store, stub_dk):
+    sid = "plate-click-change-01"
+    order_id, _ = _delivering_order(client, sid)
+    assert client.post(
+        f"/api/admin/orders/{order_id}/driver-plate", json={"driver_plate": "65HA-06273"}
+    ).status_code == 200
+
+    r = client.post(f"/api/admin/orders/{order_id}/driver-plate", json={"driver_plate": " 59X1-12345 "})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["changed"] is True
+    assert body["driver_plate"] == "59X1-12345"
+    assert body["chat_notice_sent"] is True
+    assert body["order"]["driver_plate"] == "59X1-12345"
+    assert tmp_store.get_order(order_id)["driver_plate"] == "59X1-12345"
+
+    msgs = _session_messages(client, sid)
+    # 새 번호 안내는 1회, 예전 번호 안내도 그대로 1회만 남는다
+    assert len(_plate_notices(msgs, "59X1-12345")) == 1
+    assert len(_plate_notices(msgs, "65HA-06273")) == 1
+    assert msgs[-1]["text"] == "🛵 기사오토바이 번호 59X1-12345입니다."
+    history = tmp_store.get_order(order_id)["history"]
+    assert [h.get("note") for h in history[-2:]] == ["65HA-06273", "59X1-12345"]
+
+
+def test_driver_plate_empty_clears_without_chat_notice(client, tmp_store, stub_dk):
+    sid = "plate-click-clear-001"
+    order_id, _ = _delivering_order(client, sid, driver_plate="65HA-06273")
+    msgs_before = _session_messages(client, sid)
+    # 배달 출발 안내에 포함된 번호 줄은 이미 1회 있었지만, 카드 클릭용 단독 안내는 아직 없다
+    assert any("기사오토바이 번호 65HA-06273입니다." in m["text"] for m in msgs_before)
+    assert _plate_notices(msgs_before, "65HA-06273") == []
+    history_before = len(tmp_store.get_order(order_id)["history"])
+
+    r = client.post(f"/api/admin/orders/{order_id}/driver-plate", json={"driver_plate": ""})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["ok"] is True
+    assert body["changed"] is True
+    assert body["driver_plate"] == ""
+    assert body["chat_notice_sent"] is False
+    assert body["order"]["driver_plate"] == ""
+    assert tmp_store.get_order(order_id)["driver_plate"] == ""
+
+    # 빈 값으로 해제하면 손님 채팅에는 아무것도 보내지 않는다
+    msgs_after = _session_messages(client, sid)
+    assert len(msgs_after) == len(msgs_before)
+    assert _plate_notices(msgs_after, "65HA-06273") == []
+    assert all(m["text"] != "🛵 기사오토바이 번호 입니다." for m in msgs_after)
+    # 해제 이력 1줄
+    history = tmp_store.get_order(order_id)["history"]
+    assert len(history) == history_before + 1
+    assert history[-1]["label"] == "🛵 기사 번호 해제"
+    assert history[-1].get("note", "") == ""
+
+    # 이미 빈 상태에서 또 빈 값을 보내면 changed=False
+    again = client.post(f"/api/admin/orders/{order_id}/driver-plate", json={"driver_plate": "   "})
+    assert again.status_code == 200
+    assert again.json()["changed"] is False
+
+
+@pytest.mark.parametrize("finished_status", ["completed", "cancelled"])
+def test_driver_plate_finished_order_returns_409(client, tmp_store, stub_dk, finished_status):
+    sid = f"plate-click-{finished_status}-01"
+    created = _create(client, session_id=sid)
+    order_id = created["order_id"]
+    _admin_login(client)
+    assert client.post(f"/api/admin/orders/{order_id}/status", json={"status": "preparing"}).status_code == 200
+    if finished_status == "completed":
+        assert client.post(f"/api/admin/orders/{order_id}/status", json={"status": "delivering"}).status_code == 200
+        assert client.post(f"/api/admin/orders/{order_id}/status", json={"status": "completed"}).status_code == 200
+    else:
+        assert client.post(f"/api/admin/orders/{order_id}/status", json={"status": "cancelled"}).status_code == 200
+    stored_before = tmp_store.get_order(order_id)
+    msgs_before = _session_messages(client, sid)
+
+    r = client.post(f"/api/admin/orders/{order_id}/driver-plate", json={"driver_plate": "65HA-06273"})
+    assert r.status_code == 409, r.text
+    assert r.json()["code"] == "invalid_status_transition"
+    assert tmp_store.get_order(order_id)["driver_plate"] == stored_before["driver_plate"]
+    assert len(_session_messages(client, sid)) == len(msgs_before)
+
+
+def test_driver_plate_missing_order_404_and_invalid_body_400(client, tmp_store, stub_dk):
+    _admin_login(client)
+    missing = client.post("/api/admin/orders/WR-20261223-999/driver-plate", json={"driver_plate": "65HA-06273"})
+    assert missing.status_code == 404
+    assert missing.json()["code"] == "not_found"
+
+    sid = "plate-click-invalid-02"
+    order_id, _ = _delivering_order(client, sid)
+    no_key = client.post(f"/api/admin/orders/{order_id}/driver-plate", json={})
+    assert no_key.status_code == 400
+    assert no_key.json()["code"] == "invalid_driver_plate"
+    too_long = client.post(f"/api/admin/orders/{order_id}/driver-plate", json={"driver_plate": "X" * 31})
+    assert too_long.status_code == 400
+    assert too_long.json()["code"] == "invalid_driver_plate"
+    wrong_type = client.post(f"/api/admin/orders/{order_id}/driver-plate", json={"driver_plate": 123})
+    assert wrong_type.status_code == 400
+    assert wrong_type.json()["code"] == "invalid_driver_plate"
+    # 실패한 요청은 저장되지 않는다
+    assert tmp_store.get_order(order_id)["driver_plate"] == ""
+    assert all("🛵 기사오토바이 번호" not in m["text"] for m in _session_messages(client, sid))
+
+
+def test_driver_plate_chat_notice_helper():
+    assert orders_mod.driver_plate_chat_notice(" 65HA-06273 ") == "🛵 기사오토바이 번호 65HA-06273입니다."
+    assert orders_mod.driver_plate_chat_notice("") == ""
+    assert orders_mod.driver_plate_chat_notice(None) == ""
+    assert orders_mod.driver_plate_chat_notice("   ") == ""
+
+
+def test_full_flow_preparing_delivering_plate_change_arrived_completed(client, tmp_store, stub_dk):
+    """한 흐름: 준비 중 → 배달 출발(ETA+오토바이 번호) → 오토바이 번호 변경 → 배달 도착 → 배달 완료."""
+    sid = "plate-full-flow-0001"
+    created = _create(client, session_id=sid)
+    order_id = created["order_id"]
+    _admin_login(client)
+
+    # 1) 준비 중
+    r = client.post(f"/api/admin/orders/{order_id}/status", json={"status": "preparing"})
+    assert r.status_code == 200 and r.json()["order"]["status"] == "preparing"
+    # 2) 배달 출발 — 도착 예정 시간 + 기사 오토바이 번호
+    r = client.post(
+        f"/api/admin/orders/{order_id}/status",
+        json={"status": "delivering", "eta_minutes": 25, "driver_plate": "65HA-06273"},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["order"]["eta_minutes"] == 25
+    assert r.json()["order"]["driver_plate"] == "65HA-06273"
+    # 3) 배달 출발 후 오토바이 번호 변경
+    r = client.post(f"/api/admin/orders/{order_id}/driver-plate", json={"driver_plate": "59X1-12345"})
+    assert r.status_code == 200, r.text
+    assert r.json()["changed"] is True
+    assert r.json()["order"]["driver_plate"] == "59X1-12345"
+    # 4) 배달 도착
+    r = client.post(f"/api/admin/orders/{order_id}/mark-arrived", json={})
+    assert r.status_code == 200, r.text
+    assert r.json()["changed"] is True
+    assert r.json()["order"]["driver_arrived_at"] != ""
+    # 5) 배달 완료
+    r = client.post(f"/api/admin/orders/{order_id}/status", json={"status": "completed"})
+    assert r.status_code == 200, r.text
+    final = r.json()["order"]
+    assert final["status"] == "completed"
+    assert final["driver_plate"] == "59X1-12345"
+    assert final["driver_arrived_at"] != ""
+
+    texts_msgs = _session_messages(client, sid)
+    texts = [m["text"] for m in texts_msgs]
+    assert any("기사오토바이 번호 65HA-06273입니다." in t for t in texts)
+    assert len(_plate_notices(texts_msgs, "59X1-12345")) == 1
+    assert orders_mod.DRIVER_ARRIVED_CHAT_MESSAGE in texts
+    assert orders_mod.COMPLETION_THANKS_CHAT_MESSAGE in texts
+    assert any("배달이 출발했습니다" in t and "도착 예정 시간: 약 25분" in t for t in texts)
+
+
+# ---------------------------------------------------------------------------
+# 3-3. /chat 🔒 사장님 전용 영역 — delivering 오토바이 번호 클릭 변경
+# ---------------------------------------------------------------------------
+
+
+def test_chat_admin_controls_has_delivering_driver_plate_chips(client):
+    html = client.get("/chat").text
+    start = html.index('<div id="trAdminControls"')
+    end = html.index('<div id="trDriverArrival"', start)
+    box = html[start:end]
+    assert 'id="trAdminPlateBox"' in box
+    assert 'id="trAdminPlateChips"' in box
+    assert "🛵 기사 오토바이 번호" in box
+    # 사장님 전용 4버튼 아래 · 도착 상태 박스 위에 붙는다
+    assert box.index('class="tr-admin-row"') < box.index('id="trAdminPlateBox"') < box.index('id="trAdminHint"')
+    assert "function loadAdminDriverPlates()" in html
+    assert "function renderAdminPlateChips(order, box)" in html
+    assert "async function saveTrackerDriverPlate(order, plate)" in html
+    assert 'const showPlates = status === "delivering" && !isPickup;' in html
+    assert 'plateBox.classList.toggle("hidden", !showPlates);' in html
+    assert 'saveTrackerDriverPlate(order, plate)' in html
+    assert '"/driver-plate"' in html
+    assert 'body: JSON.stringify({ driver_plate: plate })' in html
+    assert "저장·안내했어요!" in html
+    assert "if (adminSession.isAdmin) await loadAdminDriverPlates();" in html
+    assert "adminSession.driverPlates = data.plates.slice(0, 3);" in html
+    assert "chip.disabled = !!adminSession.driverPlateSaving || adminSession.busy;" in html
+    assert ".plate-chip.selected, .plate-chip.active" in html
+    assert ".tr-admin-plates { border-top: 1px dashed #f59e0b; padding-top: 7px; }" in html
+
+
+def test_admin_html_has_delivering_card_driver_plate_click_ui(client):
+    html = client.get("/admin").text
+    # 배달 출발(delivering) 카드 안 · 기사 위치 공유 섹션 바로 위의 기사 오토바이 번호 클릭 칩
+    assert "function buildDeliveringDriverPlateBox(order)" in html
+    assert "function saveOrderDriverPlate(order, plate)" in html
+    assert 'if (status === "delivering") card.appendChild(buildDeliveringDriverPlateBox(order));' in html
+    i_plate = html.index("card.appendChild(buildDeliveringDriverPlateBox(order))")
+    i_share = html.index("card.appendChild(buildDriverShareBox(order))", i_plate)
+    assert i_plate < i_share
+    assert "delivering-plate-box" in html and "delivering-plate-chip" in html
+    assert ".plate-chip.active" in html
+    # 저장된 3칸 중 비어 있지 않은 번호만 칩으로 표시하고 현재 주문 번호와 일치하면 active
+    assert 'const list = (state.driverPlates || []).map((p) => String(p || "").trim()).filter((p) => !!p);' in html
+    assert 'const isActive = current === plate;' in html
+    assert 'isActive ? " active" : ""' in html
+    assert 'aria-pressed", isActive ? "true" : "false"' in html
+    # 클릭 시 즉시 POST /api/admin/orders/{id}/driver-plate → 카드 갱신 + 토스트
+    assert '"/driver-plate"' in html
+    assert 'JSON.stringify({ driver_plate: plate })' in html
+    assert "저장·안내했어요!" in html
+    assert "🛵 기사오토바이 번호 " in html
+    # 로그인 화면 진입 시 저장된 번호 3칸을 불러온다
+    assert "loadDriverPlates().then((plates) => {" in html
+
+
+# ---------------------------------------------------------------------------
 # 4. 인라인 JS 문법 검사 (esprima)
 # ---------------------------------------------------------------------------
 
