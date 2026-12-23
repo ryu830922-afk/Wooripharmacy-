@@ -519,7 +519,7 @@ def test_admin_has_scheduled_tab_with_count_badge_and_sorting(client):
     # 기존 탭·통계는 그대로
     assert '<button class="tab active" data-filter="all" type="button">전체</button>' in html
     assert '<button class="tab" data-filter="completed" type="button">배달 종료건</button>' in html
-    # 탭 순서: 📅 예약주문건은 💬 손님 실시간 채팅 바로 오른쪽(마지막) — 2026-12-23 연욱님 요청
+    # 탭 순서: 📅 예약주문건은 💬 손님 실시간 채팅 바로 오른쪽, 📦 포장 완료는 📅 예약주문건 바로 오른쪽(마지막) — 2026-12-23 연욱님 요청
     tabs_start = html.index('<div class="tabs" id="tabs"')
     tabs_html = html[tabs_start:html.index("</div>", tabs_start)]
     order = [
@@ -527,17 +527,16 @@ def test_admin_has_scheduled_tab_with_count_badge_and_sorting(client):
         'data-filter="pending"',
         'data-filter="preparing"',
         'data-filter="delivering"',
-        'data-filter="ready_for_pickup"',
         'data-filter="completed"',
         'data-filter="cancelled"',
         'id="chatsTab"',
         'data-filter="scheduled"',
+        'data-filter="ready_for_pickup"',
     ]
     positions = [tabs_html.index(marker) for marker in order]
     assert positions == sorted(positions)
     assert tabs_html.rstrip().endswith(
-        '<button class="tab" data-filter="scheduled" type="button">📅 예약주문건'
-        '<span id="scheduledBadge" class="tab-badge hidden"></span></button>'
+        '<button class="tab" data-filter="ready_for_pickup" type="button">📦 포장 완료</button>'
     )
     # 손님 실시간 채팅 버튼 바로 다음 버튼이 예약주문건(사이에 다른 버튼 없음)
     assert re.search(
@@ -545,6 +544,14 @@ def test_admin_has_scheduled_tab_with_count_badge_and_sorting(client):
         tabs_html,
         flags=re.S,
     )
+    # 예약주문건 버튼 바로 다음 버튼이 📦 포장 완료(사이에 다른 버튼 없음)
+    assert re.search(
+        r'data-filter="scheduled".*?</button>\s*<button class="tab" data-filter="ready_for_pickup"',
+        tabs_html,
+        flags=re.S,
+    )
+    # 탭 줄에는 📦 포장 완료 버튼이 하나만 있다(중복 없음)
+    assert tabs_html.count('data-filter="ready_for_pickup"') == 1
     # 예약주문건 탭: scheduled_for 가 있고 미완료·미취소만, 예약 일시 빠른 순 정렬
     assert "function isActiveScheduledOrder(o) {" in html
     assert 'o.status !== "completed" && o.status !== "cancelled"' in html
