@@ -508,6 +508,27 @@
   .primary-btn:disabled { background: #94a3b8; }
   .primary-btn:active { background: var(--teal-dark); }
   .footer-links { text-align: center; font-size: 11.5px; color: var(--muted); padding: 4px 0 0; }
+  /* ⏱️ 주문 후 3초 주문 취소 유예 — 카운트다운 동안 [주문 취소] 버튼 활성, 3초 뒤 '주문 접수 중…' */
+  .order-countdown {
+    margin-bottom: 8px; padding: 10px 12px 12px; border-radius: 13px;
+    background: var(--red-soft); border: 1.5px solid #fca5a5;
+  }
+  .order-countdown-text { font-size: 14px; font-weight: 800; color: #991b1b; text-align: center; }
+  .order-countdown-track { height: 7px; margin: 8px 0 10px; border-radius: 999px; background: #fecaca; overflow: hidden; }
+  .order-countdown-bar { height: 100%; width: 100%; border-radius: 999px; background: var(--red); transition: width 3000ms linear; }
+  .order-countdown-bar.reset { width: 100%; transition: none; }
+  .order-countdown-bar.shrink { width: 0%; }
+  .order-countdown.sending { background: var(--teal-soft); border-color: #99d5cc; }
+  .order-countdown.sending .order-countdown-text { color: var(--teal-dark); }
+  .order-countdown.sending .order-countdown-track { background: #ccebe5; }
+  .order-countdown.sending .order-countdown-bar { background: var(--teal); }
+  .order-cancel-btn {
+    width: 100%; border: none; border-radius: 12px; padding: 14px; min-height: 50px;
+    font-size: 16px; font-weight: 900; color: #fff; background: var(--red); cursor: pointer;
+    box-shadow: 0 3px 10px rgba(220,38,38,.28);
+  }
+  .order-cancel-btn:active { background: #b91c1c; }
+  .order-cancel-btn:disabled { background: #94a3b8; box-shadow: none; cursor: default; }
 
   /* ---- tracker modal ---- */
   .modal { position: fixed; inset: 0; z-index: 60; background: rgba(15,23,42,.5); display: flex; align-items: center; justify-content: center; padding: 16px; }
@@ -840,6 +861,11 @@
     </form>
   </div>
   <div class="drawer-foot">
+    <div id="orderCountdown" class="order-countdown hidden" role="region" aria-label="주문 접수 취소 유예">
+      <div id="orderCountdownText" class="order-countdown-text" aria-live="polite">잠시 후 주문이 접수됩니다 (3초)</div>
+      <div class="order-countdown-track"><div id="orderCountdownBar" class="order-countdown-bar"></div></div>
+      <button id="orderCancelBtn" class="order-cancel-btn" type="button" aria-label="주문 취소 — 3초 안에 누르면 주문이 접수되지 않습니다">주문 취소 (3)</button>
+    </div>
     <button id="orderSubmit" class="primary-btn" type="button">주문 접수하기</button>
     <div class="footer-links">주문 접수 후 약국 확인 → 준비(포장) → 배달/픽업 완료까지 실시간으로 안내드려요.</div>
   </div>
@@ -1089,6 +1115,10 @@
   const PHOTO_TARGET_CHARS = 560000; // data URL 이 약 400KB 를 넘으면 화질을 낮춰 다시 압축
   // 한국 번호 주문 안내 — 배달기사가 전화 연락이 어려워 채팅창으로 도착 안내를 드린다
   const KOREAN_PHONE_NOTICE_TEXT = "📢 한국 번호는 배달기사가 전화 연락이 어려워 채팅창으로 도착 안내를 드립니다. 도착 후 10분 이상 지연 시 주문이 취소될 수 있으며, 재주문 시 배달료가 추가되오니 알림 소리를 설정해 주세요.";
+  // ⏱️ 주문 후 3초 주문 취소 유예 — [주문 접수하기] → 검증 통과 → 3초 카운트다운 → (취소 안 누르면) POST /api/orders
+  const ORDER_CANCEL_WINDOW_MS = 3000;
+  const ORDER_COUNTDOWN_TEXT = "잠시 후 주문이 접수됩니다";
+  const ORDER_CANCELLED_TOAST = "주문이 취소되었습니다. 장바구니는 그대로 유지돼요.";
 
   const $ = (id) => document.getElementById(id);
   const el = (tag, cls, text) => {
@@ -1134,6 +1164,7 @@
   let sending = false;
   let tracker = { orderId: null, token: null, order: null, timer: null, finishedNotified: new Set() };
   let optionPicker = null;     // 옵션 선택 시트 상태 {product, groups, single[], multi[], note}
+  let orderCountdown = null;   // ⏱️ 3초 주문 취소 유예 상태 { phase: "counting"|"sending", tickTimer, doneTimer, deadline, resolve }
   let chatPhoto = null;        // 채팅 입력창에 첨부한 사진 {dataUrl, mediaType, bytes}
   let orderPhoto = null;       // 주문서(장바구니)에 첨부한 사진 {dataUrl, mediaType, bytes}
   let sessionId = "";          // 손님 세션 ID (localStorage) — /api/chat · 3초 폴링
@@ -3009,6 +3040,7 @@
     }
   }
   function closeDrawer() {
+    cancelOrderCountdown(false);   // ⏱️ 3초 카운트다운 중 주문서를 닫으면 접수 전 취소 · 타이머 정리
     $("drawerBackdrop").classList.add("hidden");
     $("cartDrawer").classList.add("hidden");
     document.body.style.overflow = "";
@@ -3711,7 +3743,102 @@
     });
   });
 
+  // ---- ⏱️ 주문 후 3초 주문 취소 유예 ----
+  // [주문 접수하기] 검증을 통과하면 바로 POST /api/orders 하지 않고 3초 카운트다운([주문 취소] 버튼 활성)을 보여 준다.
+  // 3초 안에 [주문 취소]를 누르면 POST 하지 않고 장바구니·주문서 입력값을 그대로 유지한다.
+  // 3초가 지나면 '주문 접수 중…' 상태로 바꾸고 취소 버튼을 비활성화한 뒤 기존 POST /api/orders 를 보낸다.
+  function stopOrderCountdownTimers(state) {
+    if (!state) return;
+    if (state.tickTimer) { clearInterval(state.tickTimer); state.tickTimer = null; }
+    if (state.doneTimer) { clearTimeout(state.doneTimer); state.doneTimer = null; }
+  }
+
+  function resetOrderCountdownUI() {
+    const box = $("orderCountdown");
+    if (box) { box.classList.add("hidden"); box.classList.remove("sending"); }
+    const text = $("orderCountdownText");
+    if (text) text.textContent = "잠시 후 주문이 접수됩니다 (3초)";
+    const bar = $("orderCountdownBar");
+    if (bar) { bar.classList.add("reset"); bar.classList.remove("shrink"); }
+    const cancelBtn = $("orderCancelBtn");
+    if (cancelBtn) { cancelBtn.disabled = false; cancelBtn.textContent = "주문 취소 (3)"; }
+    const btn = $("orderSubmit");
+    if (btn) {
+      btn.classList.remove("hidden");
+      btn.textContent = "주문 접수하기";
+      btn.disabled = cart.length === 0;
+    }
+  }
+
+  // 카운트다운 중이면 타이머를 정리하고 접수를 취소한다(→ resolve(false)).
+  // [주문 취소] 버튼(notify=true) · 주문서 닫기/페이지 이탈(notify=false).
+  function cancelOrderCountdown(notify) {
+    const state = orderCountdown;
+    if (!state || state.phase !== "counting") return false;
+    stopOrderCountdownTimers(state);
+    state.phase = "cancelled";
+    orderCountdown = null;
+    resetOrderCountdownUI();
+    if (state.resolve) state.resolve(false);
+    if (notify) toast(ORDER_CANCELLED_TOAST);
+    return true;
+  }
+
+  // 3초가 지나면 true, 3초 안에 [주문 취소]를 누르면 false 로 resolve 되는 Promise.
+  function startOrderCountdown() {
+    if (orderCountdown) return Promise.resolve(false);   // 이미 카운트다운·접수 진행 중이면 중복 무시
+    return new Promise((resolve) => {
+      const totalMs = ORDER_CANCEL_WINDOW_MS;
+      const totalSec = Math.ceil(totalMs / 1000);
+      const box = $("orderCountdown");
+      const text = $("orderCountdownText");
+      const bar = $("orderCountdownBar");
+      const cancelBtn = $("orderCancelBtn");
+      const submitBtn = $("orderSubmit");
+      const state = { phase: "counting", tickTimer: null, doneTimer: null, deadline: Date.now() + totalMs, resolve };
+      orderCountdown = state;
+
+      // 원래 [주문 접수하기] 버튼은 카운트다운 동안 비활성화(중복 제출 방지)하고 숨겨 [주문 취소] 버튼을 크게 보여 준다.
+      if (submitBtn) { submitBtn.disabled = true; submitBtn.classList.add("hidden"); }
+      if (box) { box.classList.remove("hidden"); box.classList.remove("sending"); }
+      if (text) text.textContent = ORDER_COUNTDOWN_TEXT + " (" + totalSec + "초)";
+      if (cancelBtn) { cancelBtn.disabled = false; cancelBtn.textContent = "주문 취소 (" + totalSec + ")"; }
+      if (bar) {
+        bar.classList.add("reset");
+        bar.classList.remove("shrink");
+        void bar.offsetWidth;          // 100% 폭을 먼저 반영한 뒤
+        bar.classList.remove("reset"); // CSS transition 으로 3초 동안 0% 까지 부드럽게 줄어든다
+        bar.classList.add("shrink");
+      }
+
+      state.tickTimer = setInterval(() => {
+        if (orderCountdown !== state || state.phase !== "counting") return;
+        const secs = Math.max(1, Math.ceil((state.deadline - Date.now()) / 1000));
+        if (cancelBtn) cancelBtn.textContent = "주문 취소 (" + secs + ")";
+        if (text) text.textContent = ORDER_COUNTDOWN_TEXT + " (" + secs + "초)";
+      }, 100);
+      state.doneTimer = setTimeout(() => {
+        if (orderCountdown !== state || state.phase !== "counting") return;
+        stopOrderCountdownTimers(state);
+        state.phase = "sending";
+        // 3초 경과 → '주문 접수 중…' 상태로 바꾸고 취소 버튼을 비활성화(전송 직전 중복 취소·전송 방지)
+        if (box) box.classList.add("sending");
+        if (text) text.textContent = "주문 접수 중…";
+        if (cancelBtn) cancelBtn.disabled = true;
+        if (bar) { bar.classList.add("reset"); bar.classList.remove("shrink"); }
+        resolve(true);
+      }, totalMs);
+    });
+  }
+
+  function finishOrderCountdownUI() {
+    if (orderCountdown) stopOrderCountdownTimers(orderCountdown);
+    orderCountdown = null;
+    resetOrderCountdownUI();
+  }
+
   async function submitOrder() {
+    if (orderCountdown) return;   // ⏱️ 3초 카운트다운·접수 진행 중에는 중복 제출을 무시한다
     showFormError("");
     if (shopOpen === false) { showFormError(CLOSED_HOURS_ORDER_MESSAGE); return; }
     if (!cart.length) { showFormError("장바구니가 비어 있어요. 상품을 먼저 담아주세요."); return; }
@@ -3811,6 +3938,12 @@
     Object.assign(payload, deliveryFields);
     if (orderPhoto) payload.photo_data_url = orderPhoto.dataUrl;
 
+    // ⏱️ 주문 후 3초 주문 취소 유예 — 모든 검증·배달비 계산이 끝난 뒤에만 카운트다운을 시작한다.
+    //    3초 안에 [주문 취소]를 누르면(또는 주문서를 닫으면) POST /api/orders 를 보내지 않고 여기서 끝난다.
+    //    장바구니·주문서 입력값은 그대로라서 손님이 바로 수정 후 다시 주문할 수 있다.
+    const proceed = await startOrderCountdown();
+    if (!proceed) return;
+
     const btn = $("orderSubmit");
     btn.disabled = true;
     btn.textContent = "접수 중…";
@@ -3846,6 +3979,10 @@
       clearOrderPhoto();
       closeDrawer();
       toast("주문이 접수되었어요 · " + data.order_id);
+      // ✅ 3초 유예 후 주문이 실제 접수됐음을 채팅창에 명확히 안내한다.
+      const receivedText = "✅ 주문접수되었습니다. · 주문번호 " + data.order_id;
+      addMessage("assistant", receivedText);
+      history.push({ role: "assistant", content: receivedText });
       // 💳 계좌이체 주문 자동 안내 — 서버가 채팅 세션에 저장한 메시지(chat_notice)를 즉시 말풍선으로 보여 준다.
       if (data.chat_notice && data.chat_notice.text) {
         if (!(typeof data.chat_notice.id === "number" && renderedIds.has(data.chat_notice.id))) {
@@ -3871,6 +4008,7 @@
     } catch (err) {
       showFormError("네트워크 연결이 원활하지 않아요. 다시 시도해 주세요.");
     } finally {
+      finishOrderCountdownUI();
       btn.disabled = cart.length === 0;
       btn.textContent = "주문 접수하기";
     }
@@ -4249,6 +4387,11 @@
   $("drawerClose").addEventListener("click", closeDrawer);
   $("drawerBackdrop").addEventListener("click", closeDrawer);
   $("orderSubmit").addEventListener("click", submitOrder);
+  // ⏱️ 3초 카운트다운 중 [주문 취소] 버튼 — 접수하지 않고 장바구니 유지 안내
+  $("orderCancelBtn").addEventListener("click", () => { cancelOrderCountdown(true); });
+  // ⏱️ 카운트다운 중 페이지를 떠나면 타이머를 안전하게 정리한다(접수 전이므로 취소).
+  window.addEventListener("beforeunload", () => { cancelOrderCountdown(false); });
+  window.addEventListener("pagehide", () => { cancelOrderCountdown(false); });
   $("trRefresh").addEventListener("click", () => { pollOrder(); });
   $("trClose").addEventListener("click", () => stopTracker(true));
   $("optClose").addEventListener("click", closeOptionPicker);

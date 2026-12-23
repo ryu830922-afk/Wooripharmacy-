@@ -656,3 +656,135 @@ def test_chat_assistant_bubble_menu_button_text_is_clickable(client):
     open_menu = html[html.index("function openMenu() {"):html.index("function closeMenu() {")]
     assert "hideMenuHint();" in open_menu
 
+
+def test_chat_order_countdown_ui_and_3s_timer(client):
+    """/chat 주문서 — [주문 접수하기] 후 3초 주문 취소 유예 카운트다운 UI + 3000ms 타이머."""
+    html = client.get("/chat").text
+    # 카운트다운 UI 요소 — 원래 [주문 접수하기] 버튼보다 먼저 놓인 숨김 패널
+    assert 'id="orderCountdown"' in html
+    assert 'id="orderCountdownText"' in html
+    assert 'id="orderCountdownBar"' in html
+    assert 'id="orderCancelBtn"' in html
+    assert html.index('id="orderCountdown"') < html.index('id="orderSubmit"')
+    assert "잠시 후 주문이 접수됩니다 (3초)" in html
+    assert ">주문 취소 (3)</button>" in html
+    # 빨간색 취소 버튼 + 3초 동안 부드럽게 줄어드는 진행 바
+    countdown_css = html[html.index("/* ⏱️ 주문 후 3초 주문 취소 유예"):html.index("/* ---- tracker modal ---- */")]
+    assert ".order-countdown {" in countdown_css
+    assert ".order-countdown-bar { height: 100%; width: 100%; border-radius: 999px; background: var(--red); transition: width 3000ms linear; }" in countdown_css
+    assert ".order-countdown-bar.shrink { width: 0%; }" in countdown_css
+    assert ".order-cancel-btn {" in countdown_css
+    assert "background: var(--red);" in countdown_css
+    assert ".order-cancel-btn:disabled { background: #94a3b8; box-shadow: none; cursor: default; }" in countdown_css
+    assert ".order-countdown.sending .order-countdown-text { color: var(--teal-dark); }" in countdown_css
+
+    # 타이머 상수·상태
+    assert "const ORDER_CANCEL_WINDOW_MS = 3000;" in html
+    assert 'const ORDER_COUNTDOWN_TEXT = "잠시 후 주문이 접수됩니다";' in html
+    assert 'const ORDER_CANCELLED_TOAST = "주문이 취소되었습니다. 장바구니는 그대로 유지돼요.";' in html
+    assert "let orderCountdown = null;" in html
+
+    # 카운트다운 도우미 함수 — submitOrder 앞에 정의, 이 안에서는 API 호출하지 않는다
+    block_start = html.index("// ---- ⏱️ 주문 후 3초 주문 취소 유예 ----")
+    block_end = html.index("async function submitOrder()", block_start)
+    block = html[block_start:block_end]
+    assert "function stopOrderCountdownTimers(state)" in block
+    assert "function resetOrderCountdownUI()" in block
+    assert "function cancelOrderCountdown(notify)" in block
+    assert "function startOrderCountdown()" in block
+    assert "function finishOrderCountdownUI()" in block
+    assert "fetch(" not in block          # 카운트다운·취소 도우미는 API 를 호출하지 않는다
+    assert "cart = []" not in block        # 취소해도 장바구니를 비우지 않는다
+    assert "fName" not in block and "fPhone" not in block and "fAddress" not in block
+    # 3000ms 타이머 · 100ms 마다 남은 초 갱신(3 → 2 → 1) · 진행 바 transition
+    assert "const totalMs = ORDER_CANCEL_WINDOW_MS;" in block
+    assert "state.doneTimer = setTimeout(() => {" in block
+    assert "}, totalMs);" in block
+    assert "state.tickTimer = setInterval(() => {" in block
+    assert "}, 100);" in block
+    assert 'const secs = Math.max(1, Math.ceil((state.deadline - Date.now()) / 1000));' in block
+    assert 'if (cancelBtn) cancelBtn.textContent = "주문 취소 (" + secs + ")";' in block
+    assert 'if (cancelBtn) { cancelBtn.disabled = false; cancelBtn.textContent = "주문 취소 (" + totalSec + ")"; }' in block
+    assert 'bar.classList.add("shrink");' in block
+    assert 'void bar.offsetWidth;' in block
+    # 카운트다운 동안 원래 제출 버튼 비활성화(중복 제출 방지)
+    assert 'if (submitBtn) { submitBtn.disabled = true; submitBtn.classList.add("hidden"); }' in block
+    # 3초 경과 → '주문 접수 중…' 상태로 바꾸고 취소 버튼 비활성화 후 resolve(true)
+    assert 'if (text) text.textContent = "주문 접수 중…";' in block
+    assert 'if (cancelBtn) cancelBtn.disabled = true;' in block
+    assert block.index('if (cancelBtn) cancelBtn.disabled = true;') < block.index("resolve(true);")
+    # 취소 → 타이머 정리 · UI 복원 · resolve(false) · 안내 토스트
+    assert "if (state.tickTimer) { clearInterval(state.tickTimer); state.tickTimer = null; }" in block
+    assert "if (state.doneTimer) { clearTimeout(state.doneTimer); state.doneTimer = null; }" in block
+    cancel_fn = block[block.index("function cancelOrderCountdown(notify) {"):block.index("// 3초가 지나면 true")]
+    assert 'if (!state || state.phase !== "counting") return false;' in cancel_fn
+    assert "stopOrderCountdownTimers(state);" in cancel_fn
+    assert "resetOrderCountdownUI();" in cancel_fn
+    assert "if (state.resolve) state.resolve(false);" in cancel_fn
+    assert "if (notify) toast(ORDER_CANCELLED_TOAST);" in cancel_fn
+    # resetOrderCountdownUI — 패널 숨김 · 원래 [주문 접수하기] 버튼 복원(장바구니 개수에 따라 활성)
+    reset_fn = block[block.index("function resetOrderCountdownUI() {"):block.index("// 카운트다운 중이면")]
+    assert 'box.classList.add("hidden");' in reset_fn
+    assert 'btn.textContent = "주문 접수하기";' in reset_fn
+    assert "btn.disabled = cart.length === 0;" in reset_fn
+
+    # [주문 취소] 버튼 클릭 → cancelOrderCountdown(true) · 페이지 이탈/닫기 시 타이머 정리
+    assert '$("orderCancelBtn").addEventListener("click", () => { cancelOrderCountdown(true); });' in html
+    assert 'window.addEventListener("beforeunload", () => { cancelOrderCountdown(false); });' in html
+    assert 'window.addEventListener("pagehide", () => { cancelOrderCountdown(false); });' in html
+    close_fn = html[html.index("function closeDrawer() {"):html.index("// ---- 배달비 자동 계산", html.index("function closeDrawer() {"))]
+    assert "cancelOrderCountdown(false);" in close_fn
+    assert '$("cartDrawer").classList.add("hidden");' in close_fn
+
+
+def test_chat_order_countdown_after_validation_and_before_fetch(client):
+    """/chat submitOrder — 검증 통과 후 3초 카운트다운 → 취소 시 POST 안 함·장바구니 유지, 경과 시에만 POST + '주문접수되었습니다.' 안내."""
+    html = client.get("/chat").text
+    submit_start = html.index("async function submitOrder()")
+    submit_end = html.index("// ---- order tracker ----", submit_start)
+    submit = html[submit_start:submit_end]
+
+    # 중복 제출 방지 — 카운트다운·접수 진행 중이면 바로 무시
+    assert submit.index("if (orderCountdown) return;") < submit.index("showFormError(\"\");")
+    # 기존 필수 입력 검증이 카운트다운보다 먼저 실행된다
+    countdown_at = submit.index("const proceed = await startOrderCountdown();")
+    for check in [
+        "if (shopOpen === false) { showFormError(CLOSED_HOURS_ORDER_MESSAGE); return; }",
+        'if (!cart.length) { showFormError("장바구니가 비어 있어요. 상품을 먼저 담아주세요."); return; }',
+        "if (!pickup && subtotal < minOrder) {",
+        'if (!name) { showFormError("주문자 이름을 입력해 주세요."); $("fName").focus(); return; }',
+        'if (!phone || phone.replace(/\\D/g, "").length < 8) {',
+        '맡겨주세요를 선택하셨어요. 방·호실을 꼭 입력해 주세요.',
+        'if (!visitDate || !visitTime) {',
+        '} else if (address.length < 5) { showFormError("배달 주소를 자세히 입력해 주세요. (동·호수까지)"); $("fAddress").focus(); return; }',
+        "await requestFeeByAddress(address, { silent: true });",
+    ]:
+        assert check in submit, check
+        assert submit.index(check) < countdown_at, check
+
+    # 카운트다운은 한 번만, 취소하면 POST 전에 끝난다(장바구니·입력값 유지)
+    assert submit.count("await startOrderCountdown()") == 1
+    assert "const proceed = await startOrderCountdown();\n    if (!proceed) return;" in submit
+    fetch_at = submit.index('fetch("/api/orders"')
+    assert submit.count('fetch("/api/orders"') == 1
+    assert countdown_at < submit.index("if (!proceed) return;") < fetch_at
+    # 취소 경로(if (!proceed) return;)에는 장바구니·주문서 입력값을 비우는 코드가 없다
+    cancel_path = submit[submit.index("if (!proceed) return;") + len("if (!proceed) return;"):fetch_at]
+    assert "cart = []" not in cancel_path
+    assert 'clearOrderPhoto' not in cancel_path
+    assert '"fNote").value = ""' not in cancel_path
+    assert 'closeDrawer();' not in cancel_path
+    # 장바구니 비우기·입력 초기화는 성공 응답 뒤에만
+    assert fetch_at < submit.index("cart = [];")
+    assert '"✅ 주문접수되었습니다. · 주문번호 " + data.order_id' in submit
+    assert submit.index('"✅ 주문접수되었습니다.') > fetch_at
+    assert submit.index('"✅ 주문접수되었습니다.') < submit.index("startTracker(data.order_id")
+    # 실패 시에도 장바구니 유지 · finally 에서 카운트다운 UI 정리
+    assert 'showFormError(msg);\n        return;' in submit
+    assert "finishOrderCountdownUI();" in submit
+    assert submit.index("finishOrderCountdownUI();") > submit.index("finally {")
+    # 기존 기능 유지 — 계좌이체 안내(chat_notice)·한국번호 안내·포장 안내·주문번호 토스트
+    assert 'toast("주문이 접수되었어요 · " + data.order_id);' in submit
+    assert "if (data.chat_notice && data.chat_notice.text) {" in submit
+    assert 'addMessage("assistant", KOREAN_PHONE_NOTICE_TEXT);' in submit
+    assert "🛍️ 포장·방문예약 주문이 접수되었어요 · " in submit
