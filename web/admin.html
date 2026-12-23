@@ -418,6 +418,31 @@
     font-size: 12.5px; font-weight: 800; color: #b91c1c; background: #fef2f2;
     border: 1px solid #fca5a5; border-radius: 10px; padding: 7px 10px; line-height: 1.4;
   }
+  /* 🔁 재주문 손님 이전 주문내역 버튼 · 모달 */
+  .prev-orders-btn {
+    display: inline-flex; align-items: center; gap: 5px; align-self: flex-start;
+    border: 1px solid #93c5fd; background: #eff6ff; color: #1d4ed8;
+    border-radius: 999px; padding: 7px 12px; font-size: 13px; font-weight: 800; line-height: 1.3;
+  }
+  .prev-orders-btn:active { transform: scale(.98); }
+  .search-row { display: flex; gap: 6px; }
+  .search-row .bm-input { flex: 1 1 auto; min-width: 0; }
+  .search-row .act { flex: 0 0 auto; padding: 10px 14px; border-radius: 11px; }
+  .prev-order-customer { margin-top: 4px; font-size: 13px; font-weight: 800; color: #0f172a; }
+  .prev-order { border: 1px solid var(--line); border-radius: 12px; padding: 10px 11px; margin-top: 8px; background: #f8fafc; }
+  .prev-order-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .prev-order-id { font-size: 13.5px; font-weight: 800; }
+  .prev-order-time { margin-left: auto; font-size: 11.5px; color: var(--muted); }
+  .prev-order-meta { margin-top: 4px; font-size: 12.5px; color: #334155; font-weight: 700; word-break: break-word; }
+  .prev-order-addr { margin-top: 3px; font-size: 12.5px; color: #334155; word-break: break-word; }
+  .prev-order-items { margin-top: 7px; display: flex; flex-direction: column; gap: 5px; }
+  .prev-item { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 6px 8px; border-radius: 9px; background: #fff; border: 1px solid var(--line); }
+  .prev-item-name { font-size: 13px; font-weight: 800; }
+  .prev-item-opt { flex: 1 1 100%; font-size: 12px; color: var(--muted); word-break: break-word; }
+  .prev-item-price { margin-left: auto; font-size: 12.5px; font-weight: 800; color: var(--teal-dark); }
+  .prev-order-sums { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin-top: 7px; font-size: 12.5px; }
+  .prev-order-sums strong { font-size: 14px; }
+  .prev-empty { font-size: 13px; color: var(--muted); padding: 14px 4px; text-align: center; }
 </style>
 </head>
 <body>
@@ -453,6 +478,7 @@
       <button id="settingsBtn" class="ctrl-btn" type="button" aria-pressed="false">⚙️ AI 답변 설정</button>
       <button id="zonesBtn" class="ctrl-btn" type="button" aria-pressed="false">🗺️ 배달 구역 설정</button>
       <button id="blockedBtn" class="ctrl-btn" type="button" aria-pressed="false">🚫 주문 차단 리스트<span id="blockedBtnBadge" class="ctrl-badge hidden">0</span></button>
+      <button id="orderSearchBtn" class="ctrl-btn" type="button" aria-pressed="false">🔍 주문 내역 검색</button>
       <button id="refreshBtn" class="ctrl-btn" type="button">↻ 새로고침</button>
       <button id="logoutBtn" class="ctrl-btn muted" type="button">로그아웃</button>
     </div>
@@ -643,6 +669,41 @@
 <div id="photoModal" class="photo-modal hidden" role="dialog" aria-modal="true" aria-label="주문 첨부 사진 크게 보기">
   <img id="photoModalImg" alt="주문 첨부 사진">
   <button id="photoModalClose" class="photo-close" type="button" aria-label="사진 닫기">✕</button>
+</div>
+
+<!-- 🔁 재주문 손님 이전 주문내역 모달 -->
+<div id="previousOrdersModal" class="bm-modal hidden" role="dialog" aria-modal="true" aria-labelledby="previousOrdersTitle">
+  <div class="bm-card wide">
+    <div class="bm-head-row">
+      <h2 id="previousOrdersTitle">🔁 이전 주문내역</h2>
+      <button id="previousOrdersClose" class="bm-close-x" type="button" aria-label="이전 주문내역 닫기">✕</button>
+    </div>
+    <div id="previousOrdersSub" class="bm-sub"></div>
+    <div id="previousOrdersList"></div>
+    <div class="bm-actions">
+      <button id="previousOrdersCloseBtn" class="act bm-close" type="button">닫기</button>
+    </div>
+  </div>
+</div>
+
+<!-- 🔍 주문 내역 검색 모달 — 손님 이름 또는 전화번호로 이전 주문내역 찾기 -->
+<div id="orderSearchModal" class="bm-modal hidden" role="dialog" aria-modal="true" aria-labelledby="orderSearchTitle">
+  <div class="bm-card wide">
+    <div class="bm-head-row">
+      <h2 id="orderSearchTitle">🔍 주문 내역 검색</h2>
+      <button id="orderSearchClose" class="bm-close-x" type="button" aria-label="주문 내역 검색 닫기">✕</button>
+    </div>
+    <div class="bm-sub">손님 <b>이름</b> 또는 <b>전화번호</b>(일부 숫자도 가능)로 모든 상태의 이전 주문을 찾습니다.</div>
+    <div class="search-row">
+      <input id="orderSearchInput" class="bm-input" type="search" maxlength="60" placeholder="예: 홍길동 또는 090 123 4567" autocomplete="off">
+      <button id="orderSearchSubmit" class="act primary" type="button">검색</button>
+    </div>
+    <div id="orderSearchSub" class="bm-sub" style="margin-top:8px"></div>
+    <div id="orderSearchList"></div>
+    <div class="bm-actions">
+      <button id="orderSearchCloseBtn" class="act bm-close" type="button">닫기</button>
+    </div>
+  </div>
 </div>
 
 <!-- 🚫 주문 취소 사유 선택 모달 -->
@@ -947,7 +1008,10 @@
     // 🚫 주문 취소 사유 모달 · 주문 차단 모달 · 차단 리스트
     cancelModal: { orderId: "", saving: false, reason: "" },
     blockModal: { orderId: "", name: "", phone: "", reason: "", saving: false },
-    blocked: { open: false, items: [], loading: false, adding: false, editingId: null, editReason: "" }
+    blocked: { open: false, items: [], loading: false, adding: false, editingId: null, editReason: "" },
+    // 🔁 재주문 손님 이전 주문내역 모달 · 🔍 주문 내역 검색 모달
+    previousOrders: { open: false, orderId: "", loading: false },
+    orderSearch: { open: false, query: "", loading: false, searched: false }
   };
 
   // 전화번호 비교 키 — DB(orders.normalize_phone_key)와 같은 규칙(숫자만 · 베트남 +84/84 → 0)
@@ -2587,6 +2651,17 @@
     head.appendChild(el("span", "otime", shortTime(order.created_at) + " · " + relativeTime(order.created_at)));
     card.appendChild(head);
 
+    // 🔁 재주문 손님 — 같은 이름·전화번호로 먼저 주문한 내역이 있으면 카드에 버튼을 보여 주고, 누르면 그 내역만 모달로 본다
+    const prevCount = Number(order.previous_order_count || 0);
+    if (prevCount > 0) {
+      const prevBtn = el("button", "prev-orders-btn", "🔁 이전 주문내역이 있습니다 (" + prevCount + "건)");
+      prevBtn.type = "button";
+      prevBtn.dataset.orderId = order.order_id;
+      prevBtn.title = "같은 이름·전화번호로 이전에 주문한 내역만 봅니다";
+      prevBtn.addEventListener("click", () => openPreviousOrders(order));
+      card.appendChild(prevBtn);
+    }
+
     // 🚨 기사 도착 후 5분 동안 손님 응답이 없으면 카드에 빨간 경고 박스
     if (arrivalUnanswered) {
       const arrivedHHMM = String(order.driver_arrived_at || "").replace("T", " ").slice(11, 16);
@@ -3405,6 +3480,148 @@
     }
   }
 
+  // ---- 🔁 재주문 손님 이전 주문내역 모달 ----
+  async function openPreviousOrders(order) {
+    const modal = $("previousOrdersModal");
+    if (!modal || !order || !order.order_id) return;
+    const orderId = order.order_id;
+    state.previousOrders = { open: true, orderId: orderId, loading: true };
+    $("previousOrdersTitle").textContent = "🔁 이전 주문내역";
+    $("previousOrdersSub").textContent = (order.customer_name || "-") + " · " + (order.phone || "-") + " · 불러오는 중…";
+    $("previousOrdersList").innerHTML = "";
+    modal.classList.remove("hidden");
+    const res = await api("/api/admin/orders/" + encodeURIComponent(orderId) + "/previous");
+    if (res.status === 401) { showLogin("세션이 만료되었습니다. 다시 로그인해 주세요."); return; }
+    if (!state.previousOrders.open || state.previousOrders.orderId !== orderId) return;
+    state.previousOrders.loading = false;
+    if (res.status === 200 && res.data && res.data.ok) {
+      const rows = Array.isArray(res.data.previous_orders) ? res.data.previous_orders : [];
+      renderPreviousOrders(order, rows);
+    } else {
+      $("previousOrdersSub").textContent = (order.customer_name || "-") + " · " + (order.phone || "-");
+      $("previousOrdersList").appendChild(el("div", "prev-empty", (res.data && res.data.error) || "이전 주문내역을 불러오지 못했어요. 잠시 후 다시 시도해 주세요."));
+    }
+  }
+
+  function closePreviousOrders() {
+    state.previousOrders = { open: false, orderId: "", loading: false };
+    const modal = $("previousOrdersModal");
+    if (modal) modal.classList.add("hidden");
+  }
+
+  // 🔁 /previous 요약과 🔍 /search 전체 주문 둘 다 같은 카드로 그린다 (필드 이름만 다름)
+  function buildHistoryOrderCard(raw, showCustomer) {
+    const box = el("div", "prev-order");
+    const top = el("div", "prev-order-head");
+    top.appendChild(el("span", "prev-order-id", raw.order_id || "-"));
+    const st = raw.status || "";
+    top.appendChild(el("span", "pill " + st, raw.status_label || orderStatusLabel(raw, st)));
+    top.appendChild(el("span", "prev-order-time", shortTime(raw.created_at) + " · " + relativeTime(raw.created_at)));
+    box.appendChild(top);
+    if (showCustomer) {
+      const name = raw.customer_name || "-";
+      const phone = raw.phone || "-";
+      box.appendChild(el("div", "prev-order-customer", "👤 " + name + " · 📞 " + phone));
+    }
+    const created = String(raw.created_at || "").replace("T", " ").slice(0, 16);
+    const kind = raw.fulfillment_type_label || raw.order_type_label || (raw.order_type === "pickup" ? "🛍️ 포장·방문예약" : "배달");
+    const payment = raw.payment_label || raw.payment_method || "-";
+    box.appendChild(el("div", "prev-order-meta", "🕒 " + (created || "-") + " · " + kind + " · " + payment));
+    const addrText = String(raw.address || "").trim();
+    if (addrText) box.appendChild(el("div", "prev-order-addr", "📍 " + addrText));
+    const handoff = handoffLabel(raw);
+    if (handoff) box.appendChild(el("div", "prev-order-addr", (raw.handoff_type === "leave_at_door" ? "📦 수령: " : "🏠 수령: ") + handoff));
+    if (raw.order_type === "pickup" && raw.visit_time) {
+      box.appendChild(el("div", "prev-order-addr", "🕒 방문 예정: " + formatVisitTime(raw.visit_time)));
+    }
+    const noteBody = stripHandoffNotePrefix(raw.note);
+    if (noteBody) box.appendChild(el("div", "prev-order-addr", "📝 요청 메모: " + noteBody));
+    const itemsBox = el("div", "prev-order-items");
+    (raw.items || []).forEach((it) => {
+      const row = el("div", "prev-item");
+      row.appendChild(el("span", "prev-item-name", (it.name || "상품") + " ×" + (it.qty || 1)));
+      const lineTotal = it.line_total_vnd !== undefined ? it.line_total_vnd : Number(it.price_vnd || 0) * Number(it.qty || 0);
+      row.appendChild(el("span", "prev-item-price", fmtVnd(lineTotal)));
+      const optGroups = Array.isArray(it.selected_options) ? it.selected_options : [];
+      optGroups.forEach((g) => {
+        const names = (g.options || []).map((o) => {
+          const extra = Number(o.extra_vnd || 0);
+          return (o.name || "") + (extra > 0 ? " (+" + fmtVnd(extra) + ")" : "");
+        }).join(", ");
+        row.appendChild(el("span", "prev-item-opt", "· " + (g.group || "옵션") + ": " + names));
+      });
+      if (!optGroups.length && it.options_text) row.appendChild(el("span", "prev-item-opt", "· 옵션: " + it.options_text));
+      if (it.option_note) row.appendChild(el("span", "prev-item-opt", "· 메모: " + it.option_note));
+      itemsBox.appendChild(row);
+    });
+    box.appendChild(itemsBox);
+    const subtotal = raw.subtotal !== undefined ? raw.subtotal : raw.subtotal_vnd;
+    const deliveryFee = raw.delivery_fee !== undefined ? raw.delivery_fee : raw.delivery_fee_vnd;
+    const total = raw.total !== undefined ? raw.total : raw.total_vnd;
+    const sums = el("div", "prev-order-sums");
+    sums.appendChild(el("span", null, "상품 " + fmtVnd(subtotal)));
+    sums.appendChild(el("span", null, "배달비 " + fmtVnd(deliveryFee)));
+    sums.appendChild(el("strong", null, "총 " + fmtVnd(total)));
+    box.appendChild(sums);
+    return box;
+  }
+
+  function renderPreviousOrders(order, rows) {
+    const sub = $("previousOrdersSub");
+    const list = $("previousOrdersList");
+    list.innerHTML = "";
+    sub.textContent = (order.customer_name || "-") + " · " + (order.phone || "-") + " · 이전 주문 " + rows.length + "건 (현재 주문 " + order.order_id + " 제외)";
+    if (!rows.length) {
+      list.appendChild(el("div", "prev-empty", "이전 주문내역이 없습니다."));
+      return;
+    }
+    rows.forEach((prev) => list.appendChild(buildHistoryOrderCard(prev, false)));
+  }
+
+  // ---- 🔍 주문 내역 검색 모달 — 손님 이름 또는 전화번호(일부 숫자 포함)로 모든 상태의 주문을 찾는다 ----
+  function openOrderSearch() {
+    const modal = $("orderSearchModal");
+    if (!modal) return;
+    state.orderSearch = { open: true, query: "", loading: false, searched: false };
+    $("orderSearchInput").value = "";
+    $("orderSearchSub").textContent = "";
+    $("orderSearchList").innerHTML = "";
+    modal.classList.remove("hidden");
+    setTimeout(() => { try { $("orderSearchInput").focus(); } catch (e) { /* ignore */ } }, 80);
+  }
+
+  function closeOrderSearch() {
+    state.orderSearch = { open: false, query: "", loading: false, searched: false };
+    const modal = $("orderSearchModal");
+    if (modal) modal.classList.add("hidden");
+  }
+
+  async function submitOrderSearch() {
+    const input = $("orderSearchInput");
+    const q = String((input && input.value) || "").trim();
+    const sub = $("orderSearchSub");
+    const list = $("orderSearchList");
+    if (!q) { sub.textContent = "손님 이름 또는 전화번호를 입력해 주세요."; list.innerHTML = ""; return; }
+    state.orderSearch.loading = true;
+    state.orderSearch.query = q;
+    sub.textContent = "검색 중…";
+    list.innerHTML = "";
+    const res = await api("/api/admin/orders/search?q=" + encodeURIComponent(q));
+    if (res.status === 401) { showLogin("세션이 만료되었습니다. 다시 로그인해 주세요."); return; }
+    if (!state.orderSearch.open) return;
+    state.orderSearch.loading = false;
+    state.orderSearch.searched = true;
+    if (res.status === 200 && res.data && res.data.ok) {
+      const rows = Array.isArray(res.data.orders) ? res.data.orders : [];
+      sub.textContent = "‘" + q + "’ 검색 결과 " + rows.length + "건 (최신순" + (rows.length >= 100 ? " · 최대 100건" : "") + ")";
+      if (!rows.length) { list.appendChild(el("div", "prev-empty", "일치하는 주문내역이 없습니다.")); return; }
+      rows.forEach((o) => list.appendChild(buildHistoryOrderCard(o, true)));
+    } else {
+      sub.textContent = "‘" + q + "’ 검색하지 못했어요.";
+      list.appendChild(el("div", "prev-empty", (res.data && res.data.error) || "잠시 후 다시 시도해 주세요."));
+    }
+  }
+
   function safePhotoUrl(value) {
     const url = String(value || "").trim();
     return /^data:image\/(jpeg|png|webp|gif);base64,/i.test(url) ? url : "";
@@ -3436,9 +3653,22 @@
   $("blockAddBtn").addEventListener("click", addBlockedFromForm);
   $("photoModalClose").addEventListener("click", closePhotoModal);
   $("photoModal").addEventListener("click", (ev) => { if (ev.target === $("photoModal")) closePhotoModal(); });
+  $("previousOrdersClose").addEventListener("click", closePreviousOrders);
+  $("previousOrdersCloseBtn").addEventListener("click", closePreviousOrders);
+  $("previousOrdersModal").addEventListener("click", (ev) => { if (ev.target === $("previousOrdersModal")) closePreviousOrders(); });
+  $("orderSearchBtn").addEventListener("click", openOrderSearch);
+  $("orderSearchClose").addEventListener("click", closeOrderSearch);
+  $("orderSearchCloseBtn").addEventListener("click", closeOrderSearch);
+  $("orderSearchModal").addEventListener("click", (ev) => { if (ev.target === $("orderSearchModal")) closeOrderSearch(); });
+  $("orderSearchSubmit").addEventListener("click", submitOrderSearch);
+  $("orderSearchInput").addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" && !ev.isComposing) { ev.preventDefault(); submitOrderSearch(); }
+  });
   document.addEventListener("keydown", (ev) => {
     if (ev.key !== "Escape") return;
     if (!$("photoModal").classList.contains("hidden")) closePhotoModal();
+    else if (!$("orderSearchModal").classList.contains("hidden")) closeOrderSearch();
+    else if (!$("previousOrdersModal").classList.contains("hidden")) closePreviousOrders();
     else if (!$("cancelModal").classList.contains("hidden")) closeCancelModal();
     else if (!$("blockModal").classList.contains("hidden")) closeBlockModal();
     else if (!$("blockedModal").classList.contains("hidden")) closeBlockedModal();

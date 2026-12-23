@@ -330,6 +330,26 @@ def normalize_phone_key(value: Any) -> str:
     return digits
 
 
+def normalize_name(value: Any) -> str:
+    """이름 비교 키 — 앞뒤 공백 제거 + 연속 공백 1칸 축소 + 소문자(casefold).
+
+    예: '  Kim  MinSu ' → 'kim minsu', '홍  길동' → '홍 길동'. 비어 있으면 ''.
+    """
+    return re.sub(r"\s+", " ", str(value or "").strip()).casefold()
+
+
+def customer_identity_key(name: Any, phone: Any) -> tuple[str, str]:
+    """🔁 재주문 손님 매칭 키 — (정규화 이름, 정규화 전화번호).
+
+    이름·전화번호 둘 다 있어야 매칭한다. 하나라도 비어 있으면 ('', '') → 매칭 안 한다.
+    """
+    name_key = normalize_name(name)
+    phone_key = normalize_phone_key(phone)
+    if not name_key or not phone_key:
+        return ("", "")
+    return (name_key, phone_key)
+
+
 def arrival_answer_state(
     driver_arrived_at: Any,
     customer_arrival_ack_at: Any,
@@ -1734,6 +1754,104 @@ class OrderStore:
                     if done_at is not None and done_at >= cutoff:
                         recent_completed = (self._row_to_order(conn, row, now=now), str(row["token"]))
             return active or recent_completed
+
+    def previous_orders_for(self, order_id: str, *, now: datetime | None = None) -> list[dict]:
+        """🔁 재주문 손님의 이전 주문 목록 — 이 주문보다 먼저 접수된 같은 손님 주문만, 최신순.
+
+        - 같은 손님 기준: 이름(normalize_name)과 전화번호(normalize_phone_key)가 **둘 다** 같은 주문.
+        - 자기 자신과 이 주문보다 나중에 접수된 주문은 제외한다.
+        - 없는 주문이면 OrderError(404 not_found).
+        """
+        order_id = str(order_id or "").strip()
+        with self._lock:
+            conn = self._db()
+            row = conn.execute(
+                "SELECT seq, customer_name, phone FROM orders WHERE order_id = ?", (order_id,)
+            ).fetchone()
+            if row is None:
+                raise OrderError("주문을 찾을 수 없습니다.", code="not_found", status_code=404)
+            key = customer_identity_key(row["customer_name"], row["phone"])
+            if key == ("", ""):
+                return []
+            rows = conn.execute("SELECT * FROM orders WHERE seq < ? ORDER BY seq DESC", (row["seq"],)).fetchall()
+            return [
+                self._row_to_order(conn, r, now=now)
+                for r in rows
+                if customer_identity_key(r["customer_name"], r["phone"]) == key
+            ]
+
+    def previous_order_count(self, order_id: str) -> int:
+        """🔁 이 주문보다 먼저 접수된 같은 손님(이름+전화번호 동일) 주문 수 — 자기 자신 제외."""
+        order_id = str(order_id or "").strip()
+        with self._lock:
+            conn = self._db()
+            row = conn.execute(
+                "SELECT seq, customer_name, phone FROM orders WHERE order_id = ?", (order_id,)
+            ).fetchone()
+            if row is None:
+                return 0
+            key = customer_identity_key(row["customer_name"], row["phone"])
+            if key == ("", ""):
+                return 0
+            rows = conn.execute(
+                "SELECT customer_name, phone FROM orders WHERE seq < ?", (row["seq"],)
+            ).fetchall()
+            return sum(1 for r in rows if customer_identity_key(r["customer_name"], r["phone"]) == key)
+
+    def previous_order_counts(self, order_ids: list[str]) -> dict[str, int]:
+        """관리자 주문 목록용 — 주문별 이전 주문 수를 한 번의 전체 스캔으로 계산한다."""
+        wanted = {str(oid) for oid in (order_ids or []) if oid}
+        if not wanted:
+            return {}
+        counts: dict[str, int] = {}
+        with self._lock:
+            conn = self._db()
+            rows = conn.execute(
+                "SELECT seq, order_id, customer_name, phone FROM orders ORDER BY seq ASC"
+            ).fetchall()
+            seen: dict[tuple[str, str], int] = {}
+            for r in rows:
+                key = customer_identity_key(r["customer_name"], r["phone"])
+                if r["order_id"] in wanted:
+                    counts[str(r["order_id"])] = seen.get(key, 0) if key != ("", "") else 0
+                if key != ("", ""):
+                    seen[key] = seen.get(key, 0) + 1
+        return counts
+
+    def search_orders(self, query: Any, *, limit: int = 100) -> list[dict]:
+        """🔍 사장님 주문판 주문 내역 검색 — 손님 이름(부분 일치, casefold·공백 정리) 또는
+        전화번호(정규화 일치 · 숫자만 부분 일치)로 모든 상태의 주문을 최신순으로 찾는다.
+
+        - 이름과 전화번호 중 하나라도 맞으면 포함한다 (재주문 배지의 '이름+전화번호 둘 다' 규칙과는 별개).
+        - 최대 limit(기본 100, 상한 100)건 · 빈 검색어는 빈 리스트.
+        """
+        raw = str(query or "").strip()
+        if not raw:
+            return []
+        name_key = normalize_name(raw)
+        phone_key = normalize_phone_key(raw)
+        digits = re.sub(r"\D", "", raw)
+        try:
+            max_rows = max(1, min(int(limit or 100), 100))
+        except (TypeError, ValueError):
+            max_rows = 100
+        with self._lock:
+            conn = self._db()
+            rows = conn.execute("SELECT * FROM orders ORDER BY seq DESC").fetchall()
+            found: list[dict] = []
+            for row in rows:
+                matched = bool(name_key) and name_key in normalize_name(row["customer_name"])
+                if not matched:
+                    row_phone_key = normalize_phone_key(row["phone"])
+                    if phone_key and row_phone_key == phone_key:
+                        matched = True
+                    elif digits and len(digits) >= 2 and digits in row_phone_key:
+                        matched = True
+                if matched:
+                    found.append(self._row_to_order(conn, row))
+                    if len(found) >= max_rows:
+                        break
+            return found
 
     # -- 👋 기사 도착 확인 (손님 응답) ----------------------------------------
 

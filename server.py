@@ -1766,7 +1766,7 @@ def _lookup_summary(order: dict) -> dict:
 
 
 def _admin_order(order: dict) -> dict:
-    """약사 주문판용 주문 — 기사 위치 공유 링크 경로(driver_share_path)·차단 여부를 붙인다."""
+    """약사 주문판용 주문 — 기사 위치 공유 링크 경로(driver_share_path)·차단 여부·이전 주문 수를 붙인다."""
     item = dict(order)
     token = str(item.get("driver_token") or "")
     order_id = str(item.get("order_id") or "")
@@ -1775,7 +1775,34 @@ def _admin_order(order: dict) -> dict:
         item["customer_blocked"] = bool(order_store.is_customer_blocked(item.get("phone")))
     except Exception:  # noqa: BLE001 - 차단 조회를 못 해도 주문 목록은 내려준다
         item["customer_blocked"] = False
+    # 🔁 재주문 손님 — 같은 이름+전화번호로 먼저 접수된 주문 수 (자기 자신 제외)
+    if "previous_order_count" not in item:
+        try:
+            item["previous_order_count"] = int(order_store.previous_order_count(order_id))
+        except Exception:  # noqa: BLE001 - 계산을 못 해도 주문 목록은 내려준다
+            item["previous_order_count"] = 0
     return item
+
+
+def _previous_order_summary(order: dict) -> dict:
+    """🔁 재주문 손님 이전 주문내역 요약 — 시간·주문번호·상태·품목(수량·옵션)·결제수단·총액."""
+    return {
+        "order_id": order.get("order_id", ""),
+        "created_at": order.get("created_at", ""),
+        "status": order.get("status", ""),
+        "status_label": order.get("status_label", ""),
+        "order_type": order.get("order_type", ""),
+        "order_type_label": order.get("order_type_label", ""),
+        "fulfillment_type": order.get("order_type", ""),
+        "fulfillment_type_label": order.get("order_type_label", ""),
+        "items": order.get("items") or [],
+        "subtotal": int(order.get("subtotal_vnd") or 0),
+        "delivery_fee": int(order.get("delivery_fee_vnd") or 0),
+        "total": int(order.get("total_vnd") or 0),
+        "payment_method": order.get("payment_method", ""),
+        "payment_label": order.get("payment_label", ""),
+        "address": order.get("address", ""),
+    }
 
 
 def _driver_order(order: dict) -> dict:
@@ -3671,6 +3698,14 @@ async def admin_orders(request: Request) -> Response:
             item["chat_unread_count"] = int(summary.get("unread_by_staff") or 0)
             item["chat_needs_staff"] = bool(summary.get("needs_staff"))
             item["chat_staff_takeover"] = bool(summary.get("staff_takeover"))
+    # 🔁 재주문 손님 — 주문 카드 배지용 이전 주문 수 (이름+전화번호 둘 다 같은 먼저 접수된 주문)
+    try:
+        prev_counts = order_store.previous_order_counts([o.get("order_id") or "" for o in items])
+    except Exception:  # noqa: BLE001 - 계산을 못 해도 주문 목록은 내려준다
+        log.exception("주문 목록의 이전 주문 수를 계산하지 못했습니다")
+        prev_counts = {}
+    for item in items:
+        item["previous_order_count"] = int(prev_counts.get(item.get("order_id") or "", 0))
     items = [_admin_order(item) for item in items]
     return JSONResponse({
         "ok": True,
@@ -3678,6 +3713,61 @@ async def admin_orders(request: Request) -> Response:
         "counts": order_store.status_counts(),
         "server_time": now_iso(),
     })
+
+
+@mcp.custom_route("/api/admin/orders/search", methods=["GET"])
+async def admin_orders_search(request: Request) -> Response:
+    """🔍 사장님 주문판 주문 내역 검색 — 손님 이름 또는 전화번호(부분 일치 포함), 모든 상태 최신순."""
+    if not _admin_authed(request):
+        return _unauthorized()
+    q = str(request.query_params.get("q") or "").strip()
+    if not q:
+        return JSONResponse({"ok": True, "query": "", "count": 0, "orders": [], "server_time": now_iso()})
+    try:
+        found = await run_in_threadpool(order_store.search_orders, q, limit=100)
+    except Exception:  # noqa: BLE001 - 검색 실패를 500 대신 안내로 돌린다
+        log.exception("주문 내역 검색 중 오류")
+        return JSONResponse(
+            {"ok": False, "code": "search_failed", "error": "주문 내역을 검색하지 못했어요. 잠시 후 다시 시도해 주세요."},
+            status_code=500,
+        )
+    try:
+        prev_counts = order_store.previous_order_counts([o.get("order_id") or "" for o in found])
+    except Exception:  # noqa: BLE001
+        prev_counts = {}
+    for o in found:
+        o["previous_order_count"] = int(prev_counts.get(o.get("order_id") or "", 0))
+    items = [_admin_order(o) for o in found]
+    return JSONResponse(
+        {
+            "ok": True,
+            "query": q,
+            "count": len(items),
+            "orders": items,
+            "server_time": now_iso(),
+        }
+    )
+
+
+@mcp.custom_route("/api/admin/orders/{order_id}/previous", methods=["GET"])
+async def admin_order_previous(request: Request) -> Response:
+    """🔁 재주문 손님의 이전 주문내역 — 같은 이름·전화번호의 이전 주문만(자기 자신 제외, 최신순)."""
+    if not _admin_authed(request):
+        return _unauthorized()
+    order_id = request.path_params.get("order_id", "")
+    try:
+        previous = await run_in_threadpool(order_store.previous_orders_for, order_id)
+    except orders.OrderError as exc:
+        return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
+    return JSONResponse(
+        {
+            "ok": True,
+            "order_id": order_id,
+            "count": len(previous),
+            "previous_orders": [_previous_order_summary(o) for o in previous],
+            "server_time": now_iso(),
+        }
+    )
 
 
 @mcp.custom_route("/api/admin/orders/{order_id}/status", methods=["POST"])

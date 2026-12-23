@@ -323,8 +323,12 @@ def test_chat_page_has_wakelock_unload_guard_notifications_and_lookup(client):
     assert "🚨 기사님 도착 후 5분이 지났어요! 바로 확인해 주세요." in html
     assert "ack-arrival" in html and "확인했어요" in html and "✅ 도착 확인 완료" in html
     assert ".tr-arrival.urgent" in html and "#fef2f2" in html and "#dc2626" in html
-    # 📋 내 주문 · 🔗 주문 링크 복사 · 전화번호로 내 주문 찾기
-    assert 'id="myOrderBtn"' in html and "📋 내 주문" in html
+    # 📋 상단 헤더 '내 주문' 버튼은 제거됨 — 헤더에 버튼·문구가 남지 않는다 (모바일 영업 상태 문구 공간 확보)
+    header = html[html.index('<header class="topbar">'):html.index("</header>", html.index('<header class="topbar">'))]
+    assert 'id="myOrderBtn"' not in html and "myorder-btn" not in html
+    assert 'id="myOrderBtn"' not in header and "📋 내 주문" not in header
+    assert 'id="cartBtn"' in header and "장바구니" in header
+    # 🔗 주문 링크 복사 · 전화번호로 내 주문 찾기(모달·API)는 그대로 유지
     assert "/api/orders/lookup" in html and 'id="lookupModal"' in html
     assert "🔗 주문 링크 복사" in html and "trCopyLinkBtn" in html
     assert "/chat?order=" in html and "history.replaceState" in html
