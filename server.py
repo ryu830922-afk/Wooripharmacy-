@@ -1757,6 +1757,7 @@ def _lookup_summary(order: dict) -> dict:
         "status_label": order.get("status_label", ""),
         "order_type": order.get("order_type", ""),
         "order_type_label": order.get("order_type_label", ""),
+        "scheduled_for": order.get("scheduled_for", ""),
         "total_vnd": int(order.get("total_vnd") or 0),
         "item_count": len(items),
         "items_summary": items_text,
@@ -1796,6 +1797,7 @@ def _previous_order_summary(order: dict) -> dict:
         "order_type_label": order.get("order_type_label", ""),
         "fulfillment_type": order.get("order_type", ""),
         "fulfillment_type_label": order.get("order_type_label", ""),
+        "scheduled_for": order.get("scheduled_for", ""),
         "items": order.get("items") or [],
         "subtotal": int(order.get("subtotal_vnd") or 0),
         "delivery_fee": int(order.get("delivery_fee_vnd") or 0),
@@ -3117,12 +3119,18 @@ async def api_create_order(request: Request) -> Response:
     """고객 주문 접수 → SQLite 저장, 주문번호 + order_token 반환.
 
     영업시간(베트남 시간 08:00~22:00) 외에는 주문을 생성하지 않고 400 closed_hours 를 돌려준다.
+    단, 📅 예약주문 일시(scheduled_for)가 유효하게 지정된 주문은 지금 영업시간 외여도 접수한다.
     """
     try:
         payload = await request.json()
     except Exception:  # noqa: BLE001
         return JSONResponse({"ok": False, "code": "bad_json", "error": "요청 형식이 올바르지 않습니다."}, status_code=400)
-    if not is_shop_open():
+    try:
+        clean = orders.validate_order_payload(payload)
+    except orders.OrderError as exc:
+        return JSONResponse({"ok": False, "code": exc.code, "error": exc.message, "message": exc.message}, status_code=exc.status_code)
+    # 📅 예약주문(scheduled_for)이 있으면 지금 영업·배달시간 외여도 접수한다.
+    if not clean.get("scheduled_for") and not is_shop_open():
         return JSONResponse(
             {
                 "ok": False,
@@ -3137,10 +3145,6 @@ async def api_create_order(request: Request) -> Response:
             },
             status_code=400,
         )
-    try:
-        clean = orders.validate_order_payload(payload)
-    except orders.OrderError as exc:
-        return JSONResponse({"ok": False, "code": exc.code, "error": exc.message, "message": exc.message}, status_code=exc.status_code)
 
     # 🚫 주문 차단 리스트에 있는 전화번호(하이픈·+84 변형 포함)는 재주문을 받지 않는다.
     try:
@@ -3761,6 +3765,7 @@ async def admin_orders(request: Request) -> Response:
         "ok": True,
         "orders": items,
         "counts": order_store.status_counts(),
+        "scheduled_count": order_store.active_scheduled_count(),
         "server_time": now_iso(),
     })
 

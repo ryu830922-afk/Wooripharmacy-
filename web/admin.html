@@ -270,6 +270,14 @@
   .pickup-visit-box .pickup-badge { font-size: 12.5px; font-weight: 800; color: #5b21b6; }
   .pickup-visit-box .pickup-visit { font-size: 15px; font-weight: 800; color: #4c1d95; letter-spacing: .2px; }
   .pickup-visit-box .pickup-note { flex: 1 1 100%; font-size: 11.5px; color: #6d28d9; font-weight: 600; }
+  /* 📅 예약주문 배지 — 주문 카드 · 주문 내역(검색·이전 주문) */
+  .scheduled-badge {
+    display: flex; align-items: center; gap: 6px; padding: 9px 11px; border-radius: 12px;
+    background: #f5f3ff; border: 1px solid #a78bfa; border-left: 4px solid #7c3aed;
+    color: #4c1d95; font-size: 14px; font-weight: 900; line-height: 1.4; letter-spacing: .1px;
+    word-break: break-word; overflow-wrap: anywhere;
+  }
+  .prev-order .scheduled-badge { font-size: 12.5px; padding: 6px 9px; margin: 4px 0; }
   .otime { font-size: 12px; color: var(--muted); white-space: nowrap; }
 
   .kv { display: grid; grid-template-columns: 46px 1fr; gap: 3px 8px; font-size: 13.5px; }
@@ -512,6 +520,7 @@
 
     <div class="tabs" id="tabs" role="tablist" aria-label="주문 상태 필터">
       <button class="tab active" data-filter="all" type="button">전체</button>
+      <button class="tab" data-filter="scheduled" type="button">📅 예약주문건<span id="scheduledBadge" class="tab-badge hidden"></span></button>
       <button class="tab" data-filter="pending" type="button">접수 대기</button>
       <button class="tab" data-filter="preparing" type="button">준비 중</button>
       <button class="tab" data-filter="delivering" type="button">배달 출발</button>
@@ -982,7 +991,7 @@
 
   // ---- state ----
   const state = {
-    orders: [], counts: {}, filter: "all", soundOn: true,
+    orders: [], counts: {}, scheduledCount: 0, filter: "all", soundOn: true,
     knownIds: new Set(), firstLoad: true, timer: null, updating: new Set(),
     amountEdit: { orderId: "", total: "", reason: "", saving: false },
     trackingFocus: "", trackingSaving: false, trackingDraft: { orderId: "", value: "" },
@@ -2566,6 +2575,9 @@
 
     state.orders = orders;
     state.counts = counts;
+    state.scheduledCount = res.data.scheduled_count !== undefined
+      ? Number(res.data.scheduled_count || 0)
+      : orders.filter((o) => isActiveScheduledOrder(o)).length;
     // 수정 중인 주문이 목록에서 사라졌으면 인라인 금액 수정 폼을 닫는다.
     if (state.amountEdit.orderId && !orders.some((o) => o.order_id === state.amountEdit.orderId)) {
       state.amountEdit = { orderId: "", total: "", reason: "", saving: false };
@@ -2580,12 +2592,25 @@
     if (manual) toast("주문 목록을 새로 불러왔어요.");
   }
 
+  function isActiveScheduledOrder(o) {
+    return !!(o && o.scheduled_for && o.status !== "completed" && o.status !== "cancelled");
+  }
+
   function renderStats() {
     const c = state.counts || {};
     ["pending", "preparing", "delivering", "ready_for_pickup", "completed", "cancelled"].forEach((code) => {
       const node = $("cnt-" + code);
       if (node) node.textContent = String(c[code] || 0);
     });
+    // 📅 예약주문건 탭 건수 배지 — scheduled_for 가 있는 미완료·미취소 예약 주문 수
+    const scheduledCount = state.scheduledCount !== undefined
+      ? Number(state.scheduledCount || 0)
+      : state.orders.filter((o) => isActiveScheduledOrder(o)).length;
+    const schedBadge = $("scheduledBadge");
+    if (schedBadge) {
+      schedBadge.textContent = String(scheduledCount);
+      schedBadge.classList.toggle("hidden", scheduledCount <= 0);
+    }
     const pending = Number(c.pending || 0);
     document.title = pending > 0 ? "(" + pending + ") 주문판 · 우리약국(호치민)" : "우리약국(호치민) 주문판";
     syncTabs();
@@ -2595,6 +2620,7 @@
     const c = { pending: 0, preparing: 0, delivering: 0, ready_for_pickup: 0, completed: 0, cancelled: 0 };
     state.orders.forEach((o) => { if (c[o.status] !== undefined) c[o.status] += 1; });
     state.counts = c;
+    state.scheduledCount = state.orders.filter((o) => isActiveScheduledOrder(o)).length;
   }
 
   function setFilter(filter) {
@@ -2618,13 +2644,24 @@
     const grid = $("ordersGrid");
     grid.innerHTML = "";
     // 전체 탭에서는 배달 완료(종료) 주문을 빼고 진행 중인 주문만 보여 준다 — 종료된 주문은 [배달 종료건] 탭에 모인다.
-    const list = state.filter === "all"
-      ? state.orders.filter((o) => o.status !== "completed")
-      : state.orders.filter((o) => o.status === state.filter);
+    // 📅 예약주문건 탭은 scheduled_for 가 있는 미완료·미취소 예약 주문만 예약 일시 빠른 순으로 보여 준다.
+    let list;
+    if (state.filter === "scheduled") {
+      list = state.orders
+        .filter((o) => isActiveScheduledOrder(o))
+        .sort((a, b) => String(a.scheduled_for || "").localeCompare(String(b.scheduled_for || "")));
+    } else if (state.filter === "all") {
+      list = state.orders.filter((o) => o.status !== "completed");
+    } else {
+      list = state.orders.filter((o) => o.status === state.filter);
+    }
     if (!list.length) {
       let text = state.orders.length === 0 ? "아직 들어온 주문이 없어요. 고객이 주문하면 5초 안에 여기에 표시됩니다." : "이 상태의 주문이 없어요.";
       if (state.filter === "all" && state.orders.some((o) => o.status === "completed")) {
         text = "진행 중인 주문이 없어요. 배달 완료된 주문은 [배달 종료건] 탭에서 볼 수 있어요.";
+      }
+      if (state.filter === "scheduled") {
+        text = "예약주문건이 없어요. 고객이 예약주문하면 여기에 예약 일시 빠른 순으로 표시됩니다.";
       }
       grid.appendChild(el("div", "empty", text));
       return;
@@ -2650,6 +2687,11 @@
     head.appendChild(headLeft);
     head.appendChild(el("span", "otime", shortTime(order.created_at) + " · " + relativeTime(order.created_at)));
     card.appendChild(head);
+
+    // 📅 예약주문 — 예약 일시를 카드 맨 위에 크게 강조 (활성·종료·검색 결과 모두)
+    if (order.scheduled_for) {
+      card.appendChild(el("div", "scheduled-badge", "📅 예약주문: " + formatVisitTime(order.scheduled_for)));
+    }
 
     // 🔁 재주문 손님 — 같은 이름·전화번호로 먼저 주문한 내역이 있으면 카드에 버튼을 보여 주고, 누르면 그 내역만 모달로 본다
     const prevCount = Number(order.previous_order_count || 0);
@@ -3518,6 +3560,9 @@
     top.appendChild(el("span", "pill " + st, raw.status_label || orderStatusLabel(raw, st)));
     top.appendChild(el("span", "prev-order-time", shortTime(raw.created_at) + " · " + relativeTime(raw.created_at)));
     box.appendChild(top);
+    if (raw.scheduled_for) {
+      box.appendChild(el("div", "scheduled-badge", "📅 예약주문: " + formatVisitTime(raw.scheduled_for)));
+    }
     if (showCustomer) {
       const name = raw.customer_name || "-";
       const phone = raw.phone || "-";

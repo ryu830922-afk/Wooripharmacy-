@@ -366,6 +366,32 @@
   .menu-quick-btn.leave {
     border: 1.5px solid #cbd5e1; background: #f1f5f9; color: #475569;
   }
+  /* 📅 예약주문 — 하단 3버튼(지금·예약주문·다음에)이 360px 폭에서도 한 줄에 들어가게 폰트·여백 조정 */
+  .menu-quick-row { gap: 6px; }
+  .menu-quick-btn { padding: 0 4px; gap: 3px; font-size: clamp(10px, 3.3vw, 14px); letter-spacing: -.4px; min-height: 42px; }
+  .menu-quick-btn.schedule {
+    flex: .72 1 0;
+    border: 1.5px solid #8b5cf6; background: #ffffff; color: #6d28d9;
+    box-shadow: 0 2px 8px rgba(139,92,246,.14);
+  }
+  /* 📅 예약주문 배지 (하단 메뉴바 · 장바구니 상단) — 변경 / 예약 해제 버튼 */
+  .schedule-badge {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
+    padding: 7px 10px; border-radius: 12px; border: 1.5px solid #a78bfa; background: #f5f3ff;
+    color: #4c1d95; font-size: 12.5px; font-weight: 800; line-height: 1.35;
+  }
+  .schedule-badge .schedule-badge-text { flex: 1 1 auto; min-width: 0; word-break: break-word; overflow-wrap: anywhere; }
+  .schedule-badge .schedule-badge-actions { display: flex; gap: 5px; flex: 0 0 auto; }
+  .schedule-badge button {
+    border: 1px solid #a78bfa; background: #fff; color: #5b21b6; border-radius: 8px;
+    padding: 5px 8px; font-size: 11.5px; font-weight: 800; white-space: nowrap;
+  }
+  .schedule-badge button.schedule-clear { border-color: #cbd5e1; color: #475569; }
+  .schedule-field { margin-bottom: 10px; }
+  .schedule-field label { display: block; font-size: 12.5px; font-weight: 800; color: #334155; margin-bottom: 4px; }
+  .schedule-field input { width: 100%; box-sizing: border-box; border: 1px solid #cbd5e1; border-radius: 11px; padding: 10px 11px; font-size: 16px; color: var(--text); background: #fff; outline: none; }
+  .schedule-field input:focus { border-color: var(--teal); box-shadow: 0 0 0 3px rgba(15,118,110,.12); }
+  .schedule-notice { margin: 6px 0 0; padding: 8px 10px; border-radius: 10px; background: #fee2e2; color: #991b1b; font-size: 12.5px; font-weight: 800; line-height: 1.4; }
   .menu-modal { position: fixed; inset: 0; z-index: 68; background: rgba(15,23,42,.5); display: flex; align-items: flex-end; justify-content: center; }
   .menu-sheet {
     width: min(600px, 100%); height: 92dvh; max-height: 92dvh; background: var(--card);
@@ -664,6 +690,10 @@
     margin: 4px 0 8px; padding: 8px 10px; border-radius: 10px; background: var(--teal-soft);
     border: 1px solid #99d5cc; color: var(--teal-dark); font-size: 12.5px; font-weight: 800; line-height: 1.45;
   }
+  .tracker-summary .t-scheduled {
+    margin: 4px 0 8px; padding: 8px 10px; border-radius: 10px; background: #f5f3ff;
+    border: 1px solid #a78bfa; color: #4c1d95; font-size: 12.5px; font-weight: 800; line-height: 1.45;
+  }
   .tracker-meta { font-size: 11.5px; color: var(--muted); margin-top: 8px; }
   .tracker-add-notice { margin-top: 10px; padding: 7px 10px; border-radius: 10px; background: var(--teal-soft); color: var(--teal-dark); font-size: 12px; font-weight: 700; text-align: center; line-height: 1.4; }
   .tracker-add-notice:empty { display: none; }
@@ -928,8 +958,16 @@
   <div class="menu-bar">
     <div id="menuHintBadge" class="menu-hint-badge" role="note">여기를 눌러 주문하세요 ↓</div>
     <button id="openMenuBtn" class="menu-open-btn" type="button" aria-label="전체메뉴보기 — 눌러서 주문하기, 배달K 카테고리별 약 바로 담기">📋 전체메뉴보기 (눌러서 주문하기) ›</button>
+    <div id="scheduleBadge" class="schedule-badge hidden" role="status" aria-live="polite">
+      <span id="scheduleBadgeText" class="schedule-badge-text">📅 예약주문</span>
+      <span class="schedule-badge-actions">
+        <button id="scheduleChangeBtn" type="button" aria-label="예약주문 일시 변경">변경</button>
+        <button id="scheduleClearBtn" class="schedule-clear" type="button" aria-label="예약주문 해제">예약 해제</button>
+      </span>
+    </div>
     <div class="menu-quick-row">
       <button id="orderNowBtn" class="menu-quick-btn order" type="button" aria-label="지금 주문할게요 — 장바구니에 담긴 약으로 주문서 열기">🛒 지금 주문할게요</button>
+      <button id="scheduleOrderBtn" class="menu-quick-btn schedule" type="button" aria-label="예약주문 — 날짜와 시간을 골라 예약주문하기">📅 예약주문</button>
       <button id="leaveChatBtn" class="menu-quick-btn leave" type="button" aria-label="다음에 주문할게요 — 주문 종료">👋 다음에 주문할게요</button>
     </div>
   </div>
@@ -955,6 +993,13 @@
     <button id="drawerClose" class="icon-btn" type="button" aria-label="닫기">✕</button>
   </div>
   <div class="drawer-body">
+    <div id="drawerScheduleBadge" class="schedule-badge hidden" role="status" aria-live="polite" style="margin-bottom:10px">
+      <span id="drawerScheduleBadgeText" class="schedule-badge-text">📅 예약주문</span>
+      <span class="schedule-badge-actions">
+        <button id="drawerScheduleChangeBtn" type="button" aria-label="예약주문 일시 변경">변경</button>
+        <button id="drawerScheduleClearBtn" class="schedule-clear" type="button" aria-label="예약주문 해제">예약 해제</button>
+      </span>
+    </div>
     <div id="drawerAddBanner" class="add-mode-banner hidden" role="status" aria-live="polite"></div>
     <div id="cartItems"></div>
     <div id="cartTotals" class="totals hidden"></div>
@@ -1204,6 +1249,34 @@
   </div>
 </div>
 
+<!-- 📅 예약주문 날짜·시간 선택 -->
+<div id="scheduleOrderModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="scheduleTitle">
+  <div class="modal-card">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px">
+      <div style="min-width:0">
+        <h2 id="scheduleTitle">📅 예약주문</h2>
+        <div class="order-id" style="margin-bottom:8px">배달·방문 받으실 날짜와 시간을 골라 주세요. (오늘부터 14일 이내 · 월~토)</div>
+      </div>
+      <button id="scheduleClose" class="icon-btn" type="button" aria-label="예약주문 닫기">✕</button>
+    </div>
+    <div class="schedule-field">
+      <label for="scheduleDate">예약 날짜 *</label>
+      <input id="scheduleDate" type="date" aria-label="예약 날짜">
+    </div>
+    <div class="schedule-field">
+      <label for="scheduleTime">예약 시간 *</label>
+      <input id="scheduleTime" type="time" min="08:00" max="21:40" step="600" aria-label="예약 시간">
+      <div class="form-note" id="scheduleTimeNote">🚚 배달 예약 08:00~21:40 · 🛍️ 포장·방문예약은 08:00~22:00 · 일요일 정기휴무</div>
+    </div>
+    <div id="scheduleSundayNotice" class="schedule-notice hidden" role="alert">일요일은 정기휴무예요. 월~토요일을 선택해 주세요.</div>
+    <div id="scheduleError" class="form-error hidden" role="alert"></div>
+    <div class="modal-actions">
+      <button id="scheduleCancel" class="ghost-btn" type="button">취소</button>
+      <button id="scheduleConfirm" class="primary-btn slim" type="button">예약시간 확정 후 메뉴 보기</button>
+    </div>
+  </div>
+</div>
+
 <!-- 👶 아이 나이·몸무게 입력 (어린이 조제약 상담) -->
 <div id="childModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="childTitle">
   <div class="modal-card">
@@ -1291,6 +1364,13 @@
   const PICKUP_COMPLETED_LABEL = "수령 완료";
   const VISIT_OPEN_TIME = "08:00";
   const VISIT_CLOSE_TIME = "22:00";
+  // 📅 예약주문 — 오늘부터 14일 이내 · 배달 08:00~21:40 · 포장·방문예약 08:00~22:00 · 일요일 정기휴무
+  const SCHEDULE_KEY = "woori_scheduled_for_v1";
+  const SCHEDULE_OPEN_TIME = "08:00";
+  const SCHEDULE_DELIVERY_CLOSE_TIME = "21:40";
+  const SCHEDULE_PICKUP_CLOSE_TIME = "22:00";
+  const SCHEDULE_MAX_DAYS = 14;
+  const SCHEDULE_SUNDAY_MESSAGE = "일요일은 정기휴무예요. 월~토요일을 선택해 주세요.";
   function orderStatusLabel(status, order) {
     if (status === "completed" && order && order.order_type === "pickup") return PICKUP_COMPLETED_LABEL;
     return STATUS_LABELS[status] || status;
@@ -1404,6 +1484,7 @@
   // ---- state ----
   let history = [];            // [{role, content}] for /api/chat
   let cart = [];               // [{id, name, price_vnd, unit_price_vnd, options_extra_vnd, selected_options, options_text, option_note, image_url, qty}]
+  let scheduledFor = "";       // 📅 예약주문 일시 "YYYY-MM-DD HH:MM" (비어 있으면 지금 주문)
   let shopInfo = null;         // {status, hours, delivery, shop, is_open}
   let shopOpen = null;         // 현재 영업 여부 (true 영업 중 / false 영업 종료 / null 아직 모름)
   let welcomeNotice = "";      // /api/shop 이 준 첫 인사 공지 (사장님 설정)
@@ -1765,18 +1846,141 @@
   }
 
   // 🛒 [지금 주문할게요] — 장바구니에 약이 있으면 바로 주문서(장바구니)를 열고,
-  // 비어 있으면 안내한 뒤 [📋 전체메뉴보기] 모달을 연다.
+  // 비어 있으면 안내한 뒤 [📋 전체메뉴보기] 모달을 연다. (예약 모드가 켜져 있으면 해제)
   function handleOrderNow() {
+    if (scheduledFor) clearSchedule(true);
     if (cart.length) { openDrawer(); return; }
     toast(EMPTY_CART_ORDER_GUIDE);
     addMessage("assistant", EMPTY_CART_ORDER_GUIDE);
     openMenu();
   }
 
+  // 📅 [예약주문] — 예약 날짜·시간 선택 모달을 연다.
+  function openScheduleModal() {
+    const modal = $("scheduleOrderModal");
+    if (!modal) return;
+    const today = vnTodayString();
+    const maxDate = addDaysToDate(today, SCHEDULE_MAX_DAYS);
+    const dateInput = $("scheduleDate");
+    const timeInput = $("scheduleTime");
+    const bounds = scheduleTimeBounds();
+    dateInput.min = today;
+    dateInput.max = maxDate;
+    timeInput.min = bounds.open;
+    timeInput.max = bounds.close;
+    const existing = normalizeScheduledFor(scheduledFor);
+    if (existing) {
+      dateInput.value = existing.slice(0, 10);
+      timeInput.value = existing.slice(11, 16);
+    } else {
+      let defaultDate = today;
+      if (isSundayDate(defaultDate)) defaultDate = addDaysToDate(today, 1);
+      dateInput.value = defaultDate;
+      const nowHm = vnNowHm();
+      let def = "10:00";
+      if (defaultDate === today) {
+        if (nowHm < bounds.open) def = bounds.open;
+        else if (nowHm < bounds.close) def = nowHm;
+        else def = bounds.open;
+      }
+      if (!(def >= bounds.open && def <= bounds.close)) def = bounds.open;
+      if (!timeInput.value) timeInput.value = def;
+    }
+    $("scheduleSundayNotice").classList.toggle("hidden", !isSundayDate(dateInput.value));
+    showScheduleError("");
+    modal.classList.remove("hidden");
+    setTimeout(() => { try { dateInput.focus(); } catch (e) { /* ignore */ } }, 60);
+  }
+  function closeScheduleModal() {
+    const modal = $("scheduleOrderModal");
+    if (modal) modal.classList.add("hidden");
+    showScheduleError("");
+  }
+  function scheduleTimeBounds() {
+    return { open: SCHEDULE_OPEN_TIME, close: isPickupOrder() ? SCHEDULE_PICKUP_CLOSE_TIME : SCHEDULE_DELIVERY_CLOSE_TIME };
+  }
+  function vnNowHm() {
+    return new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(11, 16);
+  }
+  function normalizeScheduledFor(value) {
+    const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})/.exec(String(value || "").trim());
+    return m ? m[1] + " " + m[2] : "";
+  }
+  function showScheduleError(message) {
+    const node = $("scheduleError");
+    if (!node) return;
+    node.textContent = message || "";
+    node.classList.toggle("hidden", !message);
+  }
+  function renderScheduleBadges() {
+    const text = scheduledFor ? ("📅 예약주문: " + scheduledFor) : "";
+    ["scheduleBadge", "drawerScheduleBadge"].forEach((id) => {
+      const box = $(id);
+      if (box) box.classList.toggle("hidden", !scheduledFor);
+    });
+    ["scheduleBadgeText", "drawerScheduleBadgeText"].forEach((id) => {
+      const node = $(id);
+      if (node) node.textContent = text;
+    });
+    const hint = $("menuHintBadge");
+    if (hint && scheduledFor) hint.classList.add("hidden");
+  }
+  function saveSchedule() {
+    try {
+      if (scheduledFor) localStorage.setItem(SCHEDULE_KEY, scheduledFor);
+      else localStorage.removeItem(SCHEDULE_KEY);
+    } catch (e) { /* ignore */ }
+  }
+  function loadSchedule() {
+    try { scheduledFor = normalizeScheduledFor(localStorage.getItem(SCHEDULE_KEY) || ""); } catch (e) { scheduledFor = ""; }
+    renderScheduleBadges();
+  }
+  function clearSchedule(silent) {
+    if (!scheduledFor) return;
+    scheduledFor = "";
+    saveSchedule();
+    renderScheduleBadges();
+    if (!silent) toast("📅 예약주문이 해제됐어요 — 지금 주문으로 진행합니다");
+  }
+  function confirmSchedule() {
+    const date = ($("scheduleDate") ? $("scheduleDate").value : "").trim();
+    const time = ($("scheduleTime") ? $("scheduleTime").value : "").trim();
+    const today = vnTodayString();
+    const maxDate = addDaysToDate(today, SCHEDULE_MAX_DAYS);
+    const bounds = scheduleTimeBounds();
+    if (!date) { showScheduleError("예약 날짜를 선택해 주세요."); return; }
+    if (isSundayDate(date)) {
+      $("scheduleSundayNotice").classList.remove("hidden");
+      showScheduleError(SCHEDULE_SUNDAY_MESSAGE);
+      return;
+    }
+    if (date < today) { showScheduleError("지난 날짜는 예약할 수 없어요. 오늘 이후 날짜를 선택해 주세요."); return; }
+    if (date > maxDate) { showScheduleError("예약은 오늘부터 14일 이내 날짜만 선택할 수 있어요."); return; }
+    if (!time) { showScheduleError("예약 시간을 선택해 주세요."); return; }
+    if (time < bounds.open || time > bounds.close) {
+      showScheduleError(isPickupOrder()
+        ? "예약 시간은 영업시간(월~토 08:00~22:00) 안에서 선택해 주세요."
+        : "예약 시간은 배달 가능 시간(월~토 08:00~21:40) 안에서 선택해 주세요.");
+      return;
+    }
+    if (date === today && time <= vnNowHm()) {
+      showScheduleError("오늘 예약은 지금 이후 시간만 선택할 수 있어요.");
+      return;
+    }
+    scheduledFor = date + " " + time;
+    saveSchedule();
+    renderScheduleBadges();
+    closeScheduleModal();
+    toast("📅 예약주문 시간이 설정됐어요 · " + scheduledFor);
+    if (cart.length) openDrawer();
+    else openMenu();
+  }
+
   // 👋 [다음에 주문할게요] — 주문 없이 나가면 세션을 종료(closed=1)하고 채팅창에 '주문 종료' 안내를 띄운다.
   // (나중에 다시 메시지를 보내면 서버가 세션을 다시 열어 새 문의로 이어진다)
   async function leaveChat() {
     if (leavingChat) return;
+    if (scheduledFor) clearSchedule(true);
     leavingChat = true;
     const btn = $("leaveChatBtn");
     if (btn) btn.disabled = true;
@@ -3423,8 +3627,8 @@
       return;
     }
     // 영업시간 외에는 주문서를 열거나 [주문 접수하기]를 누르면 안내하고 접수를 막는다.
-    // (영업시간 외·일요일에는 주문 접수는 어렵다고 안내한다)
-    showFormError(shopOpen === false ? CLOSED_HOURS_ORDER_MESSAGE : "");
+    // (영업시간 외·일요일에는 주문 접수는 어렵다고 안내한다 — 단, 📅 예약주문 모드면 바로 접수된다)
+    showFormError(shopOpen === false && !scheduledFor ? CLOSED_HOURS_ORDER_MESSAGE : "");
     // 주소가 이미 적혀 있는데 배달비를 아직 모르면 주소로 한 번 계산해 본다 (포장·방문예약은 계산하지 않음)
     if (!deliveryQuote && !isPickupOrder()) {
       const addr = $("fAddress").value.trim();
@@ -4383,7 +4587,7 @@
     if (orderCountdown) return;   // ⏱️ 3초 카운트다운·접수 진행 중에는 중복 제출을 무시한다
     if (addToOrder) { await submitAddItems(); return; }   // ➕ 약 추가 모드 — 일반 신규 주문 대신 기존 주문에 합산
     showFormError("");
-    if (shopOpen === false) { showFormError(CLOSED_HOURS_ORDER_MESSAGE); return; }
+    if (shopOpen === false && !scheduledFor) { showFormError(CLOSED_HOURS_ORDER_MESSAGE); return; }
     if (!cart.length) { showFormError("장바구니가 비어 있어요. 상품을 먼저 담아주세요."); return; }
     const orderType = currentOrderType();
     const pickup = orderType === "pickup";
@@ -4478,6 +4682,7 @@
       payload.handoff_type = handoffType;
       payload.room_number = handoffType === "leave_at_door" ? roomNumber : "";
     }
+    if (scheduledFor) payload.scheduled_for = scheduledFor;
     Object.assign(payload, deliveryFields);
     if (orderPhoto) payload.photo_data_url = orderPhoto.dataUrl;
 
@@ -4515,6 +4720,7 @@
       }
       cart = [];
       saveCart();
+      if (scheduledFor) clearSchedule(true);
       renderCart();
       $("fNote").value = "";
       if ($("fRoomNumber")) $("fRoomNumber").value = "";
@@ -4523,7 +4729,8 @@
       closeDrawer();
       toast("주문이 접수되었어요 · " + data.order_id);
       // ✅ 3초 유예 후 주문이 실제 접수됐음을 채팅창에 명확히 안내한다.
-      const receivedText = "✅ 주문접수되었습니다. · 주문번호 " + data.order_id;
+      const receivedText = "✅ 주문접수되었습니다. · 주문번호 " + data.order_id
+        + (data.order && data.order.scheduled_for ? "\n📅 예약주문: " + formatVisitTime(data.order.scheduled_for) : "");
       addMessage("assistant", receivedText);
       history.push({ role: "assistant", content: receivedText });
       // 💳 계좌이체 주문 자동 안내 — 서버가 채팅 세션에 저장한 메시지(chat_notice)를 즉시 말풍선으로 보여 준다.
@@ -5628,6 +5835,9 @@
 
     const summary = $("trSummary");
     summary.innerHTML = "";
+    if (order.scheduled_for) {
+      summary.appendChild(el("div", "t-scheduled", "📅 예약주문: " + formatVisitTime(order.scheduled_for)));
+    }
     if (isPickup) {
       summary.appendChild(el("div", "t-pickup", "🛍️ 포장·방문예약 (방문시간: " + formatVisitTime(order.visit_time) + ")"));
     } else if (order.handoff_type === "leave_at_door") {
@@ -6021,9 +6231,32 @@
     ev.preventDefault();
     openMenuCategoryByName(catLink.getAttribute("data-cat") || "");
   });
-  // 🛒 지금 주문할게요 · 👋 다음에 주문할게요 버튼
+  // 🛒 지금 주문할게요 · 📅 예약주문 · 👋 다음에 주문할게요 버튼
   $("orderNowBtn").addEventListener("click", handleOrderNow);
+  $("scheduleOrderBtn").addEventListener("click", openScheduleModal);
   $("leaveChatBtn").addEventListener("click", leaveChat);
+  // 📅 예약주문 모달 · 배지의 변경 / 예약 해제 버튼
+  $("scheduleClose").addEventListener("click", closeScheduleModal);
+  $("scheduleCancel").addEventListener("click", closeScheduleModal);
+  $("scheduleConfirm").addEventListener("click", confirmSchedule);
+  $("scheduleOrderModal").addEventListener("click", (ev) => { if (ev.target === $("scheduleOrderModal")) closeScheduleModal(); });
+  $("scheduleDate").addEventListener("change", () => {
+    const val = $("scheduleDate").value;
+    const sunday = isSundayDate(val);
+    $("scheduleSundayNotice").classList.toggle("hidden", !sunday);
+    if (sunday) {
+      // 일요일은 정기휴무 — 선택을 막고 다시 고르게 한다.
+      $("scheduleDate").value = "";
+      showScheduleError(SCHEDULE_SUNDAY_MESSAGE);
+    } else {
+      showScheduleError("");
+    }
+  });
+  $("scheduleTime").addEventListener("input", () => showScheduleError(""));
+  $("scheduleChangeBtn").addEventListener("click", openScheduleModal);
+  $("scheduleClearBtn").addEventListener("click", () => clearSchedule(false));
+  $("drawerScheduleChangeBtn").addEventListener("click", openScheduleModal);
+  $("drawerScheduleClearBtn").addEventListener("click", () => clearSchedule(false));
   $("menuClose").addEventListener("click", closeMenu);
   $("menuModal").addEventListener("click", (ev) => { if (ev.target === $("menuModal")) closeMenu(); });
   $("menuCartBtn").addEventListener("click", () => { closeMenu(); openDrawer(); });
@@ -6043,6 +6276,7 @@
     if (!$("photoModal").classList.contains("hidden")) closePhotoModal();
     else if (productGuide) closeProductGuide();
     else if (optionPicker) closeOptionPicker();
+    else if (!$("scheduleOrderModal").classList.contains("hidden")) closeScheduleModal();
     else if (!$("childModal").classList.contains("hidden")) closeChildInfoModal();
     else if (!$("pinModal").classList.contains("hidden")) closePinMap();
     else if (!$("lookupModal").classList.contains("hidden")) closeLookupModal();
@@ -6062,6 +6296,7 @@
   try { wakeLock.userDisabled = localStorage.getItem(WAKE_LOCK_OPT_OUT_KEY) === "1"; } catch (e) { /* ignore */ }
   setPaymentMethod("bank_transfer");
   loadCart();
+  loadSchedule();
   setOrderType("delivery");
   renderCart();
   renderQuickReplies(DEFAULT_QUICK_REPLIES);

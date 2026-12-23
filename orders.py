@@ -109,6 +109,12 @@ ORDER_TYPE_ALIASES = {
 PICKUP_ADDRESS_LABEL = "약국 방문 포장"
 VISIT_OPEN_TIME = "08:00"
 VISIT_CLOSE_TIME = "22:00"
+# 📅 예약주문 일시(scheduled_for) — 배달은 배달 가능 시간(08:00~21:40), 포장·방문예약은 영업시간(08:00~22:00) 안에서 고른다.
+SCHEDULE_DELIVERY_OPEN_TIME = "08:00"
+SCHEDULE_DELIVERY_CLOSE_TIME = "21:40"
+SCHEDULE_PICKUP_OPEN_TIME = "08:00"
+SCHEDULE_PICKUP_CLOSE_TIME = "22:00"
+SCHEDULE_SUNDAY_MESSAGE = "일요일은 정기휴무예요. 월~토요일을 선택해 주세요."
 _VISIT_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _VISIT_TIME_RE = re.compile(r"^\d{2}:\d{2}$")
 _VISIT_DATETIME_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})(?::\d{2})?$")
@@ -572,6 +578,76 @@ def clean_visit_time(visit_time: Any, visit_date: Any = None) -> str:
     return f"{date_part} {time_part}"
 
 
+def clean_scheduled_for(
+    scheduled_for: Any,
+    order_type: str = ORDER_TYPE_DELIVERY,
+    now: datetime | None = None,
+) -> str:
+    """📅 예약주문 일시를 'YYYY-MM-DD HH:MM' 으로 검증·정규화한다.
+
+    - 비어 있으면 지금 주문(예약 아님) → 빈 문자열.
+    - 일요일 정기휴무 · 배달(08:00~21:40)/포장·방문예약(08:00~22:00) 시간 밖은 400(invalid_scheduled_for).
+    - 지난 날짜·이미 지난 오늘 시간은 400.
+    - 영업시간 외(밤·일요일)라도 유효한 scheduled_for 가 있으면 주문 자체는 접수된다(server 가 판단).
+    """
+    if scheduled_for is None:
+        return ""
+    if not isinstance(scheduled_for, str):
+        raise OrderError("예약 일시 형식이 올바르지 않습니다. (예: 2026-12-22 15:30)", code="invalid_scheduled_for")
+    raw = scheduled_for.strip()
+    if not raw:
+        return ""
+    match = _VISIT_DATETIME_RE.fullmatch(raw)
+    if not match:
+        raise OrderError(
+            "예약 일시는 날짜와 시간을 함께 'YYYY-MM-DD HH:MM' 형식으로 입력해 주세요. (예: 2026-12-22 15:30)",
+            code="invalid_scheduled_for",
+        )
+    date_part, time_part = match.group(1), match.group(2)
+    try:
+        day = datetime.strptime(date_part, "%Y-%m-%d")
+    except ValueError:
+        raise OrderError("예약 날짜가 올바르지 않습니다.", code="invalid_scheduled_for") from None
+    hour_text, minute_text = time_part.split(":")
+    if not (0 <= int(hour_text) <= 23 and 0 <= int(minute_text) <= 59):
+        raise OrderError("예약 시간이 올바르지 않습니다.", code="invalid_scheduled_for")
+    if day.weekday() == 6:
+        raise OrderError(SCHEDULE_SUNDAY_MESSAGE, code="invalid_scheduled_for")
+    pickup = str(order_type or "").strip().lower() == ORDER_TYPE_PICKUP
+    open_time = SCHEDULE_PICKUP_OPEN_TIME if pickup else SCHEDULE_DELIVERY_OPEN_TIME
+    close_time = SCHEDULE_PICKUP_CLOSE_TIME if pickup else SCHEDULE_DELIVERY_CLOSE_TIME
+    if not (open_time <= time_part <= close_time):
+        if pickup:
+            raise OrderError(
+                "예약 시간은 영업시간(월~토 08:00~22:00) 안에서 선택해 주세요.",
+                code="invalid_scheduled_for",
+            )
+        raise OrderError(
+            "예약 시간은 배달 가능 시간(월~토 08:00~21:40) 안에서 선택해 주세요.",
+            code="invalid_scheduled_for",
+        )
+    # 오늘·지난 날짜 — 베트남 시간(Asia/Ho_Chi_Minh) 기준 지금 이후만 예약할 수 있다.
+    if now is None:
+        try:
+            import shop_policy  # 지연 import — 테스트에서 shop_policy.vn_now 를 바꾸면 그대로 반영된다
+
+            local_now = shop_policy.vn_now()
+        except Exception:  # noqa: BLE001 - shop_policy 를 못 읽어도 기본 시계로 검사한다
+            local_now = datetime.now(VN_TZ)
+    else:
+        local_now = now
+    if local_now.tzinfo is None:
+        local_now = local_now.replace(tzinfo=VN_TZ)
+    local_now = local_now.astimezone(VN_TZ)
+    today_text = local_now.strftime("%Y-%m-%d")
+    now_hm = local_now.strftime("%H:%M")
+    if date_part < today_text:
+        raise OrderError("지난 날짜는 예약할 수 없어요. 오늘 이후 날짜를 선택해 주세요.", code="invalid_scheduled_for")
+    if date_part == today_text and time_part <= now_hm:
+        raise OrderError("오늘 예약은 지금 이후 시간만 선택할 수 있어요.", code="invalid_scheduled_for")
+    return f"{date_part} {time_part}"
+
+
 def normalize_payment(value: Any) -> str:
     key = str(value or "").strip()
     code = PAYMENT_ALIASES.get(key) or PAYMENT_ALIASES.get(key.lower())
@@ -986,6 +1062,8 @@ def validate_order_payload(payload: Any) -> dict:
     else:
         address = _text(payload.get("address"), field="배달 주소", min_len=5, max_len=300)
         visit_time = ""
+    # 📅 예약주문 일시(선택) — 비어 있으면 지금 주문.
+    scheduled_for = clean_scheduled_for(payload.get("scheduled_for"), order_type)
     payment_method = normalize_payment(payload.get("payment_method"))
     note = _text(payload.get("note"), field="요청 메모", max_len=500, required=False, multiline=True)
 
@@ -1014,6 +1092,7 @@ def validate_order_payload(payload: Any) -> dict:
         "order_type": order_type,
         "order_type_label": ORDER_TYPE_LABELS.get(order_type, order_type),
         "visit_time": visit_time,
+        "scheduled_for": scheduled_for,
         "address": address,
         "payment_method": payment_method,
         "handoff_type": handoff_type,
@@ -1040,6 +1119,7 @@ CREATE TABLE IF NOT EXISTS orders (
     phone TEXT NOT NULL,
     order_type TEXT NOT NULL DEFAULT 'delivery',
     visit_time TEXT NOT NULL DEFAULT '',
+    scheduled_for TEXT NOT NULL DEFAULT '',
     address TEXT NOT NULL,
     payment_method TEXT NOT NULL,
     handoff_type TEXT NOT NULL DEFAULT '',
@@ -1113,6 +1193,7 @@ _ORDER_EXTRA_COLUMNS: tuple[tuple[str, str], ...] = (
     ("tracking_url", "TEXT NOT NULL DEFAULT ''"),
     ("order_type", "TEXT NOT NULL DEFAULT 'delivery'"),
     ("visit_time", "TEXT NOT NULL DEFAULT ''"),
+    ("scheduled_for", "TEXT NOT NULL DEFAULT ''"),
     ("handoff_type", "TEXT NOT NULL DEFAULT ''"),
     ("room_number", "TEXT NOT NULL DEFAULT ''"),
     ("added_note", "TEXT NOT NULL DEFAULT ''"),
@@ -1232,6 +1313,7 @@ class OrderStore:
         if order_type not in ORDER_TYPE_LABELS:
             order_type = ORDER_TYPE_DELIVERY
         visit_time = (validated.get("visit_time") or "") if order_type == ORDER_TYPE_PICKUP else ""
+        scheduled_for = str(validated.get("scheduled_for") or "").strip()[:16]
         handoff_type = (validated.get("handoff_type") or "") if order_type != ORDER_TYPE_PICKUP else ""
         if handoff_type not in HANDOFF_TYPE_LABELS:
             handoff_type = ""
@@ -1279,12 +1361,12 @@ class OrderStore:
                 conn.execute(
                     """
                     INSERT INTO orders (
-                        order_id, token, driver_token, customer_name, phone, order_type, visit_time,
+                        order_id, token, driver_token, customer_name, phone, order_type, visit_time, scheduled_for,
                         address, payment_method, note, photo_data_url,
                         handoff_type, room_number,
                         session_id, items_json, subtotal_vnd, delivery_fee_vnd, delivery_lat, delivery_lng,
                         delivery_distance_km, delivery_fee_reason, total_vnd, status, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
                     """,
                     (
                         order_id,
@@ -1294,6 +1376,7 @@ class OrderStore:
                         validated["phone"],
                         order_type,
                         visit_time,
+                        scheduled_for,
                         validated["address"],
                         validated["payment_method"],
                         validated.get("note") or "",
@@ -1333,6 +1416,7 @@ class OrderStore:
         if order_type not in ORDER_TYPE_LABELS:
             order_type = ORDER_TYPE_DELIVERY
         visit_time = (row["visit_time"] or "") if "visit_time" in row.keys() else ""
+        scheduled_for = (row["scheduled_for"] or "") if "scheduled_for" in row.keys() else ""
         handoff_type = (row["handoff_type"] or "") if "handoff_type" in row.keys() else ""
         if handoff_type not in HANDOFF_TYPE_LABELS:
             handoff_type = ""
@@ -1366,6 +1450,7 @@ class OrderStore:
             "order_type": order_type,
             "order_type_label": ORDER_TYPE_LABELS.get(order_type, order_type),
             "visit_time": visit_time,
+            "scheduled_for": scheduled_for,
             "address": row["address"],
             "payment_method": row["payment_method"],
             "payment_label": PAYMENT_METHODS.get(row["payment_method"], row["payment_method"]),
@@ -2149,6 +2234,15 @@ class OrderStore:
             for row in conn.execute("SELECT status, COUNT(*) AS c FROM orders GROUP BY status").fetchall():
                 counts[row["status"]] = int(row["c"])
         return counts
+
+    def active_scheduled_count(self) -> int:
+        """📅 예약주문건 — scheduled_for 가 있고 아직 완료·취소되지 않은 주문 수."""
+        with self._lock:
+            conn = self._db()
+            row = conn.execute(
+                "SELECT COUNT(*) AS c FROM orders WHERE scheduled_for != '' AND status NOT IN ('completed', 'cancelled')"
+            ).fetchone()
+            return int(row["c"]) if row is not None else 0
 
     # -- 상태 변경 ----------------------------------------------------------
 

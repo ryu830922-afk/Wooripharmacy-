@@ -974,7 +974,7 @@ def test_chat_order_countdown_after_validation_and_before_fetch(client):
     # 기존 필수 입력 검증이 카운트다운보다 먼저 실행된다
     countdown_at = submit.index("const proceed = await startOrderCountdown();")
     for check in [
-        "if (shopOpen === false) { showFormError(CLOSED_HOURS_ORDER_MESSAGE); return; }",
+        "if (shopOpen === false && !scheduledFor) { showFormError(CLOSED_HOURS_ORDER_MESSAGE); return; }",
         'if (!cart.length) { showFormError("장바구니가 비어 있어요. 상품을 먼저 담아주세요."); return; }',
         "if (!pickup && subtotal < minOrder) {",
         'if (!name) { showFormError("주문자 이름을 입력해 주세요."); $("fName").focus(); return; }',
