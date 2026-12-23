@@ -502,6 +502,9 @@ def test_chat_add_to_order_mode_banner_preview_and_api(client):
     assert "token: mode.token" in sub
     assert "breakdown" in sub
     assert "기존 약값 " in sub and "추가 약값 " in sub and "합산 약값 " in sub
+    # 💳 계좌이체 주문이면 베트남·한국 계좌, 💵 현금결제면 배달기사 안내 — 서버가 내려준 payment_notice 를 완료 말풍선에 붙인다
+    assert "data.payment_notice" in sub and "lines.push(paymentNotice)" in sub
+    assert "data.chat_notice" in sub and "rememberServerMessage(notice)" in sub
     assert "startTracker(mode.orderNo, mode.token, updatedOrder);" in sub
     assert "if (addToOrder) { await submitAddItems(); return; }" in html
     # 주문서 폼은 약 추가 모드에서 숨긴다 (기존 신규 주문 흐름 유지)

@@ -131,6 +131,82 @@ def bank_transfer_chat_notice(order_id: Any) -> str:
     """계좌이체 주문 자동 안내 멘트 — 주문번호를 붙여 돌려준다."""
     return BANK_TRANSFER_CHAT_NOTICE_TEMPLATE.format(order_id=str(order_id or "").strip())
 
+
+def add_items_bank_account_notice(payment_method: Any) -> str:
+    """➕ 약 추가 완료 안내에 함께 붙이는 입금 계좌 안내.
+
+    💳 계좌이체(bank_transfer) 주문일 때만 베트남 계좌·한국 계좌(shop_policy.PAYMENT_ACCOUNTS 원문)와
+    "입금 후 캡쳐본 보내주세요" 안내를 돌려준다. 현금결제 등 다른 결제 방식은 빈 문자열.
+    """
+    method = str(payment_method or "").strip()
+    if method != "bank_transfer":
+        return ""
+    import shop_policy  # 순환 import 방지를 위해 함수 안에서 불러온다
+
+    accounts = shop_policy.PAYMENT_ACCOUNTS
+    vn = accounts["vietnam"]
+    kr = accounts["korea"]
+    lines = [
+        "💳 계좌이체 주문이므로 변경된 금액을 아래 계좌로 입금해 주세요.",
+        f"  · ({vn['label']}) {vn['bank']} {vn['account_number']} {vn['account_holder']}",
+        f"  · ({kr['label']}) {kr['bank']} {kr['account_number']} {kr['account_holder']} ({kr['note']})",
+        "입금 후 캡쳐본 보내주세요.",
+    ]
+    return "\n".join(lines)
+
+
+# 💵 만나서 현금결제 주문이 약 추가되었을 때 — 총금액 안내와 함께 붙이는 문구
+ADD_ITEMS_CASH_NOTICE = (
+    "💵 만나서 현금결제 주문이므로 약 추가 후 변경된 총 금액을 확인해 주세요.\n"
+    "배달기사한테 주시면 됩니다."
+)
+
+
+def add_items_payment_notice(payment_method: Any) -> str:
+    """➕ 약 추가 완료 안내에 함께 붙이는 결제수단별 안내.
+
+    - bank_transfer: 베트남 계좌·한국 계좌 + 입금 후 캡쳐본 보내주세요
+    - cash: 배달기사한테 주시면 됩니다 (계좌 안내 없음)
+    - 그 외: 빈 문자열
+    """
+    method = str(payment_method or "").strip()
+    if method == "bank_transfer":
+        return add_items_bank_account_notice(method)
+    if method == "cash":
+        return ADD_ITEMS_CASH_NOTICE
+    return ""
+
+
+def add_items_chat_message(
+    order_id: Any,
+    breakdown: dict[str, Any],
+    payment_notice: str = "",
+    *,
+    is_pickup: bool = False,
+) -> str:
+    """➕ 약 추가 완료 말풍선 문구 — /chat 화면 말풍선과 채팅 세션 저장에 같은 문구를 쓴다."""
+    def _fmt(amount: Any) -> str:
+        return f"{int(amount or 0):,}동"
+
+    fee = int(breakdown.get("delivery_fee") or 0)
+    if fee > 0:
+        fee_text = _fmt(fee)
+    elif is_pickup:
+        fee_text = "0동 (포장·방문예약)"
+    else:
+        fee_text = "0동 (무료 적용!)"
+    lines = [
+        f"➕ 약 추가가 접수되었습니다 · 주문번호 {str(order_id or '').strip()}",
+        f"기존 약값 {_fmt(breakdown.get('previous_subtotal'))} + 추가 약값 {_fmt(breakdown.get('added_subtotal'))} = 합산 약값 {_fmt(breakdown.get('combined_subtotal'))}",
+        f"배달비 {fee_text}",
+        f"총 금액 {_fmt(breakdown.get('total'))}",
+    ]
+    if fee == 0 and not is_pickup:
+        lines.append("🎉 배달비 무료 적용 — 약값만 결제하세요!")
+    if payment_notice:
+        lines.append(payment_notice)
+    return "\n".join(lines)
+
 # 배달 주문 수령 방법(handoff_type) — 직접 받을게요 / 문 앞(방·호실)에 맡겨주세요.
 # 맡겨주세요는 계좌이체 주문에서만 선택할 수 있고 방·호실 입력이 필수다.
 HANDOFF_TYPE_DIRECT = "direct"

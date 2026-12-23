@@ -4406,9 +4406,17 @@
         "총 금액 " + fmtVnd(totalVnd)
       ];
       if (fee === 0 && !isPickup) lines.push("🎉 배달비 무료 적용 — 약값만 결제하세요!");
-      const msg = lines.join("\n");
-      addMessage("assistant", msg);
-      history.push({ role: "assistant", content: msg });
+      // 💳 계좌이체 주문이면 베트남 계좌·한국 계좌, 💵 현금결제면 "배달기사한테 주시면 됩니다" 안내를 함께 붙인다
+      const paymentNotice = data.payment_notice != null ? data.payment_notice : (data.bank_account_notice || "");
+      if (paymentNotice) lines.push(paymentNotice);
+      // 서버가 채팅 세션에 저장한 완료 말풍선이 있으면 같은 문구로 보여 주고(폴링 중복 방지), 없으면 위 문구 그대로
+      const notice = (data.chat_notice && data.chat_notice.text) ? data.chat_notice : null;
+      const msg = notice ? notice.text : lines.join("\n");
+      if (!(notice && typeof notice.id === "number" && renderedIds.has(notice.id))) {
+        addMessage("assistant", msg);
+        history.push({ role: "assistant", content: msg });
+      }
+      if (notice) rememberServerMessage(notice);
       toast("약 추가 완료 · 총 금액 " + fmtVnd(totalVnd));
       startTracker(mode.orderNo, mode.token, updatedOrder);
     } catch (err) {

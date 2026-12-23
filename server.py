@@ -3368,8 +3368,41 @@ async def api_add_order_items(request: Request) -> Response:
     except orders.OrderError as exc:
         return JSONResponse({"ok": False, "code": exc.code, "error": exc.message, "message": exc.message}, status_code=exc.status_code)
     breakdown.update({"free_delivery_applied": free_delivery_applied, "delivery_fee_note": delivery_fee_note})
+    # 💳 계좌이체(bank_transfer) 주문이면 약 추가 완료 안내(재계산 금액)에 베트남 계좌·한국 계좌를 함께 안내한다.
+    # 💵 만나서 현금결제(cash) 주문이면 "배달기사한테 주시면 됩니다" 안내를 붙이고 계좌 안내는 넣지 않는다.
+    payment_method = str(updated.get("payment_method") or order.get("payment_method") or "").strip()
+    bank_account_notice = orders.add_items_bank_account_notice(payment_method)
+    payment_notice = orders.add_items_payment_notice(payment_method)
+    completion_text = orders.add_items_chat_message(
+        updated.get("order_id") or order_id,
+        breakdown,
+        payment_notice,
+        is_pickup=updated.get("order_type") == orders.ORDER_TYPE_PICKUP,
+    )
+    # 완료 말풍선과 같은 문구를 주문에 연결된 채팅 세션에도 저장한다(/admin 채팅 내역·재접속 시 복원).
+    chat_notice = None
+    add_session_id = str(updated.get("session_id") or order.get("session_id") or "").strip()
+    if add_session_id:
+        try:
+            chat_notice = await run_in_threadpool(
+                chat_session_store.append_message,
+                add_session_id,
+                "assistant",
+                completion_text,
+            )
+        except Exception as exc:  # noqa: BLE001 - 채팅 안내 저장 실패로 약 추가를 막지 않는다
+            log.warning("약 추가 완료 채팅 안내 저장 실패(무시): %s", exc)
     return JSONResponse(
-        {"ok": True, "order": _public_order(updated), "breakdown": breakdown, "server_time": now_iso()}
+        {
+            "ok": True,
+            "order": _public_order(updated),
+            "breakdown": breakdown,
+            "payment_method": payment_method,
+            "bank_account_notice": bank_account_notice,
+            "payment_notice": payment_notice,
+            "chat_notice": chat_notice,
+            "server_time": now_iso(),
+        }
     )
 
 

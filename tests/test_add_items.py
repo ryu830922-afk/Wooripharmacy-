@@ -295,3 +295,86 @@ def test_add_items_twice_accumulates_note_and_subtotal(client, tmp_store, stub_d
     assert updated["added_note"].count("+25,000동") == 2
     labels = [h.get("label") or "" for h in updated["history"]]
     assert labels.count("약 추가 (+25,000동)") == 2
+
+
+# 💳 계좌이체 주문 약 추가 시 베트남·한국 계좌 함께 안내
+def test_add_items_bank_transfer_includes_both_bank_accounts(client, tmp_store, stub_dk):
+    session_id = "sess-add-items-bank-001"
+    created = _create_delivery(client, 450000, *THAO_DIEN, session_id=session_id)
+    oid, token = created["order_id"], created["order_token"]
+    assert created["order"]["payment_method"] == "bank_transfer"
+
+    resp = client.post(f"/api/orders/{oid}/add-items", json=_add_payload(50000, token=token))
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["payment_method"] == "bank_transfer"
+
+    notice = data["bank_account_notice"]
+    assert data["payment_notice"] == notice
+    # 기존 공지(shop_policy.PAYMENT_ACCOUNTS) 원문 그대로
+    assert "(베트남계좌) SHINHAN BANK 700-027-731495 Ryu yeon wook" in notice
+    assert "(한국계좌) 국민은행 574401-01-310736 류연욱 (네이버 환율로 입금)" in notice
+    assert "입금 후 캡쳐본 보내주세요." in notice
+
+    # 완료 말풍선 문구(chat_notice)에도 재계산 금액과 함께 두 계좌가 붙는다
+    chat_notice = data["chat_notice"]
+    assert chat_notice and isinstance(chat_notice.get("id"), int)
+    text = chat_notice["text"]
+    assert f"➕ 약 추가가 접수되었습니다 · 주문번호 {oid}" in text
+    assert "기존 약값 450,000동 + 추가 약값 50,000동 = 합산 약값 500,000동" in text
+    assert "총 금액 500,000동" in text
+    assert "700-027-731495" in text and "574401-01-310736" in text
+    assert "입금 후 캡쳐본 보내주세요." in text
+    assert notice in text
+
+    # 같은 문구가 채팅 세션에도 저장된다(/admin 채팅 내역·재접속 복원)
+    msgs = client.get(f"/api/chat/session/{session_id}/messages").json()["messages"]
+    assert any(m["id"] == chat_notice["id"] and m["role"] == "assistant" and m["text"] == text for m in msgs)
+
+
+def test_add_items_cash_order_has_no_bank_account_notice(client, tmp_store, stub_dk):
+    session_id = "sess-add-items-cash-001"
+    created = _create_delivery(client, 450000, *THAO_DIEN, payment_method="cash", session_id=session_id)
+    oid, token = created["order_id"], created["order_token"]
+    assert created["order"]["payment_method"] == "cash"
+
+    resp = client.post(f"/api/orders/{oid}/add-items", json=_add_payload(50000, token=token))
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["payment_method"] == "cash"
+    assert data["bank_account_notice"] == ""
+    # 💵 현금결제 주문에는 "배달기사한테 주시면 됩니다" 안내 + 총금액
+    assert data["payment_notice"] == orders_mod.ADD_ITEMS_CASH_NOTICE
+    assert "배달기사한테 주시면 됩니다." in data["payment_notice"]
+
+    text = data["chat_notice"]["text"]
+    assert "기존 약값 450,000동 + 추가 약값 50,000동 = 합산 약값 500,000동" in text
+    assert "총 금액 500,000동" in text
+    assert "배달기사한테 주시면 됩니다." in text
+    for forbidden in ("700-027-731495", "574401-01-310736", "SHINHAN", "국민은행", "베트남계좌", "한국계좌", "계좌이체", "입금 후 캡쳐본"):
+        assert forbidden not in text
+    assert "계좌" not in resp.text
+
+    msgs = client.get(f"/api/chat/session/{session_id}/messages").json()["messages"]
+    assert any(m["id"] == data["chat_notice"]["id"] and m["text"] == text for m in msgs)
+
+
+def test_add_items_pickup_bank_transfer_still_shows_accounts(client, tmp_store, stub_dk):
+    created = client.post(
+        "/api/orders",
+        json=_payload(
+            450000, order_type="pickup", address="",
+            visit_date="2026-12-24", visit_time="15:30", session_id="sess-add-items-pickup-001",
+        ),
+    )
+    assert created.status_code == 201, created.text
+    data = created.json()
+    oid, token = data["order_id"], data["order_token"]
+
+    resp = client.post(f"/api/orders/{oid}/add-items", json=_add_payload(50000, token=token))
+    assert resp.status_code == 200, resp.text
+    bd = resp.json()
+    assert bd["breakdown"]["total"] == 500000
+    assert "0동 (포장·방문예약)" in bd["chat_notice"]["text"]
+    assert "700-027-731495" in bd["bank_account_notice"] and "574401-01-310736" in bd["bank_account_notice"]
+    assert "배달기사한테 주시면 됩니다" not in bd["chat_notice"]["text"]
