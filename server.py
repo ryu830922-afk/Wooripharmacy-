@@ -1546,6 +1546,9 @@ def _env_int(name: str, default: int) -> int:
 
 
 order_store = orders.OrderStore()
+# 📅 임시 휴무일(shop_holidays 테이블) — shop_policy 가 현재 영업·주문 가능 여부에 바로 반영한다.
+#    (lambda 로 두어 테스트에서 server.order_store 를 바꿔도 그대로 따라간다)
+shop_policy.set_holidays_provider(lambda: order_store.list_shop_holidays())
 # AI 답변 설정(사장님 추가 지침·첫 인사 공지) — 주문과 같은 SQLite 파일의 settings 테이블에 저장
 ai_settings_store = ai_settings.AISettingsStore()
 # 사장님이 지도에 지정한 무료배송 구역 — 같은 SQLite 파일의 settings 테이블(delivery_free_zones)에 JSON 으로 저장
@@ -2384,6 +2387,7 @@ async def api_status(request: Request) -> Response:
         )
     except Exception:  # noqa: BLE001 - 설정을 못 읽어도 기본값(OFF)으로 응답한다
         ai_auto_reply_enabled = ai_settings.DEFAULT_AI_AUTO_REPLY_ENABLED
+    hours_status = shop_policy.business_hours_status()
     return JSONResponse({
         "ok": True,
         "service": "woori-pharmacy-web-order",
@@ -2396,6 +2400,9 @@ async def api_status(request: Request) -> Response:
         "admin_endpoint": "/admin",
         "is_open": is_shop_open(),
         "is_delivery_open": is_delivery_open(),
+        "is_custom_holiday": hours_status["is_custom_holiday"],
+        "holiday_reason": hours_status["holiday_reason"],
+        "holiday_message": hours_status["holiday_message"],
         "business_hours_label": shop_policy.BUSINESS_HOURS_LABEL,
         "delivery_hours_label": shop_policy.DELIVERY_HOURS_LABEL,
         "business_hours_full_label": shop_policy.BUSINESS_HOURS_FULL_LABEL,
@@ -2462,10 +2469,15 @@ async def api_shop(request: Request) -> Response:
     except Exception as exc:  # noqa: BLE001
         log.exception("api_shop 실패")
         return JSONResponse({"ok": False, "code": "deliveryk_error", "error": f"매장 정보를 불러오지 못했습니다: {exc}"}, status_code=502)
-    info = shop_policy.apply_shop_policy(info)
+    try:
+        holidays = await run_in_threadpool(order_store.list_shop_holidays)
+    except Exception:  # noqa: BLE001 - 휴무일을 못 읽어도 매장 정보는 돌려준다
+        log.exception("임시 휴무일 목록을 읽지 못했습니다")
+        holidays = []
+    info = shop_policy.apply_shop_policy(info, holidays=holidays)
     is_open = is_shop_open()
     delivery_open = is_delivery_open()
-    business_hours = shop_policy.business_hours_info()
+    business_hours = shop_policy.business_hours_info(holidays=holidays)
     business_hours["is_open"] = is_open
     business_hours["is_delivery_open"] = delivery_open
     try:
@@ -2492,6 +2504,10 @@ async def api_shop(request: Request) -> Response:
         "business_hours_full_label": shop_policy.BUSINESS_HOURS_FULL_LABEL,
         "business_hours": business_hours,
         "weekly_holiday": "일요일",
+        "is_custom_holiday": business_hours["is_custom_holiday"],
+        "holiday_reason": business_hours["holiday_reason"],
+        "holiday_message": business_hours["holiday_message"],
+        "custom_holidays": business_hours["custom_holidays"],
         "closed_hours_message": shop_policy.CLOSED_HOURS_MESSAGE,
         "welcome_notice": welcome_notice,
         "quick_replies": quick_replies,
@@ -3526,9 +3542,10 @@ def _chat_with_owner_instructions(
 async def api_create_order(request: Request) -> Response:
     """고객 주문 접수 → SQLite 저장, 주문번호 + order_token 반환.
 
-    영업·배달 가능 시간(베트남 시간 월~토 08:00~21:40 · 일요일 정기휴무) 외에는 주문을 생성하지 않고
-    400 closed_hours 를 돌려준다. 📅 예약주문 일시(scheduled_for)가 지정된 예약주문도 마찬가지로
-    지금 영업·배달 가능 시간 안일 때만 접수한다(영업시간 외·일요일에는 예약주문도 400 closed_hours).
+    영업·배달 가능 시간(베트남 시간 월~토 08:00~21:40 · 일요일 정기휴무 · 📅 임시 휴무일) 외에는
+    주문을 생성하지 않고 400 closed_hours 를 돌려준다. 📅 예약주문 일시(scheduled_for)가 지정된
+    예약주문도 지금 영업·배달 가능 시간 안일 때만 접수하며, 예약 날짜가 임시 휴무일이면
+    400 holiday_closed 로 거절한다.
     """
     try:
         payload = await request.json()
@@ -3538,8 +3555,36 @@ async def api_create_order(request: Request) -> Response:
         clean = orders.validate_order_payload(payload)
     except orders.OrderError as exc:
         return JSONResponse({"ok": False, "code": exc.code, "error": exc.message, "message": exc.message}, status_code=exc.status_code)
+    # 📅 임시 휴무일 — 오늘(베트남 현지 날짜)이 임시 휴무일이면 사유와 함께 주문·예약주문을 거절한다.
+    try:
+        holidays = await run_in_threadpool(order_store.list_shop_holidays)
+    except Exception:  # noqa: BLE001 - 휴무일 조회 실패로 정상 주문을 막지 않는다
+        log.warning("임시 휴무일 조회 실패(무시)")
+        holidays = []
+    today_holiday = shop_policy.get_custom_holiday(shop_policy.vn_today_str(), holidays)
+
     # 일반 주문·📅 예약주문(scheduled_for) 모두 지금 영업·배달 가능 시간 안일 때만 접수한다.
     if not is_shop_open():
+        if today_holiday is not None:
+            holiday_message = shop_policy.custom_holiday_message(today_holiday["reason"])
+            return JSONResponse(
+                {
+                    "ok": False,
+                    "code": shop_policy.CLOSED_HOURS_CODE,
+                    "message": holiday_message,
+                    "error": holiday_message,
+                    "reason": today_holiday["reason"],
+                    "holiday_date": today_holiday["date"],
+                    "is_custom_holiday": True,
+                    "holiday_reason": today_holiday["reason"],
+                    "business_hours_label": shop_policy.BUSINESS_HOURS_LABEL,
+                    "delivery_hours_label": shop_policy.DELIVERY_HOURS_LABEL,
+                    "business_hours_full_label": shop_policy.BUSINESS_HOURS_FULL_LABEL,
+                    "is_open": False,
+                    "is_delivery_open": False,
+                },
+                status_code=400,
+            )
         return JSONResponse(
             {
                 "ok": False,
@@ -3554,6 +3599,29 @@ async def api_create_order(request: Request) -> Response:
             },
             status_code=400,
         )
+
+    # 📅 예약 날짜(scheduled_for · 포장 방문예약 visit_time)가 임시 휴무일이면 해당 예약주문도 거절한다.
+    reserved_at = str(clean.get("scheduled_for") or clean.get("visit_time") or "").strip()
+    reserved_date = reserved_at[:10]
+    if reserved_date:
+        reserved_holiday = shop_policy.get_custom_holiday(reserved_date, holidays)
+        if reserved_holiday is not None:
+            holiday_message = shop_policy.custom_holiday_schedule_message(
+                reserved_date, reserved_holiday["reason"]
+            )
+            return JSONResponse(
+                {
+                    "ok": False,
+                    "code": shop_policy.CUSTOM_HOLIDAY_CODE,
+                    "message": holiday_message,
+                    "error": holiday_message,
+                    "date": reserved_date,
+                    "holiday_date": reserved_date,
+                    "is_custom_holiday": True,
+                    "holiday_reason": reserved_holiday["reason"],
+                },
+                status_code=400,
+            )
 
     # 🚫 주문 차단 리스트에 있는 전화번호(하이픈·+84 변형 포함)는 재주문을 받지 않는다.
     try:
@@ -4868,6 +4936,95 @@ async def admin_blocked_customer_item(request: Request) -> Response:
             "removed": True,
             "blocked_customers": items,
             "count": len(items),
+            "server_time": now_iso(),
+        }
+    )
+
+
+# -- 📅 임시 휴무일 관리자 API (관리자 세션 인증 필수) -------------------------
+
+@mcp.custom_route("/api/admin/holidays", methods=["GET", "POST"])
+async def admin_shop_holidays(request: Request) -> Response:
+    """📅 임시 휴무일 목록 조회(GET) · 추가/수정(POST {date, reason}) — 관리자 세션 인증 필요.
+
+    date 는 'YYYY-MM-DD'(베트남 현지 날짜) · reason 은 선택(최대 60자).
+    같은 날짜를 다시 추가하면 사유를 바꿔 저장한다(upsert).
+    """
+    if not _admin_authed(request):
+        return _unauthorized()
+    if request.method == "GET":
+        try:
+            holidays = await run_in_threadpool(order_store.list_shop_holidays)
+        except Exception:  # noqa: BLE001
+            log.exception("임시 휴무일 조회 실패")
+            return JSONResponse(
+                {"ok": False, "code": "holidays_error", "error": "임시 휴무일을 불러오지 못했습니다."},
+                status_code=500,
+            )
+        return JSONResponse(
+            {"ok": True, "holidays": holidays, "count": len(holidays), "server_time": now_iso()},
+            headers={"Cache-Control": "no-store"},
+        )
+    payload = await _read_json_object(request)
+    if payload is None:
+        return JSONResponse(
+            {"ok": False, "code": "bad_json", "error": "요청 형식이 올바르지 않습니다."}, status_code=400
+        )
+    try:
+        holiday, created = await run_in_threadpool(
+            order_store.add_shop_holiday, payload.get("date"), payload.get("reason", "")
+        )
+    except orders.OrderError as exc:
+        return JSONResponse(
+            {"ok": False, "code": exc.code, "error": exc.message, "message": exc.message},
+            status_code=exc.status_code,
+        )
+    except Exception:  # noqa: BLE001
+        log.exception("임시 휴무일 저장 실패")
+        return JSONResponse(
+            {"ok": False, "code": "holidays_error", "error": "임시 휴무일을 저장하지 못했습니다."},
+            status_code=500,
+        )
+    holidays = await run_in_threadpool(order_store.list_shop_holidays)
+    return JSONResponse(
+        {
+            "ok": True,
+            "created": created,
+            "holiday": holiday,
+            "holidays": holidays,
+            "count": len(holidays),
+            "server_time": now_iso(),
+        }
+    )
+
+
+@mcp.custom_route("/api/admin/holidays/{date_str}", methods=["DELETE"])
+async def admin_shop_holiday_item(request: Request) -> Response:
+    """📅 임시 휴무일 삭제(DELETE /api/admin/holidays/YYYY-MM-DD) — 관리자 세션 인증 필요."""
+    if not _admin_authed(request):
+        return _unauthorized()
+    date_str = request.path_params.get("date_str", "")
+    try:
+        removed = await run_in_threadpool(order_store.delete_shop_holiday, date_str)
+    except orders.OrderError as exc:
+        return JSONResponse(
+            {"ok": False, "code": exc.code, "error": exc.message, "message": exc.message},
+            status_code=exc.status_code,
+        )
+    except Exception:  # noqa: BLE001
+        log.exception("임시 휴무일 삭제 실패")
+        return JSONResponse(
+            {"ok": False, "code": "holidays_error", "error": "임시 휴무일을 삭제하지 못했습니다."},
+            status_code=500,
+        )
+    holidays = await run_in_threadpool(order_store.list_shop_holidays)
+    return JSONResponse(
+        {
+            "ok": True,
+            "removed": removed,
+            "date": date_str,
+            "holidays": holidays,
+            "count": len(holidays),
             "server_time": now_iso(),
         }
     )

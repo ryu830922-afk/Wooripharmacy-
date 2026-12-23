@@ -4645,13 +4645,25 @@ def build_system_prompt(
     symptom_context: str = "",
 ) -> str:
     owner_section = _owner_instructions_section(custom_instructions)
-    shop_open_now = bool(shop_policy.is_shop_open(now))
+    shop_status = shop_policy.business_hours_status(now)
+    shop_open_now = bool(shop_status["is_open"])
     if shop_open_now:
         shop_hours_section = (
             f"\n## 현재 영업 상태 (베트남 시간 · {shop_policy.BUSINESS_HOURS_FULL_LABEL})\n"
             f"- 지금은 배달 주문 접수 가능 시간(월~토 08:00~21:40) 안입니다. 영업시간은 월~토 08:00~22:00입니다. 바로 주문 접수가 가능합니다.\n"
             f"- 영업·배달시간을 물으면 영업시간 월~토 08:00~22:00, 배달 가능 시간 월~토 08:00~21:40, 매주 일요일 정기휴무(2027년 1월 3일부터)를 함께 안내하고, \"{shop_policy.ORDER_HOURS_GUIDE_TEXT}\"라고 정확히 안내하세요.\n"
             f"- 영업·배달·주문 가능 여부를 물으면 get_shop_info 로 확인한 값과 함께 안내하세요."
+        )
+    elif shop_status.get("is_custom_holiday"):
+        holiday_reason = str(shop_status.get("holiday_reason") or "").strip()
+        holiday_message = shop_status.get("holiday_message") or shop_policy.custom_holiday_message(holiday_reason)
+        shop_hours_section = (
+            f"\n## 현재 영업 상태 (베트남 시간 · {shop_policy.BUSINESS_HOURS_FULL_LABEL}) — 오늘 임시 휴무일\n"
+            f"- {holiday_message} 오늘은 주문 접수를 받지 않습니다. 지금은 바로 주문 접수가 불가능합니다.\n"
+            f"- 손님이 지금 주문을 원하면 \"{shop_policy.custom_holiday_ai_guide(holiday_reason)}\"라고 안내하세요.\n"
+            f"- 손님이 영업시간·배달 가능 시간을 물으면 영업시간 월~토 08:00~22:00, 배달 가능 시간 월~토 08:00~21:40(21:40부터는 배달 주문 차단), 매주 일요일 정기휴무(2027년 1월 3일부터)와 함께 오늘은 임시 휴무일({holiday_reason or '임시 휴무'})임을 안내하세요.\n"
+            f"- 임시 휴무일에는 약 상담이나 장바구니 담기가 가능하다는 표현을 절대 쓰지 말고, 정확히 \"{shop_policy.ORDER_HOURS_GUIDE_TEXT}\"라고 안내하세요.\n"
+            f"- 지금 주문이나 배달이 바로 된다고 말하지 마세요."
         )
     else:
         shop_hours_section = (

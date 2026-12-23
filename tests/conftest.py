@@ -2537,6 +2537,12 @@ def _clean_state(client):
     delivery_fee.clear_geocode_cache()
     delivery_fee.clear_road_distance_cache()
     exchange_rate.reset_cache()
+    # 📅 임시 휴무일 — 테스트가 남긴 임시 휴무일이 다음 테스트의 영업 상태에 영향을 주지 않게 비운다.
+    try:
+        for _holiday in server.order_store.list_shop_holidays():
+            server.order_store.delete_shop_holiday(_holiday["date"])
+    except Exception:  # noqa: BLE001
+        pass
     # 전체메뉴 설명 인덱스: 테스트에서는 자동 백그라운드 스캔(새 스레드) 없이 깨끗하게 시작
     medicine_lookup.reset_menu_index()
     _old_auto_warm = medicine_lookup.MENU_INDEX_AUTO_WARM
@@ -2553,6 +2559,11 @@ def _clean_state(client):
     delivery_fee.clear_geocode_cache()
     delivery_fee.clear_road_distance_cache()
     exchange_rate.reset_cache()
+    try:
+        for _holiday in server.order_store.list_shop_holidays():
+            server.order_store.delete_shop_holiday(_holiday["date"])
+    except Exception:  # noqa: BLE001
+        pass
 
 
 @pytest.fixture(autouse=True)

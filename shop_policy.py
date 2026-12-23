@@ -34,7 +34,10 @@
 from __future__ import annotations
 
 import copy
+import logging
 from datetime import datetime, time as dt_time, timedelta, timezone
+
+log = logging.getLogger("woori.shop_policy")
 
 DELIVERY_SCOPE_TEXT = "호치민 전역 배달 가능"
 # 우리약국 출발지 주소 (delivery_fee.SHOP_ADDRESS 와 동일·유지)
@@ -78,6 +81,8 @@ BUSINESS_HOURS_FULL_LABEL = (
 )
 BUSINESS_HOURS_TIMEZONE = "Asia/Ho_Chi_Minh"
 CLOSED_HOURS_CODE = "closed_hours"
+# 📅 임시 휴무일(사장님이 /admin 에서 등록) — 오늘·예약 날짜가 임시 휴무일이면 주문 차단
+CUSTOM_HOLIDAY_CODE = "holiday_closed"
 CLOSED_HOURS_MESSAGE = (
     "지금은 영업·배달 가능 시간이 아닙니다. "
     "(영업시간: 월~토 08:00~22:00 · 배달 가능 시간: 08:00~21:40 · 일요일 정기휴무)"
@@ -108,6 +113,119 @@ def vn_now() -> datetime:
     return datetime.now(VN_TZ)
 
 
+def vn_today_str(now: datetime | None = None) -> str:
+    """베트남 현지 날짜 'YYYY-MM-DD'."""
+    return _to_vn_datetime(now).date().isoformat()
+
+
+# ---------------------------------------------------------------------------
+# 📅 임시 휴무일 — 사장님이 /admin 에서 날짜 + 사유를 등록·삭제 (orders.shop_holidays)
+# ---------------------------------------------------------------------------
+
+_holidays_provider = None
+
+
+def set_holidays_provider(provider) -> None:
+    """임시 휴무일 목록([{'date','reason'}...])을 읽는 함수를 등록한다.
+
+    server 가 order_store.list_shop_holidays 를 연결한다. 등록되지 않았으면 임시 휴무일 없음.
+    """
+    global _holidays_provider
+    _holidays_provider = provider
+
+
+def normalize_holidays(holidays) -> list[dict]:
+    """holidays 를 [{'date': 'YYYY-MM-DD', 'reason': '...'}] 목록으로 정리한다."""
+    out: list[dict] = []
+    if not holidays:
+        return out
+    if isinstance(holidays, dict):
+        for key, value in holidays.items():
+            date_key = str(key or "").strip()
+            if date_key:
+                out.append({"date": date_key, "reason": str(value or "").strip()})
+        return out
+    for item in holidays:
+        if isinstance(item, dict):
+            date_key = str(item.get("date") or "").strip()
+            reason = str(item.get("reason") or "").strip()
+        elif isinstance(item, (tuple, list)) and len(item) >= 2:
+            date_key = str(item[0] or "").strip()
+            reason = str(item[1] or "").strip()
+        else:
+            date_key = str(item or "").strip()
+            reason = ""
+        if date_key:
+            out.append({"date": date_key, "reason": reason})
+    return out
+
+
+def load_custom_holidays() -> list[dict]:
+    """등록된 임시 휴무일 목록을 읽는다 (provider 미등록·오류 시 빈 목록)."""
+    provider = _holidays_provider
+    if provider is None:
+        return []
+    try:
+        return normalize_holidays(provider())
+    except Exception:  # noqa: BLE001 - 휴무일 조회 실패로 앱이 멈추지 않게 한다
+        log.exception("임시 휴무일 목록을 읽지 못했습니다")
+        return []
+
+
+def get_custom_holiday(date_str: str, holidays=None) -> dict | None:
+    """date_str('YYYY-MM-DD')이 임시 휴무일이면 {'date','reason'}, 아니면 None.
+
+    holidays 를 넘기지 않으면 등록된 임시 휴무일 전체를 읽는다.
+    """
+    key = str(date_str or "").strip()[:10]
+    if not key:
+        return None
+    items = normalize_holidays(holidays) if holidays is not None else load_custom_holidays()
+    for item in items:
+        if item["date"] == key:
+            return item
+    return None
+
+
+def is_custom_holiday_date(date_str: str, holidays=None) -> bool:
+    """date_str('YYYY-MM-DD')이 임시 휴무일인지."""
+    return get_custom_holiday(date_str, holidays) is not None
+
+
+def custom_holiday_reason(date_str: str, holidays=None) -> str:
+    """date_str('YYYY-MM-DD')의 임시 휴무 사유 (없으면 '')."""
+    holiday = get_custom_holiday(date_str, holidays)
+    return holiday["reason"] if holiday else ""
+
+
+def custom_holiday_message(reason: str = "") -> str:
+    """오늘 임시 휴무일 주문 차단 안내 문구."""
+    reason_text = str(reason or "").strip()
+    if reason_text:
+        return f"오늘은 임시 휴무일({reason_text})입니다."
+    return "오늘은 임시 휴무일입니다."
+
+
+def custom_holiday_ai_guide(reason: str = "") -> str:
+    """AI 상담용 오늘 임시 휴무일 안내 문구."""
+    return (
+        f"{custom_holiday_message(reason)} "
+        "오늘은 주문 접수를 받지 않습니다. "
+        "영업·배달 가능 시간(월~토 08:00~21:40)에 다시 주문해 주세요."
+    )
+
+
+def custom_holiday_schedule_message(date_str: str, reason: str = "") -> str:
+    """예약 날짜가 임시 휴무일일 때 예약주문 거절 문구."""
+    reason_text = str(reason or "").strip()
+    if reason_text:
+        return (
+            f"{date_str}은(는) 임시 휴무일({reason_text})이어서 예약주문을 받지 않아요. "
+            "다른 날짜를 선택해 주세요."
+        )
+    return f"{date_str}은(는) 임시 휴무일이어서 예약주문을 받지 않아요. 다른 날짜를 선택해 주세요."
+
+
 def _to_vn_datetime(now: datetime | None = None) -> datetime:
     """now(없으면 vn_now())를 베트남 시간대의 aware datetime 으로 바꾼다."""
     dt = now if now is not None else vn_now()
@@ -116,22 +234,52 @@ def _to_vn_datetime(now: datetime | None = None) -> datetime:
     return dt.astimezone(VN_TZ)
 
 
-def is_shop_open(now: datetime | None = None) -> bool:
+def business_hours_status(now: datetime | None = None, holidays=None) -> dict:
+    """지금 주문 접수 가능 상태 (임시 휴무일 포함).
+
+    - 📅 오늘(베트남 현지 날짜)이 임시 휴무일 → is_open=False, is_delivery_open=False,
+      is_custom_holiday=True, holiday_reason=사유
+    - 일요일 정기휴무 → False
+    - 월~토 08:00 <= now < 21:40 → True
+    """
+    local = _to_vn_datetime(now)
+    date_key = local.date().isoformat()
+    items = normalize_holidays(holidays) if holidays is not None else load_custom_holidays()
+    holiday = None
+    for item in items:
+        if item["date"] == date_key:
+            holiday = item
+            break
+    weekly = local.weekday() == WEEKLY_HOLIDAY_WEEKDAY
+    in_hours = (not weekly) and (DELIVERY_HOURS_START <= local.time() < DELIVERY_HOURS_END)
+    is_custom = holiday is not None
+    open_now = bool(in_hours and not is_custom)
+    reason = holiday["reason"] if holiday else ""
+    return {
+        "date": date_key,
+        "is_open": open_now,
+        "is_delivery_open": open_now,
+        "is_weekly_holiday": weekly,
+        "is_custom_holiday": is_custom,
+        "holiday_reason": reason,
+        "holiday_message": custom_holiday_message(reason) if is_custom else "",
+        "local_time": local.isoformat(timespec="seconds"),
+    }
+
+
+def is_shop_open(now: datetime | None = None, holidays=None) -> bool:
     """베트남 시간(Asia/Ho_Chi_Minh) 기준 지금 주문 접수 가능(영업·배달 가능 시간) 여부.
 
+    - 📅 오늘이 임시 휴무일이면 항상 False
     - 일요일(weekday() == 6)은 정기휴무 → 항상 False
     - 월~토요일 08:00 <= now < 21:40 이면 True, 그 외(21:40~07:59)는 False
     """
-    local = _to_vn_datetime(now)
-    if local.weekday() == WEEKLY_HOLIDAY_WEEKDAY:
-        return False
-    local_time = local.time()
-    return DELIVERY_HOURS_START <= local_time < DELIVERY_HOURS_END
+    return business_hours_status(now, holidays)["is_open"]
 
 
-def is_delivery_open(now: datetime | None = None) -> bool:
-    """배달 주문 접수 가능 시간 여부 — is_shop_open 과 같은 기준(월~토 08:00~21:40)."""
-    return is_shop_open(now)
+def is_delivery_open(now: datetime | None = None, holidays=None) -> bool:
+    """배달 주문 접수 가능 시간 여부 — is_shop_open 과 같은 기준(월~토 08:00~21:40 · 임시 휴무일)."""
+    return is_shop_open(now, holidays)
 
 
 # 📦 /admin [배달 종료건] 탭·건수 — 영업시간이 끝나면 탭에서만 비우고 DB 는 그대로 보관한다.
@@ -166,13 +314,15 @@ def completed_tab_visibility(now: datetime | None = None) -> dict:
     }
 
 
-def business_hours_info(now: datetime | None = None) -> dict:
-    """화면·API 용 현재 영업 상태 요약."""
+def business_hours_info(now: datetime | None = None, holidays=None) -> dict:
+    """화면·API 용 현재 영업 상태 요약 (임시 휴무일 포함)."""
     local = _to_vn_datetime(now)
-    open_now = is_shop_open(local)
+    items = normalize_holidays(holidays) if holidays is not None else load_custom_holidays()
+    status = business_hours_status(local, items)
+    open_now = status["is_open"]
     return {
         "is_open": open_now,
-        "is_delivery_open": open_now,
+        "is_delivery_open": status["is_delivery_open"],
         "business_hours_label": BUSINESS_HOURS_LABEL,
         "business_hours_full_label": BUSINESS_HOURS_FULL_LABEL,
         "business_days_label": BUSINESS_DAYS_LABEL,
@@ -184,12 +334,41 @@ def business_hours_info(now: datetime | None = None) -> dict:
         "weekly_holiday": "일요일",
         "weekly_holiday_text": WEEKLY_HOLIDAY_LABEL,
         "weekly_holiday_start_date": WEEKLY_HOLIDAY_START_DATE,
-        "is_weekly_holiday": local.weekday() == WEEKLY_HOLIDAY_WEEKDAY,
+        "is_weekly_holiday": status["is_weekly_holiday"],
+        "is_custom_holiday": status["is_custom_holiday"],
+        "holiday_reason": status["holiday_reason"],
+        "holiday_message": status["holiday_message"],
+        "date": status["date"],
+        "custom_holidays": [{"date": item["date"], "reason": item["reason"]} for item in items],
         "start": BUSINESS_HOURS_START_TEXT,
         "end": BUSINESS_HOURS_END_TEXT,
         "timezone": BUSINESS_HOURS_TIMEZONE,
         "local_time": local.isoformat(timespec="seconds"),
     }
+
+
+def apply_business_hours_to_shop(info: dict, now: datetime | None = None, holidays=None) -> dict:
+    """매장 정보 dict 에 현재 영업 상태(일요일 정기휴무·임시 휴무일 포함)를 반영한다."""
+    if not isinstance(info, dict):
+        return info
+    hours = business_hours_info(now, holidays)
+    info["is_open"] = hours["is_open"]
+    info["is_delivery_open"] = hours["is_delivery_open"]
+    info["is_custom_holiday"] = hours["is_custom_holiday"]
+    info["holiday_reason"] = hours["holiday_reason"]
+    info["holiday_message"] = hours["holiday_message"]
+    info["custom_holidays"] = hours["custom_holidays"]
+    info["business_hours_label"] = BUSINESS_HOURS_LABEL
+    info["business_hours_full_label"] = BUSINESS_HOURS_FULL_LABEL
+    info["delivery_hours_label"] = DELIVERY_HOURS_LABEL
+    info["business_hours"] = hours
+    status = dict(info.get("status") or {})
+    status["is_open"] = hours["is_open"]
+    status["is_delivery_open"] = hours["is_delivery_open"]
+    status["is_custom_holiday"] = hours["is_custom_holiday"]
+    status["holiday_reason"] = hours["holiday_reason"]
+    info["status"] = status
+    return info
 
 
 # 화면·안내에 그대로 쓰는 짧은 문구
@@ -262,7 +441,7 @@ POLICY_NOTE = (
 )
 
 
-def apply_shop_policy(info: dict) -> dict:
+def apply_shop_policy(info: dict, now: datetime | None = None, holidays=None) -> dict:
     """배달K 매장 정보(dict)에 우리약국 자체 주문 정책을 덮어쓴 사본을 돌려준다.
 
     - delivery.delivery_fee_vnd = 0  (기본 배달비 — 실제 배달비는 주소·좌표로 delivery_fee.calculate_delivery_fee 가 계산)
@@ -338,16 +517,6 @@ def apply_shop_policy(info: dict) -> dict:
         "cancellation_policy": CANCELLATION_POLICY_TEXT,
         "note": POLICY_NOTE,
     }
-    # 현재 영업 여부 (베트남 시간 08:00~22:00) — AI·화면이 함께 쓴다.
-    hours = business_hours_info()
-    out["is_open"] = hours["is_open"]
-    out["is_delivery_open"] = hours["is_delivery_open"]
-    out["business_hours_label"] = BUSINESS_HOURS_LABEL
-    out["business_hours_full_label"] = BUSINESS_HOURS_FULL_LABEL
-    out["delivery_hours_label"] = DELIVERY_HOURS_LABEL
-    out["business_hours"] = hours
-    status = dict(out.get("status") or {})
-    status["is_open"] = hours["is_open"]
-    status["is_delivery_open"] = hours["is_delivery_open"]
-    out["status"] = status
+    # 현재 영업 여부 (베트남 시간 08:00~22:00 · 임시 휴무일) — AI·화면이 함께 쓴다.
+    apply_business_hours_to_shop(out, now=now, holidays=holidays)
     return out

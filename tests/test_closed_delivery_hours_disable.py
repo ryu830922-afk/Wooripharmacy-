@@ -129,7 +129,7 @@ def test_chat_html_quick_order_buttons_disabled_outside_delivery_hours(client):
     assert "btn.disabled = true;" in block
     assert 'btn.classList.add("locked");' in block
     assert 'btn.setAttribute("aria-disabled", "true");' in block
-    assert "if (!busy) btn.title = CLOSED_DELIVERY_HOURS_TOAST;" in block
+    assert "if (!busy) btn.title = closedDeliveryHoursToast();" in block
     assert "syncMenuOrderButton();" in quick
 
     menu = html[html.index("function syncMenuOrderButton()"):html.index("// 🛒 [지금 주문할게요]")]
@@ -141,7 +141,7 @@ def test_chat_html_quick_order_buttons_disabled_outside_delivery_hours(client):
     assert "btn.disabled = true;" in menu
     assert 'btn.classList.add("menu-blocked");' in menu
     assert 'btn.setAttribute("aria-disabled", "true");' in menu
-    assert "if (!blocked) btn.title = CLOSED_DELIVERY_HOURS_TOAST;" in menu
+    assert "if (!blocked) btn.title = closedDeliveryHoursToast();" in menu
     # 노란 '여기를 눌러 주문하세요 ↓' 배지 숨김
     assert 'const badge = $("menuHintBadge");' in menu
     assert "if (closed && badge) badge.classList.add(\"hidden\");" in menu
@@ -187,12 +187,12 @@ def test_chat_html_apply_shop_info_syncs_buttons_immediately(client):
 
 def test_chat_html_click_guards_block_outside_delivery_hours(client):
     html = _chat_html(client)
-    toast_guard = "if (isClosedByDeliveryHours()) { toast(CLOSED_DELIVERY_HOURS_TOAST); return; }"
+    toast_guard = "if (isClosedByDeliveryHours()) { toast(closedDeliveryHoursToast()); return; }"
 
     # 📋 전체메뉴보기 — addToOrder(추가 약 구매) 모드는 예외, 그 외에는 열지 않는다
     open_fn = html[html.index("function openMenu() {"):html.index("function closeMenu() {")]
     assert "if (!addToOrder && isClosedByDeliveryHours()) {" in open_fn
-    assert "toast(CLOSED_DELIVERY_HOURS_TOAST);" in open_fn
+    assert "toast(closedDeliveryHoursToast());" in open_fn
     assert open_fn.index("if (!addToOrder && isClosedByDeliveryHours()) {") < open_fn.index("hideMenuHint();")
 
     # 말풍선 속 카테고리 버튼도 막는다

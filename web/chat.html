@@ -75,6 +75,7 @@
   .dot { width: 8px; height: 8px; border-radius: 50%; background: #94a3b8; flex: 0 0 auto; }
   .dot.open { background: #22c55e; box-shadow: 0 0 0 3px rgba(34,197,94,.18); }
   .dot.warn { background: #f59e0b; }
+  .dot.holiday { background: #ef4444; }
   .cart-btn {
     display: inline-flex; align-items: center; gap: 6px;
     background: var(--teal-soft); color: var(--teal-dark); border: 1px solid #99d5cc;
@@ -1468,6 +1469,7 @@
       <div class="form-note" id="scheduleTimeNote">예약주문도 영업·배달 가능 시간(월~토 08:00~21:40) 내에만 접수됩니다 · 🚚 배달 예약 08:00~21:40 · 🛍️ 포장·방문예약은 08:00~22:00 · 일요일 정기휴무</div>
     </div>
     <div id="scheduleSundayNotice" class="schedule-notice hidden" role="alert">일요일은 정기휴무예요. 월~토요일을 선택해 주세요.</div>
+    <div id="scheduleHolidayNotice" class="schedule-notice hidden" role="alert"></div>
     <div id="scheduleError" class="form-error hidden" role="alert"></div>
     <div class="modal-actions">
       <button id="scheduleCancel" class="ghost-btn" type="button">취소</button>
@@ -1648,6 +1650,7 @@
   const SCHEDULE_PICKUP_CLOSE_TIME = "22:00";
   const SCHEDULE_MAX_DAYS = 14;
   const SCHEDULE_SUNDAY_MESSAGE = "일요일은 정기휴무예요. 월~토요일을 선택해 주세요.";
+  // 📅 임시 휴무일 — /api/shop 의 custom_holidays([{date:'YYYY-MM-DD', reason}]) 와 is_custom_holiday·holiday_reason
   function orderStatusLabel(status, order) {
     if (status === "completed" && order && order.order_type === "pickup") return PICKUP_COMPLETED_LABEL;
     return STATUS_LABELS[status] || status;
@@ -1662,6 +1665,35 @@
     const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || ""));
     if (!m) return false;
     return new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))).getUTCDay() === 0;
+  }
+  // 📅 임시 휴무일 — 날짜('YYYY-MM-DD')가 임시 휴무일이면 항목 {date, reason} 반환, 아니면 null
+  let customHolidays = [];
+  function findCustomHoliday(value) {
+    const date = String(value || "").slice(0, 10);
+    if (!date) return null;
+    const list = Array.isArray(customHolidays) ? customHolidays : [];
+    for (let i = 0; i < list.length; i++) {
+      const h = list[i];
+      if (h && String(h.date || "") === date) return h;
+    }
+    return null;
+  }
+  function isCustomHolidayDate(value) { return !!findCustomHoliday(value); }
+  function customHolidayReasonText(holiday) {
+    const reason = holiday && holiday.reason ? String(holiday.reason).trim() : "";
+    return reason;
+  }
+  function todayCustomHolidayInfo() { return findCustomHoliday(vnTodayString()); }
+  // 오늘 임시 휴무일 안내 문구 — 오늘은 임시 휴무일(사유)이라 주문할 수 없어요.
+  function customHolidayOrderMessage(holiday) {
+    const reason = customHolidayReasonText(holiday || todayCustomHolidayInfo() || {});
+    return reason ? ("오늘은 임시 휴무일(" + reason + ")이라 주문할 수 없어요.") : "오늘은 임시 휴무일이라 주문할 수 없어요.";
+  }
+  function customHolidayScheduleMessage(date, holiday) {
+    const reason = customHolidayReasonText(holiday || findCustomHoliday(date) || {});
+    return reason
+      ? (date + "은(는) 임시 휴무일(" + reason + ")이어서 예약주문을 받지 않아요. 다른 날짜를 선택해 주세요.")
+      : (date + "은(는) 임시 휴무일이어서 예약주문을 받지 않아요. 다른 날짜를 선택해 주세요.");
   }
   function addDaysToDate(value, days) {
     const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || ""));
@@ -2295,7 +2327,14 @@
   function isClosedByDeliveryHours() {
     if (deliveryOpen === false || shopOpen === false) return true;
     if (deliveryOpen === true && shopOpen === true) return false;
+    if (todayCustomHolidayInfo()) return true;   // 📅 오늘 임시 휴무일
     return isOutsideDeliveryHoursNow();
+  }
+  // 🕗 배달 가능 시간 외 안내 문구 — 오늘 임시 휴무일이면 사유를 포함한 휴무 안내를 띄운다
+  function closedDeliveryHoursToast() {
+    const holiday = todayCustomHolidayInfo();
+    if (holiday) return customHolidayOrderMessage(holiday);
+    return CLOSED_DELIVERY_HOURS_TOAST;
   }
   // 🛒 지금 주문할게요 · 📅 예약주문 · 👋 다음에 주문할게요 — 진행 중이거나 배달시간 외면 3버튼 모두 비활성화, 아니면 재활성화
   function syncQuickOrderButtons() {
@@ -2314,7 +2353,7 @@
         btn.disabled = true;
         btn.classList.add("locked");
         btn.setAttribute("aria-disabled", "true");
-        if (!busy) btn.title = CLOSED_DELIVERY_HOURS_TOAST;
+        if (!busy) btn.title = closedDeliveryHoursToast();
       }
     });
     // 🚚 주문 진행 중·배달시간 외 — [📋 전체메뉴보기] 비활성화 + '여기를 눌러 주문하세요 ↓' 배지 숨김
@@ -2346,7 +2385,7 @@
       btn.disabled = true;
       btn.classList.add("menu-blocked");
       btn.setAttribute("aria-disabled", "true");
-      if (!blocked) btn.title = CLOSED_DELIVERY_HOURS_TOAST;
+      if (!blocked) btn.title = closedDeliveryHoursToast();
     }
     const badge = $("menuHintBadge");
     if (blocked) {
@@ -2362,7 +2401,7 @@
   function handleOrderNow() {
     if (mirror.active) return;
     if (isOrderInProgress()) return;
-    if (isClosedByDeliveryHours()) { toast(CLOSED_DELIVERY_HOURS_TOAST); return; }
+    if (isClosedByDeliveryHours()) { toast(closedDeliveryHoursToast()); return; }
     if (scheduledFor) clearSchedule(true);
     if (cart.length) { openDrawer(); return; }
     toast(EMPTY_CART_ORDER_GUIDE);
@@ -2375,7 +2414,7 @@
   function openScheduleModal() {
     if (mirror.active) return;
     if (isOrderInProgress()) return;
-    if (isClosedByDeliveryHours()) { toast(CLOSED_DELIVERY_HOURS_TOAST); return; }
+    if (isClosedByDeliveryHours()) { toast(closedDeliveryHoursToast()); return; }
     const modal = $("scheduleOrderModal");
     if (!modal) return;
     if (shopOpen === false) {
@@ -2398,7 +2437,11 @@
       timeInput.value = existing.slice(11, 16);
     } else {
       let defaultDate = today;
-      if (isSundayDate(defaultDate)) defaultDate = addDaysToDate(today, 1);
+      let guard = 0;
+      while ((isSundayDate(defaultDate) || isCustomHolidayDate(defaultDate)) && guard < SCHEDULE_MAX_DAYS) {
+        defaultDate = addDaysToDate(defaultDate, 1);
+        guard++;
+      }
       dateInput.value = defaultDate;
       const nowHm = vnNowHm();
       let def = "10:00";
@@ -2411,6 +2454,13 @@
       if (!timeInput.value) timeInput.value = def;
     }
     $("scheduleSundayNotice").classList.toggle("hidden", !isSundayDate(dateInput.value));
+    // 📅 임시 휴무일 안내 — 선택한 날짜가 등록된 임시 휴무일이면 사유를 보여 준다
+    const holidayNotice = $("scheduleHolidayNotice");
+    if (holidayNotice) {
+      const holiday = findCustomHoliday(dateInput.value);
+      holidayNotice.textContent = holiday ? customHolidayScheduleMessage(dateInput.value, holiday) : "";
+      holidayNotice.classList.toggle("hidden", !holiday);
+    }
     showScheduleError("");
     modal.classList.remove("hidden");
     setTimeout(() => { try { dateInput.focus(); } catch (e) { /* ignore */ } }, 60);
@@ -2479,6 +2529,15 @@
       showScheduleError(SCHEDULE_SUNDAY_MESSAGE);
       return;
     }
+    // 📅 임시 휴무일 — 그날은 예약주문을 받지 않는다 (사유 표기 + 날짜 다시 고르기)
+    const holiday = findCustomHoliday(date);
+    if (holiday) {
+      const holidayMessage = customHolidayScheduleMessage(date, holiday);
+      const holidayNotice = $("scheduleHolidayNotice");
+      if (holidayNotice) { holidayNotice.textContent = holidayMessage; holidayNotice.classList.remove("hidden"); }
+      showScheduleError(holidayMessage);
+      return;
+    }
     if (date < today) { showScheduleError("지난 날짜는 예약할 수 없어요. 오늘 이후 날짜를 선택해 주세요."); return; }
     if (date > maxDate) { showScheduleError("예약은 오늘부터 14일 이내 날짜만 선택할 수 있어요."); return; }
     if (!time) { showScheduleError("예약 시간을 선택해 주세요."); return; }
@@ -2507,7 +2566,7 @@
     if (mirror.active) return;
     if (leavingChat) return;
     if (isOrderInProgress()) return;
-    if (isClosedByDeliveryHours()) { toast(CLOSED_DELIVERY_HOURS_TOAST); return; }
+    if (isClosedByDeliveryHours()) { toast(closedDeliveryHoursToast()); return; }
     if (scheduledFor) clearSchedule(true);
     leavingChat = true;
     const btn = $("leaveChatBtn");
@@ -3349,7 +3408,7 @@
     }
     // 🕗 배달 가능 시간(월~토 08:00~21:40) 외·일요일 — 클릭·말풍선 링크로도 메뉴를 열지 않는다 (추가 약 구매 모드는 허용)
     if (!addToOrder && isClosedByDeliveryHours()) {
-      toast(CLOSED_DELIVERY_HOURS_TOAST);
+      toast(closedDeliveryHoursToast());
       return;
     }
     hideMenuHint();
@@ -3523,7 +3582,7 @@
       return;
     }
     if (!addToOrder && isClosedByDeliveryHours()) {
-      toast(CLOSED_DELIVERY_HOURS_TOAST);
+      toast(closedDeliveryHoursToast());
       return;
     }
     const name = String(rawName || "").trim();
@@ -4000,6 +4059,7 @@
     const status = info.status || {};
     const dot = $("shopDot");
     const label = shopHoursLabel(info);
+    const holiday = todayCustomHolidayInfo();
     dot.className = "dot";
     if (shopOpen === true) {
       dot.classList.add("open");
@@ -4007,8 +4067,18 @@
       $("shopStatus").title = label;
       $("shopStatus").textContent = "지금 영업 중 · 배달 " + DELIVERY_HOURS_LABEL;
     } else if (shopOpen === false) {
-      dot.title = label + " · 지금은 영업·배달 가능 시간이 아닙니다";
-      $("shopStatus").textContent = "영업 종료 · " + label;
+      if (holiday) {
+        // 📅 오늘 임시 휴무일 — 헤더 상태 배지: 휴무 · {사유} (사유 없으면 임시 휴무)
+        const reason = customHolidayReasonText(holiday);
+        const holidayLabel = reason ? ("휴무 · " + reason) : "임시 휴무";
+        dot.classList.add("holiday");
+        dot.title = holidayLabel;
+        $("shopStatus").title = holidayLabel;
+        $("shopStatus").textContent = holidayLabel;
+      } else {
+        dot.title = label + " · 지금은 영업·배달 가능 시간이 아닙니다";
+        $("shopStatus").textContent = "영업 종료 · " + label;
+      }
     } else {
       dot.title = "";
       $("shopStatus").textContent = status.summary || "우리약국(호치민)";
@@ -4026,13 +4096,31 @@
       const input = $("chatInput");
       if (input) input.placeholder = aiAutoReplyEnabled ? "필요한 약 및 증상 입력해주세요" : "문의 내용이나 필요한 약을 입력해주세요";
     }
+    // 📅 임시 휴무일 — /api/shop 의 custom_holidays · is_custom_holiday · holiday_reason
+    const rawHolidays = Array.isArray(info.custom_holidays)
+      ? info.custom_holidays
+      : ((info.business_hours && Array.isArray(info.business_hours.custom_holidays)) ? info.business_hours.custom_holidays : null);
+    if (rawHolidays) {
+      customHolidays = rawHolidays
+        .map((h) => ({ date: String((h && h.date) || "").trim(), reason: String((h && h.reason) || "").trim() }))
+        .filter((h) => !!h.date);
+    }
+    if (info.is_custom_holiday) {
+      const todayKey = vnTodayString();
+      const existingHoliday = findCustomHoliday(todayKey);
+      if (!existingHoliday) {
+        customHolidays.push({ date: todayKey, reason: String(info.holiday_reason || "").trim() });
+      } else if (!existingHoliday.reason && info.holiday_reason) {
+        existingHoliday.reason = String(info.holiday_reason).trim();
+      }
+    }
     const resolved = resolveShopOpen(info);
     if (typeof resolved === "boolean") shopOpen = resolved;
     const resolvedDelivery = resolveDeliveryOpen(info);
     if (typeof resolvedDelivery === "boolean") deliveryOpen = resolvedDelivery;
     renderShopBadge();
     renderCart();
-    // 🕗 /api/shop 로드 직후 즉시 하단 주문 버튼 4개·노란 배지 상태를 반영한다 (배달시간 외·일요일 → 전부 비활성화)
+    // 🕗 /api/shop 로드 직후 즉시 하단 주문 버튼 4개·노란 배지 상태를 반영한다 (배달시간 외·일요일·임시 휴무일 → 전부 비활성화)
     syncQuickOrderButtons();
   }
 
@@ -4851,7 +4939,13 @@
     const dateInput = $("fVisitDate");
     if (!dateInput) return;
     const today = vnTodayString();
-    const minDate = isSundayDate(today) ? addDaysToDate(today, 1) : today;
+    let minDate = today;
+    let guard = 0;
+    // 📅 일요일 정기휴무·임시 휴무일은 건너뛰고 다음 영업일을 기본 날짜로 고른다
+    while ((isSundayDate(minDate) || isCustomHolidayDate(minDate)) && guard < SCHEDULE_MAX_DAYS) {
+      minDate = addDaysToDate(minDate, 1);
+      guard++;
+    }
     dateInput.min = minDate;
     if (!dateInput.value || dateInput.value < minDate) dateInput.value = minDate;
   }
@@ -5261,6 +5355,8 @@
         return;
       }
       if (isSundayDate(visitDate)) { showFormError("일요일은 정기휴무예요. 다른 날짜를 선택해 주세요."); $("fVisitDate").focus(); return; }
+      const visitHoliday = findCustomHoliday(visitDate);
+      if (visitHoliday) { showFormError(customHolidayScheduleMessage(visitDate, visitHoliday)); $("fVisitDate").focus(); return; }
       if (visitTime < VISIT_OPEN_TIME || visitTime > VISIT_CLOSE_TIME) {
         showFormError("방문 시간은 영업시간(월~토 08:00~22:00) 안에서 선택해 주세요.");
         $("fVisitTime").focus();
@@ -8449,6 +8545,17 @@
     const val = $("scheduleDate").value;
     const sunday = isSundayDate(val);
     $("scheduleSundayNotice").classList.toggle("hidden", !sunday);
+    const holiday = !sunday ? findCustomHoliday(val) : null;
+    const holidayNotice = $("scheduleHolidayNotice");
+    if (holiday) {
+      // 📅 임시 휴무일 — 선택을 막고 사유를 보여 준 뒤 다시 고르게 한다.
+      const holidayMessage = customHolidayScheduleMessage(val, holiday);
+      if (holidayNotice) { holidayNotice.textContent = holidayMessage; holidayNotice.classList.remove("hidden"); }
+      $("scheduleDate").value = "";
+      showScheduleError(holidayMessage);
+      return;
+    }
+    if (holidayNotice) { holidayNotice.textContent = ""; holidayNotice.classList.add("hidden"); }
     if (sunday) {
       // 일요일은 정기휴무 — 선택을 막고 다시 고르게 한다.
       $("scheduleDate").value = "";

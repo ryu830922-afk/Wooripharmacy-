@@ -397,6 +397,11 @@ MAX_AMOUNT_REASON = 200
 # 🛵 배달 출발 시 사장님이 입력하는 도착 예정 시간(분) 범위
 MAX_ETA_MINUTES = 600
 INVALID_ETA_MINUTES_MESSAGE = "도착 예정 시간은 1~600분 사이의 정수로 입력해 주세요."
+# 📅 임시 휴무일(shop_holidays 테이블) — 날짜(YYYY-MM-DD, 베트남 현지시간 기준) + 사유
+MAX_SHOP_HOLIDAY_REASON = 60
+SHOP_HOLIDAY_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+INVALID_SHOP_HOLIDAY_DATE_MESSAGE = "임시 휴무일 날짜는 YYYY-MM-DD 형식으로 입력해 주세요. (예: 2027-01-01)"
+INVALID_SHOP_HOLIDAY_REASON_MESSAGE = f"임시 휴무일 사유는 {MAX_SHOP_HOLIDAY_REASON}자까지 입력할 수 있습니다."
 # 🛵 기사 오토바이 번호 3칸 — settings 테이블(driver_plates, JSON 배열)에 저장.
 # 저장된 적이 없으면 1번 칸에 연욱님이 알려 준 번호(65HA-06273)를 기본값으로 쓴다.
 MAX_DRIVER_PLATES = 3
@@ -692,6 +697,32 @@ def _parse_driver_plates(raw: Any) -> list[str]:
     while len(out) < MAX_DRIVER_PLATES:
         out.append("")
     return out
+
+
+def clean_shop_holiday_date(value: Any) -> str:
+    """📅 임시 휴무일 날짜를 'YYYY-MM-DD' 로 검증한다 (형식·달력 날짜 모두)."""
+    if not isinstance(value, str):
+        raise OrderError(INVALID_SHOP_HOLIDAY_DATE_MESSAGE, code="invalid_holiday_date", status_code=400)
+    raw = value.strip()
+    if not SHOP_HOLIDAY_DATE_RE.fullmatch(raw):
+        raise OrderError(INVALID_SHOP_HOLIDAY_DATE_MESSAGE, code="invalid_holiday_date", status_code=400)
+    try:
+        datetime.strptime(raw, "%Y-%m-%d")
+    except ValueError:
+        raise OrderError(INVALID_SHOP_HOLIDAY_DATE_MESSAGE, code="invalid_holiday_date", status_code=400) from None
+    return raw
+
+
+def clean_shop_holiday_reason(value: Any) -> str:
+    """📅 임시 휴무일 사유를 정리한다 (선택 입력·최대 60자)."""
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise OrderError(INVALID_SHOP_HOLIDAY_REASON_MESSAGE, code="invalid_holiday_reason", status_code=400)
+    text = re.sub(r"\s+", " ", value).strip()
+    if len(text) > MAX_SHOP_HOLIDAY_REASON:
+        raise OrderError(INVALID_SHOP_HOLIDAY_REASON_MESSAGE, code="invalid_holiday_reason", status_code=400)
+    return text
 
 
 class OrderError(ValueError):
@@ -1555,6 +1586,15 @@ CREATE TABLE IF NOT EXISTS admin_push_subscriptions (
 );
 """
 
+# 📅 임시 휴무일 — 사장님이 /admin 에서 날짜 + 사유를 직접 등록·삭제한다.
+_SHOP_HOLIDAYS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS shop_holidays (
+    date TEXT PRIMARY KEY,
+    reason TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+"""
+
 # 📲 손님 주문 진행 Web Push — 주문별 손님 기기 구독(브라우저 PushSubscription) 저장소.
 _ORDER_PUSH_SUBSCRIPTIONS_SCHEMA = """
 CREATE TABLE IF NOT EXISTS order_push_subscriptions (
@@ -1685,6 +1725,8 @@ class OrderStore:
         conn.executescript(_PUSH_SUBSCRIPTIONS_SCHEMA)
         # 📲 손님 주문 진행 Web Push 구독 표 — 이 기능이 생기기 전 DB 에는 없으므로 없으면 만든다.
         conn.executescript(_ORDER_PUSH_SUBSCRIPTIONS_SCHEMA)
+        # 📅 임시 휴무일 표 — 이 기능이 생기기 전 DB 에는 없으므로 없으면 만든다.
+        conn.executescript(_SHOP_HOLIDAYS_SCHEMA)
         # 기사 위치 공유 토큰이 비어 있는 기존 주문에도 토큰을 발급해 둔다.
         legacy_rows = conn.execute(
             "SELECT order_id FROM orders WHERE driver_token IS NULL OR driver_token = ''"
@@ -3234,6 +3276,77 @@ class OrderStore:
                 )
         return cleaned
 
+    # -- 📅 임시 휴무일 (shop_holidays 테이블) ---------------------------------
+
+    @staticmethod
+    def _shop_holiday_row(row: sqlite3.Row | None) -> dict | None:
+        if row is None:
+            return None
+        return {
+            "date": str(row["date"]),
+            "reason": str(row["reason"] or ""),
+            "created_at": str(row["created_at"] or ""),
+        }
+
+    def list_shop_holidays(self) -> list[dict]:
+        """📅 등록된 임시 휴무일 목록 (날짜 오름차순)."""
+        with self._lock:
+            conn = self._db()
+            rows = conn.execute(
+                "SELECT date, reason, created_at FROM shop_holidays ORDER BY date ASC"
+            ).fetchall()
+        return [self._shop_holiday_row(row) for row in rows if row is not None]
+
+    def get_shop_holiday(self, date_str: Any) -> dict | None:
+        """📅 date_str('YYYY-MM-DD')이 임시 휴무일이면 {date, reason, created_at}, 아니면 None."""
+        clean_date = clean_shop_holiday_date(date_str)
+        with self._lock:
+            conn = self._db()
+            row = conn.execute(
+                "SELECT date, reason, created_at FROM shop_holidays WHERE date = ?", (clean_date,)
+            ).fetchone()
+        return self._shop_holiday_row(row)
+
+    def add_shop_holiday(self, date_str: Any, reason: Any = "") -> tuple[dict, bool]:
+        """📅 임시 휴무일을 추가하거나 같은 날짜의 사유를 바꿔 저장한다 (upsert).
+
+        돌려주는 값: (저장된 휴무일 dict, 새로 추가되었으면 True / 이미 있던 날짜면 False)
+        """
+        clean_date = clean_shop_holiday_date(date_str)
+        clean_reason = clean_shop_holiday_reason(reason)
+        at = now_vn()
+        with self._lock:
+            conn = self._db()
+            with conn:
+                existing = conn.execute(
+                    "SELECT date FROM shop_holidays WHERE date = ?", (clean_date,)
+                ).fetchone()
+                created = existing is None
+                if created:
+                    conn.execute(
+                        "INSERT INTO shop_holidays (date, reason, created_at) VALUES (?, ?, ?)",
+                        (clean_date, clean_reason, at),
+                    )
+                else:
+                    conn.execute(
+                        "UPDATE shop_holidays SET reason = ? WHERE date = ?", (clean_reason, clean_date)
+                    )
+            row = conn.execute(
+                "SELECT date, reason, created_at FROM shop_holidays WHERE date = ?", (clean_date,)
+            ).fetchone()
+        item = self._shop_holiday_row(row)
+        assert item is not None
+        return item, created
+
+    def delete_shop_holiday(self, date_str: Any) -> bool:
+        """📅 임시 휴무일을 삭제한다 — 실제로 지워졌으면 True."""
+        clean_date = clean_shop_holiday_date(date_str)
+        with self._lock:
+            conn = self._db()
+            with conn:
+                cur = conn.execute("DELETE FROM shop_holidays WHERE date = ?", (clean_date,))
+            return cur.rowcount > 0
+
     # -- 금액 수정 ----------------------------------------------------------
 
     def update_total_amount(
@@ -3592,4 +3705,37 @@ class OrderStore:
                 (clean_order_id,),
             ).fetchall()
             return [self._order_push_row(row) for row in rows]
+
+
+# ---------------------------------------------------------------------------
+# 📅 임시 휴무일 편의 함수 — 기본 DB(ORDERS_DB_PATH)의 OrderStore 를 사용한다.
+# ---------------------------------------------------------------------------
+_default_holiday_store: "OrderStore | None" = None
+
+
+def _holiday_store() -> OrderStore:
+    global _default_holiday_store
+    if _default_holiday_store is None:
+        _default_holiday_store = OrderStore(_default_db_path())
+    return _default_holiday_store
+
+
+def list_shop_holidays() -> list[dict]:
+    """📅 임시 휴무일 목록 (날짜 오름차순)."""
+    return _holiday_store().list_shop_holidays()
+
+
+def get_shop_holiday(date_str: Any) -> dict | None:
+    """📅 date_str('YYYY-MM-DD')이 임시 휴무일이면 {date, reason, created_at}, 아니면 None."""
+    return _holiday_store().get_shop_holiday(date_str)
+
+
+def add_shop_holiday(date_str: Any, reason: Any = "") -> tuple[dict, bool]:
+    """📅 임시 휴무일 추가/수정 (upsert) — (휴무일 dict, 새로 추가 여부)."""
+    return _holiday_store().add_shop_holiday(date_str, reason)
+
+
+def delete_shop_holiday(date_str: Any) -> bool:
+    """📅 임시 휴무일 삭제 — 실제로 지워졌으면 True."""
+    return _holiday_store().delete_shop_holiday(date_str)
 

@@ -210,6 +210,18 @@
   .settings-feedback { margin-top: 10px; padding: 9px 11px; border-radius: 11px; font-size: 13px; font-weight: 700; line-height: 1.45; }
   .settings-feedback.ok { background: var(--green-soft); color: #166534; }
   .settings-feedback.err { background: var(--red-soft); color: #991b1b; }
+  /* ---- 📅 임시 휴무일 관리 ---- */
+  .holiday-add-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .holiday-add-row input[type="date"] { flex: 1 1 150px; min-width: 0; border: 1px solid #cbd5e1; border-radius: 12px; padding: 10px 11px; font-family: inherit; font-size: 15px; color: var(--text); background: #fff; outline: none; }
+  .holiday-add-row input[type="text"] { flex: 2 1 180px; min-width: 0; width: auto; }
+  .holiday-add-row input:focus { border-color: var(--teal); box-shadow: 0 0 0 3px rgba(15,118,110,.14); }
+  .holiday-add-row .act { flex: 0 0 auto; min-width: 68px; padding: 10px 14px; }
+  .holiday-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+  .holiday-item { display: flex; align-items: center; gap: 8px; border: 1px solid #fed7aa; border-radius: 12px; padding: 8px 10px; background: #fff7ed; }
+  .holiday-item .holiday-date { font-weight: 800; font-size: 13.5px; color: #9a3412; white-space: nowrap; }
+  .holiday-item .holiday-reason { flex: 1 1 auto; min-width: 0; font-size: 13px; color: #7c2d12; word-break: break-word; overflow-wrap: anywhere; }
+  .holiday-item .holiday-del { flex: 0 0 auto; padding: 6px 10px; font-size: 12.5px; border-radius: 9px; min-width: 0; }
+  .holiday-empty { font-size: 12.5px; color: var(--muted); padding: 10px 4px; }
   /* ---- 🤖 전역 AI 자동 답변 스위치 ---- */
   .switch-row { display: flex; align-items: center; gap: 10px; background: #f8fafc; border: 1px solid var(--line); border-radius: 12px; padding: 10px 11px; }
   .switch-row input[type="checkbox"] { -webkit-appearance: none; appearance: none; flex: 0 0 auto; width: 46px; height: 26px; border-radius: 999px; background: #cbd5e1; position: relative; cursor: pointer; transition: background .15s; margin: 0; }
@@ -611,6 +623,19 @@
       <label for="customInstructions">사장님 추가 안내 지침</label>
       <textarea id="customInstructions" rows="6" maxlength="2000" placeholder="예: 오늘 오후 2~4시 임시 휴무입니다 / 타이레놀 대신 이지엔6 추천해 주세요 / 계좌이체 시 5% 할인"></textarea>
       <div class="settings-help">AI가 기본 안내보다 이 지침을 우선해서 답해요. 배달비·휴무·특정 약 안내·이벤트 등을 자유롭게 적어 주세요. (최대 2,000자)</div>
+    </div>
+
+    <!-- 📅 임시 휴무일 관리 — 등록한 날짜는 그날 하루 영업·주문·예약주문·4버튼 자동 차단 -->
+    <div class="settings-field" id="holidaysField">
+      <label>📅 임시 휴무일 관리</label>
+      <div class="settings-help" style="margin-bottom:8px">등록한 날짜는 그날 하루 <b>영업·주문·예약주문·하단 주문 버튼 4개</b>가 자동으로 모두 차단되고, 손님 주문창 배지·예약주문 날짜 선택에도 바로 반영돼요.</div>
+      <div class="holiday-add-row">
+        <input id="holidayDate" type="date" aria-label="임시 휴무일 날짜">
+        <input id="holidayReason" type="text" maxlength="60" placeholder="사유 (선택 · 예: 신정 휴무)" aria-label="임시 휴무일 사유">
+        <button id="holidayAddBtn" class="act primary" type="button">추가</button>
+      </div>
+      <div id="holidayList" class="holiday-list" aria-live="polite"></div>
+      <div id="holidayFeedback" class="settings-feedback hidden" role="status" aria-live="polite"></div>
     </div>
 
     <div class="settings-field">
@@ -1134,6 +1159,8 @@
     orderChat: { open: false, orderId: "", sessionId: "", customerName: "", detail: null, messages: [], arrival: null, timer: null, loading: false },
     // 🚫 주문 취소 사유 모달 · 주문 차단 모달 · 차단 리스트
     cancelModal: { orderId: "", saving: false, reason: "" },
+    // 📅 임시 휴무일 관리 (/api/admin/holidays)
+    holidays: [], holidaysLoaded: false, holidaysSaving: false,
     // 🛵 배달 출발 — 도착 예정 시간(분) 확인 모달 (사장님 전용)
     deliverEta: { orderId: "", order: null, busy: false, seq: 0, plate: "" },
     // 🛵 기사 오토바이 번호 3칸 (배달 출발 모달에서 클릭 선택 · /api/admin/driver-plates)
@@ -1514,6 +1541,11 @@
     loadOrders(true);
     loadChats(false);
     loadBlockedCustomers(false);
+    // 📅 임시 휴무일 목록
+    state.holidays = [];
+    state.holidaysLoaded = false;
+    renderShopHolidays();
+    loadShopHolidays();
     // 📲 잠금화면 푸시 상태·버튼 표시 (VAPID 설정 여부·이 기기 구독 여부)
     loadPushStatus();
     // 🛵 배달 출발 주문 카드의 기사 오토바이 번호 클릭 칩 — 저장된 번호 3칸을 먼저 불러온다
@@ -1591,6 +1623,7 @@
       syncChatsButtonLabel();
     }
     if (state.view === "settings" && !state.settingsDirty) loadAISettings();
+    if (state.view === "settings") loadShopHolidays();
     if (state.view === "zones") {
       ensureZoneMap();
       loadZones();
@@ -1731,6 +1764,109 @@
       { custom_instructions: "", welcome_notice: "", quick_replies: "" },
       "🧹 사장님 추가 안내 지침과 첫 인사 공지를 비웠고, 빠른 질문 버튼은 기본값으로 되돌렸어요."
     );
+  });
+
+  // ---- 📅 임시 휴무일 관리 (/api/admin/holidays) ----
+  const HOLIDAY_WEEKDAYS = ["일", "월", "화", "수", "목", "금", "토"];
+  function formatHolidayDate(value) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || ""));
+    if (!m) return String(value || "");
+    const wd = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))).getUTCDay();
+    return value + " (" + HOLIDAY_WEEKDAYS[wd] + ")";
+  }
+  function showHolidayFeedback(kind, message) {
+    const box = $("holidayFeedback");
+    if (!box) return;
+    box.className = "settings-feedback" + (kind ? " " + kind : "");
+    box.textContent = message || "";
+    box.classList.toggle("hidden", !message);
+  }
+  function renderShopHolidays() {
+    const box = $("holidayList");
+    if (!box) return;
+    box.innerHTML = "";
+    const items = Array.isArray(state.holidays) ? state.holidays : [];
+    if (!items.length) {
+      box.appendChild(el("div", "holiday-empty", "등록된 임시 휴무일이 없어요."));
+      return;
+    }
+    items.forEach((h) => {
+      const row = el("div", "holiday-item");
+      row.appendChild(el("span", "holiday-date", formatHolidayDate(h.date)));
+      row.appendChild(el("span", "holiday-reason", h.reason ? h.reason : "임시 휴무"));
+      const del = el("button", "act danger holiday-del", "삭제");
+      del.type = "button";
+      del.setAttribute("aria-label", h.date + " 임시 휴무일 삭제");
+      del.addEventListener("click", () => deleteShopHoliday(h.date));
+      row.appendChild(del);
+      box.appendChild(row);
+    });
+  }
+  async function loadShopHolidays() {
+    const res = await api("/api/admin/holidays");
+    if (res.status === 401) { showLogin("세션이 만료되었습니다. 다시 로그인해 주세요."); return; }
+    if (res.status === 0) return;
+    if (res.data && res.data.ok) {
+      state.holidays = Array.isArray(res.data.holidays) ? res.data.holidays : [];
+      state.holidaysLoaded = true;
+      renderShopHolidays();
+    }
+  }
+  async function addShopHoliday() {
+    if (state.holidaysSaving) return;
+    const dateInput = $("holidayDate");
+    const reasonInput = $("holidayReason");
+    const date = dateInput ? String(dateInput.value || "").trim() : "";
+    const reason = reasonInput ? String(reasonInput.value || "").trim() : "";
+    if (!date) { showHolidayFeedback("err", "⚠️ 임시 휴무일 날짜를 선택해 주세요."); toast("임시 휴무일 날짜를 선택해 주세요"); return; }
+    state.holidaysSaving = true;
+    const btn = $("holidayAddBtn");
+    if (btn) btn.disabled = true;
+    try {
+      const res = await api("/api/admin/holidays", { method: "POST", body: JSON.stringify({ date: date, reason: reason }) });
+      if (res.status === 401) { showLogin("세션이 만료되었습니다. 다시 로그인해 주세요."); return; }
+      if (res.status === 200 && res.data && res.data.ok) {
+        state.holidays = Array.isArray(res.data.holidays) ? res.data.holidays : [];
+        renderShopHolidays();
+        const msg = "📅 " + formatHolidayDate(date) + (reason ? " (" + reason + ")" : "") + " 임시 휴무일을 등록했어요.";
+        showHolidayFeedback("ok", msg);
+        toast(msg);
+        if (dateInput) dateInput.value = "";
+        if (reasonInput) reasonInput.value = "";
+      } else {
+        const msg = (res.data && res.data.error) || "임시 휴무일을 저장하지 못했어요.";
+        showHolidayFeedback("err", "⚠️ " + msg);
+        toast("임시 휴무일을 저장하지 못했어요");
+      }
+    } finally {
+      state.holidaysSaving = false;
+      if (btn) btn.disabled = false;
+    }
+  }
+  async function deleteShopHoliday(date) {
+    if (!date || state.holidaysSaving) return;
+    state.holidaysSaving = true;
+    try {
+      const res = await api("/api/admin/holidays/" + encodeURIComponent(date), { method: "DELETE" });
+      if (res.status === 401) { showLogin("세션이 만료되었습니다. 다시 로그인해 주세요."); return; }
+      if (res.status === 200 && res.data && res.data.ok) {
+        state.holidays = Array.isArray(res.data.holidays) ? res.data.holidays : [];
+        renderShopHolidays();
+        const msg = "🗑️ " + formatHolidayDate(date) + " 임시 휴무일을 삭제했어요.";
+        showHolidayFeedback("ok", msg);
+        toast(msg);
+      } else {
+        const msg = (res.data && res.data.error) || "임시 휴무일을 삭제하지 못했어요.";
+        showHolidayFeedback("err", "⚠️ " + msg);
+        toast("임시 휴무일을 삭제하지 못했어요");
+      }
+    } finally {
+      state.holidaysSaving = false;
+    }
+  }
+  $("holidayAddBtn").addEventListener("click", addShopHoliday);
+  $("holidayReason").addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" && !ev.isComposing) { ev.preventDefault(); addShopHoliday(); }
   });
 
   // ---- 🗺️ 배달 구역 설정 (Leaflet 지도 · 폴리곤 그리기 · 저장/삭제) ----
