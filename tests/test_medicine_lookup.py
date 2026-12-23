@@ -98,6 +98,26 @@ def _post(client, text: str, sid: str | None = None, **extra) -> dict:
 
 
 SINGLE_CATEGORY_REPLY = "전체메뉴에 카테고리 진통해열/소염제 클릭하시면 해당 약 및 가격 확인 가능합니다."
+# stub_dk 의 '타이레놀' 검색 결과: 한 카테고리(진통해열/소염제) 안에 상품 3개
+#   - 타이레놀 500mg(진통해열제) → 타이레놀 500mg
+#   - 타이레놀 160mg 어린이 → 타이레놀 160mg 어린이
+#   - 타이레놀 이알 650mg(진통해열제) 박스 손상있음 ... → 타이레놀 이알
+TYLENOL_REPLY = (
+    "전체메뉴에 아래 카테고리 클릭하시면 해당 약 및 가격 확인 가능합니다.\n"
+    "• 진통해열/소염제: 타이레놀 500mg, 타이레놀 160mg 어린이, 타이레놀 이알"
+)
+# 실제 배달K '타이레놀' 검색 결과 기준 복수 카테고리 출력 예시
+TYLENOL_MULTI_CATEGORY_REPLY = (
+    "전체메뉴에 아래 카테고리 클릭하시면 해당 약 및 가격 확인 가능합니다.\n"
+    "• 진통해열/소염제: 타이레놀 500mg, 타이레놀 우먼스, 타이레놀 이알\n"
+    "• 종합감기약/에키나포스(감기증상치료제): 타이레놀 콜드 에스정"
+)
+# 이부프로펜 계열 동의어 조회 출력 예시 (가짜 배달K 검색 결과 기준)
+IBUPROFEN_FAMILY_REPLY = (
+    "전체메뉴에 아래 카테고리 클릭하시면 이부프로펜 계열 약 및 가격 확인 가능합니다.\n"
+    "• 진통해열/소염제: 탁센레이디연질캡슐, 탁센 400 이부프로펜, 이지엔 6 이브, 이지엔 6 애니, 탁센 이지연질캡슐\n"
+    "• 어린이 일반의약품/어린이 제품: 챔프 이부프로펜, 콜대원키즈이부펜시럽, 누로펜 시럽 100MG/5ML 60ml"
+)
 
 
 # ---------------------------------------------------------------------------
@@ -111,7 +131,7 @@ def test_off_bare_tylenol_guides_deliveryk_category(client, ai_off_default, inst
 
     assert data["ok"] is True
     assert data["code"] == "medicine_lookup_found"
-    assert data["reply"] == SINGLE_CATEGORY_REPLY
+    assert data["reply"] == TYLENOL_REPLY
     assert data["categories"] == ["진통해열/소염제"]
     assert data["medicine_lookup"] is True and data["medicine_lookup_found"] is True
     assert data["needs_staff"] is False
@@ -132,7 +152,7 @@ def test_off_bare_tylenol_guides_deliveryk_category(client, ai_off_default, inst
     msgs = client.get(f"/api/chat/session/{sid}/messages", params={"after_id": 0}).json()["messages"]
     assert [(m["role"], m["text"]) for m in msgs] == [
         ("user", "타이레놀"),
-        ("assistant", SINGLE_CATEGORY_REPLY),
+        ("assistant", TYLENOL_REPLY),
     ]
     assert all(m["needs_staff"] is False for m in msgs)
 
@@ -147,7 +167,7 @@ def test_off_tylenol_question_gets_same_guidance(client, ai_off_default, install
     fake = install_fake([])
     data = _post(client, "타이레놀 있나요?", "med-lookup-0002")
     assert data["code"] == "medicine_lookup_found"
-    assert data["reply"] == SINGLE_CATEGORY_REPLY
+    assert data["reply"] == TYLENOL_REPLY
     assert data["needs_staff"] is False
     assert fake.messages.calls == []
     search_calls = [c for c in stub_dk.calls if c[0] == "search_products"]
@@ -172,7 +192,7 @@ def test_off_tylenol_variants_all_find_same_category(client, ai_off_default, ins
     fake = install_fake([])
     data = _post(client, text, "med-lookup-var")
     assert data["code"] == "medicine_lookup_found"
-    assert data["reply"] == SINGLE_CATEGORY_REPLY
+    assert data["reply"] == TYLENOL_REPLY
     assert data["needs_staff"] is False
     assert fake.messages.calls == []
 
@@ -208,13 +228,38 @@ def test_off_multiple_categories_are_all_listed(client, ai_off_default, install_
 
     assert data["code"] == "medicine_lookup_found"
     assert data["categories"] == ["진통해열/소염제", "종합감기약/에키나포스(감기증상치료제)"]
-    assert data["reply"] == (
-        "전체메뉴에 아래 카테고리 클릭하시면 해당 약 및 가격 확인 가능합니다.\n"
-        "• 진통해열/소염제\n"
-        "• 종합감기약/에키나포스(감기증상치료제)"
-    )
+    assert data["reply"] == TYLENOL_MULTI_CATEGORY_REPLY
     # 상품명에 검색어가 없는 상품의 카테고리(제산제...)는 안내하지 않는다
     assert "제산제" not in data["reply"]
+    assert data["needs_staff"] is False
+    assert fake.messages.calls == []
+
+
+class _SingleProductDeliveryK:
+    """한 카테고리에 상품이 1개만 있는 검색 결과 스텁 — 기존처럼 짧은 한 줄 안내를 유지한다."""
+
+    shop_id = "7537"
+    cache_ttl = 45.0
+
+    def __init__(self) -> None:
+        self.calls: list[tuple] = []
+
+    def search_products(self, query, limit=10, *, with_description=True):
+        self.calls.append(("search_products", query, limit))
+        return {
+            "items": [
+                {"id": "1", "name": "타이레놀 우먼스 1박스 10정(생리전증후군완화 및 진통제)", "category_name": "진통해열/소염제", "status": "판매중"},
+            ]
+        }
+
+
+def test_off_single_category_single_product_keeps_concise_reply(client, ai_off_default, install_fake, monkeypatch):
+    fake = install_fake([])
+    monkeypatch.setattr(server, "client", _SingleProductDeliveryK())
+    data = _post(client, "타이레놀 우먼스 있나요?", "med-lookup-single-product")
+    assert data["code"] == "medicine_lookup_found"
+    assert data["reply"] == SINGLE_CATEGORY_REPLY
+    assert data["categories"] == ["진통해열/소염제"]
     assert data["needs_staff"] is False
     assert fake.messages.calls == []
 
@@ -223,7 +268,7 @@ def test_off_lookup_without_session_returns_reply_only(client, ai_off_default, i
     fake = install_fake([])
     data = _post(client, "타이레놀 있나요?")
     assert data["code"] == "medicine_lookup_found"
-    assert data["reply"] == SINGLE_CATEGORY_REPLY
+    assert data["reply"] == TYLENOL_REPLY
     assert data["session_id"] is None
     assert data["user_message_id"] is None and data["assistant_message_id"] is None
     assert data["needs_staff"] is False
@@ -240,7 +285,7 @@ def test_off_medicine_lookup_still_answers_when_session_is_waiting(client, ai_of
 
     second = _post(client, "타이레놀 있나요?", sid)
     assert second["code"] == "medicine_lookup_found"
-    assert second["reply"] == SINGLE_CATEGORY_REPLY
+    assert second["reply"] == TYLENOL_REPLY
     assert second["needs_staff"] is False
     assert fake.messages.calls == []
     # 먼저 접수된 직원 대기 문의는 그대로 남는다 (임의로 해제하지 않는다)
@@ -465,6 +510,7 @@ def test_parse_medicine_query_excludes_general_inquiries(text):
 
 
 def test_build_found_reply_single_and_multi():
+    # 1개 카테고리 + 상품 정보 없음 → 기존 한 줄 안내 (하위 호환)
     assert medicine_lookup.build_found_reply(["진통해열/소염제"]) == (
         "전체메뉴에 카테고리 진통해열/소염제 클릭하시면 해당 약 및 가격 확인 가능합니다."
     )
@@ -473,6 +519,149 @@ def test_build_found_reply_single_and_multi():
         "• 진통해열/소염제\n"
         "• 종합감기약/에키나포스(감기증상치료제)"
     )
+    # 2개 이상 상품이면 카테고리 옆에 약 이름을 함께 보여준다
+    assert medicine_lookup.build_found_reply([
+        {"category": "진통해열/소염제", "products": ["타이레놀 500mg", "타이레놀 우먼스"]},
+        {"category": "종합감기약/에키나포스(감기증상치료제)", "products": ["타이레놀 콜드 에스정"]},
+    ]) == (
+        "전체메뉴에 아래 카테고리 클릭하시면 해당 약 및 가격 확인 가능합니다.\n"
+        "• 진통해열/소염제: 타이레놀 500mg, 타이레놀 우먼스\n"
+        "• 종합감기약/에키나포스(감기증상치료제): 타이레놀 콜드 에스정"
+    )
+    # 1개 카테고리 + 1개 상품 → 기존처럼 짧은 한 줄
+    assert medicine_lookup.build_found_reply([
+        {"category": "진통해열/소염제", "products": ["타이레놀 우먼스"]},
+    ]) == SINGLE_CATEGORY_REPLY
+
+
+@pytest.mark.parametrize(
+    "raw, query_tokens, expected",
+    [
+        ("타이레놀 500mg(진통해열제)", ["타이레놀"], "타이레놀 500mg"),
+        ("타이레놀 이알 650mg(진통해열제) 박스 손상있음 구매시 참고해주세요!", ["타이레놀"], "타이레놀 이알"),
+        ("타이레놀 우먼스 1박스 10정(생리전증후군완화 및 진통제)", ["타이레놀"], "타이레놀 우먼스"),
+        ("타이레놀 콜드 에스정", ["타이레놀"], "타이레놀 콜드 에스정"),
+        ("탁센 400 이부프로펜(진통해열소염제)", ["이부프로펜"], "탁센 400 이부프로펜"),
+        ("탁센레이디연질캡슐(생리통효과) (유통기한 2027-06-18)", ["이부펜"], "탁센레이디연질캡슐"),
+        ("이지엔 6 이브 1박스 10캡슐 (생리통효과)", ["이부프로펜"], "이지엔 6 이브"),
+        ("누로펜 시럽(이부프로펜) 100MG/5ML 1병 60ml (유통기한 2029-05-09)", ["이부프로펜"], "누로펜 시럽 100MG/5ML 60ml"),
+        ("콜대원키즈이부펜시럽 (5ml/포 x 10)(진통해열소염제)", ["이부펜"], "콜대원키즈이부펜시럽"),
+        ("챔프 이부프로펜 1박스 10포(진통해열소염제)", ["이부프로펜"], "챔프 이부프로펜"),
+    ],
+)
+def test_clean_display_name(raw, query_tokens, expected):
+    assert medicine_lookup._clean_display_name(raw, query_tokens) == expected
+
+
+class _IbuprofenFamilyDeliveryK:
+    """실제 배달K 처럼 이부프로펜 계열 상품과 다른 성분(덱시부프로펜·나프록센 등) 상품이 섞여 나오는 스텁."""
+
+    shop_id = "7537"
+    cache_ttl = 45.0
+
+    def __init__(self) -> None:
+        self.calls: list[tuple] = []
+        self.items = [
+            {"id": "1", "name": "챔프 이부프로펜 1박스 10포(진통해열소염제)", "category_name": "어린이 일반의약품/어린이 제품", "status": "판매중"},
+            {"id": "2", "name": "콜대원키즈이부펜시럽 (5ml/포 x 10)(진통해열소염제)", "category_name": "어린이 일반의약품/어린이 제품", "status": "판매중"},
+            {"id": "3", "name": "누로펜 시럽(이부프로펜) 100MG/5ML 1병 60ml (유통기한 2029-05-09)", "category_name": "어린이 일반의약품/어린이 제품", "status": "판매중"},
+            {"id": "4", "name": "탁센레이디연질캡슐(생리통효과) (유통기한 2027-06-18)", "category_name": "진통해열/소염제", "status": "판매중"},
+            {"id": "5", "name": "탁센 400 이부프로펜(진통해열소염제)", "category_name": "진통해열/소염제", "status": "판매중"},
+            {"id": "6", "name": "이지엔 6 이브 1박스 10캡슐 (생리통효과)", "category_name": "진통해열/소염제", "status": "판매중"},
+            {"id": "7", "name": "이지엔 6 애니(진통해열소염제) (유통기한 2027-10-09)", "category_name": "진통해열/소염제", "status": "판매중"},
+            # 이름에는 성분이 없고 배달K 상품설명에만 이부프로펜이 있는 상품 → 설명으로 확인해 포함
+            {"id": "8", "name": "탁센 이지연질캡슐(진통해열소염제)", "category_name": "진통해열/소염제", "status": "판매중"},
+            # ↓ 다른 성분이라 제외되어야 하는 상품들
+            {"id": "9", "name": "탁센 나프록센 1박스 10캡슐(진통소염제) 박스손상 있음 구매시 참고해주세요!", "category_name": "진통해열/소염제", "status": "판매중"},
+            {"id": "10", "name": "탁센 덱시연질캡슐(진통해열소염제)", "category_name": "진통해열/소염제", "status": "판매중"},
+            {"id": "11", "name": "이지엔 6 프로 1박스 10캡슐(진통해열소염제)", "category_name": "진통해열/소염제", "status": "판매중"},
+            {"id": "12", "name": "맥시부 키즈 (6ml x 10포)(진통해열소염제)", "category_name": "어린이 일반의약품/어린이 제품", "status": "판매중"},
+            {"id": "13", "name": "캐롤비B 코프 한박스 10캡슐", "category_name": "기침,가래 목 감기약", "status": "판매중"},
+            {"id": "14", "name": "케토톱 (케토프로펜 30mg) 7매", "category_name": "근육이완제/파스류", "status": "판매중"},
+            {"id": "15", "name": "부스코판플러스 1박스 10정", "category_name": "설사 지사제/위경련 및 복통약", "status": "판매중"},
+            # 숨김(판매중지) 상품은 노출하지 않는다
+            {"id": "16", "name": "이부프로펜정 1박스 10정", "category_name": "진통해열/소염제", "status": "판매중지"},
+        ]
+        self.descriptions = {
+            "8": "이부프로펜 200mg / 성인 1회 1캡슐",
+            "10": "덱시부프로펜 300mg",
+            "11": "덱시부프로펜 300mg / 성인 1회 1캡슐",
+            "12": "덱시부프로펜 시럽",
+            "13": "아세트아미노펜 180mg / 감기약",
+        }
+
+    def search_products(self, query, limit=10, *, with_description=True):
+        self.calls.append(("search_products", query, limit))
+        # 검색어와 상관없이 후보 전체를 돌려주는 스텁 (실제 필터·성분 판정은 medicine_lookup 이 한다)
+        return {"items": [dict(item) for item in self.items]}
+
+    def get_product_detail(self, product_id):
+        self.calls.append(("get_product_detail", product_id))
+        for item in self.items:
+            if str(item["id"]) == str(product_id):
+                detail = dict(item)
+                detail["description"] = self.descriptions.get(str(product_id), "")
+                return detail
+        return None
+
+
+@pytest.mark.parametrize("text", ["이부펜", "부르펜 있나요?", "이부프로펜", "이부프로펜 계열 약", "부루펜 있어요"])
+def test_off_ibuprofen_family_synonyms_list_only_ibuprofen_by_category(
+    client, ai_off_default, install_fake, monkeypatch, text
+):
+    """'이부펜·부르펜·이부프로펜' 동의어 → 이부프로펜 계열로 묶어 카테고리별로 안내 (Claude 0회)."""
+    fake = install_fake([])
+    dk = _IbuprofenFamilyDeliveryK()
+    monkeypatch.setattr(server, "client", dk)
+    data = _post(client, text, "med-family-ibuprofen")
+
+    assert data["code"] == "medicine_lookup_found"
+    assert data["reply"] == IBUPROFEN_FAMILY_REPLY
+    assert "이부프로펜 계열" in data["reply"]
+    assert data["categories"] == ["진통해열/소염제", "어린이 일반의약품/어린이 제품"]
+    assert data["needs_staff"] is False
+    assert fake.messages.calls == []
+
+    # 실제 이부프로펜 계열 상품은 포함
+    for name in (
+        "탁센레이디연질캡슐", "탁센 400 이부프로펜", "이지엔 6 이브", "이지엔 6 애니",
+        "탁센 이지연질캡슐", "챔프 이부프로펜", "콜대원키즈이부펜시럽", "누로펜 시럽",
+    ):
+        assert name in data["reply"], name
+    # 다른 성분(덱시부프로펜·나프록센 등)·숨김 상품은 제외
+    for excluded in ("나프록센", "탁센 덱시", "이지엔 6 프로", "맥시부", "캐롤비", "케토톱", "부스코판", "이부프로펜정"):
+        assert excluded not in data["reply"], excluded
+    # 배달K 실시간 검색을 계열 검색어로 돌렸다
+    queries = [call[1] for call in dk.calls if call[0] == "search_products"]
+    assert "이부프로펜" in queries and "탁센" in queries and "이지엔" in queries
+    # 이름에 성분이 없는 상품은 배달K 상세 설명까지 확인했다 (id 8)
+    assert ("get_product_detail", "8") in dk.calls
+
+
+def test_off_ibuprofen_family_returns_none_for_recommendation_question():
+    """추천·부작용 같은 의도 질문은 계열 안내로 넘기지 않는다 (오탐 차단)."""
+    assert medicine_lookup._parse_family_query("이부프로펜 부작용 있나요?") is None
+    assert medicine_lookup._parse_family_query("이부프로펜 걱정돼요") is None
+    assert medicine_lookup._parse_family_query("이부프로펜 계열 약") is not None
+
+
+def test_off_ibuprofen_family_not_found(monkeypatch):
+    class _NaproxenOnlyDeliveryK:
+        def search_products(self, query, limit=10, *, with_description=True):
+            return {"items": [
+                {"id": "1", "name": "탁센 나프록센 1박스 10캡슐(진통소염제)", "category_name": "진통해열/소염제", "status": "판매중"},
+                {"id": "2", "name": "이지엔 6 프로 1박스 10캡슐(진통해열소염제)", "category_name": "진통해열/소염제", "status": "판매중"},
+            ]}
+
+        def get_product_detail(self, product_id):
+            return None
+
+    dk = _NaproxenOnlyDeliveryK()
+    # 질문 표현이 있으면 미보유 안내, 맨 단어만 있으면 직원 대기(None)
+    result = medicine_lookup.lookup_medicine_message("부르펜 있나요?", dk)
+    assert result is not None and result["found"] is False
+    assert result["reply"] == "해당 약은 저희 약국에 없습니다."
+    assert medicine_lookup.lookup_medicine_message("이부펜", dk) is None
 
 
 class _ExplodingDeliveryK:
