@@ -588,7 +588,8 @@ def clean_scheduled_for(
     - 비어 있으면 지금 주문(예약 아님) → 빈 문자열.
     - 일요일 정기휴무 · 배달(08:00~21:40)/포장·방문예약(08:00~22:00) 시간 밖은 400(invalid_scheduled_for).
     - 지난 날짜·이미 지난 오늘 시간은 400.
-    - 영업시간 외(밤·일요일)라도 유효한 scheduled_for 가 있으면 주문 자체는 접수된다(server 가 판단).
+    - 예약주문도 지금 영업·배달 가능 시간(월~토 08:00~21:40) 안일 때만 접수된다(영업시간 외·일요일은
+      유효한 scheduled_for 가 있어도 server 가 400 closed_hours 로 차단한다).
     """
     if scheduled_for is None:
         return ""

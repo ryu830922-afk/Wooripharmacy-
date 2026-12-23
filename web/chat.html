@@ -1266,7 +1266,7 @@
     <div class="schedule-field">
       <label for="scheduleTime">예약 시간 *</label>
       <input id="scheduleTime" type="time" min="08:00" max="21:40" step="600" aria-label="예약 시간">
-      <div class="form-note" id="scheduleTimeNote">🚚 배달 예약 08:00~21:40 · 🛍️ 포장·방문예약은 08:00~22:00 · 일요일 정기휴무</div>
+      <div class="form-note" id="scheduleTimeNote">예약주문도 영업·배달 가능 시간(월~토 08:00~21:40) 내에만 접수됩니다 · 🚚 배달 예약 08:00~21:40 · 🛍️ 포장·방문예약은 08:00~22:00 · 일요일 정기휴무</div>
     </div>
     <div id="scheduleSundayNotice" class="schedule-notice hidden" role="alert">일요일은 정기휴무예요. 월~토요일을 선택해 주세요.</div>
     <div id="scheduleError" class="form-error hidden" role="alert"></div>
@@ -1405,6 +1405,8 @@
   const DELIVERY_HOURS_LABEL = "08:00~21:40";
   const BUSINESS_HOURS_FULL_LABEL = "영업시간: 월~토 08:00~22:00 · 배달 가능 시간: 08:00~21:40 · 일요일 정기휴무";
   const CLOSED_HOURS_ORDER_MESSAGE = "지금은 영업·배달 가능 시간이 아닙니다. (영업시간: 월~토 08:00~22:00 · 배달 가능 시간: 08:00~21:40 · 일요일 정기휴무)";
+  // 📅 예약주문도 영업·배달 가능 시간 안일 때만 접수 — 영업시간 외에 [📅 예약주문]을 누르면 안내하고 모달을 열지 않는다.
+  const SCHEDULE_CLOSED_HOURS_MESSAGE = "지금은 영업·배달 시간이 아닙니다. 영업시간(월~토 08:00~22:00, 배달 08:00~21:40) 내에 예약주문해 주세요.";
   // 배달비 기준점: 우리약국 996 Đường Nguyễn Văn Linh (Nominatim 지오코딩 10.729335, 106.707028)
   const SHOP_LAT = 10.729335;
   const SHOP_LNG = 106.707028;
@@ -1856,9 +1858,15 @@
   }
 
   // 📅 [예약주문] — 예약 날짜·시간 선택 모달을 연다.
+  // (영업·배달 가능 시간 외에는 예약주문도 받지 않으므로 안내만 띄우고 모달을 열지 않는다)
   function openScheduleModal() {
     const modal = $("scheduleOrderModal");
     if (!modal) return;
+    if (shopOpen === false) {
+      toast(SCHEDULE_CLOSED_HOURS_MESSAGE);
+      addMessage("assistant", SCHEDULE_CLOSED_HOURS_MESSAGE);
+      return;
+    }
     const today = vnTodayString();
     const maxDate = addDaysToDate(today, SCHEDULE_MAX_DAYS);
     const dateInput = $("scheduleDate");
@@ -1943,6 +1951,7 @@
     if (!silent) toast("📅 예약주문이 해제됐어요 — 지금 주문으로 진행합니다");
   }
   function confirmSchedule() {
+    if (shopOpen === false) { showScheduleError(SCHEDULE_CLOSED_HOURS_MESSAGE); return; }
     const date = ($("scheduleDate") ? $("scheduleDate").value : "").trim();
     const time = ($("scheduleTime") ? $("scheduleTime").value : "").trim();
     const today = vnTodayString();
@@ -3627,8 +3636,8 @@
       return;
     }
     // 영업시간 외에는 주문서를 열거나 [주문 접수하기]를 누르면 안내하고 접수를 막는다.
-    // (영업시간 외·일요일에는 주문 접수는 어렵다고 안내한다 — 단, 📅 예약주문 모드면 바로 접수된다)
-    showFormError(shopOpen === false && !scheduledFor ? CLOSED_HOURS_ORDER_MESSAGE : "");
+    // (일반 주문·📅 예약주문 모두 영업·배달 가능 시간 외·일요일에는 접수되지 않는다)
+    showFormError(shopOpen === false ? CLOSED_HOURS_ORDER_MESSAGE : "");
     // 주소가 이미 적혀 있는데 배달비를 아직 모르면 주소로 한 번 계산해 본다 (포장·방문예약은 계산하지 않음)
     if (!deliveryQuote && !isPickupOrder()) {
       const addr = $("fAddress").value.trim();
@@ -4587,7 +4596,7 @@
     if (orderCountdown) return;   // ⏱️ 3초 카운트다운·접수 진행 중에는 중복 제출을 무시한다
     if (addToOrder) { await submitAddItems(); return; }   // ➕ 약 추가 모드 — 일반 신규 주문 대신 기존 주문에 합산
     showFormError("");
-    if (shopOpen === false && !scheduledFor) { showFormError(CLOSED_HOURS_ORDER_MESSAGE); return; }
+    if (shopOpen === false) { showFormError(CLOSED_HOURS_ORDER_MESSAGE); return; }
     if (!cart.length) { showFormError("장바구니가 비어 있어요. 상품을 먼저 담아주세요."); return; }
     const orderType = currentOrderType();
     const pickup = orderType === "pickup";

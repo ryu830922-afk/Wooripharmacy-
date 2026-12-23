@@ -5,7 +5,8 @@
 - orders.clean_scheduled_for / POST /api/orders scheduled_for 검증·저장
   · 유효한 평일·토요일 예약 접수, 일요일 차단(400), 시간 범위 밖(07:00 / 21:50 배달) 차단(400)
   · 오늘은 지금 이후 시간만, 지난 날짜 차단
-  · 영업시간 외(밤·일요일 낮)에도 다음 영업일 예약주문 접수 허용
+  · 영업시간 외(밤·일요일 낮)에는 예약주문도 400 closed_hours 로 차단(영업시간 내에만 예약 접수)
+  · 영업시간 내(월~토 08:00~21:40)에는 다음 영업일·미래 시각 예약주문 정상 접수
   · 포장·방문예약은 08:00~22:00
 - orders 스키마·기존 DB 마이그레이션(scheduled_for 열 추가)
 - /chat 3버튼 · #scheduleOrderModal · 예약 배지(변경/예약 해제) · 인라인 주문 상태 카드 배지
@@ -36,8 +37,8 @@ SUN = 27
 SUNDAY_MESSAGE = "일요일은 정기휴무예요. 월~토요일을 선택해 주세요."
 
 
-def _vn(hour: int, minute: int = 0, *, day: int = MON) -> datetime:
-    return datetime(2026, 12, day, hour, minute, 0, tzinfo=VN_TZ)
+def _vn(hour: int, minute: int = 0, second: int = 0, *, day: int = MON) -> datetime:
+    return datetime(2026, 12, day, hour, minute, second, tzinfo=VN_TZ)
 
 
 def order_payload(**overrides):
@@ -194,26 +195,88 @@ def test_create_scheduled_order_today_past_time_rejected(client, tmp_store, stub
     assert ok.json()["order"]["scheduled_for"] == "2026-12-21 13:00"
 
 
-def test_scheduled_order_allowed_after_hours_night_for_next_business_day(client, tmp_store, stub_dk, monkeypatch):
+def test_scheduled_order_blocked_after_hours_night_for_next_business_day(client, tmp_store, stub_dk, monkeypatch):
     monkeypatch.setattr(shop_policy, "vn_now", lambda: _vn(23, 30, day=MON))
     # 예약 없이 지금 주문은 기존처럼 영업시간 외 차단
     closed = client.post("/api/orders", json=order_payload())
     assert closed.status_code == 400 and closed.json()["code"] == "closed_hours"
-    # 다음 영업일(화요일 10:00) 예약주문은 접수 허용
+    # 📅 예약주문도 영업시간 외에는 차단 — 다음 영업일(화요일 10:00) 예약이어도 400 closed_hours
     resp = client.post("/api/orders", json=order_payload(scheduled_for="2026-12-22 10:00"))
-    assert resp.status_code == 201, resp.text
-    assert resp.json()["order"]["scheduled_for"] == "2026-12-22 10:00"
-    assert len(tmp_store.list_orders()) == 1
+    assert resp.status_code == 400
+    data = resp.json()
+    assert data["ok"] is False
+    assert data["code"] == "closed_hours"
+    assert data["message"] == shop_policy.CLOSED_HOURS_MESSAGE
+    assert data["is_open"] is False
+    assert tmp_store.list_orders() == []
 
 
-def test_scheduled_order_allowed_on_sunday_closed_day_for_next_weekday(client, tmp_store, stub_dk, monkeypatch):
+def test_scheduled_order_blocked_on_sunday_closed_day(client, tmp_store, stub_dk, monkeypatch):
     monkeypatch.setattr(shop_policy, "vn_now", lambda: _vn(12, 0, day=SUN))
     closed = client.post("/api/orders", json=order_payload())
     assert closed.status_code == 400 and closed.json()["code"] == "closed_hours"
+    # 일요일 정기휴무에는 다음 날(월요일) 예약주문도 접수하지 않는다
     resp = client.post("/api/orders", json=order_payload(scheduled_for="2026-12-28 10:00"))
-    assert resp.status_code == 201, resp.text
-    assert resp.json()["order"]["scheduled_for"] == "2026-12-28 10:00"
+    assert resp.status_code == 400
+    data = resp.json()
+    assert data["ok"] is False
+    assert data["code"] == "closed_hours"
+    assert data["message"] == shop_policy.CLOSED_HOURS_MESSAGE
+    assert tmp_store.list_orders() == []
 
+
+@pytest.mark.parametrize(
+    "now",
+    [
+        _vn(21, 40, 0),
+        _vn(21, 45, 0),
+        _vn(21, 59, 59),
+        _vn(22, 0, 0),
+        _vn(7, 59, 59),
+        _vn(0, 0, 0),
+        _vn(12, 0, 0, day=SUN),
+        _vn(8, 0, 0, day=SUN),
+    ],
+)
+def test_scheduled_order_blocked_outside_delivery_hours_and_sunday(client, tmp_store, stub_dk, monkeypatch, now):
+    monkeypatch.setattr(shop_policy, "vn_now", lambda: now)
+    resp = client.post("/api/orders", json=order_payload(scheduled_for="2026-12-29 10:00"))
+    assert resp.status_code == 400
+    data = resp.json()
+    assert data["ok"] is False
+    assert data["code"] == "closed_hours"
+    assert data["message"] == shop_policy.CLOSED_HOURS_MESSAGE
+    assert tmp_store.list_orders() == []
+    # 포장·방문예약 예약주문(21:50)도 지금이 영업·배달 가능 시간(21:45 → 종료)이면 차단
+    pickup = client.post(
+        "/api/orders",
+        json=order_payload(
+            order_type="pickup",
+            address="",
+            visit_time="2026-12-29 21:50",
+            scheduled_for="2026-12-29 21:50",
+        ),
+    )
+    assert pickup.status_code == 400 and pickup.json()["code"] == "closed_hours"
+    assert tmp_store.list_orders() == []
+
+
+@pytest.mark.parametrize(
+    "now",
+    [
+        _vn(8, 0, 0),
+        _vn(12, 0, 0),
+        _vn(21, 39, 59),
+        _vn(8, 0, 0, day=SAT),
+        _vn(21, 39, 59, day=SAT),
+    ],
+)
+def test_scheduled_order_allowed_inside_delivery_hours(client, tmp_store, stub_dk, monkeypatch, now):
+    monkeypatch.setattr(shop_policy, "vn_now", lambda: now)
+    resp = client.post("/api/orders", json=order_payload(scheduled_for="2026-12-29 10:00"))
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["order"]["scheduled_for"] == "2026-12-29 10:00"
+    assert len(tmp_store.list_orders()) == 1
 
 def test_scheduled_pickup_order_allows_until_2200(client, tmp_store, stub_dk):
     payload = order_payload(
@@ -400,13 +463,42 @@ def test_chat_tracker_shows_scheduled_for_badge(client):
     html = client.get("/chat").text
     assert 'if (order.scheduled_for) {' in html
     assert 'summary.appendChild(el("div", "t-scheduled", "📅 예약주문: " + formatVisitTime(order.scheduled_for)));' in html
-    # 예약 모드에서는 영업시간 외에도 주문 접수 허용
+    # 예약 모드에서도 영업시간 외에는 주문 접수 차단 (일반 주문과 같은 shopOpen 가드)
     submit_start = html.index("async function submitOrder()")
     submit_end = html.index("// ---- order tracker ----", submit_start)
     submit = html[submit_start:submit_end]
-    assert "if (shopOpen === false && !scheduledFor) { showFormError(CLOSED_HOURS_ORDER_MESSAGE); return; }" in submit
+    assert "if (shopOpen === false) { showFormError(CLOSED_HOURS_ORDER_MESSAGE); return; }" in submit
+    assert "&& !scheduledFor" not in submit
     assert "if (scheduledFor) payload.scheduled_for = scheduledFor;" in submit
     assert "if (scheduledFor) clearSchedule(true);" in submit
+
+
+def test_chat_schedule_button_blocked_outside_business_hours(client):
+    html = client.get("/chat").text
+    assert (
+        'const SCHEDULE_CLOSED_HOURS_MESSAGE = "지금은 영업·배달 시간이 아닙니다. '
+        '영업시간(월~토 08:00~22:00, 배달 08:00~21:40) 내에 예약주문해 주세요.";'
+    ) in html
+    # [📅 예약주문] 버튼 → openScheduleModal: 영업시간 외에는 안내만 띄우고 모달을 열지 않는다
+    open_start = html.index("function openScheduleModal()")
+    open_end = html.index("function closeScheduleModal()", open_start)
+    open_fn = html[open_start:open_end]
+    assert "if (shopOpen === false) {" in open_fn
+    assert 'toast(SCHEDULE_CLOSED_HOURS_MESSAGE);' in open_fn
+    assert 'addMessage("assistant", SCHEDULE_CLOSED_HOURS_MESSAGE);' in open_fn
+    assert "return;" in open_fn
+    assert open_fn.index("if (shopOpen === false) {") < open_fn.index('modal.classList.remove("hidden");')
+    # 예약 확정에서도 영업시간 외면 다시 한 번 안내하고 막는다
+    confirm_start = html.index("function confirmSchedule()")
+    confirm_end = html.index("async function leaveChat()", confirm_start)
+    confirm = html[confirm_start:confirm_end]
+    assert "if (shopOpen === false) { showScheduleError(SCHEDULE_CLOSED_HOURS_MESSAGE); return; }" in confirm
+    # 장바구니를 열 때도 예약 모드와 무관하게 영업시간 외 안내를 보여준다
+    drawer_start = html.index("function openDrawer()")
+    drawer_end = html.index("function closeDrawer()", drawer_start)
+    drawer = html[drawer_start:drawer_end]
+    assert 'showFormError(shopOpen === false ? CLOSED_HOURS_ORDER_MESSAGE : "");' in drawer
+    assert "&& !scheduledFor" not in drawer
 
 
 # ---------------------------------------------------------------------------

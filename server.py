@@ -3118,8 +3118,9 @@ def _chat_with_owner_instructions(
 async def api_create_order(request: Request) -> Response:
     """고객 주문 접수 → SQLite 저장, 주문번호 + order_token 반환.
 
-    영업시간(베트남 시간 08:00~22:00) 외에는 주문을 생성하지 않고 400 closed_hours 를 돌려준다.
-    단, 📅 예약주문 일시(scheduled_for)가 유효하게 지정된 주문은 지금 영업시간 외여도 접수한다.
+    영업·배달 가능 시간(베트남 시간 월~토 08:00~21:40 · 일요일 정기휴무) 외에는 주문을 생성하지 않고
+    400 closed_hours 를 돌려준다. 📅 예약주문 일시(scheduled_for)가 지정된 예약주문도 마찬가지로
+    지금 영업·배달 가능 시간 안일 때만 접수한다(영업시간 외·일요일에는 예약주문도 400 closed_hours).
     """
     try:
         payload = await request.json()
@@ -3129,8 +3130,8 @@ async def api_create_order(request: Request) -> Response:
         clean = orders.validate_order_payload(payload)
     except orders.OrderError as exc:
         return JSONResponse({"ok": False, "code": exc.code, "error": exc.message, "message": exc.message}, status_code=exc.status_code)
-    # 📅 예약주문(scheduled_for)이 있으면 지금 영업·배달시간 외여도 접수한다.
-    if not clean.get("scheduled_for") and not is_shop_open():
+    # 일반 주문·📅 예약주문(scheduled_for) 모두 지금 영업·배달 가능 시간 안일 때만 접수한다.
+    if not is_shop_open():
         return JSONResponse(
             {
                 "ok": False,
