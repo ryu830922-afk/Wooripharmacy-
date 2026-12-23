@@ -1868,9 +1868,30 @@
     return html || "<p></p>";
   }
 
-  function scrollToBottom() {
+  function scrollToBottom(force) {
     const list = $("chatList");
+    if (!list) return;
+    if (force) {
+      // 🛵 도착 메시지처럼 놓치면 안 되는 말풍선 — 스무스 스크롤·카드 높이 변화에 밀리지 않게
+      //    채팅창 맨 아래(최신 '배달기사가 도착했습니다.' 말풍선 + [확인했습니다] 버튼)로 즉시 고정한다.
+      const pin = () => {
+        const prev = list.style.scrollBehavior;
+        list.style.scrollBehavior = "auto";
+        list.scrollTop = list.scrollHeight;
+        list.style.scrollBehavior = prev;
+      };
+      pin();
+      requestAnimationFrame(() => { pin(); requestAnimationFrame(pin); });
+      setTimeout(pin, 160);
+      setTimeout(pin, 420);
+      return;
+    }
     requestAnimationFrame(() => { list.scrollTop = list.scrollHeight; });
+  }
+
+  // 🛵 '배달기사가 도착했습니다.' 도착 안내 말풍선인지 — 폴링으로 새로 들어오면 반드시 화면에 보여 준다
+  function isArrivalNoticeMessage(msg) {
+    return !!(msg && msg.role === "assistant" && String(msg.text || "").indexOf("배달기사가 도착했습니다") >= 0);
   }
 
   // ---- 손님 세션 ID · 3초 폴링 (약국 직원 답장 · AI 일시정지 상태) ----
@@ -2067,13 +2088,16 @@
     syncMenuOrderButton();
   }
 
-  // 🚚 배달 출발·포장 완료 상태 — 전체메뉴보기 버튼을 회색으로 비활성화하고 말풍선 배지도 숨긴다.
-  // 완료·취소로 종료되거나 활성 주문이 없으면 즉시 다시 활성화 (pending·preparing 은 '추가 약 구매'가 가능하므로 열어 둔다)
+  // 🚚 주문 진행 중 — 전체메뉴보기 버튼을 회색으로 비활성화하고 말풍선 배지도 숨긴다.
+  // 접수 대기·준비 중·배달 출발·포장 완료 모두 차단(주문 진행 중에는 새 주문 메뉴를 열지 않는다).
+  // 완료·취소로 종료되거나 활성 주문이 없으면 즉시 다시 활성화. 단, 진행 카드의 [추가 약 구매] 로 들어온
+  // addToOrder 모드에서는 openMenu() 가드가 허용하므로 메뉴 모달로 약을 고를 수 있다.
+  const MENU_BLOCKED_MESSAGE = "주문 진행 중에는 전체메뉴보기를 이용할 수 없어요";
   function isMenuBlockedByOrder() {
     if (mirror.active) return false;
     if (!tracker.orderId || !tracker.order) return false;
     const status = String(tracker.order.status || "");
-    return status === "delivering" || status === "ready_for_pickup";
+    return status === "pending" || status === "preparing" || status === "delivering" || status === "ready_for_pickup";
   }
   function syncMenuOrderButton() {
     const btn = $("openMenuBtn");
@@ -2081,7 +2105,7 @@
     const blocked = isMenuBlockedByOrder();
     btn.disabled = blocked;
     btn.classList.toggle("menu-blocked", blocked);
-    btn.title = blocked ? "배달 출발 후에는 메뉴 주문을 이용할 수 없어요" : "";
+    btn.title = blocked ? MENU_BLOCKED_MESSAGE : "";
     btn.setAttribute("aria-disabled", blocked ? "true" : "false");
     const badge = $("menuHintBadge");
     if (blocked) {
@@ -2275,17 +2299,27 @@
       addMessage("staff", msg.text);
       history.push({ role: "assistant", content: STAFF_HISTORY_PREFIX + msg.text });
       toast("👨‍⚕️ 약국 직원 답변이 도착했어요");
+      notifyCustomerDing();   // 🔔 새 직원 답장 — 띵 + 짧은 진동
       return;
     }
-    if (msg.id > lastMessageId) lastMessageId = msg.id;
-    // AI 답변은 /api/chat 응답에서 그리므로, 전송 중이 아닌데 폴링으로 먼저 보이면(응답 유실) 그려 준다.
-    if (msg.role === "assistant" && !sending) {
+    if (msg.role === "user") {
+      // role === "user" 는 손님이 보낸 메시지라 화면에 이미 표시되어 있다.
+      if (msg.id > lastMessageId) lastMessageId = msg.id;
+      return;
+    }
+    // 🛵 도착 메시지는 전송 중(sending)이어도 절대 건너뛰지 않는다 — 인라인 카드에 가리지 않게 맨 아래로 강제 스크롤
+    const isArrivalNotice = isArrivalNoticeMessage(msg);
+    // AI 답변은 /api/chat 응답에서 그리므로, 전송 중이 아닐 때 폴링으로 먼저 보이면(응답 유실) 그려 준다.
+    // (전송 중이라 건너뛴 AI 답변은 lastMessageId 를 올리지 않아 유실되지 않는다 — 응답에서 그리거나 다음 폴링에 그린다)
+    if (msg.role === "assistant" && (!sending || isArrivalNotice)) {
       rememberServerMessage(msg);
       addMessage("assistant", msg.text, msg.products || [], null, !!msg.show_delivery_fee_button, !!msg.show_severe_symptom_button);
       if (msg.show_child_info_button) attachChildInfoButton();
       history.push({ role: "assistant", content: msg.text });
+      if (isArrivalNotice) scrollToBottom(true);   // 🛵 도착 말풍선 + [확인했습니다] 버튼을 즉시 화면에 보여 준다
+      // 🔔 새 안내 메시지 — 도착 메시지는 기존 도착 알림소리가 따로 울리므로 띵을 중복으로 울리지 않는다
+      if (!isArrivalNotice) notifyCustomerDing();
     }
-    // role === "user" 는 손님이 보낸 메시지라 화면에 이미 표시되어 있다.
   }
 
   async function pollSessionMessages() {
@@ -3054,9 +3088,10 @@
 
   function openMenu() {
     if (mirror.active) return;
-    // 🚚 배달 출발·포장 완료 상태면 전체메뉴보기 비활성화 — 클릭해도 열리지 않는다
-    if (isMenuBlockedByOrder()) {
-      toast("배달 출발 후에는 메뉴 주문을 이용할 수 없어요");
+    // 🚚 주문 진행 중(접수 대기·준비 중·배달 출발·포장 완료)이면 전체메뉴보기 비활성화 — 클릭해도 열리지 않는다
+    //    단, 진행 카드의 [추가 약 구매] 로 들어온 모드(addToOrder)에서는 약을 고르는 중이므로 정상 허용
+    if (!addToOrder && isMenuBlockedByOrder()) {
+      toast(MENU_BLOCKED_MESSAGE);
       return;
     }
     hideMenuHint();
@@ -3224,9 +3259,9 @@
   // 말풍선 속 카테고리명 클릭 → 전체메뉴 모달을 열고 그 카테고리 상품 목록으로 바로 진입
   async function openMenuCategoryByName(rawName) {
     if (mirror.active) return;
-    // 🚚 배달 출발·포장 완료 상태면 전체메뉴보기 비활성화 — 말풍선 속 카테고리 버튼도 열지 않는다
-    if (isMenuBlockedByOrder()) {
-      toast("배달 출발 후에는 메뉴 주문을 이용할 수 없어요");
+    // 🚚 주문 진행 중이면 전체메뉴보기 비활성화 — 말풍선 속 카테고리 버튼도 열지 않는다 (추가 약 구매 모드는 허용)
+    if (!addToOrder && isMenuBlockedByOrder()) {
+      toast(MENU_BLOCKED_MESSAGE);
       return;
     }
     const name = String(rawName || "").trim();
@@ -5365,6 +5400,35 @@
     playPingChime();
     vibratePing();
   }
+  // 🔔 손님 화면 '띵' 알림 — 새 채팅 메시지·주문 상태 변경을 가볍게 알려 준다 (도착 알림의 큰 소리와 구분)
+  let customerDingArmed = false;   // 첫 페이지 로드(초기 복원) 중에는 울리지 않는다
+  function playDingSound() {
+    try { if (navigator.vibrate) navigator.vibrate(120); } catch (e) { /* 진동 미지원 기기는 무시 */ }
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!audioCtx) audioCtx = new AC();
+      if (audioCtx.state === "suspended") audioCtx.resume();
+      const now = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = "sine";
+      osc.frequency.value = 1318.51;
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(0.18, now + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(now);
+      osc.stop(now + 0.2);
+    } catch (e) { /* 소리가 안 나도 화면은 그대로 */ }
+  }
+  // 👁 미러 모드·첫 페이지 로드 때는 울리지 않는다
+  function notifyCustomerDing() {
+    if (mirror.active) return;
+    if (!customerDingArmed) return;
+    playDingSound();
+  }
   const ARRIVAL_5M_TOAST = "🔔 배달기사 도착 후 5분이 지났습니다. 10분 이상 지연 시 배달주문 취소됩니다.";
   const ARRIVAL_7M_TOAST = "🔔 배달기사 도착 후 7분이 지났습니다 — 10분째 무응답 시 배달주문이 취소됩니다. 지금 확인해 주세요!";
   const ARRIVAL_10M_TOAST = "🚨 10분째 무응답으로 인해 배달 주문 취소하겠습니다. 재주문 시 배달료 추가 청구됩니다.";
@@ -5803,8 +5867,15 @@
         return;
       }
       if (data && data.ok && data.order) {
+        const prevStatus = String((tracker.order && tracker.order.status) || "");
         tracker.order = data.order;
+        const keysBefore = tracker.notifiedKeys.size;
         checkOrderAlertTransitions(data.order);
+        // 🔔 주문 상태가 바뀌면 띵 + 짧은 진동 — 이미 도착·완료 알림음을 울린 경우엔 중복으로 울리지 않는다
+        const nextStatus = String(data.order.status || "");
+        if (prevStatus && nextStatus && prevStatus !== nextStatus && tracker.notifiedKeys.size === keysBefore) {
+          notifyCustomerDing();
+        }
         if (addToOrder && addToOrder.orderNo === tracker.orderId) {
           addToOrder.order = data.order;
           // 🚚 추가 약 구매 모드 중 배달 출발·포장 완료·취소로 바뀌면 즉시 종료하고 안내한다
@@ -7232,7 +7303,13 @@
     // 손님 화면과 동일한 말풍선을 먼저 그리고, 주문 진행 상태 카드를 채팅창 맨 아래에 붙인다
     const msgs = Array.isArray(data.messages) ? data.messages : [];
     let added = false;
-    msgs.forEach((m) => { if (rememberMirrorMessage(m)) added = true; });
+    let arrivalAdded = false;
+    msgs.forEach((m) => {
+      if (rememberMirrorMessage(m)) {
+        added = true;
+        if (isArrivalNoticeMessage(m)) arrivalAdded = true;
+      }
+    });
     if (data.order) {
       tracker.orderId = String(data.order.order_id || mirror.orderId);
       tracker.token = "";   // 손님 토큰 없음 — 손님 전용 동작(주문 추가·도착 확인·추적 폴링)은 차단된다
@@ -7240,7 +7317,9 @@
       mountTrackerCard({ silentScroll: true });
       renderTracker();
     }
-    if (options.scroll !== false && (added || options.initial)) scrollToBottom();
+    // 🛵 도착 메시지가 새로 들어오면 미러 모드에서도 카드에 머물지 않고 도착 말풍선 + [확인했습니다] 로 강제 스크롤
+    if (options.scroll !== false && arrivalAdded) scrollToBottom(true);
+    else if (options.scroll !== false && (added || options.initial)) scrollToBottom();
     applyMirrorComposer(!mirror.sessionId);
   }
 
@@ -7397,6 +7476,7 @@
         restoreTracker();
       }
       syncQuickOrderButtons();
+      customerDingArmed = true;   // 🔔 첫 로드(초기 복원)가 끝난 뒤부터 새 메시지·상태 변경에 띵 소리
     });
   // 3초마다 새 메시지(약국 직원 답장 포함) · staff_takeover 상태를 확인한다.
   setInterval(pollSessionMessages, 3000);

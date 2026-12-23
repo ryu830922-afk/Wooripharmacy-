@@ -41,3 +41,11 @@ services:
         sync: false
       - key: TELEGRAM_CHAT_ID
         sync: false
+      # 📲 잠금화면 Web Push (VAPID) — 사장님 폰이 꺼져 있어도 새 주문·문의·자동 취소 알림
+      #    비워 두면 자동으로 no-op (서버 오류 없음). Render Environment 에 값을 넣으면 켜진다.
+      - key: VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false
+      - key: VAPID_SUBJECT
+        value: "mailto:admin@wooripharmacy.local"

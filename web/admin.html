@@ -523,6 +523,7 @@
       <button id="soundBtn" class="ctrl-btn on" type="button" aria-pressed="true">🔊 알림음 켜짐</button>
       <button id="testSoundBtn" class="ctrl-btn" type="button">🔔 알림음 테스트</button>
       <button id="notifyBtn" class="ctrl-btn" type="button">🔔 브라우저 알림 켜기</button>
+      <button id="pushBtn" class="ctrl-btn" type="button" title="폰이 꺼져 있어도 새 주문·문의·자동 취소를 잠금화면으로 알려줘요 (누르면 켜기/끄기)">📲 잠금화면 푸시 켜기</button>
       <button id="chatsBtn" class="ctrl-btn" type="button" aria-pressed="false">💬 손님 실시간 채팅<span id="chatsBtnBadge" class="ctrl-badge hidden"></span></button>
       <button id="settingsBtn" class="ctrl-btn" type="button" aria-pressed="false">⚙️ AI 답변 설정</button>
       <button id="zonesBtn" class="ctrl-btn" type="button" aria-pressed="false">🗺️ 배달 구역 설정</button>
@@ -1291,6 +1292,131 @@
     if (Notification.permission === "granted") toast("🔔 브라우저 알림을 켰어요");
     else if (Notification.permission === "denied") toast("알림이 차단되어 있어요 — 브라우저 설정에서 허용할 수 있어요");
   }
+
+  // ---- 📲 잠금화면 Web Push (VAPID) — 폰이 꺼져 있어도 새 주문·문의·자동 취소 알림 ----
+  const pushState = { configured: false, publicKey: "", subscribed: false, busy: false };
+  function pushSupported() {
+    return typeof window !== "undefined" && ("serviceWorker" in navigator) && ("PushManager" in window) && ("Notification" in window);
+  }
+  function urlBase64ToUint8Array(base64String) {
+    const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+    const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+    const raw = atob(base64);
+    const out = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+    return out;
+  }
+  function updatePushButton() {
+    const btn = $("pushBtn");
+    if (!btn) return;
+    btn.classList.toggle("on", !!pushState.subscribed);
+    btn.classList.toggle("muted", !pushState.subscribed && !pushState.configured);
+    btn.textContent = pushState.subscribed ? "📲 잠금화면 푸시 켜짐" : "📲 잠금화면 푸시 켜기";
+    btn.setAttribute("aria-pressed", pushState.subscribed ? "true" : "false");
+  }
+  async function getAdminPushRegistration() {
+    if (adminSwRegistration) return adminSwRegistration;
+    if (!("serviceWorker" in navigator)) return null;
+    try {
+      const reg = await navigator.serviceWorker.register("/sw.js", { scope: "/" });
+      await navigator.serviceWorker.ready;
+      adminSwRegistration = reg;
+      return reg;
+    } catch (e) { return null; }
+  }
+  async function loadPushStatus() {
+    const res = await api("/api/admin/push/status");
+    if (res.status !== 200 || !res.data || !res.data.ok) {
+      pushState.configured = false;
+      pushState.subscribed = false;
+      updatePushButton();
+      return;
+    }
+    pushState.configured = !!res.data.configured;
+    pushState.publicKey = String(res.data.public_key || "");
+    let subscribed = false;
+    if (pushSupported() && pushState.configured) {
+      try {
+        const reg = await getAdminPushRegistration();
+        if (reg && reg.pushManager && Notification.permission === "granted") {
+          const existing = await reg.pushManager.getSubscription();
+          subscribed = !!existing;
+        }
+      } catch (e) { subscribed = false; }
+    }
+    pushState.subscribed = subscribed;
+    updatePushButton();
+  }
+  async function enableAdminPush() {
+    if (pushState.busy) return;
+    if (!pushSupported()) { toast("이 브라우저는 잠금화면 Web Push 를 지원하지 않아요."); return; }
+    if (!pushState.configured) {
+      toast("Web Push VAPID 키가 아직 설정되지 않았어요 (Render 환경변수 VAPID_PUBLIC_KEY·VAPID_PRIVATE_KEY).");
+      return;
+    }
+    pushState.busy = true;
+    try {
+      if (Notification.permission === "default") {
+        try { await Notification.requestPermission(); } catch (e) { /* ignore */ }
+      }
+      updateNotifyButton();
+      if (Notification.permission !== "granted") {
+        toast("알림이 차단되어 있어요 — 브라우저 설정에서 이 사이트 알림을 허용해 주세요.");
+        return;
+      }
+      const reg = await getAdminPushRegistration();
+      if (!reg || !reg.pushManager) { toast("서비스 워커 푸시를 준비하지 못했어요."); return; }
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(pushState.publicKey)
+        });
+      }
+      const body = sub.toJSON ? sub.toJSON() : { endpoint: sub.endpoint };
+      const res = await api("/api/admin/push/subscribe", { method: "POST", body: JSON.stringify(body) });
+      if (res.status !== 200 || !res.data || !res.data.ok) {
+        toast((res.data && res.data.error) || "푸시 구독을 저장하지 못했어요.");
+        return;
+      }
+      pushState.subscribed = true;
+      updatePushButton();
+      toast("📲 잠금화면 푸시를 켰어요 — 폰이 꺼져 있어도 새 주문·문의·자동 취소 알림이 와요");
+    } catch (e) {
+      toast("푸시를 켜지 못했어요: " + ((e && e.message) || "브라우저 설정을 확인해 주세요."));
+    } finally {
+      pushState.busy = false;
+    }
+  }
+  async function disableAdminPush() {
+    if (pushState.busy) return;
+    pushState.busy = true;
+    try {
+      let endpoint = "";
+      try {
+        const reg = await getAdminPushRegistration();
+        if (reg && reg.pushManager) {
+          const sub = await reg.pushManager.getSubscription();
+          if (sub) {
+            endpoint = sub.endpoint || "";
+            try { await sub.unsubscribe(); } catch (e) { /* ignore */ }
+          }
+        }
+      } catch (e) { /* ignore */ }
+      if (endpoint) {
+        await api("/api/admin/push/unsubscribe", { method: "POST", body: JSON.stringify({ endpoint: endpoint }) });
+      }
+      pushState.subscribed = false;
+      updatePushButton();
+      toast("📲 잠금화면 푸시를 껐어요");
+    } finally {
+      pushState.busy = false;
+    }
+  }
+  function toggleAdminPush() {
+    if (pushState.subscribed) disableAdminPush();
+    else enableAdminPush();
+  }
   function loadSoundPref() {
     try {
       const saved = localStorage.getItem(SOUND_KEY);
@@ -1365,6 +1491,8 @@
     loadOrders(true);
     loadChats(false);
     loadBlockedCustomers(false);
+    // 📲 잠금화면 푸시 상태·버튼 표시 (VAPID 설정 여부·이 기기 구독 여부)
+    loadPushStatus();
     // 🛵 배달 출발 주문 카드의 기사 오토바이 번호 클릭 칩 — 저장된 번호 3칸을 먼저 불러온다
     state.driverPlates = ["", "", ""];
     state.driverPlatesLoaded = false;
@@ -4317,6 +4445,7 @@
     toast("🔔 알림음 테스트");
   });
   $("notifyBtn").addEventListener("click", requestAdminNotify);
+  $("pushBtn").addEventListener("click", toggleAdminPush);
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden && !$("boardView").classList.contains("hidden")) loadOrders(false);
   });

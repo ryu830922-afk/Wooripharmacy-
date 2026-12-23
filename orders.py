@@ -1407,6 +1407,7 @@ CREATE TABLE IF NOT EXISTS orders (
     manual_arrival_ping_at TEXT NOT NULL DEFAULT '',
     manual_arrival_ping_count INTEGER NOT NULL DEFAULT 0,
     cancel_reason TEXT NOT NULL DEFAULT '',
+    arrival_chat_notice_sent INTEGER NOT NULL DEFAULT 0,
     thanks_notice_sent INTEGER NOT NULL DEFAULT 0,
     preparing_notice_sent INTEGER NOT NULL DEFAULT 0,
     delivering_notice_sent INTEGER NOT NULL DEFAULT 0,
@@ -1440,6 +1441,17 @@ CREATE TABLE IF NOT EXISTS blocked_customers (
 CREATE INDEX IF NOT EXISTS idx_orders_created ON orders(created_at);
 CREATE INDEX IF NOT EXISTS idx_events_order ON order_events(order_id);
 CREATE INDEX IF NOT EXISTS idx_blocked_phone ON blocked_customers(phone_norm);
+"""
+
+# 📲 잠금화면 Web Push — 사장님 기기 구독(브라우저 PushSubscription) 저장소.
+_PUSH_SUBSCRIPTIONS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS admin_push_subscriptions (
+    endpoint TEXT PRIMARY KEY,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    user_agent TEXT DEFAULT '',
+    created_at TEXT NOT NULL
+);
 """
 
 # 이미 있던 orders.db 에도 배달 위치·거리·사유 열을 더한다 (ALTER TABLE 마이그레이션).
@@ -1476,6 +1488,7 @@ _ORDER_EXTRA_COLUMNS: tuple[tuple[str, str], ...] = (
     ("manual_arrival_ping_at", "TEXT NOT NULL DEFAULT ''"),
     ("manual_arrival_ping_count", "INTEGER NOT NULL DEFAULT 0"),
     ("cancel_reason", "TEXT NOT NULL DEFAULT ''"),
+    ("arrival_chat_notice_sent", "INTEGER NOT NULL DEFAULT 0"),
     ("thanks_notice_sent", "INTEGER NOT NULL DEFAULT 0"),
     ("preparing_notice_sent", "INTEGER NOT NULL DEFAULT 0"),
     ("delivering_notice_sent", "INTEGER NOT NULL DEFAULT 0"),
@@ -1551,6 +1564,8 @@ class OrderStore:
         for column, ddl in _BLOCKED_EXTRA_COLUMNS:
             if column not in blocked_existing:
                 conn.execute(f"ALTER TABLE blocked_customers ADD COLUMN {column} {ddl}")
+        # 📲 잠금화면 Web Push 구독 표 — 이 기능이 생기기 전 DB 에는 없으므로 없으면 만든다.
+        conn.executescript(_PUSH_SUBSCRIPTIONS_SCHEMA)
         # 기사 위치 공유 토큰이 비어 있는 기존 주문에도 토큰을 발급해 둔다.
         legacy_rows = conn.execute(
             "SELECT order_id FROM orders WHERE driver_token IS NULL OR driver_token = ''"
@@ -1803,6 +1818,9 @@ class OrderStore:
                 int(row["manual_arrival_ping_count"] or 0) if "manual_arrival_ping_count" in row.keys() else 0
             ),
             "cancel_reason": (row["cancel_reason"] or "") if "cancel_reason" in row.keys() else "",
+            "arrival_chat_notice_sent": (
+                bool(row["arrival_chat_notice_sent"]) if "arrival_chat_notice_sent" in row.keys() else False
+            ),
             "thanks_notice_sent": bool(row["thanks_notice_sent"]) if "thanks_notice_sent" in row.keys() else False,
             "preparing_notice_sent": (
                 bool(row["preparing_notice_sent"]) if "preparing_notice_sent" in row.keys() else False
@@ -2095,6 +2113,33 @@ class OrderStore:
             updated = self._fetch(conn, order_id)
         assert updated is not None
         return updated, True
+
+    # -- 🛵 '배달기사가 도착했습니다.' 채팅 안내 1회 발송 표시 ----------------------
+
+    def mark_arrival_chat_notice_sent(self, order_id: str) -> bool:
+        """'배달기사가 도착했습니다.' 채팅 안내를 보낼 차례인지 원자적으로 표시한다 (주문당 처음 1회만 True).
+
+        기사 도착(/api/driver/{id}/arrive) · 사장님 배달 도착(mark-arrived) · 도착 알림(ping-arrival)
+        어느 경로로 먼저 도착해도 손님 채팅 세션에는 딱 1번만 기록되도록 주문별 플래그로 막는다.
+        """
+        order_id = str(order_id or "").strip()
+        with self._lock:
+            conn = self._db()
+            cur = conn.execute(
+                "UPDATE orders SET arrival_chat_notice_sent = 1 "
+                "WHERE order_id = ? AND COALESCE(arrival_chat_notice_sent, 0) = 0",
+                (order_id,),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
+    def reset_arrival_chat_notice_sent(self, order_id: str) -> None:
+        """도착 채팅 안내 저장이 실패했을 때 다시 보낼 수 있게 표시를 되돌린다."""
+        order_id = str(order_id or "").strip()
+        with self._lock:
+            conn = self._db()
+            with conn:
+                conn.execute("UPDATE orders SET arrival_chat_notice_sent = 0 WHERE order_id = ?", (order_id,))
 
     # -- 💌 완료 감사 문구 1회 발송 표시 ----------------------------------
 
@@ -3224,4 +3269,77 @@ class OrderStore:
                 cur = conn.execute("DELETE FROM blocked_customers WHERE id = ?", (bid,))
             if cur.rowcount == 0:
                 raise OrderError("차단 손님을 찾을 수 없습니다.", code="not_found", status_code=404)
+
+    # -- 📲 잠금화면 Web Push — 사장님 기기 구독 ---------------------------------
+
+    @staticmethod
+    def _push_row(row: sqlite3.Row) -> dict:
+        return {
+            "endpoint": row["endpoint"] or "",
+            "p256dh": row["p256dh"] or "",
+            "auth": row["auth"] or "",
+            "user_agent": (row["user_agent"] or "") if "user_agent" in row.keys() else "",
+            "created_at": row["created_at"] or "",
+        }
+
+    def save_push_subscription(
+        self, endpoint: Any, p256dh: Any, auth: Any, user_agent: Any = "", *, now: datetime | None = None
+    ) -> dict:
+        """📲 사장님 기기의 Web Push 구독을 저장한다 (같은 endpoint 면 키를 갱신).
+
+        endpoint 는 https://… , p256dh·auth 는 빈 값이 아닌 문자열이어야 한다.
+        """
+        clean_endpoint = str(endpoint or "").strip()
+        if not re.match(r"^https?://", clean_endpoint) or len(clean_endpoint) < 12:
+            raise OrderError(
+                "푸시 구독 주소(endpoint) 형식이 올바르지 않습니다.", code="invalid_subscription", status_code=400
+            )
+        clean_p256dh = str(p256dh or "").strip()
+        clean_auth = str(auth or "").strip()
+        if not clean_p256dh or not clean_auth:
+            raise OrderError(
+                "푸시 구독 키(p256dh·auth)가 필요합니다.", code="invalid_subscription", status_code=400
+            )
+        clean_ua = str(user_agent or "").strip()[:300]
+        at = now_vn(now)
+        with self._lock:
+            conn = self._db()
+            with conn:
+                conn.execute(
+                    """
+                    INSERT INTO admin_push_subscriptions (endpoint, p256dh, auth, user_agent, created_at)
+                    VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(endpoint) DO UPDATE SET
+                        p256dh = excluded.p256dh,
+                        auth = excluded.auth,
+                        user_agent = excluded.user_agent
+                    """,
+                    (clean_endpoint, clean_p256dh, clean_auth, clean_ua, at),
+                )
+            row = conn.execute(
+                "SELECT * FROM admin_push_subscriptions WHERE endpoint = ?", (clean_endpoint,)
+            ).fetchone()
+            return self._push_row(row)
+
+    def delete_push_subscription(self, endpoint: Any) -> bool:
+        """📲 사장님 기기 Web Push 구독을 지운다 — 실제로 지워졌으면 True."""
+        clean_endpoint = str(endpoint or "").strip()
+        if not clean_endpoint:
+            return False
+        with self._lock:
+            conn = self._db()
+            with conn:
+                cur = conn.execute(
+                    "DELETE FROM admin_push_subscriptions WHERE endpoint = ?", (clean_endpoint,)
+                )
+            return cur.rowcount > 0
+
+    def list_push_subscriptions(self) -> list[dict]:
+        """📲 저장된 사장님 기기 Web Push 구독 목록 (최신순)."""
+        with self._lock:
+            conn = self._db()
+            rows = conn.execute(
+                "SELECT * FROM admin_push_subscriptions ORDER BY created_at DESC, rowid DESC"
+            ).fetchall()
+            return [self._push_row(row) for row in rows]
 

@@ -7,7 +7,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY server.py deliveryk.py orders.py ai_chat.py ai_settings.py chat_sessions.py shop_policy.py delivery_fee.py admin_auth.py rate_limit.py notifications.py ./
+COPY server.py deliveryk.py orders.py ai_chat.py ai_settings.py chat_sessions.py shop_policy.py delivery_fee.py admin_auth.py rate_limit.py notifications.py web_push.py ./
 COPY web ./web
 COPY README_설치가이드.md ./
 

@@ -44,6 +44,7 @@ import exchange_rate
 import medicine_lookup
 import orders
 import shop_policy
+import web_push
 from ai_chat import PharmacyChat
 from deliveryk import DeliveryKClient, DeliveryKError, now_iso
 from notifications import new_order_message, send_telegram, telegram_configured
@@ -1732,6 +1733,7 @@ def _public_order(order: dict) -> dict:
     """
     public = dict(order)
     public.pop("driver_token", None)
+    public.pop("arrival_chat_notice_sent", None)
     public.pop("thanks_notice_sent", None)
     public.pop("preparing_notice_sent", None)
     public.pop("delivering_notice_sent", None)
@@ -1883,10 +1885,74 @@ def _unauthorized() -> JSONResponse:
     )
 
 
+# ---------------------------------------------------------------------------
+# 📲 사장님 잠금화면 Web Push (VAPID) — 새 주문 · 새 손님 문의 · 10분 무응답 자동 취소
+# ---------------------------------------------------------------------------
+
+def _push_admin(title: str, body: str, *, url: str = "/admin", tag: str = "") -> dict:
+    """저장된 사장님 기기 구독 전체에 Web Push 발송(백그라운드) — 키가 없으면 안전한 no-op."""
+    try:
+        return web_push.send_admin_push(order_store, title, body, url=url, tag=tag)
+    except Exception as exc:  # noqa: BLE001 - 푸시 실패가 주문·채팅 흐름을 막지 않는다
+        log.warning("사장님 Web Push 발송 실패(무시): %s", exc)
+        return {"sent": 0, "failed": 0, "removed": 0, "subscriptions": 0}
+
+
+def _notify_admin_new_order(order: dict) -> None:
+    """🆕 새 주문 접수 → 사장님 기기로 푸시 ("{order_id} · {name} · {total:,}동")."""
+    order_id = str(order.get("order_id") or "")
+    if not order_id:
+        return
+    name = str(order.get("customer_name") or "손님").strip() or "손님"
+    try:
+        total = int(order.get("total_vnd") or 0)
+    except (TypeError, ValueError):
+        total = 0
+    _push_admin("🆕 새 주문 접수", f"{order_id} · {name} · {total:,}동", url="/admin", tag=f"order:{order_id}")
+
+
+def _notify_admin_new_inquiry(session_id: str, text: Any, *, was_waiting: bool = False) -> None:
+    """💬 손님이 직원 답변 대기(needs_staff)로 새로 올라오면 사장님 기기로 푸시."""
+    if was_waiting:
+        return
+    preview = str(text or "").strip().replace("\n", " ")[:60]
+    _push_admin(
+        "💬 새 손님 문의",
+        preview or "새 손님이 상담을 요청했어요.",
+        url="/admin",
+        tag=f"inquiry:{session_id or ''}",
+    )
+
+
+def _notify_admin_arrival_auto_cancel(order: dict) -> None:
+    """🚨 기사 도착 후 10분 무응답 자동 취소 → 사장님 기기로 푸시."""
+    order_id = str((order or {}).get("order_id") or "")
+    if not order_id:
+        return
+    _push_admin(
+        "🚨 10분 무응답 자동 취소",
+        f"{order_id} 주문이 무응답으로 취소됐어요.",
+        url="/admin",
+        tag=f"auto-cancel:{order_id}",
+    )
+
+
 async def _send_driver_arrived_notice(order: dict) -> bool:
-    """기사 도착 알림('배달기사가 도착했습니다.')을 주문의 손님 채팅 세션에 assistant 메시지로 저장한다."""
+    """기사 도착 알림('배달기사가 도착했습니다.')을 주문의 손님 채팅 세션에 딱 1회 저장한다.
+
+    기사 도착(/api/driver/{id}/arrive) · 사장님 배달 도착(mark-arrived) · 도착 알림(ping-arrival)
+    어느 경로로 먼저 들어와도 orders.arrival_chat_notice_sent 플래그로 원자적으로 1회만 기록한다.
+    """
     session_id = str(order.get("session_id") or "")
-    if not session_id:
+    order_id = str(order.get("order_id") or "")
+    if not session_id or not order_id:
+        return False
+    try:
+        first = await run_in_threadpool(order_store.mark_arrival_chat_notice_sent, order_id)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("기사 도착 채팅 알림 발송 표시 실패(무시): %s", exc)
+        return False
+    if not first:
         return False
     try:
         await run_in_threadpool(
@@ -1895,6 +1961,10 @@ async def _send_driver_arrived_notice(order: dict) -> bool:
         return True
     except Exception as exc:  # noqa: BLE001 - 채팅 알림 저장 실패로 도착 기록을 막지 않는다
         log.warning("기사 도착 채팅 알림 저장 실패(무시): %s", exc)
+        try:
+            await run_in_threadpool(order_store.reset_arrival_chat_notice_sent, order_id)
+        except Exception:  # noqa: BLE001
+            pass
         return False
 
 
@@ -2039,6 +2109,9 @@ async def _send_arrival_escalation_notices(order_id: str) -> dict | None:
             except Exception:  # noqa: BLE001
                 pass
             return None
+    # 🚨 10분 무응답 자동 취소 → 사장님 기기로 잠금화면 푸시
+    if claimed.get("auto_cancelled"):
+        _notify_admin_arrival_auto_cancel(order)
     return claimed
 
 
@@ -2794,13 +2867,18 @@ async def api_chat(request: Request) -> Response:
             session = await run_in_threadpool(chat_session_store.ensure_session, session_id)
             if session.get("staff_takeover"):
                 # 사장님 직접 답변 모드(AI 일시정지) — Claude AI 를 호출하지 않고 손님 메시지만 저장한다.
+                connect_requested = ai_chat.is_pharmacist_connect_request(last_user)
+                already_waiting = bool(session.get("needs_staff"))
                 saved = await run_in_threadpool(
                     chat_session_store.append_message,
                     session_id,
                     "user",
                     user_text,
-                    mark_needs_staff=ai_chat.is_pharmacist_connect_request(last_user),
+                    mark_needs_staff=connect_requested,
                 )
+                # 💬 직원 연결 요청이 새로 올라오면 사장님 기기로 잠금화면 푸시
+                if connect_requested and not already_waiting:
+                    _notify_admin_new_inquiry(session_id, user_text)
                 return JSONResponse({
                     "ok": True,
                     "code": "staff_takeover",
@@ -2820,7 +2898,7 @@ async def api_chat(request: Request) -> Response:
                     "session_id": session_id,
                     "user_message_id": saved["id"],
                     "assistant_message_id": None,
-                    "needs_staff": bool(ai_chat.is_pharmacist_connect_request(last_user)),
+                    "needs_staff": connect_requested,
                     "server_time": now_iso(),
                 })
             if free_text_goes_to_staff:
@@ -2861,6 +2939,9 @@ async def api_chat(request: Request) -> Response:
                     user_text,
                     mark_needs_staff=True,
                 )
+                # 💬 새 손님 문의(직원 답변 대기 전환) → 사장님 기기로 잠금화면 푸시
+                if not already_waiting:
+                    _notify_admin_new_inquiry(session_id, user_text)
                 base_response = {
                     "ok": True,
                     "products": [],
@@ -3005,6 +3086,9 @@ async def api_chat(request: Request) -> Response:
                 await run_in_threadpool(chat_session_store.set_needs_staff, session_id, True)
         except chat_sessions.ChatSessionError as exc:
             log.warning("채팅 세션 AI 답변 저장 실패: %s", exc)
+        # 💬 이번 턴에 직원 답변 대기(needs_staff)로 새로 올라오면 사장님 기기로 잠금화면 푸시
+        if needs_staff_now and not bool(session.get("needs_staff")):
+            _notify_admin_new_inquiry(session_id, user_text)
     else:
         result["ai_auto_reply_enabled"] = ai_auto_reply_enabled
         result["quick_reply"] = is_quick_reply
@@ -3143,6 +3227,12 @@ async def api_chat_session_staff_request(request: Request) -> Response:
     except Exception as exc:  # noqa: BLE001 - 도착 확인 기록 실패로 상담 접수를 막지 않는다
         log.warning("도착 확인 자동 기록 실패(무시): %s", exc)
     try:
+        before = await run_in_threadpool(chat_session_store.get_session, session_id)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("상담 세션 조회 실패(무시): %s", exc)
+        before = None
+    already_waiting = bool(before and before.get("needs_staff"))
+    try:
         saved = await run_in_threadpool(
             chat_session_store.record_messages,
             session_id,
@@ -3154,6 +3244,9 @@ async def api_chat_session_staff_request(request: Request) -> Response:
     except chat_sessions.ChatSessionError as exc:
         return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
     session = saved["session"] or {}
+    # 💬 새 손님 문의(직원 답변 대기 전환) → 사장님 기기로 잠금화면 푸시
+    if not already_waiting:
+        _notify_admin_new_inquiry(session_id, user_text)
     return JSONResponse({
         "ok": True,
         "session_id": session_id,
@@ -3398,6 +3491,8 @@ async def api_create_order(request: Request) -> Response:
             await run_in_threadpool(send_telegram, new_order_message(order))
         except Exception as exc:  # noqa: BLE001
             log.warning("Telegram 알림 전송 실패(무시): %s", exc)
+    # 📲 잠금화면 Web Push — 새 주문 접수 알림 (VAPID 키 있을 때만, 백그라운드)
+    _notify_admin_new_order(order)
     return JSONResponse(
         {
             "ok": True,
@@ -4415,6 +4510,8 @@ async def admin_order_ping_arrival(request: Request) -> Response:
     """🔔 사장님이 손님 /chat 으로 도착 알림을 보낸다 — manual_arrival_ping_at·count 갱신.
 
     손님 화면은 5초 폴링에서 manual_arrival_ping_count 가 늘어난 것을 보고 알림음·진동으로 알린다.
+    🛵 기사 도착(mark-arrived)을 이미 기록한 주문이 아니면 손님 채팅 세션에도
+    '배달기사가 도착했습니다.' 를 1회 기록한다(orders.arrival_chat_notice_sent 플래그로 중복 방지).
     완료·취소된 주문이면 409, 없는 주문이면 404, 관리자 인증이 없으면 401.
     """
     if not _admin_authed(request):
@@ -4424,10 +4521,14 @@ async def admin_order_ping_arrival(request: Request) -> Response:
         order, changed = await run_in_threadpool(order_store.ping_arrival, order_id)
     except orders.OrderError as exc:
         return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
+    chat_notice_sent = False
+    if changed:
+        chat_notice_sent = await _send_driver_arrived_notice(order)
     return JSONResponse(
         {
             "ok": True,
             "changed": changed,
+            "chat_notice_sent": chat_notice_sent,
             "order": _admin_order(order),
             "manual_arrival_ping_at": order.get("manual_arrival_ping_at", ""),
             "manual_arrival_ping_count": int(order.get("manual_arrival_ping_count") or 0),
@@ -4809,6 +4910,149 @@ async def admin_chat_close(request: Request) -> Response:
         "counts": counts,
         "server_time": now_iso(),
     })
+
+
+# ---------------------------------------------------------------------------
+# 📲 사장님 잠금화면 Web Push (VAPID) — 상태 · 구독 · 해지 · 테스트 발송
+#   모두 관리자 세션(_admin_authed) 필수. VAPID 키가 없으면 configured=False 로 안전하게 동작한다.
+# ---------------------------------------------------------------------------
+
+def _push_subscription_payload(payload: dict) -> tuple[str, str, str]:
+    """구독 저장 요청 본문에서 endpoint · p256dh · auth 를 꺼낸다.
+
+    클라이언트가 {endpoint, keys: {p256dh, auth}} 를 그대로 보내거나 {subscription: {...}} 로 감싸도 된다.
+    """
+    sub = payload.get("subscription") if isinstance(payload.get("subscription"), dict) else payload
+    endpoint = sub.get("endpoint")
+    keys = sub.get("keys") if isinstance(sub.get("keys"), dict) else {}
+    p256dh = keys.get("p256dh") if isinstance(keys, dict) else None
+    auth = keys.get("auth") if isinstance(keys, dict) else None
+    return endpoint, p256dh, auth
+
+
+@mcp.custom_route("/api/admin/push/status", methods=["GET"])
+async def admin_push_status(request: Request) -> Response:
+    """📲 잠금화면 푸시 상태 — VAPID 설정 여부·공개키·구독 수. 관리자 인증 필수."""
+    if not _admin_authed(request):
+        return _unauthorized()
+    try:
+        subscriptions = await run_in_threadpool(order_store.list_push_subscriptions)
+    except Exception as exc:  # noqa: BLE001 - 상태 조회 실패로 주문판을 막지 않는다
+        log.warning("푸시 구독 목록 조회 실패(무시): %s", exc)
+        subscriptions = []
+    configured = web_push.is_configured()
+    return JSONResponse(
+        {
+            "ok": True,
+            "configured": configured,
+            "public_key": web_push.vapid_public_key() if configured else "",
+            "subscription_count": len(subscriptions),
+            "server_time": now_iso(),
+        }
+    )
+
+
+@mcp.custom_route("/api/admin/push/subscribe", methods=["POST"])
+async def admin_push_subscribe(request: Request) -> Response:
+    """📲 사장님 기기의 Web Push 구독 저장 — {endpoint, keys: {p256dh, auth}}. 관리자 인증 필수."""
+    if not _admin_authed(request):
+        return _unauthorized()
+    payload = await _read_json_object(request)
+    if payload is None:
+        return JSONResponse(
+            {"ok": False, "code": "bad_json", "error": "요청 형식이 올바르지 않습니다."}, status_code=400
+        )
+    endpoint, p256dh, auth = _push_subscription_payload(payload)
+    try:
+        saved = await run_in_threadpool(
+            order_store.save_push_subscription,
+            endpoint,
+            p256dh,
+            auth,
+            request.headers.get("user-agent", ""),
+        )
+    except orders.OrderError as exc:
+        return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
+    subscriptions = await run_in_threadpool(order_store.list_push_subscriptions)
+    return JSONResponse(
+        {
+            "ok": True,
+            "subscription": saved,
+            "subscription_count": len(subscriptions),
+            "server_time": now_iso(),
+        }
+    )
+
+
+@mcp.custom_route("/api/admin/push/unsubscribe", methods=["POST"])
+async def admin_push_unsubscribe(request: Request) -> Response:
+    """📲 사장님 기기의 Web Push 구독 삭제 — {endpoint}. 관리자 인증 필수."""
+    if not _admin_authed(request):
+        return _unauthorized()
+    payload = await _read_json_object(request)
+    if payload is None:
+        return JSONResponse(
+            {"ok": False, "code": "bad_json", "error": "요청 형식이 올바르지 않습니다."}, status_code=400
+        )
+    sub = payload.get("subscription") if isinstance(payload.get("subscription"), dict) else payload
+    endpoint = sub.get("endpoint")
+    if not str(endpoint or "").strip():
+        return JSONResponse(
+            {"ok": False, "code": "invalid_subscription", "error": "푸시 구독 주소(endpoint)가 필요합니다."},
+            status_code=400,
+        )
+    removed = await run_in_threadpool(order_store.delete_push_subscription, endpoint)
+    subscriptions = await run_in_threadpool(order_store.list_push_subscriptions)
+    return JSONResponse(
+        {
+            "ok": True,
+            "removed": bool(removed),
+            "subscription_count": len(subscriptions),
+            "server_time": now_iso(),
+        }
+    )
+
+
+@mcp.custom_route("/api/admin/push/test", methods=["POST"])
+async def admin_push_test(request: Request) -> Response:
+    """📲 구독된 사장님 기기로 테스트 푸시 1회 발송. 관리자 인증 필수."""
+    if not _admin_authed(request):
+        return _unauthorized()
+    if not web_push.is_configured():
+        return JSONResponse(
+            {
+                "ok": False,
+                "code": "push_not_configured",
+                "error": "Web Push VAPID 키(VAPID_PUBLIC_KEY·VAPID_PRIVATE_KEY)가 설정되지 않았습니다.",
+            },
+            status_code=400,
+        )
+    subscriptions = await run_in_threadpool(order_store.list_push_subscriptions)
+    if not subscriptions:
+        return JSONResponse(
+            {"ok": False, "code": "no_subscriptions", "error": "먼저 [📲 잠금화면 푸시 켜기]를 눌러 이 기기를 등록해 주세요."},
+            status_code=400,
+        )
+    summary = await run_in_threadpool(
+        lambda: web_push.send_admin_push(
+            order_store,
+            "🔔 우리약국 주문판 테스트 알림",
+            "잠금화면 푸시가 정상적으로 동작합니다!",
+            "/admin",
+            "push-test",
+            background=False,
+        )
+    )
+    return JSONResponse(
+        {
+            "ok": True,
+            "sent": int(summary.get("sent") or 0),
+            "failed": int(summary.get("failed") or 0),
+            "removed": int(summary.get("removed") or 0),
+            "subscription_count": len(subscriptions),
+            "server_time": now_iso(),
+        }
+    )
 
 
 # ---------------------------------------------------------------------------
