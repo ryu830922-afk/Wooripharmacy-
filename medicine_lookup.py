@@ -1533,9 +1533,9 @@ def _lookup_category_name(parsed: dict, dk_client: Any) -> dict | None:
     return None
 
 
-# ---- 전체메뉴 설명 인덱스 (15분 TTL · 백그라운드 데몬 스레드 워밍) -----------------------------
+# ---- 전체메뉴 설명 인덱스 (5분 TTL · 백그라운드 데몬 스레드 워밍) -----------------------------
 
-MENU_INDEX_TTL = 900.0            # 15분
+MENU_INDEX_TTL = 300.0            # 5분 — 사장님이 배달K 설명을 고치면 빠르게 반영
 MENU_INDEX_SCAN_DELAY = 0.02      # 상품 상세 요청 사이 간격(초) — 배달K 부하 최소화
 MENU_INDEX_MAX_PRODUCTS = 1500
 MENU_INDEX_TOP_CATEGORIES = 3
@@ -1555,6 +1555,24 @@ def reset_menu_index() -> None:
     """메뉴 설명 인덱스를 비운다 (테스트·매장 변경 시)."""
     with _MENU_INDEX_LOCK:
         _MENU_INDEX.update(shop_id="", built_at=0.0, entries=[], loading=False)
+
+
+def cached_menu_descriptions() -> dict[str, str]:
+    """전체메뉴 설명 인덱스에 캐시된 상품 id → 배달K 설명 원문 (네트워크 요청 없음).
+
+    인덱스가 없거나 TTL(5분)이 지났으면 빈 dict — 호출부는 배달K를 기다리지 않고 다른 원문
+    (상품명 괄호·카테고리 설명)으로 그대로 표시한다.
+    """
+    with _MENU_INDEX_LOCK:
+        entries = list(_MENU_INDEX["entries"])
+        built_at = float(_MENU_INDEX["built_at"])
+    if not entries or (time.monotonic() - built_at) >= MENU_INDEX_TTL:
+        return {}
+    return {
+        str(entry.get("id") or ""): str(entry.get("description") or "")
+        for entry in entries
+        if isinstance(entry, dict) and entry.get("id")
+    }
 
 
 def _menu_index_is_ready(dk_client: Any) -> bool:
@@ -1643,6 +1661,7 @@ def _build_menu_index(dk_client: Any) -> list[dict]:
             "name_norm": name_norm,
             "desc_norm": desc_norm,
             "text_norm": name_norm + desc_norm,
+            "description": description,
         })
     return entries
 

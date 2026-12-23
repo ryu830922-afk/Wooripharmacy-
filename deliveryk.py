@@ -35,7 +35,7 @@ log = logging.getLogger("woori.deliveryk")
 DEFAULT_API_BASE = "https://api.deliveryk.com/api"
 DEFAULT_SHOP_ID = "7537"
 DEFAULT_CACHE_TTL = 45.0          # 초. 배달K 예의 + 실시간성 타협 (30~60초 권장)
-PRODUCT_DETAIL_TTL = 300.0        # 상품 설명/옵션 상세는 거의 안 바뀌므로 5분 캐시
+PRODUCT_DETAIL_TTL = 120.0        # 상품 설명/옵션 상세 캐시 — 사장님이 증상 문구를 고치면 2분 안에 반영
 DEFAULT_HTTP_TIMEOUT = 20.0
 SNAPSHOT_WORKERS = 5              # 전체 메뉴 스캔 시 동시 요청 수 (예의상 5개로 제한)
 DETAIL_WORKERS = 5
@@ -158,6 +158,15 @@ class TTLCache:
                     "expires": fetched_at + ttl,
                 }
             return value, fetched_at, False
+
+    def peek(self, key: str) -> Any | None:
+        """캐시에 있으면 값을, 없거나 만료됐으면 None — 네트워크 요청 없이 들여다만 본다."""
+        now = time.time()
+        with self._guard:
+            entry = self._entries.get(key)
+            if entry is not None and entry["expires"] > now:
+                return entry["value"]
+        return None
 
     def clear(self) -> None:
         with self._guard:
@@ -285,6 +294,292 @@ def product_item(
     if image:
         item["image_url"] = image
     return item
+
+
+# ---------------------------------------------------------------------------
+# 전체메뉴 상품명 아래 증상 문구 — 배달K에 적힌 문구를 원문 그대로 복사한다
+# ---------------------------------------------------------------------------
+
+SYMPTOM_TEXT_SOURCE_NAME = "name"
+SYMPTOM_TEXT_SOURCE_CATEGORY = "category"
+SYMPTOM_TEXT_SOURCE_DESCRIPTION = "description"
+
+# 증상·효능 낱말 (괄호 문구가 '증상 문구'인지 판단할 때만 쓴다 — 표시 문구는 원문 그대로)
+_SYMPTOM_KEYWORDS = (
+    # 통증·염증
+    "통증", "두통", "생리통", "치통", "근육통", "관절통", "신경통", "복통", "위통", "위경련", "경련",
+    "염좌", "결림", "디스크", "통풍", "아킬레스", "건염", "염증", "붓기", "부기", "부종", "타박",
+    "진통", "해열", "소염", "진경", "근육이완", "근이완", "관절", "두드러기",
+    # 감기·호흡기
+    "감기", "몸살", "발열", "오한", "기침", "가래", "인후", "목감기", "목 불편", "불편", "칼칼",
+    "콧물", "코막힘", "재채기", "비염", "부비동", "축농증", "코감기", "기관지", "천식", "호흡", "거담",
+    # 소화기
+    "속쓰림", "소화", "위산", "위염", "구토", "구역", "메스꺼", "복부", "팽만", "설사", "변비", "장염",
+    "지사", "정장", "제산", "신트림", "과식", "체함",
+    # 치질·구강
+    "치질", "치핵", "치열", "잇몸", "구내염", "혓바늘", "구강", "구취", "치주", "인두",
+    # 피부·눈
+    "여드름", "흉터", "화상", "상처", "외상", "무좀", "습진", "각질", "가려움", "가려운", "벌레",
+    "땀띠", "피부염", "피부", "건선", "사마귀", "티눈", "굳은살", "포진", "헤르페스", "종기",
+    "화이트헤드", "블랙헤드", "블렉헤드", "좁쌀", "피부궤양", "재생",
+    "알러지", "알레르기", "결막염", "안구", "다래끼", "충혈", "눈의", "피로", "건조", "시야", "침침",
+    "보습", "인공눈물", "질염", "요도", "방광", "전립선", "비뇨", "다한증",
+    # 효능 분류
+    "항생", "항진균", "항균", "소독", "구충", "멀미", "숙취", "수면", "불면",
+    "진정", "비타민", "철분", "엽산", "칼슘", "마그네슘", "아연", "오메가", "유산균", "루테인",
+    "밀크씨슬", "밀크시슬", "비오틴", "코엔자임", "징코", "면역", "혈행", "정맥", "간기능", "간질환", "간 건강",
+    "다이어트", "체중", "비만", "탈모", "모발", "금연", "피임", "생리", "월경", "생리전",
+    "피로회복", "체력", "영양", "수액", "갈증", "회복", "모기", "개미", "성장", "현기증", "어지럼",
+    "중이염", "외이도염", "식도염", "역류", "편두통", "성병", "타투", "효과", "효능", "해소", "완화", "치료", "증상",
+)
+_SYMPTOM_KEYWORDS_COMPACT = tuple(
+    sorted({re.sub(r"\s+", "", kw) for kw in _SYMPTOM_KEYWORDS}, key=len, reverse=True)
+)
+
+# 이름 괄호 안 문구 중 증상이 아닌 것 — 유통기한·박스손상·수량/용량·나이·맛/향·색·포장·원산지 안내
+_SYMPTOM_PAREN_NOISE_RE = re.compile(
+    r"유통\s*기한|유통기한|\d{4}\s*[-./]\s*\d{1,2}"
+    r"|박스\s*손상|박스손상|구매\s*시\s*참고|구매시\s*참고|참고\s*해\s*주세요|참고해\s*주세요|수매시"
+    r"|스포이드|알코올솜|증상\s*체크\s*필수|복용\s*추천|같이\s*복용|등\s*사용"
+    r"|복용\s*가능|복용가능|사용\s*가능|사용가능|섭취\s*가능|만\s*\d+\s*세|\d+\s*(?:살|세)\b"
+    r"|딸기|레몬|멘톨|시원한|오렌지|블루베리|페퍼민트|꽃향|허니|라벤더|체리|민트|복숭아|포도|사과|향\s*$|맛\s*$"
+    r"|검은색|파란색|횐색|빨간색|하얀색|색상|동전모양|돌출형|찜질팩|찜질주머니|튜브|^팩$|^병$|^박스$"
+    r"|성인용|한국약|신풍|일본제품|포르투갈|전용|^\s*$",
+    re.IGNORECASE,
+)
+_SYMPTOM_PAREN_QUANTITY_RE = re.compile(
+    r"\d+(?:\.\d+)?\s*(?:정|캡슐|포|개입|매입|매|개|알|입|병|통|박스|시트|봉지|봉|방울|ml|mL|ML|L|g|mg|MG|mcg|㎍|IU|%|cm|CM|mm|겹|장|판|일분|개월분|주분|회분)"
+    r"|\d+\s*[/xX×*~-]\s*\d+"
+    r"|\bL\s*\d+\b"
+)
+_SYMPTOM_PAREN_COMPOSITION_RE = re.compile(r"성분|함유|복합연고|포함")
+_SYMPTOM_COMPOUND_SCHEDULE_RE = re.compile(
+    r"(?:\d+\s*일\s*\d+\s*회|\d+\s*일\s*\d+\s*번"
+    r"|하루(?:\s*(?:아침|점심|저녁))?(?:\s*/\s*(?:아침|점심|저녁))*\s*\d*\s*회"
+    r"|1\s*일\s*\d|아침\s*/\s*저녁|매일)"
+)
+_CATEGORY_NOTICE_RE = re.compile(
+    r"교환|취소|환불|불가|조제|냉장|보관|예약|선불|문의|상담|가격|금액|만\s*\d+\s*세|미만|이상|kg"
+    r"|상비약|의사|진료|필수|주문해\s*주세요|추천\s*$"
+)
+
+
+def _has_korean(text: str) -> bool:
+    return bool(re.search(r"[가-힣]", text or ""))
+
+
+def _has_symptom_signal(text: str) -> bool:
+    compact = re.sub(r"\s+", "", str(text or ""))
+    return any(kw in compact for kw in _SYMPTOM_KEYWORDS_COMPACT)
+
+
+def _paren_group_spans(text: str) -> list[tuple[int, int, str]]:
+    """이름에서 가장 바깥 괄호 묶음만 (시작, 끝, 안쪽 문구) 로 돌려준다."""
+    pairs = {"(": ")", "（": "）", "[": "]", "【": "】"}
+    stack: list[tuple[int, str]] = []
+    spans: list[tuple[int, int, str]] = []
+    for i, ch in enumerate(text):
+        if ch in pairs:
+            stack.append((i, ch))
+        elif stack and ch == pairs[stack[-1][1]]:
+            start, opening = stack.pop()
+            if not stack:
+                spans.append((start, i, text[start + 1 : i]))
+    return spans
+
+
+def _strip_paren_groups(text: str) -> str:
+    spans = _paren_group_spans(text)
+    if not spans:
+        return text
+    out: list[str] = []
+    cursor = 0
+    for start, end, _inner in spans:
+        out.append(text[cursor:start])
+        out.append(" ")
+        cursor = end + 1
+    out.append(text[cursor:])
+    return "".join(out)
+
+
+def _is_noise_paren_text(text: str) -> bool:
+    if not text or len(text) < 2:
+        return True
+    if not _has_korean(text):
+        return True  # 라틴어 성분명·규격·코드
+    if _SYMPTOM_PAREN_NOISE_RE.search(text):
+        return True
+    if _SYMPTOM_PAREN_QUANTITY_RE.search(text):
+        return True
+    return False
+
+
+def _compound_name_symptom_prefix(name: str) -> str:
+    """'중이염 1일 2회 아침/저녁 4일분 (L2)' 처럼 조제약 이름 앞쪽에 적힌 증상 문구를 그대로 떼어 온다."""
+    match = _SYMPTOM_COMPOUND_SCHEDULE_RE.search(name)
+    if not match:
+        return ""
+    prefix = name[: match.start()].strip().strip(",/-·")
+    prefix = re.sub(r"\s+", " ", prefix).strip()
+    if len(prefix) < 2 or _SYMPTOM_PAREN_NOISE_RE.search(prefix):
+        return ""
+    return prefix
+
+
+_OUTSIDE_RUN_TRAIL_WORDS = frozenset({
+    "및", "또는", "그리고", "효과", "효능", "해소", "완화", "치료", "치료제", "증상", "용", "약", "연고", "크림", "겔",
+})
+
+
+def _outside_name_symptom_span(name: str) -> str:
+    """괄호 밖 이름에서 증상 문구를 찾아 배달K 원문 그대로 돌려준다.
+
+    예) 'Efferalgan 80 (paracetamol 80mg)진통해열제' → '진통해열제'
+        'Fucicort 15g (...) 벌레물림 효과' → '벌레물림 효과'
+        'Captogastril stick 위산, 복통, 소화불량 효과' → '위산, 복통, 소화불량 효과'
+        '인후염 및 인후통 캔디 Pulmoll ...' → '인후염 및 인후통'
+    """
+    working = _strip_paren_groups(name)
+    cut = _SYMPTOM_PAREN_NOISE_RE.search(working)
+    if cut and cut.start() > 0:
+        working = working[: cut.start()]
+    working = re.sub(r"\s+", " ", working).strip()
+    tokens = working.split()
+    if not tokens:
+        return ""
+    hits: list[bool] = []
+    for token in tokens:
+        bare = token.strip(".,;:!()[]{}")
+        hit = (
+            bool(bare)
+            and _has_korean(bare)
+            and not _SYMPTOM_PAREN_NOISE_RE.search(bare)
+            and not _SYMPTOM_PAREN_QUANTITY_RE.search(bare)
+            and _has_symptom_signal(bare)
+        )
+        hits.append(hit)
+    if not any(hits):
+        return ""
+    runs: list[tuple[int, int, int, int]] = []
+    i = 0
+    while i < len(tokens):
+        if not hits[i]:
+            i += 1
+            continue
+        start = end = i
+        hit_count = 1
+        while end + 1 < len(tokens):
+            nxt = end + 1
+            bare = tokens[nxt].strip(".,;:!()[]{}")
+            if hits[nxt]:
+                end = nxt
+                hit_count += 1
+                continue
+            if bare in ("및", "또는", "그리고"):
+                if nxt + 1 < len(tokens) and hits[nxt + 1]:
+                    end = nxt
+                    continue
+                break
+            if bare in _OUTSIDE_RUN_TRAIL_WORDS:
+                end = nxt
+                continue
+            break
+        runs.append((hit_count, -(end - start), start, end))
+        i = end + 1
+    _hits, _neg_len, start, end = max(runs, key=lambda r: (r[0], r[1], -r[2]))
+    phrase = re.sub(r"\s+", " ", " ".join(tokens[start : end + 1])).strip()
+    phrase = phrase.strip(" .,;:!·")
+    if len(phrase) < 2 or not _has_korean(phrase):
+        return ""
+    if _SYMPTOM_PAREN_NOISE_RE.search(phrase) or _SYMPTOM_PAREN_QUANTITY_RE.search(phrase):
+        return ""
+    # 상품 이름 전체가 그대로 이 문구뿐이면(예: '후시딘항생제') 이름을 그대로 반복하지 않는다 → 상세 설명으로 넘김
+    if re.sub(r"\s+", "", phrase) == re.sub(r"\s+", "", working):
+        return ""
+    return phrase
+
+
+def extract_name_symptom_text(name: str) -> str:
+    """상품 이름에 적힌 증상 문구를 배달K 원문 그대로 돌려준다 (없으면 빈 문자열)."""
+    raw = str(name or "")
+    if not raw.strip():
+        return ""
+    prefix = _compound_name_symptom_prefix(raw)
+    if prefix:
+        return prefix
+    strong: list[str] = []
+    weak: list[str] = []
+    for _start, _end, inner in _paren_group_spans(raw):
+        text = re.sub(r"\s+", " ", inner).strip()
+        if _is_noise_paren_text(text):
+            continue
+        if _SYMPTOM_PAREN_COMPOSITION_RE.search(text):
+            weak.append(text)
+        elif _has_symptom_signal(text):
+            strong.append(text)
+    if strong:
+        return " / ".join(dict.fromkeys(strong))
+    span = _outside_name_symptom_span(raw)
+    if span:
+        return span
+    if weak:
+        return " / ".join(dict.fromkeys(weak))
+    return ""
+
+
+def category_symptom_text(description: str) -> str:
+    """배달K 카테고리 설명(desc) 중 증상 안내문이면 원문 그대로, 교환·환불·보관 같은 안내문이면 빈 문자열."""
+    text = str(description or "").strip()
+    if len(text) < 2 or not _has_korean(text):
+        return ""
+    if _CATEGORY_NOTICE_RE.search(text):
+        return ""
+    return text
+
+
+def description_symptom_text(description: str) -> str:
+    """배달K 상품 상세 설명(description)을 요약·발췌 없이 원문 그대로 정리한다 (앞뒤 공백·빈 줄만 정리)."""
+    text = str(description or "").replace("\r\n", "\n").replace("\r", "\n")
+    lines = [line.rstrip() for line in text.split("\n")]
+    # 앞뒤 빈 줄 제거, 연속 빈 줄은 한 줄로
+    while lines and not lines[0].strip():
+        lines.pop(0)
+    while lines and not lines[-1].strip():
+        lines.pop()
+    cleaned: list[str] = []
+    for line in lines:
+        if not line.strip():
+            if cleaned and cleaned[-1] != "":
+                cleaned.append("")
+            continue
+        cleaned.append(line.strip())
+    if cleaned and cleaned[-1] == "":
+        cleaned.pop()
+    return "\n".join(cleaned).strip()
+
+
+def resolve_symptom_text(
+    name: str,
+    category_description: str = "",
+    detail_description: str = "",
+) -> tuple[str, str]:
+    """전체메뉴 상품명 아래에 보여줄 증상 문구를 배달K 원문 그대로 고른다.
+
+    우선순위: ① 상품 이름에 적힌 증상 문구(괄호·조제약 이름 앞부분·'... 효과')
+              ② 카테고리 설명(desc) 원문 (증상 안내문일 때만)
+              ③ 상품 상세 설명(description) 원문 (캐시된 것만)
+    반환: (문구, 출처) — 출처는 "name" | "category" | "description" | ""
+    """
+    name_text = extract_name_symptom_text(name)
+    if name_text:
+        return name_text, SYMPTOM_TEXT_SOURCE_NAME
+    cat_text = category_symptom_text(category_description)
+    if cat_text:
+        return cat_text, SYMPTOM_TEXT_SOURCE_CATEGORY
+    detail_text = description_symptom_text(detail_description)
+    if detail_text:
+        return detail_text, SYMPTOM_TEXT_SOURCE_DESCRIPTION
+    return "", ""
 
 
 # ---------------------------------------------------------------------------
@@ -609,7 +904,7 @@ class DeliveryKClient:
         """상품 상세(product-display-v2)에서 옵션 그룹·옵션명·추가 금액까지 파싱해 돌려준다.
 
         `/chat` 상품 카드의 [담기] → 옵션 선택 모달이 쓰는 데이터입니다.
-        상세 API 는 PRODUCT_DETAIL_TTL(5분) 동안 캐시되어 자주 호출해도 부담이 없습니다.
+        상세 API 는 PRODUCT_DETAIL_TTL(2분) 동안 캐시되어 자주 호출해도 부담이 없습니다.
         없는 상품이면 None.
         """
         pid = str(product_id or "").strip()
@@ -667,6 +962,16 @@ class DeliveryKClient:
         if not isinstance(detail, dict):
             return ""
         return html_to_text(detail.get("description"))
+
+    def peek_cached_menu_description(self, product_id: str) -> str:
+        """이미 받아 캐시에 들어 있는 상품 상세의 메뉴 설명 원문 — 네트워크 요청 없음."""
+        pid = str(product_id or "").strip()
+        if not pid:
+            return ""
+        detail = self._cache.peek(f"product:{self.shop_id}:{pid}")
+        if isinstance(detail, dict):
+            return html_to_text(detail.get("description"))
+        return ""
 
     def _fetch_details(self, ids: list[str]) -> dict[str, dict | None]:
         """상품 상세(product-display-v2)를 동시에 조회해 캐시한다. 실패한 상품은 None."""

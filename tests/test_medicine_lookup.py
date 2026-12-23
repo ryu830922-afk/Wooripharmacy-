@@ -1817,7 +1817,7 @@ def test_menu_description_index_ttl_reset_and_background_warm(monkeypatch):
         _time.sleep(0.02)
     assert medicine_lookup._menu_index_is_ready(dk) is True
     # TTL 지나면 다시 준비 필요
-    assert medicine_lookup.MENU_INDEX_TTL == 900.0
+    assert medicine_lookup.MENU_INDEX_TTL == 300.0
     with medicine_lookup._MENU_INDEX_LOCK:
         medicine_lookup._MENU_INDEX["built_at"] -= (medicine_lookup.MENU_INDEX_TTL + 1)
     assert medicine_lookup._menu_index_is_ready(dk) is False

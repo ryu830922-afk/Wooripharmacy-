@@ -39,6 +39,7 @@ import ai_chat
 import ai_settings
 import chat_sessions
 import delivery_fee
+import deliveryk
 import medicine_lookup
 import orders
 import shop_policy
@@ -2006,11 +2007,14 @@ async def api_product_guide(request: Request) -> Response:
 def _menu_category_payload(cat: dict) -> dict:
     """배달K 카테고리 1개를 /chat [📋 전체메뉴보기] 응답용으로 정리한다 (순서·설명·신규 배지 보존)."""
     new_count = int(cat.get("new_products_count") or 0)
+    description = str(cat.get("description") or "")
     return {
         "id": str(cat.get("id") or ""),
         "name": str(cat.get("name") or ""),
         "grid_name": str(cat.get("grid_name") or ""),
-        "description": str(cat.get("description") or ""),
+        "description": description,
+        # 카테고리 설명이 증상 안내문이면 배달K 원문 그대로 (교환·환불·보관 안내문은 빈 문자열)
+        "symptom_text": deliveryk.category_symptom_text(description),
         "products_count": int(cat.get("products_count") or 0),
         "new_products_count": new_count,
         "has_new": new_count > 0,
@@ -2057,14 +2061,36 @@ async def api_menu(request: Request) -> Response:
             )
         cards = []
         status_counts: dict[str, int] = {"판매중": 0, "품절": 0, "판매중지": 0}
+        category = _menu_category_payload(data.get("category") or {})
+        category_description = str((data.get("category") or {}).get("description") or "")
+        # 성능: 이미 메모리에 캐시된 상품 설명만 즉시 사용한다 (네트워크 대기 금지)
+        if medicine_lookup.MENU_INDEX_AUTO_WARM:
+            try:
+                medicine_lookup.warm_menu_description_index(client, background=True)
+            except Exception:  # noqa: BLE001 - 백그라운드 워밍 실패는 메뉴 표시에 영향 없음
+                pass
+        cached_descriptions = medicine_lookup.cached_menu_descriptions()
+        peek_description = getattr(client, "peek_cached_menu_description", None)
         for item in data.get("items") or []:
             card = ai_chat.to_card(item)
             card["tags"] = str(item.get("tags") or "")  # /chat 검색 필터용
+            product_id = str(card.get("id") or "")
+            detail_description = cached_descriptions.get(product_id, "")
+            if not detail_description and callable(peek_description):
+                detail_description = str(peek_description(product_id) or "")
+            symptom_text, symptom_source = deliveryk.resolve_symptom_text(
+                str(card.get("name") or ""),
+                category_description,
+                detail_description,
+            )
+            # 배달K에 적힌 증상 문구를 원문 그대로 (기존 필드 전부 보존 + 아래 필드만 추가)
+            card["symptom_text"] = symptom_text
+            card["symptom_summary"] = symptom_text  # 이전 계획의 필드명 호환
+            card["symptom_source"] = symptom_source
             cards.append(card)
             key = str(card.get("status") or "")
             if key:
                 status_counts[key] = status_counts.get(key, 0) + 1
-        category = _menu_category_payload(data.get("category") or {})
         return JSONResponse({
             "ok": True,
             "shop_id": str(data.get("shop_id") or client.shop_id),

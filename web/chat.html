@@ -404,6 +404,8 @@
   .mi-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
   .mi-name { font-size: 13.5px; font-weight: 700; line-height: 1.35; word-break: break-word; overflow-wrap: anywhere; cursor: pointer; }
   .mi-name:active { opacity: .65; }
+  /* 배달K에 적힌 증상 문구 원문 그대로 — 상품명 바로 아래 · 빈 값이면 렌더링하지 않음 */
+  .mi-symptom { font-size: 11.5px; color: #0f766e; line-height: 1.4; white-space: pre-line; word-break: break-word; overflow-wrap: anywhere; }
   .mi-price { font-size: 14px; font-weight: 800; color: var(--teal-dark); }
   .mi-opt { font-size: 11px; color: var(--amber); line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .mi-side { flex: 0 0 auto; display: flex; align-items: center; }
@@ -2606,6 +2608,9 @@
       if ((ev.key === "Enter" || ev.key === " ") && !ev.isComposing) { ev.preventDefault(); openProductGuide(p); }
     });
     main.appendChild(nameEl);
+    // 배달K에 적힌 증상 문구 원문 그대로 — 상품명 바로 아래, 가격 위 (빈 값이면 줄을 차지하지 않음)
+    const symptomText = String(p.symptom_text || p.symptom_summary || "").trim();
+    if (symptomText) main.appendChild(el("div", "mi-symptom", symptomText));
     main.appendChild(el("div", "mi-price", fmtVnd(p.price_vnd)));
     if (p.has_options && p.available && p.options_summary) {
       const hint = el("div", "mi-opt", "증상·추가 약 선택: " + p.options_summary);
