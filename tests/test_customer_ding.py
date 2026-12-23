@@ -18,17 +18,22 @@ def _chat_html(client):
     return client.get("/chat").text
 
 
-def test_play_ding_sound_is_light_single_chime_with_short_vibrate(client):
+def test_play_ding_sound_is_bright_two_tone_chime_with_wav_backup(client):
     html = _chat_html(client)
     assert "function playDingSound()" in html
     fn = html[html.index("function playDingSound()"):html.index("// 👁 미러 모드·첫 페이지 로드 때는 울리지 않는다")]
+    assert "if (mirror.active) return;" in fn   # 미러 모드에서는 소리가 나지 않는다
     assert "navigator.vibrate(120)" in fn
-    assert "audioCtx" in fn and "AudioContext" in fn
-    # 단일 가벼운 음(도착 알림의 3음 차임·큰 게인과 구분)
+    assert "audioCtx" in html and "AudioContext" in html
+    # 2음 밝은 차임 E6(1318.51Hz) → A6(1760Hz), 게인 0.35 — 도착 알림의 3음 큰 소리와 구분
+    assert "[1318.51, 1760.0].forEach" in fn
     assert 'osc.type = "sine";' in fn
-    assert "osc.frequency.value = 1318.51;" in fn
-    assert "gain.gain.exponentialRampToValueAtTime(0.18, now + 0.015);" in fn
+    assert "osc.frequency.value = freq;" in fn
+    assert "gain.gain.exponentialRampToValueAtTime(0.35, start + 0.015);" in fn
     assert fn.count("createOscillator()") == 1
+    # AudioContext 가 running 이 아니거나 에러가 나면 인라인 <audio> WAV 백업으로 즉시 재생
+    assert 'playWavFallback("ding")' in fn
+    assert 'ctx.state !== "running"' in fn
 
 
 def test_notify_customer_ding_skips_mirror_and_first_page_load(client):
@@ -63,7 +68,7 @@ def test_polled_order_status_change_dings_without_duplicate_alert(client):
     html = _chat_html(client)
     poll = html[html.index("async function pollOrder()"):html.index("// ---- 🛵 배달 기사 실시간 위치")]
     assert 'const prevStatus = String((tracker.order && tracker.order.status) || "");' in poll
-    assert "checkOrderAlertTransitions(data.order);" in poll
+    assert "checkOrderAlertTransitions(data.order, snapshot);" in poll
     assert 'const nextStatus = String(data.order.status || "");' in poll
     assert "if (prevStatus && nextStatus && prevStatus !== nextStatus && tracker.notifiedKeys.size === keysBefore) {" in poll
     assert "notifyCustomerDing();" in poll

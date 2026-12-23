@@ -306,10 +306,12 @@ def test_chat_page_has_wakelock_unload_guard_notifications_and_lookup(client):
     assert "beforeunload" in html
     assert 'ev.returnValue = "";' in html
     assert "hasActiveTrackedOrder()" in html
-    # 🔔 도착 알림은 사장님 주문판에서 보낸다 — 손님 화면에는 '도착 알림 받기' 버튼·권한 요청이 없다
-    assert "Notification.requestPermission" not in html
+    # 🔔 도착 알림은 사장님 주문판에서 보낸다 — 손님 화면에는 예전 '도착 알림 받기' 버튼 대신
+    #    인라인 카드의 [🔔 소리·알림 켜기] 버튼(오디오 해제 + 배너 알림 권한 요청)을 둔다
     assert "🔔 도착 알림 받기" not in html and "trNotifyBtn" not in html
     assert "✅ 도착 알림 켜짐" not in html
+    assert "Notification.requestPermission" in html and "requestNotificationPermissionIfSupported" in html
+    assert 'id="soundAlertBtn"' in html and "🔔 소리·알림 켜기" in html
     # 손님 제스처로 Web Audio(AudioContext)를 조용히 깨워 두고, 사장님 도착 알림 신호에 차임 + 진동 + 카드 안내
     assert "unlockAudioOnGesture" in html and '"pointerdown"' in html and '"touchstart"' in html
     assert "function playPingChime()" in html and "function fireManualArrivalPing(" in html

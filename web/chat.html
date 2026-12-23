@@ -882,10 +882,46 @@
 
   #toast {
     position: fixed; left: 50%; bottom: calc(84px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%) translateY(20px);
-    background: #0f172a; color: #fff; padding: 9px 14px; border-radius: 999px; font-size: 13px; z-index: 80;
+    background: #0f172a; color: #fff; padding: 9px 14px; border-radius: 16px; font-size: 13px; z-index: 100;
     opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; max-width: 90vw; text-align: center;
+    white-space: pre-line; line-height: 1.45;
   }
   #toast.show { opacity: .95; transform: translateX(-50%) translateY(0); }
+  /* 🔔 소리·알림 켜기 — 인라인 카드 상단의 작은 버튼 (누르면 오디오 잠금 해제 + 배너 알림 권한 요청 + 테스트 차임) */
+  .sound-alert-row { display: flex; justify-content: flex-start; margin-top: 6px; }
+  .sound-test-btn {
+    border: 1px solid #99d5cc; background: #fff; color: var(--teal-dark);
+    border-radius: 999px; padding: 6px 11px; font-size: 11.5px; font-weight: 800; line-height: 1.2;
+  }
+  .sound-test-btn:active { transform: scale(.97); }
+  /* 🔕 Zalo·카카오톡 인앱 브라우저에서만 보이는 얇은 안내 줄 */
+  .inapp-banner {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 6px 10px; background: #fef3c7; border-bottom: 1px solid #fcd34d; color: #78350f;
+    font-size: 11.5px; font-weight: 800; line-height: 1.35;
+  }
+  .inapp-banner-close {
+    flex: 0 0 auto; border: 1px solid #f59e0b; background: #fff; color: #92400e;
+    border-radius: 8px; padding: 2px 7px; font-size: 11px; font-weight: 800;
+  }
+  /* 🛵 주문 진행 상태 팝업 — 준비 중·배달 출발·기사 도착·5분/7분·10분 무응답 취소·배달 완료 전환 */
+  #statusPopupModal { z-index: 90; background: rgba(15,23,42,.62); }
+  .arrival-popup-card {
+    width: min(360px, 100%); text-align: center; padding: 22px 18px 14px;
+    border: 3px solid #f59e0b; border-radius: 22px; box-shadow: 0 24px 60px rgba(15,23,42,.45);
+  }
+  .arrival-popup-title { font-size: 21px; font-weight: 900; color: #b45309; line-height: 1.3; margin-bottom: 8px; word-break: keep-all; }
+  .arrival-popup-desc { font-size: 14.5px; font-weight: 700; color: #1e293b; line-height: 1.45; margin-bottom: 16px; word-break: keep-all; }
+  .arrival-popup-ack {
+    width: 100%; border: none; border-radius: 14px; padding: 15px 12px;
+    background: #0f766e; color: #fff; font-size: 17px; font-weight: 900;
+  }
+  .arrival-popup-ack:active { background: #115e59; }
+  .arrival-popup-ack:disabled { background: #94a3b8; }
+  .arrival-popup-close {
+    margin-top: 8px; width: 100%; border: none; background: transparent; color: #64748b;
+    font-size: 12.5px; font-weight: 700; padding: 7px;
+  }
 
   /* 🛡️ 화면 꺼짐 방지 · 도착 알림 · 내 주문 찾기 */
   .top-actions { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
@@ -953,6 +989,7 @@
   body.mirror-mode #quickChips,
   body.mirror-mode #cartBtn,
   body.mirror-mode #chatPhotoBtn { display: none !important; }
+  body.mirror-mode #soundAlertBtn { display: none !important; }
 
   @media (min-width: 720px) {
     .brand h1 { font-size: 17px; }
@@ -980,6 +1017,12 @@
   <div id="mirrorBar" class="mirror-bar hidden" role="status" aria-live="polite">
     <span class="mirror-badge">👁 사장님 미러 보기 · <b id="mirrorOrderId">-</b> (손님 화면과 동일)</span>
     <a id="mirrorBackLink" class="mirror-back" href="/admin">← 주문판</a>
+  </div>
+
+  <!-- 🔕 Zalo·카카오톡 인앱 브라우저에서만 보이는 얇은 안내 줄 — 일반 크롬·사파리·QR 손님에게는 아예 보이지 않는다 -->
+  <div id="inappBrowserBanner" class="inapp-banner hidden" role="note">
+    <span>🔔 알림음을 잘 받으려면 우측 상단 ⋮ → 브라우저로 열기를 눌러 주세요.</span>
+    <button id="inappBrowserClose" class="inapp-banner-close" type="button" aria-label="인앱 브라우저 안내 닫기">✕</button>
   </div>
 
   <div id="apiBanner" class="banner warn hidden" role="status">
@@ -1173,6 +1216,9 @@
     <span id="wakeLockText">🛡️ 화면 꺼짐 방지 켜짐</span>
     <button id="wakeLockToggle" class="wake-toggle" type="button">끄기</button>
   </div>
+  <div class="sound-alert-row">
+    <button id="soundAlertBtn" class="sound-test-btn" type="button" aria-label="소리와 알림 켜기 — 알림음 테스트 및 배너 알림 권한 요청">🔔 소리·알림 켜기</button>
+  </div>
   <div id="trKoreanPhoneNotice" class="korean-phone-notice hidden" role="note" aria-live="polite"></div>
   <div id="trManualPing" class="tr-manual-ping hidden" role="alert"></div>
   <div id="trSteps" class="steps"></div>
@@ -1362,6 +1408,20 @@
     </div>
   </div>
 </div>
+
+<!-- 🛵 주문 진행 상태 팝업 — 준비 중·배달 출발·기사 도착·5분/7분·10분 무응답 취소·배달 완료 전환 때 화면 중앙에 크게 뜬다 (미러 모드·첫 페이지 로드에는 뜨지 않는다) -->
+<div id="statusPopupModal" class="modal arrival-popup hidden" role="alertdialog" aria-modal="true" aria-labelledby="statusPopupTitle" aria-describedby="statusPopupDesc">
+  <div class="modal-card arrival-popup-card">
+    <div id="statusPopupTitle" class="arrival-popup-title">🛵 배달기사가 도착했습니다!</div>
+    <div id="statusPopupDesc" class="arrival-popup-desc">기사님이 도착했어요 · 1층에서 받아 주세요</div>
+    <button id="statusPopupAck" class="arrival-popup-ack" type="button">✅ 확인했습니다</button>
+    <button id="statusPopupClose" class="arrival-popup-close" type="button">닫기</button>
+  </div>
+</div>
+
+<!-- 🔔 iOS 사파리 오디오 백업용 인라인 WAV — 잠금 해제(무음 1회 재생)와 백업 재생에 쓴다 (data URI 는 스크립트에서 채운다) -->
+<audio id="dingWav" preload="auto" playsinline style="display:none"></audio>
+<audio id="arrivalWav" preload="auto" playsinline style="display:none"></audio>
 
 <div id="toast" role="status" aria-live="polite"></div>
 
@@ -1602,7 +1662,7 @@
   let aiAutoReplyEnabled = false; // /api/shop 이 준 전역 AI 자동 답변 스위치 (기본 OFF = 빠른질문만 AI 답변)
   let aiConfigured = true;
   let sending = false;
-  let tracker = { orderId: null, token: null, order: null, timer: null, addTimer: null, finishedNotified: new Set(), lastArrivedAt: "", lastNotifiedStatus: "", notifiedKeys: new Set(), lastManualPingCount: null, lastArrivalNotice5m: null, lastArrivalPing7m: null, lastArrivalNotice10m: null };
+  let tracker = { orderId: null, token: null, order: null, timer: null, addTimer: null, finishedNotified: new Set(), lastArrivedAt: "", lastNotifiedStatus: "", notifiedKeys: new Set(), lastManualPingCount: null, lastArrivalNotice5m: null, lastArrivalPing7m: null, lastArrivalNotice10m: null, watchStartedAt: 0, watchStartedServerMs: 0, firstSnapshot: false };
   // 🔒 사장님 전용 상태 버튼 — /api/admin/me 의 authenticated 가 true 일 때만 노출 (일반 손님은 hidden 그대로)
   let adminSession = { isAdmin: false, checked: false, busy: false, driverPlates: [], driverPlatesLoaded: false, driverPlateSaving: "" };
   // 👁 사장님 '손님 화면 보기' 미러 모드 상태 — 손님 화면과 동일한 카드·말풍선을 3초마다 미러링한다 (손님 localStorage 비오염)
@@ -1645,12 +1705,12 @@
 
   // ---- toast ----
   let toastTimer = null;
-  function toast(message) {
+  function toast(message, ms) {
     const node = $("toast");
     node.textContent = message;
     node.classList.add("show");
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => node.classList.remove("show"), 2200);
+    toastTimer = setTimeout(() => node.classList.remove("show"), ms || 2200);
   }
 
   // ---- 사진 첨부 (리사이즈·압축 · 미리보기 · 붙여넣기) ----
@@ -4999,6 +5059,9 @@
       return;
     }
 
+    // 🔔 주문 접수 버튼 클릭(사용자 제스처) 안에서 배너 알림 권한을 한 번 물어본다 — 아직 묻지 않은(default) 경우에만
+    //    (권한이 granted 여야 showBrowserNotification 의 배너 알림이 뜬다 · 3초 카운트다운·비동기 fetch 뒤에는 제스처가 사라져 물을 수 없다)
+    primeNotificationPermissionOnOrder();
     // 배달비: 지도 핀 위치가 있으면 그대로, 없으면 현재 주소로 자동 계산을 한 번 더 시도한다.
     // 계산에 실패해도 주문은 막지 않는다 (좌표 없이 보내면 서버가 배달비 0동으로 접수).
     // 포장·방문예약 주문은 배달비 0동으로 계산하지 않고 주소·좌표를 보내지 않는다.
@@ -5293,34 +5356,135 @@
     toast(wakeLock.userDisabled ? "화면 꺼짐 방지를 껐어요" : "화면 꺼짐 방지를 켰어요");
   }
 
-  // 🔔 Web Audio 차임 + 진동 + (이미 허용된 경우에만) 브라우저 Notification — 외부 파일·유료 서비스 없이 즉시 동작
-  //    손님 화면에는 알림 권한 요청 버튼을 두지 않는다. 사장님 주문판에서 '도착 알림'을 보내면 소리로 울린다.
+  // 🔔 Web Audio 차임 + 인라인 WAV 백업 + 진동 + (허용된 경우에만) 브라우저 Notification — 외부 파일·유료 서비스 없이 즉시 동작
+  //    iOS 사파리(iPhone)에서도 소리가 씹히지 않도록 이중 오디오 엔진(AudioContext + <audio> WAV)으로 울린다.
+  //    손님은 카드의 [🔔 소리·알림 켜기] 버튼으로 오디오 잠금 해제·배너 알림 권한 요청을 한 번에 할 수 있다.
   function notificationSupported() {
     return typeof window !== "undefined" && "Notification" in window;
   }
-  // 🔓 손님 제스처(터치·클릭·입력)가 한 번이라도 있으면 AudioContext 를 조용히 깨워 둔다
-  //    (브라우저 자동재생 정책 때문에 사장님이 보낸 도착 알림 소리가 막히지 않도록).
+  function isIOSDevice() {
+    try {
+      const ua = String((typeof navigator !== "undefined" && navigator.userAgent) || "");
+      if (/iPad|iPhone|iPod/.test(ua)) return true;
+      return navigator.platform === "MacIntel" && Number(navigator.maxTouchPoints || 0) > 1;
+    } catch (e) { return false; }
+  }
+  function notificationPermission() {
+    try {
+      if (!notificationSupported()) return "unsupported";
+      return String(Notification.permission || "default");
+    } catch (e) { return "unsupported"; }
+  }
+  // 🔔 인라인 WAV data URI — 파이썬 wave+struct 로 생성한 짧고 맑은 2음 '띵동' 차임(E6→A6) · 더 강한 3음 도착 알림 · 잠금 해제용 무음
+  const DING_WAV_DATA_URI = "data:audio/wav;base64,UklGRpgiAABXQVZFZm10IBAAAAABAAEAESsAACJWAAACABAAZGF0YXQiAAAAANAADQL+AWoAqv1h+kD5Wv0KBSwKFgmxA6H8AvXE8CL2RwSIEOYRCwrg/sfyfukk7BL+BxPRGgYTQwTq8/3kq+Et8xMQwSG8HaAMTvgT5PTYauUPB4AkrCgqF8D/cehO11Lbffm2HDAqcR40COnwbdwm16vsJBEcKEAkXhBj+Vvj0tZU4vYDWCLUJwgYsQE668vZatuu9jgZcijDHsYJaPM330vYzOqZDZwl6iOLEYr7KubK2JDhwgBAH78mwBh7A9rtSNzB2yv00BWWJu8eMwu89ezhm9k96TsKDCNuI5MShv3X6NPaFOHO/S0chyVUGR4FUvDA3lLc8/GDEqEk9R58DOb3iuQO2/vnDgdzIM4ieRNb/2Hr6dzc4Br7IxkwJMUZngah8i/hFd0E8FUPlyLYHqMN6PkP557cAOcTBNMdCyI+FAoByO0F3+Lgp/gnFrsiExr7B8r0keME3lzuSQx7IJceqg7F+3npRd5J5k0BMhsnIeIUlwIL8CLhH+F19j0TLiFAGjkJzfbj5Rjf+exjCVEeNh6SD339xuv939Hlvv6VGCUgaBUDBCzyPeOO4YP0ahCJH04aWAqt+CHoTeDX66YGHRy1HV0QFP/17cDhk+Vk/P4VCB/PFVEFK/RQ5Sriz/KvDdIdPBpaC2r6Suqb4fPqEwTkGRYdCxGKAAfwiuOL5UL6cRPSHRgWgQYI9lnn7OJY8RELChwNGkAMBvxd7P7iSeqsAagXXBydEeIB+/FW5bTlV/j0EIUcRhaVB8b3VenQ4xzwkwg2GsEZCw2E/VfucOTW6XT/bhWHGxUSHgPR8yDnCOai9ogOJBtYFo8IZPlB68/kGO83BlkYWhm+DeT+OfDu5Zbpav05E5oacxJABIr15eiD5iP1MQyyGU8WcAnm+hzt5uVK7v4DdxbZGFcOKAAB8nLnhemO+w0RmBm3EkgFJvei6iHn2PPyCTMYLRY5Ckv84+4Q567t6gGRFEAY2Q5TAbDz+Oid6eH57A6CGOQSOAan+FXs3Oe/8s0HqBbyFewKlf2X8EfoQe3+/6wSkRdFD2UCRfV+6tzpY/jZDFoX+RISBw76+u2v6NbxxAUUFaAViAvH/jXyiekA7Tj+yxDNFpoPYQPC9gHsPeoS99gKIxb3EtYHW/uR75jpHPHZA3sTORUQDOD/vvPS6ufsmvzwDvYV2Q9GBCb4fe286u716gjgFN8ShgiQ/BjxkeqN8A4C3xG8FIMM4wAx9R3s9Owk+x8NDRUEEBgFc/nw7lTr9fQSB5MTsxIjCa/9jvKX6yfwYwBDECsU4wzRAY/2ae0h7db5WQsWFBsQ1QWp+lnwA+wm9FEFPhJyEqwJt/7z86fs5+/a/qkOiRMwDasC2Pey7m3trvihCRETHhCABsr7tvHF7H7zqgPjEB4SJAqs/0X1vO3K73L9FA3WEmsNcwMM+fbv0u2t9/kHARIPEBoH1fwG85Xt+/IdAoUPuRGKCosAhfbW7szvK/yHCxQSkw0pBCv6NPFP7tD2YwbnEO0PowfN/Uf0ce6c8qsAJw5CEeAKWgGz9/Dv7e8H+wIKRRGrDc4EN/tp8t/uF/bhBMcPug8cCLP+evVW717yV//KDLwQJQsYAs74CPEn8AT6ighqELINYwUx/JTzgO+A9XQDog53D4UIhv+d9kHwPvIe/nELJxBbC8UC2Pkd8njwIfkeB4UPqA3pBRn9tPQu8Ar1HQJ5DSQP4AhIALD3MPE68gH9HgqFD4ELYwPR+izz3fBe+MEFmA6QDWEG7/3I9efwsvTdAFAMww4sCfwAtfgf8k/yAvzSCNgOmAvzA7n7NPRU8bn3dQSkDWgNywa2/tD2qPF29Lb/JwtUDmoJoAGp+Q7ze/If+48HIA6iC3UEkfw09dnxMvc6A6wMMg0oB23/yvdu8lX0pv4BCtkNmwk3Ao/6+vO88lf6VwZgDZ0L6gRZ/Sv2avLH9hICsQvvDHgHFQC4+DjzTPSv/d8IUg2/CcACZvvi9A7zq/ksBZgMiwtTBRP+GfcF83b2/gC0CqAMuwexAJj5BPRZ9ND8wwfBDNYJPQMu/MT1b/MZ+Q4EygttC7AFv/7796fzPfb+/7cJRAzzB0ABa/rP9Hn0CfyvBicM4QmvA+n8n/bd86D4/wL4CkILAQZe/9P4T/Qc9hL/vQjeCx8IwwEx+5j1rPRZ+6QFhgvgCRUElv1z91b0P/j/ASMKDAtIBvH/n/n69A/2Ov7GB24LQAg6Auv7Xvbu9MH6owTdCtMJcAQ3/j/42PT19xABTQnLCoQGdgBh+qf1FfZ4/dMG9QpXCKcCmPwf9z71QPqtAzAKvAnCBMz+Aflg9cD3MgB2CIAKtgbyABf7U/Yt9sr85wV0CmIICgM6/dv3mfXU+cMCfgmaCQkFVv+7+e71nvdm/6EHKwreBmQBwvv/9lX2MPwCBewJZAhjA9D9kPj99X355wHKCG4JSAXV/2v6f/aP96v+zgbOCfwGzAFi/Kf3ivaq+yUEXwlcCLMDW/4/+Wr2OfkYARQIOQl9BUkAEvsR95H3Af7/BWkJEQcrAvj8TfjL9jf7UgPMCEoI+gPc/uf53fYH+VgAXQf8CKkFtACv+6T3ovdp/TUF/QgeB4ACg/3u+Bb31/qJAjYIMAg5BFP/hvpU9+f4p/+oBrYIzQUXAUL8NvjA9+L8cQSLCCEHzgIF/on5afeI+ssBnQcNCHAEwf8e+8731vgE//QFaAjpBXEBzfzG+Or3bPyzAxQIHAcUA37+H/rE90v6GQEDB+IHnwQmAK37SvjU+HD+QwUUCP0FxAFO/VP5H/gG/P4CmAcPB1ID7v6v+iT4HfpyAGgGrwfGBIMANfzH+OD46/2WBLoHCQYOAsf93fld+LH7UQIZB/sGiQNV/zj7ifj++dn/zQV1B+cE2QC0/EP59/h1/e4DWgcOBlICN/5i+qL4hfyRA/IG4APQ/Xj9IgKqAQ79B/pv+Mn+RA2JEcIF//Qg59rr2QgxHn8WHgEa6jHg6/aZFh0bqwq68ufgYPJUF4IdKwdd7hfcJOs7Gogu+BVE8OjOhdLnC0g4yikTAhraRspK8iUnwivLDqzqhNEd6vgeICrsDBfsFNSa4y0a5jNjGkbyLc9G0MYHMzbZKmIE49zoyl/viyTRKzUQ9+y40tLnRBxpKrIOEu5N1aDhthYsMy4c8fSg0WXPwQP0M8Mrlwai37jLouzfIcQrjBEv7wzUuuV9GYYqbBAI8KHW399CE0Iy2R2G9x/UzM7h/48xiCy0CFPitMwU6iUfnCvSElPxfNXV46cWeCoYEvfxC9hY3tMPKjFjHwP6pNZ3zij8Bi8mLbgK9eTYzbjnXxxZKwcUY/ME1yTixhM/KrYT3/OK2QndbwzkL8wgafwt2WPOnPhcLJ0tpQyI5x/PjuWRGfkqLBVe9aLYqODgENkpQxXB9Rnb89saCXMuEyK4/rbbjM4/9Zcp7i17DgnqhtCg49AWiSotFhP3HdpI3woOiykjF+T3oNyf2lIFiSw7I08B6d6Qzy/yKSY9LZgPTOxl0q3i5hRfKs8W/vcH29bdSgt0KXcZZPo33jLZQAE7Ki4k4wM/4vrQeO+xIlssjRBp7j/UzuHvEjAqihfy+P7biNx4CBEpnxvm/P3fHNhW/cEn6SRBBnDlkdIU7VEfZytpEWPwFNYC4esQ9CldGPH5A91i25wFaCiYHWP/6uFb15j5ISVvJW8IeuhM1P/qCRxjKjESO/Lj10vg3A6oKUMZ/PoV3mTaugJ9J2Af1wH44+vWC/ZgIsElbwpc6yPWNundGFIp5RL186vZq9/BDEYpOhoV/DTfjNnc/0wm4CAjBBnm59br8rEf8SUpDM3tsteA5/cVpij4E8r1Wtu93gEKUShGG9D9F+FX2RH9iiSMIcYFHuh/14/wVh0XJqENye/w2NDlNhMpKDwVqfcK3d7dIgchJz4civ8E41DZY/qsIhwiWQcc6jvYXO7qGh0mCQ+38UXaUeR0EIknbBZ4+cTeMd1TBM8lIB0zAfDkddnW97UgjyLdCBDsGNlV7HEYAiZgEJjzrtsD47YNxyaIFzj7heC03JgBXyToHc8C2ObD2Wr1px7kIlEK+e0T2nvq7xXFJacRavUo3ebh/QrjJZAY6fxL4mXc9f7RIpgeWwS76DfaI/OFHBwjtgvW7ynbzuhmE2cl3RIu97De+uBOCN4khBmL/hLkQ9xq/CghLh/ZBZfqz9oC8VIaNSMNDafxV9xO59oQ6SQBFOP4Q+A84K0FuyNiGh0A2uVL3Pr5Zx+qH0gHauyI2wjvERgvI1QOa/OZ3f3lTw5KJBQVivre4avfGwN5IiobogGf53rcqfeOHQogqQg07l7cN+3FFQsjjA8j9eze2OTIC4sjFBYj/H7jR9+cABsh3BsZA2Dpz9x59aEbUCD9CfTvT92Q63ETyCK0EM32TuDh40cJriIBF679IuUN3zT+ox92HIMEHOtH3Wrzoxl5IEILqfFY3hLqGRFnIs0Rafi84RXj0QazIdwXK//H5vve4/sSHvgc3wXR7N7df/GWF4cgeQxT83Xfv+i/Dugh1RL4+TPjdeJnBJwgohiaAGvoEN+t+WscYR0uB37uk965734VeCCiDfD0peCW52YMSyHNE3v7sOT+4Q0CaR9TGf0BDepI35P3rxqyHW8IIvBi3xnuXBNMIL4Ogvbj4ZbmEgqRILMU8Pwz5q/hx/8dHvAZUwOq66LfmPXiGOkdpAm88Ujgn+w0EQUgyg8H+C7jwOXFB7sfiRVY/rfnh+GV/bocdhqdBELtG+C98wYXBh7MCkzzROFM6wgPoR/IEID5g+QS5YIFyh5MFrT/POmD4Xr7QBvnGtoF0+6w4ATyHRUJHucL0fRR4iHq3AwiH7cR7frg5YvkTQO/HfwWAwG/6qLhePmyGUAbCwdd8GDhbfAqE/Id9QxM9m/jG+myCocelhJN/ELnKuQnAZscmRdGAkDs4eGR9xMYghswCN7xJ+L47jARwR32Dbr3meQ96I4I0h1mE6H9qOju4xP/YRsjGH4DvO0+4sf1ZBatG0kJVfMD46jtMA92HekOHvnP5YTncQYEHSUU6v4P6tXjE/0RGpgYqgQz77fiG/SoFL8bVgrD9PHjfOwvDREdzw92+gzn8OZeBBwc0xQnAHbr3eMp+60Y+BjLBaPwSuOO8uASuhtXCyf28ORz6y0LkhynEMP7UeiA5lkCHhtwFVkB2+wE5Ff5OBdEGeEGDPL04yHxERGcG0wMgff85Y/qLwn7G3ARBf2Z6TPmYgAJGvsVgAI97kjknvezFXkZ7Ads87Pk1e87D2YbNQ3Q+BTnzek3B0wbKxI7/uTqB+Z+/t8YcxacA5vvqOQB9iAUmRnsCMT0hOWq7mENGRsSDhX6NOgv6UYFhRrWEmf/MOz65av8oxfZFq4E8/Ag5X/0ghKiGeEJE/Zm5qDthwuzGuIOT/tc6bLoYAOnGXETiAB77Qzm7vpUFisXtQVE8rDlG/PaEJUZygpZ91bnt+yuCTYapA9//InqVuiHAbUY/BOfAcTuOuZI+fYUaheyBo/zVObU8SwPchmpC5T4Uejv69gHohlZEKT9uesZ6L3/rhd3FKwCCfCC5rn3ihOUF6UH0vQK56zweQ05GXwMx/lX6UjrCAb5GAERwP7s7PvnAv6VFuAUrwNL8eLmRPYSEqoXjggN9tHno+/DC+kYQw3v+mTqwepBBDkYmhHS/x7u+eda/GsVNxWpBIfyWefq9JAQrBdsCT/3pui47g0Kgxj/DQ78d+tY6oQCZhckEtkAT+8T6Mb6MBR9FZgFvPPl56rzBw+ZF0EKafiI6eztWAgJGK8OI/2O7A3q0wB/Fp8S1wF+8EboSPnoErAVfwbr9ILohvJ3DXEXCguJ+XTqPu2oBnkXUg8v/qjt3+kx/4cVCxPMAqrxkOjg95QR0RVcBxP2MOl/8eQLNBfKC6H6aOuu7P4E1RbnDzL/w+7N6Z79fRRmE7kD0fLx6JD2NRDfFTAIM/ft6ZPwTwrkFn4MsPtj7DvsXQMeFnAQKwDe79TpHfxkE7ETnATz82bpWPXODtkV+ghL+LbqxO+7CH8WKA22/GLt5OvFAVQV6xAbAfjw9Omu+j0S7BN3BQ/17ek69GENwRW7CVv5iusS7ykHBxbGDbP9Ze6o6zoAeRRYEQMCDvIr6lT5ChEVFEgGJPaE6jXz7guWFXIKY/pn7HvunAV8FVgOp/5q74frvf6OE7YR4wIi83fqD/jMDy0UEgcz9yrrS/J5ClcVHwtj+0vt/+0VBN4U3g6T/3DwfutO/ZQSBRK6AzH01+rh9oUONBTSBzv43Ot78QMJBhXCC1r8NO6e7ZYCLxRYD3YAdfGN6/D7ixFFEooEOvVJ68n1Nw0pFIoIO/mZ7MXwjgejFFsMSf0h71btIQFvE8UPUgF48rLrpPp3EHYSUQU/9svryfTkCwwUOQkz+mDtKfAcBi4U6Qww/hHwKO25/58SJRAlAnjz7Otr+VgPlhIQBj33XOzh840K3hPfCST7L+6m768EpxNtDQ//A/ER7V3+wRF3EPECdfQ57Eb4Lw6nEscGNfj57BHzMwmeE3wKDvwD7zzvSAMQE+UN5v/08RHtEP3VELwQtQNu9ZfsNvf+DKcSdgcm+aLtWfLaB00TDwvv/Nzv6+7qAWgSUQ61AOXyJu3S+90P8hByBGL2Bu079sgLlxIdCBD6VO658YIG7BKZC8n9uPCx7pUAshGyDn0B0/NP7ab62g4ZEScFUPeD7Vb1jQp3ErsI8/oO7zHxLgV6EhkMnP6X8Y7uTf/tEAYPPgK/9Ivti/nNDTIR1QU5+A3uiPRPCUcSUgnP+8/vwfDfA/gRjgxo/3byge4Q/hsQTQ/4Aqf12O2D+LgMPBF8Bhz5ou7P8xAIBxLfCaT8lfBn8JYCZxH6DCsAVPOI7uH8PQ+ID6sDjPY17o73nQs4ERsH+PlB7y3z0Qa2EWUKcv1e8STwVQHHEFoN6AAy9KLuwftUDrUPVwRr96DurvZ8CiQRsgfO+ujvovKVBVcR4Qo6/iry9u8eABoQrw2fAQ71zu6x+mIN1Q/8BEb4GO/i9VgJARFCCJ77l/As8lwE6BBUC/r++PLc7/P+YA/5DU8C5vUL77L5ZwznD5oFG/mb7yr1MgjPEMoIZ/xK8cvxKANrEL0LtP/G89fv0v2aDjcO+AK89lfvxPhlC+wPMQbq+Sjwh/QLB44QSwkp/QPygPH7AeEPHAxmAJT04++//MkNaA6bA433su/p910K4g/CBrT6vvD48+YFPxDDCeX9vvJI8dYASQ9yDBIBYPUB8Lr77wyODjgEWvgZ8CD3UQnLD0sHePta8X7zwgTiDzIKm/578yXxuv+kDr0MuQEq9jDwxPoMDKcOzgQi+YvwavZDCKYPzgc1/P3xGPOjA3cPmQpL/zn0FPGp/vUN/QxZAvH2bfDe+SILsw5eBeX5CPHH9TMHcw9JCO38pfLG8ogC/w73CvT/+PQV8aP9Og0yDfQCtfe48An5MQqzDugFo/qN8Tf1IwYzD70Inv1Q84fydAF7DkwLlgC19Sbxqfx2DFwNiAN1+BDxRPg8CaYOawZb+xryuvQUBeUOKQlK/v7zWvJoAOoNmAs0AXH2R/G9+6oLew0XBDH5c/GQ90QIjA7oBg78rfJQ9AgEiw6NCfD+rfRA8mb/Tw3aC8wBK/d38d/61gqODZ8E6Png8e72SQdlDl4Hu/xF8/jzAAMkDuoJkP9d9Tbybf6pDBIMXgLi97TxD/r7CZYNIgWa+lbyXvZOBjIOzQdj/eHzsvP9AbENPgopAA32PPJ//fkLPwzrApb4/vFP+RwJkQ2fBUj71PLf9VMF8g02CAX+gPR+8wABMg2JCr4Au/ZR8pz8QQtjDHIDRvlT8p/4OAiBDRcG8PtY83L1WgSmDZcIov4h9VvzDACpDMwKTgFo93Xyx/uCCnsM9APy+bLy//dSB2UNiAaU/OLzFvVjA08N8Qg5/8P1R/Mg/xYMBQvYARP4pfL++rwJiQxwBJn6GfNv92oGPQ3zBjL9cPTK9HEC7AxECcv/ZvZD8z7+egs2C14Cu/ji8kT68AiMDOcEPfuJ8+/2ggUJDVcHy/0B9ZD0hAF+DI8JVwAI907zZf3VCl0L3gJg+Srzl/kgCIQMWQXb+//zgPaaBMoMtgdf/pX1ZfSdAAUM0gnfAKj3Z/OY/CgKegtZAwH6fPP6+E0HcQzFBXX8e/Qg9rUDgAwNCO7+KvZK9L7/gwsNCmIBR/iM89f7dQmNC88Dn/rW82v4eAZTDCsGCv389NH10gIsDF4IeP/A9j305/74Cj8K4AHk+L3zIvu8CJYLQAQ4+zn06/ehBSsMjAab/YD1kfX0Ac0LqAj9/1b3PvQZ/mUKaApZAn/5+PN6+v8HlQutBM37ovR798sE9wvnBif+B/Zg9RsBZAvrCH0A6/dN9FX9ygmJCs4CFvo+9OD5PgeLCxQFXvwR9Rn39gO6CzwHrv6Q9j31SADyCiYJ+QB/+Gf0m/wpCaEKPgOq+o30U/l6BnYLdgXr/IX1xvYjA3ILiwcw/xr3KfV9/3YKWQlwARH5jvTs+4EIrwqqAzr74/TU+LQFVwvTBXP9/vWB9lMCIAvTB67/pfci9bn+8wmFCeMBofm+9Er71Qe1ChEExvtA9WP47gQuCyoG9/159kv2hwHFChUIJwAv+Cf1/v1pCakJUgIv+vn0s/olB7EKcwRP/KT1APgoBPsKfAZ3/vb2I/bAAGEKUAicALn4OfVM/dcIxAm8Arn6PPUp+nEGowrRBNP8DPaq92QDvwrJBvL+dfcH9gAA9QmFCA0BQflV9aT8QAjXCSIDQfuH9av5vAWNCioFVP159mP3ogJ5ChAHaf/19/n1R/+ACbIIegHI+Xz1BvykB+EJhAPF+9r1OvkFBW0KfgXQ/en2KPfjASsKUAfc/3X49/WU/gUJ1wjiAUz6rPV0+wMH4wniA0X8MvbW+E4ERArNBUn+W/f69igB0wmLB0oA9fgA9ur9gwj2CEcCzvrl9e36XwbdCTsEwvyP9n/4lwMSChcGvf7Q99n2cwB0CcAHtQBz+RP2Sf36BwwJqAJN+yb2cfq5Bc0JkAQ7/fH2NfjiAtcJXAYu/0X4xPbE/w4J7QccAfH5Mfax/G0HGwkFA8n7bvYB+hAFtQnhBLH9V/f39zAClAmbBpr/u/i79hr/oAgVCH8BbPpY9iP82wYiCV4DQfy89p35ZwSVCS0FIv6/98X3gQFJCdUGAgAy+bz2eP4rCDUI3wHm+oj2oPtGBiEJswO3/A/3Rfm+A2wJdAWQ/ir4n/fWAPYICQdnAKf5yPbe/bEHTwg6Al37v/Yn+60FGAkEBCn9Z/f4+BYDOwm3Bfv+lviE9zAAmwg4B8kAHPre9kz9MQdhCJMC0fv99rj6EwUHCVEEmP3D97f4cAICCfUFYf8C+XT3kf86CGAHJwGP+vz2w/ytBmwI5wJC/EH3Vfp3BO4ImgQD/iH4gvjMAcEILgbE/3D5b/f3/tIHggeBAQH7I/dD/CUGcAg4A7H8i/f8+dsDzQjfBGv+g/hY+CwBeQhhBiMA3fl092P+ZQeeB9gBcPtS9837mgVsCIUDHP3a9675PwOlCCAFz/7l+Dn4kAAqCJAGfwBJ+oL32P3yBrMHLALd+4f3YPsMBWIIzwOF/Sz4a/mkAnUIXAUw/0r5JPj5/9QHuAbYALT6mfdU/XsGwgd8Akj8w/f++n0ETwgVBOr9gvgz+QsCPgiTBY7/rvkZ+Gf/eAfcBi4BHvu499j8/wXKB8kCsPwE+Kb67QM2CFcETP7a+Ab5dQEACMYF6P8T+hf42/4XB/kGgAGG+9/3ZfyABcsHEwMV/Un4V/pdAxUIlQSr/jX54vjiALsH9AU+AHj6H/hV/rAGEQfPAe37DPj7+/8ExQdZA3f9k/gT+s0C7QfPBAb/kfnJ+FMAbwcdBpMA3Pov+Nb9RAYiBxwCUfw/+Jr7fAS5B5wD1v3g+Nn5PwK/BwUFX//t+bn4yv8eB0EG5AA++0f4X/3UBS0HZQKy/Hj4Qvv3A6YH2wMz/jH5qPmyAYoHNwW0/0r6svhF/8cGYAYyAaD7Zvjw/GEFMgerAhH9tvj0+nIDjAcXBIz+g/mC+SkBTgdlBQYAqPqz+MX+awZ5Bn0B//uL+Ij86wQxB+4Cbv34+K/67QJrB08E4/7X+WT5ogAMB44FVQAE+734TP4LBo0GxQFd/Lf4KfxzBCoHLQPI/T35c/poAkQHgwQ2/yz6T/kfAMUGsgWiAGD7zvjZ/aYFmwYKArj86fjT+/kDHAdqAx/+hflA+uUBFwe0BIf/gvpE+aL/eAbRBewAu/vn+G79PgWjBk0CEv0f+YX7fwMIB6MDc/7Q+Rf6ZAHkBuAE1f/Y+kD5Kf8mBuwFMwEU/Ab5Cf3SBKYGjQJp/Vn5P/sDA+4G2QPF/h369vnmAKsGCQUfAC77RPm1/s8FAgZ3AWz8K/ms/GUEowbJAr39l/kC+4kCzgYMBBT/a/re+WsAbAYtBWgAg/tQ+Uf+dAUSBrkBwvxV+Vf89QOaBgMDEP7Y+c76DwKoBjsEYP+6+s359f8oBk0FrgDY+2L54P0WBR0G+AEW/YT5CvyEA4wGOgNf/hz6ovqWAXwGZwSq/wn7xfmC/98FaQXxACv8e/l//bUEIwY1Amf9uPnF+xIDdwZuA6z+Yvp/+iABSwaPBPH/WfvE+RT/kgWABTIBffyZ+ST9UQQkBm8Ct/3v+Yf7oQJdBp8D9/6p+mP6rAAVBrMENACo+8v5qv5BBZIFcAHO/L350fzrAx8GpgIE/in6UvswAj4GzQM///H6T/o8ANkF0wR3APf72PlH/uwEoAWsAR395vmF/IMDFQbaAk/+Zvol+78BGQb3A4T/OvtD+tD/mQXvBLYARPzr+en9lASoBeYBaf0T+kD8GwMGBgwDmP6l+v/6UQHuBR4EyP+E+z76Z/9UBQcF9ACR/AP6kv05BKwFHQK0/UT6A/yyAvEFOwPe/ub64frkAL8FQgQHAM37QPoD/wsFGwUvAdz8IvpB/dwDqwVRAv39ePrN+0kC1wVnAyP/KfvK+noAiwViBEYAFvxI+qT+vwQqBWgBJv1E+vb8fQOlBYMCRP6v+p774AG4BZADZP9s+7r6FABSBX4EggBf/FX6Sv5vBDUFngFu/Wv6svwdA5oFswKI/uj6dvt5AZQFtwOk/6/7sfqx/xYFlwS9AKb8afr1/R0EOwXTAbT9lvp1/LwCigXgAsv+I/tW+xQBbAXaA+H/8/uu+lL/1QSsBPUA7PyC+qb9yAM9BQUC+f3E+j78WwJ1BQsDC/9f+zz7sAA+BfkDGwA3/LL69/6QBLwEKgEy/Z/6Xf1yAzsFNAI7/vX6D/z6AVwFMgNJ/537KvtPAPsEAARSAJv89vqz/ggEeAREAar9OPti/ccCnwQZAq3+0Pt7/F0BagTKApr/mvwI/PX/3ANOA20Aef0B/Lf+AQOWAyYBVv5R/MP98gGbA8QBIv/e/Cv90ABWAz8C1/+K/fD8wP/PApACcgA9/gj93v4UArAC9QDn/l79Pv4+AZkCXQF9/9n96/1pAE0CpQH8/2P+3v2v/9YByQFiAOn+Cv4j/0QBxgGxAF//XP7Q/qwAnAHlAMH/wP63/iUAUQH+AAsAI//N/r//8wD6AD8Ae/8E/4T/kQDbAFsAwP9K/3X/PQCmAF8A7/+R/4v/BABmAE0ABgDM/7r/7/8pACYACAD2//P//v8=";
+  const ARRIVAL_WAV_DATA_URI = "data:audio/wav;base64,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";
+  const SILENT_WAV_DATA_URI = "data:audio/wav;base64,UklGRqQCAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YYACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
   let audioUnlocked = false;
+  function getWavEl(kind) {
+    try { return $(kind === "arrival" ? "arrivalWav" : "dingWav"); } catch (e) { return null; }
+  }
+  function wavUriFor(kind) { return kind === "arrival" ? ARRIVAL_WAV_DATA_URI : DING_WAV_DATA_URI; }
+  // 인라인 WAV <audio> 엘리먼트 프리로드 — 페이지를 열자마자 미리 불러 두어 백업 재생이 즉시 되게 한다
+  function primeWavElements() {
+    ["ding", "arrival"].forEach((kind) => {
+      try {
+        const el = getWavEl(kind);
+        if (!el) return;
+        el.src = wavUriFor(kind);
+        el.dataset.wavKind = kind;
+        try { el.load(); } catch (e0) { /* ignore */ }
+      } catch (e) { /* ignore */ }
+    });
+  }
+  // 🔓 손님 제스처(터치·클릭·입력)가 한 번이라도 있으면 AudioContext 와 <audio> WAV 를 함께 깨워 둔다.
+  //    iOS 사파리는 제스처 안에서 ① audioCtx.resume() ② 1샘플 무음 버퍼 재생 ③ <audio> 재생을 해야 잠금이 풀린다.
   function unlockAudioOnGesture() {
-    if (audioUnlocked) return;
     try {
       const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return;
-      if (!audioCtx) audioCtx = new AC();
-      if (audioCtx.state === "suspended") audioCtx.resume();
+      if (AC) {
+        if (!audioCtx) audioCtx = new AC();
+        if (audioCtx.state !== "running") {
+          try { const p = audioCtx.resume(); if (p && typeof p.catch === "function") p.catch(() => {}); } catch (e1) { /* ignore */ }
+        }
+        if (!audioUnlocked) {
+          // 1샘플 무음 버퍼 재생 (iOS Safari 필수 언락)
+          try {
+            const buffer = audioCtx.createBuffer(1, 1, 22050);
+            const source = audioCtx.createBufferSource();
+            source.buffer = buffer;
+            source.connect(audioCtx.destination);
+            source.start(0);
+          } catch (e2) { /* ignore */ }
+        }
+      }
+      if (!audioUnlocked) unlockWavElements();
       audioUnlocked = true;
     } catch (e) { /* ignore */ }
   }
-  function playChime() {
+  // <audio> WAV 엘리먼트를 제스처 안에서 한 번 재생해 잠금을 푼다 — 잠금 해제 동안에는 조용한 무음 WAV 를 재생하고 바로 원래 차임으로 되돌린다
+  function unlockWavElements() {
+    ["ding", "arrival"].forEach((kind) => {
+      try {
+        const el = getWavEl(kind);
+        if (!el) return;
+        try { el.pause(); } catch (e0) { /* ignore */ }
+        el.src = SILENT_WAV_DATA_URI;
+        el.dataset.wavKind = "silent";
+        let p = null;
+        try { p = el.play(); } catch (e1) { p = null; }
+        const restore = () => {
+          try { el.pause(); el.currentTime = 0; } catch (e2) { /* ignore */ }
+          el.src = wavUriFor(kind);
+          el.dataset.wavKind = kind;
+          try { el.load(); } catch (e3) { /* ignore */ }
+        };
+        if (p && typeof p.then === "function") p.then(restore).catch(restore);
+        else restore();
+      } catch (e) { /* ignore */ }
+    });
+  }
+  // 🔔 인라인 <audio> WAV 백업 재생 — AudioContext 가 잠겨 있거나 에러가 나도 반드시 소리가 나게 한다
+  function playWavFallback(kind) {
+    if (mirror.active) return false;
+    try {
+      const el = getWavEl(kind);
+      if (!el) return false;
+      const wanted = kind === "arrival" ? "arrival" : "ding";
+      if (String(el.dataset.wavKind || "") !== wanted) {
+        el.src = wavUriFor(wanted);
+        el.dataset.wavKind = wanted;
+        try { el.load(); } catch (e0) { /* ignore */ }
+      }
+      try { el.pause(); } catch (e1) { /* ignore */ }
+      try { el.currentTime = 0; } catch (e2) { /* ignore */ }
+      let p = null;
+      try { p = el.play(); } catch (e3) { p = null; }
+      if (p && typeof p.catch === "function") p.catch(() => { /* 잠금 미해제·자동재생 차단 시 조용히 무시 */ });
+      return true;
+    } catch (e) { return false; }
+  }
+  // 🔓 AudioContext 를 가져오고 잠겨 있으면 resume() 을 시도한다 (제스처 밖에서는 브라우저가 거부할 수 있다)
+  function resumeAudioContext() {
     try {
       const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return;
+      if (!AC) return null;
       if (!audioCtx) audioCtx = new AC();
-      if (audioCtx.state === "suspended") audioCtx.resume();
-      const now = audioCtx.currentTime;
+      if (audioCtx.state !== "running") {
+        try { const p = audioCtx.resume(); if (p && typeof p.catch === "function") p.catch(() => {}); } catch (e1) { /* ignore */ }
+      }
+      return audioCtx;
+    } catch (e) { return null; }
+  }
+  primeWavElements();   // 인라인 WAV <audio> 프리로드
+  function playChime() {
+    try {
+      const ctx = resumeAudioContext();
+      if (!ctx) { playWavFallback("ding"); return; }
+      if (ctx.state !== "running") { playWavFallback("ding"); return; }
+      const now = ctx.currentTime;
       [880, 1174.66].forEach((freq, idx) => {
-        const osc = audioCtx.createOscillator();
-        const gain = audioCtx.createGain();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
         const start = now + idx * 0.18;
         osc.type = "sine";
         osc.frequency.value = freq;
@@ -5328,23 +5492,21 @@
         gain.gain.exponentialRampToValueAtTime(0.28, start + 0.02);
         gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.22);
         osc.connect(gain);
-        gain.connect(audioCtx.destination);
+        gain.connect(ctx.destination);
         osc.start(start);
         osc.stop(start + 0.24);
       });
-    } catch (e) { /* 소리가 안 나도 알림은 계속 */ }
+    } catch (e) { playWavFallback("ding"); /* 소리가 안 나도 알림은 계속 — WAV 백업으로 한 번 더 시도 */ }
   }
   // 🔔 사장님 주문판 '도착 알림' 전용 차임 — 세 번 또렷하게 울려서 일반 알림과 구분된다
   function playPingChime() {
     try {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return;
-      if (!audioCtx) audioCtx = new AC();
-      if (audioCtx.state === "suspended") audioCtx.resume();
-      const now = audioCtx.currentTime;
+      const ctx = resumeAudioContext();
+      if (!ctx || ctx.state !== "running") return;
+      const now = ctx.currentTime;
       [987.77, 1318.51, 987.77].forEach((freq, idx) => {
-        const osc = audioCtx.createOscillator();
-        const gain = audioCtx.createGain();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
         const start = now + idx * 0.22;
         osc.type = "triangle";
         osc.frequency.value = freq;
@@ -5352,7 +5514,7 @@
         gain.gain.exponentialRampToValueAtTime(0.42, start + 0.02);
         gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.3);
         osc.connect(gain);
-        gain.connect(audioCtx.destination);
+        gain.connect(ctx.destination);
         osc.start(start);
         osc.stop(start + 0.32);
       });
@@ -5365,17 +5527,64 @@
     try { if (navigator.vibrate) navigator.vibrate([300, 120, 300, 120, 300]); } catch (e) { /* ignore */ }
   }
   function showBrowserNotification(title, body, tag) {
-    if (!notificationSupported() || Notification.permission !== "granted") return;
-    const options = { body: body, tag: tag, icon: "/icon-192.png", badge: "/icon-192.png", vibrate: [200, 100, 200], renotify: true };
+    if (mirror.active) return false;
+    if (!notificationSupported() || Notification.permission !== "granted") return false;
+    const options = { body: body, tag: tag, icon: "/icon-192.png", badge: "/icon-192.png", vibrate: [200, 100, 200], renotify: true, data: { url: "/chat" } };
+    const legacyShow = () => {
+      try { new Notification(title, { body: body, tag: tag, icon: "/icon-192.png", data: { url: "/chat" } }); return true; }
+      catch (err) { return false; }
+    };
     try {
       if (swRegistration && typeof swRegistration.showNotification === "function") {
         swRegistration.showNotification(title, options);
-      } else {
-        new Notification(title, { body: body, tag: tag, icon: "/icon-192.png" });
+        return true;
       }
-    } catch (e) {
-      try { new Notification(title, { body: body, tag: tag }); } catch (err) { /* ignore */ }
-    }
+    } catch (e) { /* SW 경로 실패 → 아래로 */ }
+    // 📱 안드로이드 크롬은 new Notification() 생성자가 막혀 있어 Service Worker 준비를 기다렸다가 showNotification 으로 띄운다
+    try {
+      if (typeof navigator !== "undefined" && "serviceWorker" in navigator && navigator.serviceWorker && navigator.serviceWorker.ready && typeof navigator.serviceWorker.ready.then === "function") {
+        let done = false;
+        const finishSw = (reg) => {
+          if (done) return;
+          done = true;
+          if (reg) swRegistration = reg;
+          try {
+            if (swRegistration && typeof swRegistration.showNotification === "function") { swRegistration.showNotification(title, options); return; }
+          } catch (err) { /* 아래 폴백 */ }
+          legacyShow();
+        };
+        navigator.serviceWorker.ready.then(finishSw).catch(() => finishSw(null));
+        setTimeout(() => { if (!done) { done = true; legacyShow(); } }, 1500);   // SW 준비가 늦거나 미등록이면 데스크톱 폴백
+        return true;
+      }
+    } catch (e) { /* ignore */ }
+    return legacyShow();
+  }
+  // 🔔 배너 알림 권한 요청 — 지원 브라우저에서만 호출한다. 결과: "granted" | "denied" | "default" | "unsupported"
+  function requestNotificationPermissionIfSupported() {
+    return new Promise((resolve) => {
+      try {
+        if (!notificationSupported() || typeof Notification.requestPermission !== "function") { resolve("unsupported"); return; }
+        let settled = false;
+        const finish = (value) => {
+          if (settled) return;
+          settled = true;
+          resolve(String(value || notificationPermission() || "default"));
+        };
+        const maybe = Notification.requestPermission(finish);
+        if (maybe && typeof maybe.then === "function") maybe.then(finish).catch(() => finish(notificationPermission()));
+        else setTimeout(() => finish(notificationPermission()), 2500);   // 구형 사파리 콜백 누락 대비
+      } catch (e) { resolve(notificationPermission()); }
+    });
+  }
+  // 🔔 주문 접수 시 배너 알림 권한 요청 — 지원 브라우저이고 아직 묻지 않은(default) 경우에만 조용히 물어본다
+  function primeNotificationPermissionOnOrder() {
+    try {
+      if (!notificationSupported() || typeof Notification.requestPermission !== "function") return;
+      if (Notification.permission !== "default") return;
+      const maybe = Notification.requestPermission(() => {});
+      if (maybe && typeof maybe.catch === "function") maybe.catch(() => {});
+    } catch (e) { /* ignore */ }
   }
   function fireOrderAlert(title, body, tag) {
     if (mirror.active) return;   // 👁 미러 모드에서는 알림음·진동 없이 손님 화면만 보여 준다
@@ -5386,48 +5595,194 @@
     vibrateOnce();
     showBrowserNotification(title, body, key);
   }
-  // 🔔 사장님이 주문판에서 보낸 도착 알림(manual_arrival_ping_count 증가) — 소리·진동·카드 안내로 알린다
-  function fireManualArrivalPing(orderId, count, pingAt) {
+  // 🔔 사장님이 주문판에서 보낸 도착 알림(manual_arrival_ping_count 증가) — 소리·진동·배너 알림·화면 중앙 팝업·카드 안내로 알린다
+  function fireManualArrivalPing(orderId, count, pingAt, alreadySounded) {
     if (mirror.active) return;   // 👁 미러 모드에서는 소리·진동 없이 화면만 갱신한다
-    playPingChime();
-    vibratePing();
+    if (!alreadySounded) playArrivalAlert();   // 🔔 audioCtx.resume() + 인라인 <audio> WAV 백업 + 진동
     showBrowserNotification("🔔 약국에서 도착 알림을 보냈어요!", "주문번호 " + orderId + " — 지금 확인해 주세요.", orderId + ":manual-ping:" + count);
     toast("🔔 약국에서 도착 알림을 보냈어요!");
     flashManualPingNotice(count, pingAt);
+    showStatusPopup({ kind: "manual" });   // 🛵 화면 중앙 팝업 (미러 모드·확인 완료 주문에는 뜨지 않는다)
   }
-  // 🔔 기사 도착 후 무응답 자동 알림음(5분·7분) — 기존 도착 알림 소리·진동으로 울린다
+  // 🔔 도착 알림(수동 '도착 알림'·기사 도착·5분/7분 무응답) — audioCtx.resume() 후 3음 차임 + 인라인 <audio> WAV 백업 + 진동
+  //    iOS 사파리에서 Web Audio 가 잠겨 있어도 <audio> WAV 백업으로 반드시 소리가 나게 한다.
   function playArrivalAlert() {
+    if (mirror.active) return;   // 👁 미러 모드에서는 소리·진동 없이 화면만 보여 준다
+    try { if (navigator.vibrate) navigator.vibrate([220, 100, 220]); } catch (e) { /* 진동 미지원 기기는 무시 */ }
+    resumeAudioContext();
     playPingChime();
-    vibratePing();
+    playWavFallback("arrival");
   }
-  // 🔔 손님 화면 '띵' 알림 — 새 채팅 메시지·주문 상태 변경을 가볍게 알려 준다 (도착 알림의 큰 소리와 구분)
+  // 🔔 손님 화면 '띵' 알림 — 새 채팅 메시지·주문 상태 변경을 밝은 2음 차임(E6→A6)으로 알려 준다 (도착 알림의 3음 큰 소리와 구분)
   let customerDingArmed = false;   // 첫 페이지 로드(초기 복원) 중에는 울리지 않는다
   function playDingSound() {
+    if (mirror.active) return;   // 👁 미러 모드에서는 알림음·진동 없이 화면만 보여 준다
     try { if (navigator.vibrate) navigator.vibrate(120); } catch (e) { /* 진동 미지원 기기는 무시 */ }
     try {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return;
-      if (!audioCtx) audioCtx = new AC();
-      if (audioCtx.state === "suspended") audioCtx.resume();
-      const now = audioCtx.currentTime;
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
-      osc.type = "sine";
-      osc.frequency.value = 1318.51;
-      gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.exponentialRampToValueAtTime(0.18, now + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
-      osc.connect(gain);
-      gain.connect(audioCtx.destination);
-      osc.start(now);
-      osc.stop(now + 0.2);
-    } catch (e) { /* 소리가 안 나도 화면은 그대로 */ }
+      const ctx = resumeAudioContext();
+      if (!ctx) { playWavFallback("ding"); return; }
+      if (ctx.state !== "running") {
+        // iOS 사파리 등에서 AudioContext 가 아직 잠겨 있으면 즉시 인라인 <audio> WAV 백업으로 재생
+        playWavFallback("ding");
+        return;
+      }
+      const now = ctx.currentTime;
+      [1318.51, 1760.0].forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const start = now + idx * 0.11;
+        osc.type = "sine";
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(0.0001, start);
+        gain.gain.exponentialRampToValueAtTime(0.35, start + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + (idx === 0 ? 0.16 : 0.28));
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + (idx === 0 ? 0.18 : 0.3));
+      });
+    } catch (e) { playWavFallback("ding"); /* 소리가 안 나도 화면은 그대로 — WAV 백업으로 한 번 더 시도 */ }
   }
   // 👁 미러 모드·첫 페이지 로드 때는 울리지 않는다
   function notifyCustomerDing() {
     if (mirror.active) return;
     if (!customerDingArmed) return;
     playDingSound();
+  }
+  // 🔔 주문 진행 상태 팝업 — 준비 중 · 배달 출발 · 기사 도착 · 수동 도착 알림 · 5분/7분 무응답 · 10분 무응답 취소 · 배달 완료 전환 때
+  //    화면 중앙에 크게 띄운다. 미러 모드(mirror.active)·첫 페이지 로드의 첫 관측(snapshot)·이미 확인 완료(customer_arrival_ack_at)된 도착 알림에는 뜨지 않는다.
+  let statusPopup = { open: false, kind: "", ackMode: false };
+  const STATUS_POPUP_TEXT = {
+    preparing: { title: "📦 준비중입니다.", desc: "약을 준비하고 있어요 · 잠시만 기다려 주세요", ack: "확인" },
+    delivering: { title: "🛵 배달이 출발했습니다!", desc: "기사님이 곧 출발해요 · 조금만 기다려 주세요", ack: "확인" },
+    arrived: { title: "🛵 배달기사가 도착했습니다!", desc: "기사님이 도착했어요 · 1층에서 받아 주세요", ack: "✅ 확인했습니다" },
+    manual: { title: "🛵 배달기사가 도착했습니다!", desc: "약국에서 도착 알림을 보냈어요 · 1층에서 받아 주세요", ack: "✅ 확인했습니다" },
+    "5m": { title: "🛵 배달기사가 도착했습니다!", desc: "기사님이 도착한 지 5분이 지났어요 — 10분 이상 지연 시 배달주문 취소됩니다", ack: "✅ 확인했습니다" },
+    "7m": { title: "🛵 배달기사가 도착했습니다!", desc: "기사님이 도착한 지 7분이 지났어요 — 10분째 무응답 시 배달주문이 취소됩니다", ack: "✅ 확인했습니다" },
+    "10m": { title: "🚨 무응답으로 주문 취소합니다.", desc: "재주문 시 배달료 청구됩니다.", ack: "확인" },
+    completed: { title: "🎉 배달이 완료되었습니다!", desc: "우리약국을 이용해주셔서 감사합니다", ack: "확인" }
+  };
+  function statusPopupDescFor(kind, order) {
+    const o = order || tracker.order || {};
+    const preset = STATUS_POPUP_TEXT[kind] || STATUS_POPUP_TEXT.arrived;
+    if (kind === "delivering") {
+      const parts = [];
+      const plate = String(o.driver_plate || "").trim();
+      const eta = Number(o.eta_minutes || 0) || 0;
+      if (plate) parts.push("🛵 기사 오토바이: " + plate);
+      if (eta > 0) parts.push("도착 예정: 약 " + eta + "분");
+      return parts.length ? parts.join("\n") : preset.desc;
+    }
+    if ((kind === "arrived" || kind === "manual") && String(o.handoff_type || "") === "leave_at_door") {
+      const room = String(o.room_number || "").trim();
+      return room ? "문 앞에 두고 가 달라고 전했어요 · " + room : "문 앞에 두고 가 달라고 전했어요";
+    }
+    return preset.desc;
+  }
+  function showStatusPopup(opts) {
+    if (mirror.active) return;   // 👁 미러 모드에서는 팝업을 띄우지 않는다
+    if (!customerDingArmed) return;   // 🔕 첫 페이지 로드(초기 복원) 중에는 띄우지 않는다
+    const modal = $("statusPopupModal");
+    if (!modal) return;
+    const kind = String((opts && opts.kind) || "arrived");
+    const preset = STATUS_POPUP_TEXT[kind] || STATUS_POPUP_TEXT.arrived;
+    const order = tracker.order || null;
+    const ackMode = kind === "arrived" || kind === "manual" || kind === "5m" || kind === "7m";
+    if (ackMode && order && String(order.customer_arrival_ack_at || "").trim()) return;   // 이미 확인 완료된 주문에는 다시 뜨지 않는다
+    statusPopup.open = true;
+    statusPopup.kind = kind;
+    statusPopup.ackMode = ackMode;
+    const title = $("statusPopupTitle");
+    const desc = $("statusPopupDesc");
+    if (title) title.textContent = preset.title;
+    if (desc) desc.textContent = statusPopupDescFor(kind, order);
+    const ackBtn = $("statusPopupAck");
+    if (ackBtn) { ackBtn.disabled = false; ackBtn.textContent = preset.ack; }
+    modal.setAttribute("data-kind", kind);
+    modal.classList.remove("hidden");
+  }
+  function closeStatusPopup() {
+    statusPopup.open = false;
+    const modal = $("statusPopupModal");
+    if (modal) modal.classList.add("hidden");
+  }
+  // 팝업 공통 버튼 — 도착 팝업이면 도착 확인(ack-arrival) 전송 + 카드·말풍선 '✅ 확인 완료' 동기화, 그 외에는 닫기만
+  async function confirmStatusPopup() {
+    if (statusPopup.ackMode) { await confirmArrivalAckFromPopup(); return; }
+    closeStatusPopup();
+  }
+  async function confirmArrivalAckFromPopup() {
+    if (mirror.active) { closeStatusPopup(); return; }
+    const btn = $("statusPopupAck");
+    if (!btn || btn.disabled) return;
+    btn.disabled = true;
+    btn.textContent = "확인 중…";
+    let sentAck = false;
+    let alreadyAcked = false;
+    try {
+      const order = tracker.order || {};
+      const arrivedAt = String(order.driver_arrived_at || "").trim();
+      alreadyAcked = !!String(order.customer_arrival_ack_at || "").trim();
+      if (tracker.orderId && tracker.token && arrivedAt && !alreadyAcked) {
+        try {
+          const resp = await fetch("/api/orders/" + encodeURIComponent(tracker.orderId) + "/ack-arrival", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ token: tracker.token })
+          });
+          const data = await resp.json().catch(() => null);
+          if (resp.ok && data && data.ok) {
+            sentAck = true;
+            if (data.order) { tracker.order = data.order; applyTrackerTime(data.server_time); }
+          }
+        } catch (e) { /* 저장 실패해도 팝업은 닫는다 */ }
+      }
+      closeStatusPopup();
+      renderTracker();          // 인라인 카드 '✅ 도착 확인 완료' 동기화
+      syncArrivalAckButtons();  // 말풍선 [확인했습니다] 버튼도 동기화
+      toast(sentAck || alreadyAcked ? "✅ 도착 확인을 알렸어요" : "✅ 확인했습니다");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "✅ 확인했습니다";
+    }
+  }
+  // 🔔 '소리·알림 켜기' 버튼 — ① 오디오 잠금 해제(AudioContext.resume + 무음 버퍼 + WAV) ② 배너 알림 권한 요청 ③ 테스트 차임 1회 ④ 상태 토스트
+  async function handleSoundAlertClick() {
+    if (mirror.active) return;
+    unlockAudioOnGesture();
+    playDingSound();
+    const perm = await requestNotificationPermissionIfSupported();
+    const lines = [];
+    if (perm === "granted") {
+      lines.push("🔔 알림음·배너 알림이 켜졌어요!");
+    } else if (perm === "denied") {
+      lines.push("🔔 알림음은 켜졌어요 · 배너 알림 권한이 차단돼 있어요");
+      lines.push("브라우저 주소창 설정에서 알림을 허용해 주세요");
+    } else if (perm === "unsupported") {
+      if (isIOSDevice()) {
+        lines.push("🔔 알림음이 켜졌어요! 무음 스위치를 꺼 두시면 알림음이 들려요");
+        lines.push("아이폰 배너 알림은 홈 화면에 추가한 앱에서만 받을 수 있어요");
+      } else {
+        lines.push("🔔 알림음이 켜졌어요!");
+        lines.push("이 브라우저는 배너 알림을 지원하지 않아요");
+      }
+    } else {
+      lines.push("🔔 알림음이 켜졌어요 · 배너 알림 권한을 허용해 주세요");
+      if (isIOSDevice()) lines.push("무음 스위치를 꺼 두시면 알림음이 들려요");
+    }
+    toast(lines.join("\n"), 3800);
+  }
+  // 🔕 Zalo·카카오톡 인앱 브라우저에서만 보이는 얇은 안내 줄 — 일반 크롬·사파리·QR 손님에게는 아예 보이지 않는다
+  function setupInAppBrowserBanner() {
+    try {
+      const ua = String((typeof navigator !== "undefined" && navigator.userAgent) || "");
+      const inApp = /Zalo/i.test(ua) || /KAKAOTALK/i.test(ua);
+      const banner = $("inappBrowserBanner");
+      if (!banner || !inApp) return;
+      banner.classList.remove("hidden");
+      const closeBtn = $("inappBrowserClose");
+      if (closeBtn) closeBtn.addEventListener("click", () => banner.classList.add("hidden"));
+    } catch (e) { /* ignore */ }
   }
   const ARRIVAL_5M_TOAST = "🔔 배달기사 도착 후 5분이 지났습니다. 10분 이상 지연 시 배달주문 취소됩니다.";
   const ARRIVAL_7M_TOAST = "🔔 배달기사 도착 후 7분이 지났습니다 — 10분째 무응답 시 배달주문이 취소됩니다. 지금 확인해 주세요!";
@@ -5438,11 +5793,13 @@
     if (tracker.notifiedKeys.has(key)) return;
     tracker.notifiedKeys.add(key);
     if (stage === "10m") {
-      // 10분 단계는 채팅 말풍선으로 취소 예고 안내가 간다 — 추가 알림음 없이 토스트만 띄운다
+      // 🚨 10분 무응답 자동 취소 — 채팅 말풍선으로 취소 예고 안내가 가고, 띵 소리 + 화면 중앙 팝업을 띄운다
+      notifyUnanswered10m(orderId);
       toast(ARRIVAL_10M_TOAST);
       return;
     }
     playArrivalAlert();
+    showStatusPopup({ kind: stage });   // 🛵 5분/7분 무응답 — 화면 중앙 팝업 (미러 모드·확인 완료 주문에는 뜨지 않는다)
     if (stage === "7m") {
       // 7분 단계는 알림음만 — 채팅 메시지는 보내지 않는다
       showBrowserNotification("🔔 배달기사 도착 후 7분이 지났습니다", "10분째 무응답 시 배달주문이 취소됩니다. 지금 확인해 주세요!", key);
@@ -5479,15 +5836,23 @@
     try { void box.offsetWidth; } catch (e) { /* ignore */ }
     box.classList.add("ringing");
   }
-  function checkOrderAlertTransitions(order) {
+  function checkOrderAlertTransitions(order, isFirstSnapshot) {
     if (mirror.active || !order) return;   // 👁 미러 모드에서는 사장님 쪽 알림음을 울리지 않는다
+    const snapshot = !!isFirstSnapshot;   // 🕒 첫 페이지 로드 직후 첫 관측 — 기존 상태는 기준값으로만 저장하고 팝업·소리를 내지 않는다
     const orderId = String(order.order_id || tracker.orderId || "");
     const arrivedAt = String(order.driver_arrived_at || "").trim();
     if (arrivedAt && arrivedAt !== tracker.lastArrivedAt) {
       tracker.lastArrivedAt = arrivedAt;
-      fireOrderAlert("🛵 배달기사가 도착했습니다!", "배달기사님이 도착했어요. 주문번호 " + orderId, orderId + ":arrived:" + arrivedAt);
+      // 🛵 기사 도착 — 큰 도착 알림음(playArrivalAlert: AudioContext.resume + WAV 백업) + 진동 + 배너 알림 + 화면 중앙 팝업
+      const arrivedKey = orderId + ":arrived:" + arrivedAt;
+      if (!snapshot && !tracker.notifiedKeys.has(arrivedKey)) {
+        tracker.notifiedKeys.add(arrivedKey);
+        playArrivalAlert();
+        showBrowserNotification("🛵 배달기사가 도착했습니다!", "배달기사님이 도착했어요. 주문번호 " + orderId, arrivedKey);
+        showStatusPopup({ kind: "arrived" });
+      }
     }
-    // 🔔 기사 도착 후 무응답 자동 에스컬레이션 — 5분(알림음+안내) · 7분(알림음만) · 10분(취소 예고 안내)
+    // 🔔 기사 도착 후 무응답 자동 에스컬레이션 — 5분(알림음+팝업) · 7분(알림음+팝업, 채팅 메시지 없음) · 10분(무응답 자동 취소 — 띵+팝업)
     //    손님이 확인(확인했습니다 · 채팅 메시지 · 배달 완료 · 취소)하면 서버가 이후 단계를 모두 중단한다.
     const notice5 = !!order.arrival_notice_5m_sent;
     const ping7 = !!order.arrival_ping_7m_sent;
@@ -5509,22 +5874,65 @@
       tracker.lastArrivalPing7m = ping7;
       tracker.lastArrivalNotice10m = notice10;
     }
-    // 🔔 사장님 도착 알림 — 처음 본 횟수는 기준값으로만 저장하고, 늘어난 경우에만 소리를 낸다
-    //    같은 폴링에서 자동 에스컬레이션 알림음이 울렸으면 소리가 겹치지 않게 자동 알림만 울린다
+    // 🔔 사장님 도착 알림 — 처음 본 횟수는 기준값으로 저장하되, 이 화면을 열어 둔 뒤(추적 시작 이후) 들어온 알림이면 첫 관측 때도 반드시 울린다.
+    //    (첫 폴링 지연·실패 사이에 들어온 첫 알림을 기준값으로 삼아 건너뛰지 않도록 · 오래 전 묵은 알림은 울리지 않는다)
+    //    같은 폴링에서 자동 에스컬레이션 알림음이 울렸으면 소리·진동만 겹치지 않게 하고 팝업·안내는 그대로 띄운다
     const pingCount = Number(order.manual_arrival_ping_count || 0) || 0;
+    const autoSoundFired = autoAlertFired === "5m" || autoAlertFired === "7m";
     if (tracker.lastManualPingCount == null) {
       tracker.lastManualPingCount = pingCount;
+      if (pingCount > 0 && manualPingIsFreshSinceWatch(order.manual_arrival_ping_at)) {
+        fireManualArrivalPing(orderId, pingCount, order.manual_arrival_ping_at, autoSoundFired);
+      }
     } else if (pingCount > tracker.lastManualPingCount) {
       tracker.lastManualPingCount = pingCount;
-      if (!autoAlertFired) fireManualArrivalPing(orderId, pingCount, order.manual_arrival_ping_at);
+      fireManualArrivalPing(orderId, pingCount, order.manual_arrival_ping_at, autoSoundFired);
     }
     const status = String(order.status || "");
+    const prevStatus = String(tracker.lastNotifiedStatus || "");
+    // 🛵 주문 상태 전환 팝업 — 준비 중 · 배달 출발 (배달 완료는 아래에서, 첫 관측·미러 모드에서는 띄우지 않는다)
+    if (status && status !== prevStatus && !snapshot) {
+      if (status === "preparing") {
+        tracker.notifiedKeys.add(orderId + ":status:preparing");   // 폴링의 일반 '띵'과 겹치지 않게
+        playDingSound();
+        showStatusPopup({ kind: "preparing" });
+      } else if (status === "delivering") {
+        tracker.notifiedKeys.add(orderId + ":status:delivering");
+        playDingSound();
+        showStatusPopup({ kind: "delivering" });
+      }
+    }
     if (status === "completed" && tracker.lastNotifiedStatus !== "completed") {
       tracker.lastNotifiedStatus = "completed";
-      fireOrderAlert("✅ 배달 완료", "우리약국을 이용해주셔서 감사합니다", orderId + ":completed");
+      const completedKey = orderId + ":completed";
+      if (!snapshot && !tracker.notifiedKeys.has(completedKey)) {
+        tracker.notifiedKeys.add(completedKey);
+        playDingSound();
+        showBrowserNotification("✅ 배달 완료", "우리약국을 이용해주셔서 감사합니다", completedKey);
+        showStatusPopup({ kind: "completed" });
+      }
     } else if (status && status !== "completed") {
       tracker.lastNotifiedStatus = status;
     }
+    // 🚨 10분 무응답 자동 취소 — arrival_notice_10m_sent 전환을 놓쳤더라도 arrival_auto_cancelled(취소 완료)면 띵+팝업
+    if (!snapshot && order.arrival_auto_cancelled) notifyUnanswered10m(orderId);
+  }
+
+  // 🚨 10분 무응답 자동 취소 — 띵 소리 + 화면 중앙 팝업 (같은 주문에서 1회만)
+  function notifyUnanswered10m(orderId) {
+    const key = orderId + ":popup:10m";
+    if (tracker.notifiedKeys.has(key)) return;
+    tracker.notifiedKeys.add(key);
+    playDingSound();
+    showStatusPopup({ kind: "10m" });
+  }
+
+  // 🔔 '이 화면에서 주문 추적을 시작한 뒤'에 들어온 도착 알림인지 — 첫 관측(기준값 설정) 때 묵은 알림은 건너뛰고 새 알림은 반드시 울리게 한다
+  function manualPingIsFreshSinceWatch(pingAt) {
+    const pingMs = Date.parse(String(pingAt || ""));
+    const startedMs = Number(tracker.watchStartedServerMs || 0);
+    if (!isFinite(pingMs) || !startedMs) return false;
+    return pingMs >= startedMs - 3000;
   }
 
   // 👋 기사 도착 후 손님이 채팅 메시지를 보내면 서버가 '도착 확인'으로 기록한다 — 즉시 ✅ 확인 완료로 동기화·추가 알람 차단
@@ -5778,6 +6186,10 @@
       tracker.lastArrivalNotice5m = null;
       tracker.lastArrivalPing7m = null;
       tracker.lastArrivalNotice10m = null;
+      tracker.watchStartedAt = Date.now();   // 🕒 이 화면에서 주문 추적을 시작한 시각 (첫 관측 도착 알림 판단용)
+      tracker.watchStartedServerMs = 0;
+      tracker.firstSnapshot = !order;   // 🕒 order 없이(복원·주문 링크·내 주문 찾기) 시작하면 첫 관측은 팝업·소리 없이 기준값만 저장
+      closeStatusPopup();
     }
     tracker.orderId = orderId;
     tracker.token = token;
@@ -5811,6 +6223,8 @@
       tracker.orderId = null; tracker.token = null; tracker.order = null;
       tracker.lastManualPingCount = null;
       tracker.lastArrivalNotice5m = null; tracker.lastArrivalPing7m = null; tracker.lastArrivalNotice10m = null;
+      tracker.watchStartedAt = 0; tracker.watchStartedServerMs = 0;
+      tracker.firstSnapshot = false;
       saveTracker();
     }
     syncQuickOrderButtons();
@@ -5839,6 +6253,8 @@
     tracker.lastNotifiedStatus = "";
     tracker.lastManualPingCount = null;
     tracker.lastArrivalNotice5m = null; tracker.lastArrivalPing7m = null; tracker.lastArrivalNotice10m = null;
+    tracker.watchStartedAt = 0; tracker.watchStartedServerMs = 0;
+    tracker.firstSnapshot = false;
     tracker.notifiedKeys = new Set();
     // localStorage 에 남은 추적 정보가 이 사라진 주문이면 자동으로 지운다 (다른 진행 중 주문이 저장돼 있으면 그대로 둔다)
     try {
@@ -5870,7 +6286,15 @@
         const prevStatus = String((tracker.order && tracker.order.status) || "");
         tracker.order = data.order;
         const keysBefore = tracker.notifiedKeys.size;
-        checkOrderAlertTransitions(data.order);
+        applyTrackerTime(data.server_time);
+        // 🕒 이 화면에서 추적을 시작한 시각을 서버 시각 기준으로 환산 — 첫 관측 도착 알림이 새 알림인지 판단한다
+        const serverNowMs = Date.parse(String(data.server_time || ""));
+        if (isFinite(serverNowMs) && tracker.watchStartedAt) {
+          tracker.watchStartedServerMs = serverNowMs - Math.max(0, Date.now() - tracker.watchStartedAt);
+        }
+        const snapshot = !!tracker.firstSnapshot;   // 🕒 첫 페이지 로드의 첫 관측이면 팝업·소리 없이 기준값만 저장
+        tracker.firstSnapshot = false;
+        checkOrderAlertTransitions(data.order, snapshot);
         // 🔔 주문 상태가 바뀌면 띵 + 짧은 진동 — 이미 도착·완료 알림음을 울린 경우엔 중복으로 울리지 않는다
         const nextStatus = String(data.order.status || "");
         if (prevStatus && nextStatus && prevStatus !== nextStatus && tracker.notifiedKeys.size === keysBefore) {
@@ -5881,7 +6305,6 @@
           // 🚚 추가 약 구매 모드 중 배달 출발·포장 완료·취소로 바뀌면 즉시 종료하고 안내한다
           if (!addMedicineAllowedForStatus(data.order.status)) expireAddToOrder(addMedicineBlockedMessage(data.order));
         }
-        applyTrackerTime(data.server_time);
         // 복원·링크 진입처럼 아직 카드가 없을 때만 처음 붙이고(그때만 맨 아래로 스크롤), 이미 보이면 제자리 업데이트만 한다
         mountTrackerCard();
         renderTracker();
@@ -7030,6 +7453,9 @@
         tracker.order = null;
         tracker.lastManualPingCount = null;
         tracker.lastArrivalNotice5m = null; tracker.lastArrivalPing7m = null; tracker.lastArrivalNotice10m = null;
+        tracker.watchStartedAt = Date.now();   // 🕒 이 화면에서 주문 추적을 시작한 시각 (첫 관측 도착 알림 판단용)
+        tracker.watchStartedServerMs = 0;
+        tracker.firstSnapshot = true;   // 🕒 첫 페이지 로드 첫 관측 — 팝업·소리 없이 기준값만 저장
         // 카드는 첫 폴링이 성공해야 보여 준다 — 삭제된 주문이면 '불러오는 중…' 카드 없이 404 정리 + 안내 말풍선만 남는다.
         pollOrder();
         if (tracker.timer) clearInterval(tracker.timer);
@@ -7126,14 +7552,18 @@
   // 🛡️ 화면 꺼짐 방지 토글 · 👋 도착 확인 · 📋 내 주문 찾기 · 진행 상태 보기(인라인 카드로 스크롤)
   $("wakeLockToggle").addEventListener("click", toggleWakeLock);
   $("trArrivalAckBtn").addEventListener("click", ackDriverArrival);
+  // 🔔 소리·알림 켜기 버튼 · 🛵 주문 진행 상태 팝업 버튼들
+  $("soundAlertBtn").addEventListener("click", handleSoundAlertClick);
+  $("statusPopupAck").addEventListener("click", confirmStatusPopup);
+  $("statusPopupClose").addEventListener("click", closeStatusPopup);
   $("osbViewBtn").addEventListener("click", () => {
     if (isTrackerCardShown()) scrollToTrackerCard(true);
     else openMyOrder();
   });
   const myOrderBtnEl = $("myOrderBtn");
   if (myOrderBtnEl) myOrderBtnEl.addEventListener("click", openMyOrder);
-  // 🔓 손님 제스처가 한 번이라도 있으면 Web Audio(AudioContext)를 조용히 깨워 둔다 — 사장님 도착 알림 소리용
-  ["pointerdown", "touchstart", "keydown"].forEach((evName) => {
+  // 🔓 손님 제스처가 한 번이라도 있으면 Web Audio(AudioContext) 와 <audio> WAV 를 조용히 깨워 둔다 — 사장님 도착 알림 소리용
+  ["pointerdown", "touchstart", "touchend", "click", "keydown"].forEach((evName) => {
     document.addEventListener(evName, unlockAudioOnGesture, { passive: true, capture: true });
   });
   $("lookupClose").addEventListener("click", closeLookupModal);
@@ -7246,7 +7676,8 @@
   });
   document.addEventListener("keydown", (ev) => {
     if (ev.key !== "Escape") return;
-    if (!$("deliverEtaModal").classList.contains("hidden")) closeDeliverEtaModal();
+    if (!$("statusPopupModal").classList.contains("hidden")) closeStatusPopup();
+    else if (!$("deliverEtaModal").classList.contains("hidden")) closeDeliverEtaModal();
     else if (!$("photoModal").classList.contains("hidden")) closePhotoModal();
     else if (productGuide) closeProductGuide();
     else if (optionPicker) closeOptionPicker();
@@ -7443,6 +7874,7 @@
     return;
   }
   setPaymentMethod("bank_transfer");
+  setupInAppBrowserBanner();   // 🔕 Zalo·카카오톡 인앱 브라우저에서만 보이는 안내 줄
   loadCart();
   loadSchedule();
   loadAddressDetail();
