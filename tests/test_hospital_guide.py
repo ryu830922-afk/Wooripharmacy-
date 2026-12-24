@@ -14,6 +14,11 @@
 "이어서 7군 삼성하늘병원 미드타운 밑에 2군 삼성하늘병원 타오디엔점 문구 넣어주고 클릭시 사진띄워줘"
 "이어서 2군 김안과다솜병원 문구 클릭시 사진 띄워줘 그리고 문구 클릭하면 병원에 전화해서 영업확인 및 문의 해주시길 바랍니다 이거 안내해줘"
 
+연욱님 요청(2026-12-24, 이어서 · /chat 병원 안내 말풍선 사진 전송):
+"2,7군 한인병원 안내입니다 아래 병원 이름 클릭시 진료시간, 진료과목 안내 사진이 확인하실수 있습니다
+ 병원별로 일부 변경된 정보가 있을수 있으니 병원에 관한 궁금한 사항은 병원에 직접 문의해주시길 바랍니다
+ 이렇게 적어주고, 사진 클릭시 병원에 문의해주시길 바랍니다 문구뜨게하는거는 빼줘"
+
 검증:
 - 정적 라우트 /images/{filename} — samsung-sky-clinic.jpg · samsung-sky-midtown-clinic.jpg ·
   seoul-barun-clinic.jpg · cham-sarang-clinic.jpg · lian-oriental-clinic.jpg · on-you-clinic.jpg · ace-dermatology-clinic.jpg · samsung-sky-thaodien-clinic.jpg · kim-eye-dasom-clinic.jpg 를
@@ -23,12 +28,14 @@
 - '병원 안내' 를 누르면 /api/chat 호출 없이 즉시 말풍선을 띄우고, 9개 병원 버튼을 정확한 순서로 보여 준다:
   7군 삼성하늘병원 푸미흥점 · 7군 삼성하늘병원 미드타운점 · 2군 삼성하늘병원 타오디엔점 · 7군 서울바른병원 · 7군 참사랑병원 ·
   7군 이안한방병원 · 7군 온유클리닉 · 7군 에이스피부과 · 2군 김안과다솜병원.
-- 병원 버튼을 누르면 #photoModal 이 해당 /images/...jpg 를 크게 연다(닫기 버튼·배경 탭·Esc 로 닫힘).
-- 병원 버튼으로 사진을 열면(어느 병원이든) 사진 아래 안내 상자에
-  "병원에 전화해서 영업확인 및 문의 해주시길 바랍니다." 가 보이고, 사진을 닫거나 다른 사진을 열면 숨겨진다.
+- 말풍선 안내 문구(HOSPITAL_GUIDE_INTRO)는 두 줄짜리 새 문구로 바뀐다 —
+  "🏥 2,7군 한인병원 안내입니다 아래 병원 이름 클릭시 진료시간, 진료과목 안내 사진이 확인하실수 있습니다\n병원별로 일부 변경된 정보가 있을수 있으니 병원에 관한 궁금한 사항은 병원에 직접 문의해주시길 바랍니다"
+  (예전 문구 "🏥 7군 병원 안내예요..." · 사진 아래 '병원에 전화해서 영업확인 및 문의' 안내 상자 HOSPITAL_CALL_NOTICE 는 완전히 제거).
+- 병원 버튼을 누르면 #photoModal 이 해당 /images/...jpg 를 안내 상자 없이 크게 연다
+  (max-height 86dvh · touch-action: pinch-zoom 유지 · 닫기 버튼·배경 탭·Esc 로 닫힘).
 - 병원 이름(.hospital-guide-name)은 9개 버튼 공통으로 한 단계 큰 글씨(17px) · 굵게(font-weight 800) ·
   진한 검은색(#111111)으로 표시된다.
-- 세션 복원(재접속) 때도 같은 말풍선 문구를 보고 병원 버튼이 다시 붙는다.
+- 세션 복원(재접속) 때도 새 문구('병원 안내입니다') 또는 예전 문구('병원 안내예요')를 보고 병원 버튼이 다시 붙는다.
 - 인라인 JS esprima 문법 검사 통과.
 """
 
@@ -220,11 +227,12 @@ def test_hospital_buttons_open_photo_modal_with_flyer(client):
     attacher = _block(html, "function attachHospitalGuideButtons(body) {", "  // ---- ")
     assert 'wrap.setAttribute("role", "group");' in attacher
     assert 'el("span", "hospital-guide-name", "🏥 " + h.label)' in attacher
-    assert "openPhotoModal(h.image, h.alt, HOSPITAL_CALL_NOTICE);" in attacher
+    assert "openPhotoModal(h.image, h.alt);" in attacher
+    assert "HOSPITAL_CALL_NOTICE" not in attacher
 
     # 말풍선을 그릴 때(복원·폴링 포함) 병원 안내 문구면 버튼을 다시 붙인다
     add = _block(html, "function addMessage(role, text, products, notice, feeButton, severeButton) {", "function buildProductCard(p) {")
-    assert 'if (role === "assistant" && String(text || "").indexOf(HOSPITAL_GUIDE_INTRO) >= 0) {' in add
+    assert 'if (role === "assistant" && isHospitalGuideIntroText(text)) {' in add
     assert "attachHospitalGuideButtons(body);" in add
 
     # 사진 모달 — 첨부 사진(data:)뿐 아니라 우리 사이트 안내 사진(/images/….jpg)도 연다
@@ -282,60 +290,81 @@ def test_hospital_guide_name_css_larger_bold_dark_black(client):
 
 
 # ---------------------------------------------------------------------------
-# 4. 병원 버튼으로 연 사진 모달 아래 — '병원에 전화해서 영업확인 및 문의' 안내
+# 4. 새 안내 문구(두 줄) · 사진 모달 안내 상자 제거 · 세션 복원 버튼 매칭
 # ---------------------------------------------------------------------------
 
-HOSPITAL_CALL_NOTICE = "병원에 전화해서 영업확인 및 문의 해주시길 바랍니다."
+HOSPITAL_GUIDE_INTRO_JS = (
+    'const HOSPITAL_GUIDE_INTRO = "🏥 2,7군 한인병원 안내입니다 아래 병원 이름 클릭시 진료시간, 진료과목 안내 사진이 확인하실수 있습니다'
+    '\\n병원별로 일부 변경된 정보가 있을수 있으니 병원에 관한 궁금한 사항은 병원에 직접 문의해주시길 바랍니다";'
+)
 
 
-def test_hospital_call_notice_constant_and_modal_element(client):
+def test_hospital_guide_intro_uses_new_two_line_wording(client):
     html = _chat_html(client)
-    assert f'const HOSPITAL_CALL_NOTICE = "{HOSPITAL_CALL_NOTICE}";' in html
-    # 사진 모달 안에 안내 상자 — 처음에는 숨김(.hidden)
-    assert '<div id="photoModalNotice" class="photo-notice hidden" role="note"></div>' in html
-    assert 'class="photo-modal-body"' in html
+    # 요청받은 새 두 줄 문구 그대로 — 줄바꿈은 JS 문자열 안의 \n 이스케이프
+    assert HOSPITAL_GUIDE_INTRO_JS in html
+    line = [l for l in html.splitlines() if "const HOSPITAL_GUIDE_INTRO" in l][0]
+    assert "\\n" in line
+    # 두 문장 모두 말풍선에 남는다 (사진과 다른 정보가 있을 수 있으니 병원에 직접 문의)
+    assert "2,7군 한인병원 안내입니다" in line
+    assert "아래 병원 이름 클릭시 진료시간, 진료과목 안내 사진이 확인하실수 있습니다" in line
+    assert "병원별로 일부 변경된 정보가 있을수 있으니 병원에 관한 궁금한 사항은 병원에 직접 문의해주시길 바랍니다" in line
+    # 예전 문구·전화 확인 안내 상자 문구는 완전히 사라진다
+    assert "7군 병원 안내예요" not in html
+    assert "병원에 전화해서 영업확인" not in html
+    assert "HOSPITAL_CALL_NOTICE" not in html
+    # 새 문구로도 /api/chat 호출 없이 즉시 말풍선을 띄운다
+    prompt = _block(html, "function openHospitalGuidePrompt(message) {", "// '약국 직원상담' 버튼/입력")
+    assert 'addMessage("assistant", HOSPITAL_GUIDE_INTRO);' in prompt
+    assert 'history.push({ role: "assistant", content: HOSPITAL_GUIDE_INTRO });' in prompt
+
+
+def test_photo_modal_has_no_hospital_call_notice_box(client):
+    html = _chat_html(client)
+    # 안내 상자 요소·래퍼·CSS·상수 완전 제거
+    assert "photoModalNotice" not in html
+    assert "photoModalBody" not in html
+    assert "photo-notice" not in html
+    assert "HOSPITAL_CALL_NOTICE" not in html
+    # #photoModal 안에는 사진과 닫기 버튼만 있다 (사진만 깔끔하게 크게)
     modal = _block(html, '<div id="photoModal"', '<!-- 📍 지도에서 배달 위치 찍기')
-    assert modal.index('id="photoModalImg"') < modal.index('id="photoModalNotice"') < modal.index('id="photoModalClose"')
-    notice_css = _block(html, ".photo-modal .photo-notice {", "}")
-    # 상자 자체는 display 를 지정하지 않는다 → .hidden(display:none !important) 으로 깔끔하게 꺼진다
-    assert "display:" not in notice_css
-    assert "font-weight: 800;" in notice_css and "text-align: center;" in notice_css
-    assert ".hidden { display: none !important; }" in html
+    assert '<div id="photoModal" class="photo-modal hidden"' in modal
+    assert modal.index('id="photoModalImg"') < modal.index('id="photoModalClose"')
+    assert modal.count("<img") == 1
+    assert modal.count("<div") == 1
+    assert 'role="note"' not in modal
+    # 사진 최대 높이 86dvh 복원 · 확대·축소 제스처 유지
+    img_css = _block(html, ".photo-modal img {", "}")
+    assert "max-height: 86dvh;" in img_css
+    assert "touch-action: pinch-zoom;" in img_css
 
 
-def test_hospital_buttons_pass_call_notice_into_photo_modal(client):
+def test_open_photo_modal_takes_only_url_and_alt_no_notice_argument(client):
     html = _chat_html(client)
+    fn = _block(html, "function openPhotoModal(dataUrl, altText) {", "function closePhotoModal() {")
+    assert "notice" not in fn.lower()
+    assert 'const url = String(dataUrl || "");' in fn
+    assert '$("photoModalImg").src = url;' in fn
+    assert '$("photoModal").classList.remove("hidden");' in fn
+    close = _block(html, "function closePhotoModal() {", "function isHospitalGuideIntroText(text) {")
+    assert "notice" not in close.lower()
+    assert '$("photoModal").classList.add("hidden");' in close
+    # 병원 버튼(9곳 모두 같은 핸들러)은 사진 주소·대체 텍스트만 넘긴다
     attacher = _block(html, "function attachHospitalGuideButtons(body) {", "  // 사용자 말풍선 안에 첨부 사진 썸네일 표시")
-    # 어느 병원 버튼이든(9곳 모두 같은 클릭 핸들러) 안내 문구를 세 번째 인자로 넘긴다
-    assert "openPhotoModal(h.image, h.alt, HOSPITAL_CALL_NOTICE);" in attacher
+    assert "openPhotoModal(h.image, h.alt);" in attacher
     assert attacher.count("openPhotoModal(") == 1
 
-    fn = _block(html, "function openPhotoModal(dataUrl, altText, noticeText) {", "  // 🏥 병원 안내 말풍선 아래에")
-    # noticeText 가 있을 때만 안내 상자를 보여 주고 없으면 숨긴다
-    assert 'const noticeBox = $("photoModalNotice");' in fn
-    assert 'const notice = noticeText ? String(noticeText) : "";' in fn
-    assert "noticeBox.textContent = notice;" in fn
-    assert 'noticeBox.classList.toggle("hidden", !notice);' in fn
-    assert fn.index('noticeBox.classList.toggle("hidden", !notice);') < fn.index('$("photoModal").classList.remove("hidden");')
 
-    close = _block(html, "function closePhotoModal() {", "  // 🏥 병원 안내 말풍선 아래에")
-    # 닫을 때 안내 상자도 비우고 숨긴다 → 다음에 다른 사진을 열어도 남아 있지 않는다
-    assert "noticeBox.textContent = \"\";" in close
-    assert 'noticeBox.classList.add("hidden");' in close
-
-
-def test_non_hospital_photos_do_not_get_call_notice(client):
+def test_hospital_guide_intro_match_also_restores_older_session_bubbles(client):
     html = _chat_html(client)
-    # 첨부 사진·VietQR·도착 사진 등 기존 호출은 세 번째 인자 없이 그대로 — 안내 상자가 뜨지 않는다
-    assert 'img.addEventListener("click", () => openPhotoModal(dataUrl));' in html
-    assert 'openPhotoModal(VIETQR_IMAGE_PATH, VIETQR_IMAGE_ALT)' in html
-    assert 'openPhotoModal(img ? img.getAttribute("src") || "" : "");' in html
-    fn = _block(html, "function openPhotoModal(dataUrl, altText, noticeText) {", "  // 🏥 병원 안내 말풍선 아래에")
-    # 안내 문구 기본값이 없어야 한다 (인자 없이 열면 빈 값 → hidden)
-    assert not re.search(r"function openPhotoModal\([^)]*noticeText\s*=\s*[\"']", fn)
-    assert "noticeText ||" not in fn
-    # 병원 안내 버튼 핸들러에서만 HOSPITAL_CALL_NOTICE 를 넘긴다
-    assert html.count("HOSPITAL_CALL_NOTICE") == 2  # const 선언 1 + 버튼 핸들러 1
+    fn = _block(html, "function isHospitalGuideIntroText(text) {", "// 🏥 병원 안내 말풍선 아래에")
+    # 새 문구(HOSPITAL_GUIDE_INTRO)와 '병원 안내입니다' · 예전 문구('병원 안내예요') 모두 병원 버튼을 다시 붙인다
+    assert "t.indexOf(HOSPITAL_GUIDE_INTRO) >= 0" in fn
+    assert 't.indexOf("병원 안내입니다") >= 0' in fn
+    assert 't.indexOf("병원 안내예요") >= 0' in fn
+    add = _block(html, "function addMessage(role, text, products, notice, feeButton, severeButton) {", "function buildProductCard(p) {")
+    assert 'if (role === "assistant" && isHospitalGuideIntroText(text)) {' in add
+    assert "attachHospitalGuideButtons(body);" in add
 
 
 # ---------------------------------------------------------------------------

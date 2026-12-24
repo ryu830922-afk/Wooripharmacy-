@@ -336,14 +336,7 @@
     position: fixed; inset: 0; z-index: 110; background: rgba(15,23,42,.82);
     display: flex; align-items: center; justify-content: center; padding: 16px;
   }
-  .photo-modal-body { display: flex; flex-direction: column; align-items: center; gap: 10px; max-width: 100%; max-height: 100%; }
-  .photo-modal img { max-width: 100%; max-height: 80dvh; border-radius: 14px; background: #fff; touch-action: pinch-zoom; }
-  /* 🏥 병원 안내 사진 아래 전화 확인 안내 (병원 버튼으로 열었을 때만 표시 · 다른 사진에는 숨김) */
-  .photo-modal .photo-notice {
-    max-width: 100%; box-sizing: border-box; padding: 10px 14px; border-radius: 12px;
-    background: #fff7ed; color: #111111; border: 1px solid #f59e0b;
-    font-size: 14px; font-weight: 800; line-height: 1.4; text-align: center; letter-spacing: -.2px;
-  }
+  .photo-modal img { max-width: 100%; max-height: 86dvh; border-radius: 14px; background: #fff; touch-action: pinch-zoom; }
   .photo-modal .photo-close {
     position: fixed; top: 14px; right: 14px; width: 38px; height: 38px; border-radius: 50%; border: none;
     background: #fff; color: #0f172a; font-size: 16px; font-weight: 800;
@@ -1751,10 +1744,7 @@
 
 <!-- 첨부 사진 크게 보기 -->
 <div id="photoModal" class="photo-modal hidden" role="dialog" aria-modal="true" aria-label="첨부 사진 크게 보기">
-  <div id="photoModalBody" class="photo-modal-body">
-    <img id="photoModalImg" alt="첨부 사진 크게 보기">
-    <div id="photoModalNotice" class="photo-notice hidden" role="note"></div>
-  </div>
+  <img id="photoModalImg" alt="첨부 사진 크게 보기">
   <button id="photoModalClose" class="photo-close" type="button" aria-label="사진 닫기">✕</button>
 </div>
 
@@ -1920,7 +1910,8 @@
   const HOSPITAL_GUIDE_CHIP = "병원 안내";
   // 🏥 병원 안내 목록 — 병원을 추가할 때는 아래 배열에 { label, subtitle, image, alt } 한 줄만 넣으면 된다.
   //    (사진은 web/images/ 에 두고 server.py 의 HOSPITAL_GUIDE_IMAGES 허용 목록에 파일명을 추가)
-  const HOSPITAL_GUIDE_INTRO = "🏥 7군 병원 안내예요. 아래 병원 이름을 누르시면 진료시간·진료과목 안내 사진이 크게 열려요!";
+  //    사장님 요청(2026-12-24): 안내 문구를 두 줄로 교체 — 병원별로 일부 변경된 정보가 있을 수 있으니 병원에 직접 문의 안내 포함
+  const HOSPITAL_GUIDE_INTRO = "🏥 2,7군 한인병원 안내입니다 아래 병원 이름 클릭시 진료시간, 진료과목 안내 사진이 확인하실수 있습니다\n병원별로 일부 변경된 정보가 있을수 있으니 병원에 관한 궁금한 사항은 병원에 직접 문의해주시길 바랍니다";
   const HOSPITAL_GUIDE_ITEMS = [
     {
       label: "7군 삼성하늘병원 푸미흥점",
@@ -1977,8 +1968,6 @@
       alt: "2군 김안과다솜병원 진료 안내"
     }
   ];
-  // 🏥 병원 안내 사진 모달 아래 — 병원 버튼으로 사진을 열 때 항상 함께 보여 주는 전화 확인 안내
-  const HOSPITAL_CALL_NOTICE = "병원에 전화해서 영업확인 및 문의 해주시길 바랍니다.";
   const MAX_QUICK_REPLIES = 8;
   // 하단 '배달받을 장소 배달료 확인' 빠른 질문을 누르면 AI 응답을 기다리지 않고 바로 띄우는 주소·지도 입력 안내
   const DELIVERY_FEE_ADDRESS_GUIDE = "배달 받으실 주소나 아파트 이름을 입력하시거나 지도에서 위치를 찍어 주세요!";
@@ -2439,18 +2428,11 @@
     return /^data:image\//i.test(url) || /^\/(?!\/)[A-Za-z0-9_\-\/.]+?\.(jpe?g|png|webp|gif)$/i.test(url);
   }
 
-  // noticeText 를 넘긴 경우에만 사진 아래 안내 상자(#photoModalNotice)를 보여 준다 (병원 안내 사진 전용).
-  function openPhotoModal(dataUrl, altText, noticeText) {
+  function openPhotoModal(dataUrl, altText) {
     const url = String(dataUrl || "");
     if (!isAllowedPhotoModalUrl(url)) return;
     $("photoModalImg").src = url;
     $("photoModalImg").alt = altText ? String(altText) : "첨부 사진 크게 보기";
-    const noticeBox = $("photoModalNotice");
-    const notice = noticeText ? String(noticeText) : "";
-    if (noticeBox) {
-      noticeBox.textContent = notice;
-      noticeBox.classList.toggle("hidden", !notice);
-    }
     $("photoModal").classList.remove("hidden");
   }
 
@@ -2458,11 +2440,13 @@
     $("photoModal").classList.add("hidden");
     $("photoModalImg").removeAttribute("src");
     $("photoModalImg").alt = "첨부 사진 크게 보기";
-    const noticeBox = $("photoModalNotice");
-    if (noticeBox) {
-      noticeBox.textContent = "";
-      noticeBox.classList.add("hidden");
-    }
+  }
+
+  // 🏥 병원 안내 말풍선 문구인지 — 새 문구(HOSPITAL_GUIDE_INTRO)와 예전 문구('병원 안내입니다' / '병원 안내예요') 모두
+  //    세션 복원·재접속 때 병원 버튼을 다시 붙일 수 있게 넓게 확인한다.
+  function isHospitalGuideIntroText(text) {
+    const t = String(text || "");
+    return t.indexOf(HOSPITAL_GUIDE_INTRO) >= 0 || t.indexOf("병원 안내입니다") >= 0 || t.indexOf("병원 안내예요") >= 0;
   }
 
   // 🏥 병원 안내 말풍선 아래에 병원별 버튼을 붙인다 — 누르면 #photoModal 로 안내 사진을 크게 연다 (AI 호출 없음)
@@ -2470,14 +2454,14 @@
     if (!body || body.querySelector(".hospital-guide-list")) return;
     const wrap = el("div", "hospital-guide-list");
     wrap.setAttribute("role", "group");
-    wrap.setAttribute("aria-label", "7군 병원 안내");
+    wrap.setAttribute("aria-label", "2,7군 한인병원 안내");
     HOSPITAL_GUIDE_ITEMS.forEach((h) => {
       const btn = el("button", "hospital-guide-btn");
       btn.type = "button";
       btn.setAttribute("aria-label", h.label + " 안내 사진 보기");
       btn.appendChild(el("span", "hospital-guide-name", "🏥 " + h.label));
       if (h.subtitle) btn.appendChild(el("span", "hospital-guide-sub", h.subtitle));
-      btn.addEventListener("click", () => { openPhotoModal(h.image, h.alt, HOSPITAL_CALL_NOTICE); });
+      btn.addEventListener("click", () => { openPhotoModal(h.image, h.alt); });
       wrap.appendChild(btn);
     });
     body.appendChild(wrap);
@@ -3284,7 +3268,7 @@
     }
 
     // 🏥 '병원 안내' 말풍선(세션 복원·폴링 포함)에는 병원별 사진 열기 버튼을 다시 붙인다
-    if (role === "assistant" && String(text || "").indexOf(HOSPITAL_GUIDE_INTRO) >= 0) {
+    if (role === "assistant" && isHospitalGuideIntroText(text)) {
       attachHospitalGuideButtons(body);
     }
 
@@ -4357,7 +4341,7 @@
     return compact === "병원안내" || compact.includes("병원안내");
   }
 
-  // 🏥 '병원 안내'를 누르면 Claude API 호출 없이 즉시 7군 병원 목록(사진 열기 버튼)을 띄우고 맨 아래로 스크롤한다.
+  // 🏥 '병원 안내'를 누르면 Claude API 호출 없이 즉시 2,7군 한인병원 목록(사진 열기 버튼)을 띄우고 맨 아래로 스크롤한다.
   function openHospitalGuidePrompt(message) {
     $("chatInput").value = "";
     autoGrow();
