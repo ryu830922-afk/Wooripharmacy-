@@ -336,7 +336,14 @@
     position: fixed; inset: 0; z-index: 110; background: rgba(15,23,42,.82);
     display: flex; align-items: center; justify-content: center; padding: 16px;
   }
-  .photo-modal img { max-width: 100%; max-height: 86dvh; border-radius: 14px; background: #fff; touch-action: pinch-zoom; }
+  .photo-modal-body { display: flex; flex-direction: column; align-items: center; gap: 10px; max-width: 100%; max-height: 100%; }
+  .photo-modal img { max-width: 100%; max-height: 80dvh; border-radius: 14px; background: #fff; touch-action: pinch-zoom; }
+  /* 🏥 병원 안내 사진 아래 전화 확인 안내 (병원 버튼으로 열었을 때만 표시 · 다른 사진에는 숨김) */
+  .photo-modal .photo-notice {
+    max-width: 100%; box-sizing: border-box; padding: 10px 14px; border-radius: 12px;
+    background: #fff7ed; color: #111111; border: 1px solid #f59e0b;
+    font-size: 14px; font-weight: 800; line-height: 1.4; text-align: center; letter-spacing: -.2px;
+  }
   .photo-modal .photo-close {
     position: fixed; top: 14px; right: 14px; width: 38px; height: 38px; border-radius: 50%; border: none;
     background: #fff; color: #0f172a; font-size: 16px; font-weight: 800;
@@ -993,7 +1000,7 @@
     text-align: left; cursor: zoom-in;
   }
   .hospital-guide-btn:active { transform: scale(.98); }
-  /* 병원 이름은 한 단계 크게(17px) · 더 굵게 · 진한 검은색으로 — 5개 병원 버튼 공통 */
+  /* 병원 이름은 한 단계 크게(17px) · 더 굵게 · 진한 검은색으로 — 전체 병원 버튼 공통 */
   .hospital-guide-name { display: block; font-size: 17px; font-weight: 800; color: #111111; line-height: 1.35; }
   .hospital-guide-sub { display: block; margin-top: 3px; font-size: 11.5px; font-weight: 600; color: #334155; line-height: 1.4; white-space: normal; }
   /* ---- 👶 아이 나이·몸무게 입력 (어린이 조제약) ---- */
@@ -1744,7 +1751,10 @@
 
 <!-- 첨부 사진 크게 보기 -->
 <div id="photoModal" class="photo-modal hidden" role="dialog" aria-modal="true" aria-label="첨부 사진 크게 보기">
-  <img id="photoModalImg" alt="첨부 사진 크게 보기">
+  <div id="photoModalBody" class="photo-modal-body">
+    <img id="photoModalImg" alt="첨부 사진 크게 보기">
+    <div id="photoModalNotice" class="photo-notice hidden" role="note"></div>
+  </div>
   <button id="photoModalClose" class="photo-close" type="button" aria-label="사진 닫기">✕</button>
 </div>
 
@@ -1925,6 +1935,12 @@
       alt: "삼성하늘병원 미드타운점 과별 진료시간 안내"
     },
     {
+      label: "2군 삼성하늘병원 타오디엔점",
+      subtitle: "가정의학과·정신건강의학과 · 일요일 휴진",
+      image: "/images/samsung-sky-thaodien-clinic.jpg",
+      alt: "삼성하늘병원 타오디엔점 과별 진료시간 안내"
+    },
+    {
       label: "7군 서울바른병원",
       subtitle: "이선희 원장님 · 소아청소년과·내과·피부과·이비인후과·재활의학과",
       image: "/images/seoul-barun-clinic.jpg",
@@ -1941,8 +1957,28 @@
       subtitle: "미드타운 M5 · 월~토 09:00~19:00 · 매주 수요일 휴진",
       image: "/images/lian-oriental-clinic.jpg",
       alt: "7군 이안한방병원 진료 안내"
+    },
+    {
+      label: "7군 온유클리닉",
+      subtitle: "월·화·목·금 09:30~17:00 · 수·토·일 휴진",
+      image: "/images/on-you-clinic.jpg",
+      alt: "7군 온유클리닉 진료 안내"
+    },
+    {
+      label: "7군 에이스피부과",
+      subtitle: "최창민 원장 · 한국피부과 전문의 · 리버파크 우리은행 대각선",
+      image: "/images/ace-dermatology-clinic.jpg",
+      alt: "7군 에이스피부과 진료 안내"
+    },
+    {
+      label: "2군 김안과다솜병원",
+      subtitle: "안과·일반과 등 다과 진료 · 028.5412.0560",
+      image: "/images/kim-eye-dasom-clinic.jpg",
+      alt: "2군 김안과다솜병원 진료 안내"
     }
   ];
+  // 🏥 병원 안내 사진 모달 아래 — 병원 버튼으로 사진을 열 때 항상 함께 보여 주는 전화 확인 안내
+  const HOSPITAL_CALL_NOTICE = "병원에 전화해서 영업확인 및 문의 해주시길 바랍니다.";
   const MAX_QUICK_REPLIES = 8;
   // 하단 '배달받을 장소 배달료 확인' 빠른 질문을 누르면 AI 응답을 기다리지 않고 바로 띄우는 주소·지도 입력 안내
   const DELIVERY_FEE_ADDRESS_GUIDE = "배달 받으실 주소나 아파트 이름을 입력하시거나 지도에서 위치를 찍어 주세요!";
@@ -2403,11 +2439,18 @@
     return /^data:image\//i.test(url) || /^\/(?!\/)[A-Za-z0-9_\-\/.]+?\.(jpe?g|png|webp|gif)$/i.test(url);
   }
 
-  function openPhotoModal(dataUrl, altText) {
+  // noticeText 를 넘긴 경우에만 사진 아래 안내 상자(#photoModalNotice)를 보여 준다 (병원 안내 사진 전용).
+  function openPhotoModal(dataUrl, altText, noticeText) {
     const url = String(dataUrl || "");
     if (!isAllowedPhotoModalUrl(url)) return;
     $("photoModalImg").src = url;
     $("photoModalImg").alt = altText ? String(altText) : "첨부 사진 크게 보기";
+    const noticeBox = $("photoModalNotice");
+    const notice = noticeText ? String(noticeText) : "";
+    if (noticeBox) {
+      noticeBox.textContent = notice;
+      noticeBox.classList.toggle("hidden", !notice);
+    }
     $("photoModal").classList.remove("hidden");
   }
 
@@ -2415,6 +2458,11 @@
     $("photoModal").classList.add("hidden");
     $("photoModalImg").removeAttribute("src");
     $("photoModalImg").alt = "첨부 사진 크게 보기";
+    const noticeBox = $("photoModalNotice");
+    if (noticeBox) {
+      noticeBox.textContent = "";
+      noticeBox.classList.add("hidden");
+    }
   }
 
   // 🏥 병원 안내 말풍선 아래에 병원별 버튼을 붙인다 — 누르면 #photoModal 로 안내 사진을 크게 연다 (AI 호출 없음)
@@ -2429,7 +2477,7 @@
       btn.setAttribute("aria-label", h.label + " 안내 사진 보기");
       btn.appendChild(el("span", "hospital-guide-name", "🏥 " + h.label));
       if (h.subtitle) btn.appendChild(el("span", "hospital-guide-sub", h.subtitle));
-      btn.addEventListener("click", () => { openPhotoModal(h.image, h.alt); });
+      btn.addEventListener("click", () => { openPhotoModal(h.image, h.alt, HOSPITAL_CALL_NOTICE); });
       wrap.appendChild(btn);
     });
     body.appendChild(wrap);

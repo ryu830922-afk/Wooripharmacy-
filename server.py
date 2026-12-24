@@ -2448,6 +2448,10 @@ HOSPITAL_GUIDE_IMAGES = (
     "seoul-barun-clinic.jpg",   # 서울 바른 병원 (소아청소년과 등·연락처)
     "cham-sarang-clinic.jpg",   # 참사랑병원 (진료과목·진료시간·연락처)
     "lian-oriental-clinic.jpg", # 7군 이안한방병원 (정기휴진 수요일 변경·진료시간·연락처)
+    "on-you-clinic.jpg",        # 7군 온유클리닉 (진료일·휴진일·응급진료 연락처)
+    "ace-dermatology-clinic.jpg", # 7군 에이스피부과 (최창민 원장·진료내용·주소)
+    "samsung-sky-thaodien-clinic.jpg", # 2군 삼성하늘병원 타오디엔점 (과별 진료시간)
+    "kim-eye-dasom-clinic.jpg", # 2군 김안과다솜병원 (진료과목·진료시간·연락처)
 )
 
 

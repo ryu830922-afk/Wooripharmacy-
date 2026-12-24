@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""🏥 빠른질문 '병원 안내' — 7군 병원 5곳 안내 사진을 AI 호출 없이 바로 띄운다.
+"""🏥 빠른질문 '병원 안내' — 7군·2군 병원 9곳 안내 사진을 AI 호출 없이 바로 띄운다.
 
 연욱님 요청(2026-12-24):
 "빠른질문 병원안내 넣어주고 7군 삼성하늘병원 문구 클릭시 사진 띄워주고,"
@@ -9,17 +9,24 @@
  글자크기 한단계 키워주고 진하게 검은색으로 해줘"
 "7군 삼성하늘병원은 두군데야 처음보낸 삼성하늘병원 푸미흥점이라고 적어주고 바로 밑에 7군 삼성하늘병원
  미드타운점 추가해주고 문구 클릭시 사진 띄워줘"
+"이어서 7군 온유클리닉 문구 클릭시 사진 띄워줘"
+"이어서 7군 에이스피부과 문구 클릭시 사진 띄워줘"
+"이어서 7군 삼성하늘병원 미드타운 밑에 2군 삼성하늘병원 타오디엔점 문구 넣어주고 클릭시 사진띄워줘"
+"이어서 2군 김안과다솜병원 문구 클릭시 사진 띄워줘 그리고 문구 클릭하면 병원에 전화해서 영업확인 및 문의 해주시길 바랍니다 이거 안내해줘"
 
 검증:
 - 정적 라우트 /images/{filename} — samsung-sky-clinic.jpg · samsung-sky-midtown-clinic.jpg ·
-  seoul-barun-clinic.jpg · cham-sarang-clinic.jpg · lian-oriental-clinic.jpg 를
+  seoul-barun-clinic.jpg · cham-sarang-clinic.jpg · lian-oriental-clinic.jpg · on-you-clinic.jpg · ace-dermatology-clinic.jpg · samsung-sky-thaodien-clinic.jpg · kim-eye-dasom-clinic.jpg 를
   200 OK · image/jpeg · web/images 파일과 바이트 동일하게 제공하고, 허용 목록 밖 파일명·경로 이동은 404.
 - web/chat.html 하단 빠른질문 칩에 '병원 안내' 가 기존 2개 칩(영업 및 배달시간 · 배달받을 장소 배달료 확인)과
   함께 항상 표시된다(/api/shop 목록과 무관하게 renderQuickReplies 가 뒤에 붙인다).
-- '병원 안내' 를 누르면 /api/chat 호출 없이 즉시 말풍선을 띄우고, 5개 병원 버튼을 정확한 순서로 보여 준다:
-  7군 삼성하늘병원 푸미흥점 · 7군 삼성하늘병원 미드타운점 · 7군 서울바른병원 · 7군 참사랑병원 · 7군 이안한방병원.
+- '병원 안내' 를 누르면 /api/chat 호출 없이 즉시 말풍선을 띄우고, 9개 병원 버튼을 정확한 순서로 보여 준다:
+  7군 삼성하늘병원 푸미흥점 · 7군 삼성하늘병원 미드타운점 · 2군 삼성하늘병원 타오디엔점 · 7군 서울바른병원 · 7군 참사랑병원 ·
+  7군 이안한방병원 · 7군 온유클리닉 · 7군 에이스피부과 · 2군 김안과다솜병원.
 - 병원 버튼을 누르면 #photoModal 이 해당 /images/...jpg 를 크게 연다(닫기 버튼·배경 탭·Esc 로 닫힘).
-- 병원 이름(.hospital-guide-name)은 5개 버튼 공통으로 한 단계 큰 글씨(17px) · 굵게(font-weight 800) ·
+- 병원 버튼으로 사진을 열면(어느 병원이든) 사진 아래 안내 상자에
+  "병원에 전화해서 영업확인 및 문의 해주시길 바랍니다." 가 보이고, 사진을 닫거나 다른 사진을 열면 숨겨진다.
+- 병원 이름(.hospital-guide-name)은 9개 버튼 공통으로 한 단계 큰 글씨(17px) · 굵게(font-weight 800) ·
   진한 검은색(#111111)으로 표시된다.
 - 세션 복원(재접속) 때도 같은 말풍선 문구를 보고 병원 버튼이 다시 붙는다.
 - 인라인 JS esprima 문법 검사 통과.
@@ -38,9 +45,13 @@ WEB = ROOT / "web"
 HOSPITALS = [
     ("7군 삼성하늘병원 푸미흥점", "samsung-sky-clinic.jpg", "/images/samsung-sky-clinic.jpg"),
     ("7군 삼성하늘병원 미드타운점", "samsung-sky-midtown-clinic.jpg", "/images/samsung-sky-midtown-clinic.jpg"),
+    ("2군 삼성하늘병원 타오디엔점", "samsung-sky-thaodien-clinic.jpg", "/images/samsung-sky-thaodien-clinic.jpg"),
     ("7군 서울바른병원", "seoul-barun-clinic.jpg", "/images/seoul-barun-clinic.jpg"),
     ("7군 참사랑병원", "cham-sarang-clinic.jpg", "/images/cham-sarang-clinic.jpg"),
     ("7군 이안한방병원", "lian-oriental-clinic.jpg", "/images/lian-oriental-clinic.jpg"),
+    ("7군 온유클리닉", "on-you-clinic.jpg", "/images/on-you-clinic.jpg"),
+    ("7군 에이스피부과", "ace-dermatology-clinic.jpg", "/images/ace-dermatology-clinic.jpg"),
+    ("2군 김안과다솜병원", "kim-eye-dasom-clinic.jpg", "/images/kim-eye-dasom-clinic.jpg"),
 ]
 
 
@@ -70,7 +81,8 @@ def test_hospital_flyer_route_serves_jpeg_bytes(client, label, filename, route):
     assert path.is_file(), f"web/images/{filename} 가 없다"
     raw = path.read_bytes()
     assert raw[:2] == b"\xff\xd8", f"{filename} 이 JPEG 가 아니다"
-    assert len(raw) > 50_000
+    # 실제 안내 사진 크기 (온유클리닉 안내 사진은 46KB — 나머지는 70~265KB)
+    assert len(raw) > 20_000
 
     resp = client.get(route)
     assert resp.status_code == 200
@@ -87,7 +99,7 @@ def test_hospital_image_route_rejects_unknown_and_traversal(client):
             assert resp.json().get("ok") is False
 
 
-def test_server_allowlist_contains_all_five_flyers():
+def test_server_allowlist_contains_all_nine_flyers():
     src = (ROOT / "server.py").read_text(encoding="utf-8")
     start = src.index("HOSPITAL_GUIDE_IMAGES = (")
     block = src[start:src.index("\n)", start)]
@@ -126,25 +138,29 @@ def test_quick_chip_css_wraps_on_narrow_screens(client):
 
 
 # ---------------------------------------------------------------------------
-# 3. '병원 안내' — AI API 호출 없이 즉시 응답 + 병원 5곳 버튼
+# 3. '병원 안내' — AI API 호출 없이 즉시 응답 + 병원 9곳 버튼
 # ---------------------------------------------------------------------------
 
-def test_hospital_guide_items_list_all_five_clinics(client):
+def test_hospital_guide_items_list_all_nine_clinics(client):
     html = _chat_html(client)
     block = _block(html, "const HOSPITAL_GUIDE_ITEMS = [", "const MAX_QUICK_REPLIES = 8;")
-    # 순서: 삼성하늘 푸미흥점 → 삼성하늘 미드타운점 → 서울바른병원 → 참사랑병원 → 이안한방병원
+    # 순서: 삼성하늘 푸미흥점 → 삼성하늘 미드타운점 → 삼성하늘 타오디엔점 → 서울바른병원 → 참사랑병원 → 이안한방병원 → 온유클리닉 → 에이스피부과 → 김안과다솜병원
     pos = [block.index(f'label: "{label}"') for label, _f, _r in HOSPITALS]
     assert pos == sorted(pos)
     labels = re.findall(r'label: "([^"]+)"', block)
     assert labels == [
         "7군 삼성하늘병원 푸미흥점",
         "7군 삼성하늘병원 미드타운점",
+        "2군 삼성하늘병원 타오디엔점",
         "7군 서울바른병원",
         "7군 참사랑병원",
         "7군 이안한방병원",
+        "7군 온유클리닉",
+        "7군 에이스피부과",
+        "2군 김안과다솜병원",
     ]
     assert labels == [label for label, _f, _r in HOSPITALS]
-    assert len(labels) == 5
+    assert len(labels) == 9
     # label 과 image 가 한 묶음씩 정확히 대응한다 (항목별 순서 고정)
     pairs = re.findall(r'label: "([^"]+)",\s*subtitle: "[^"]*",\s*image: "([^"]+)"', block)
     assert pairs == [(label, route) for label, _f, route in HOSPITALS]
@@ -159,6 +175,22 @@ def test_hospital_guide_items_list_all_five_clinics(client):
     # 미드타운점·이안한방병원 — 아랫줄 설명·사진·대체 텍스트
     assert 'alt: "삼성하늘병원 미드타운점 과별 진료시간 안내"' in block
     assert 'alt: "7군 이안한방병원 진료 안내"' in block
+    # 온유클리닉 — 아랫줄 설명·사진·대체 텍스트 (flyer: 월·화·목·금 09:30~17:00, 수·토·일 휴진)
+    assert 'subtitle: "월·화·목·금 09:30~17:00 · 수·토·일 휴진"' in block
+    assert 'image: "/images/on-you-clinic.jpg"' in block
+    assert 'alt: "7군 온유클리닉 진료 안내"' in block
+    # 에이스피부과 — 아랫줄 설명·사진·대체 텍스트 (flyer: 최창민 원장, 186 Ha Huy Tap, district 7)
+    assert 'subtitle: "최창민 원장 · 한국피부과 전문의 · 리버파크 우리은행 대각선"' in block
+    assert 'image: "/images/ace-dermatology-clinic.jpg"' in block
+    assert 'alt: "7군 에이스피부과 진료 안내"' in block
+    # 삼성하늘병원 타오디엔점 — 미드타운점 바로 밑(3번째), 아랫줄 설명·사진·대체 텍스트
+    assert 'subtitle: "가정의학과·정신건강의학과 · 일요일 휴진"' in block
+    assert 'image: "/images/samsung-sky-thaodien-clinic.jpg"' in block
+    assert 'alt: "삼성하늘병원 타오디엔점 과별 진료시간 안내"' in block
+    # 김안과다솜병원 (2군) — 아랫줄 설명·사진·대체 텍스트 (flyer: T. 028.5412.0560 · M. 076.695.3937)
+    assert 'subtitle: "안과·일반과 등 다과 진료 · 028.5412.0560"' in block
+    assert 'image: "/images/kim-eye-dasom-clinic.jpg"' in block
+    assert 'alt: "2군 김안과다솜병원 진료 안내"' in block
 
 
 def test_hospital_guide_is_handled_without_calling_chat_api(client):
@@ -188,7 +220,7 @@ def test_hospital_buttons_open_photo_modal_with_flyer(client):
     attacher = _block(html, "function attachHospitalGuideButtons(body) {", "  // ---- ")
     assert 'wrap.setAttribute("role", "group");' in attacher
     assert 'el("span", "hospital-guide-name", "🏥 " + h.label)' in attacher
-    assert "openPhotoModal(h.image, h.alt);" in attacher
+    assert "openPhotoModal(h.image, h.alt, HOSPITAL_CALL_NOTICE);" in attacher
 
     # 말풍선을 그릴 때(복원·폴링 포함) 병원 안내 문구면 버튼을 다시 붙인다
     add = _block(html, "function addMessage(role, text, products, notice, feeButton, severeButton) {", "function buildProductCard(p) {")
@@ -223,7 +255,7 @@ def test_hospital_guide_button_style_exists(client):
 
 
 def test_hospital_guide_name_css_larger_bold_dark_black(client):
-    """병원 이름(5개 버튼 공통 .hospital-guide-name) — 한 단계 큰 글씨(17px) · 굵게(800) · 진한 검은색(#111111)."""
+    """병원 이름(9개 버튼 공통 .hospital-guide-name) — 한 단계 큰 글씨(17px) · 굵게(800) · 진한 검은색(#111111)."""
     html = _chat_html(client)
     name_css = _block(html, ".hospital-guide-name {", "}")
     assert "display: block;" in name_css
@@ -241,16 +273,73 @@ def test_hospital_guide_name_css_larger_bold_dark_black(client):
     assert color, name_css
     assert color.group(1).lower() in ("#111", "#111111", "#000", "#000000"), name_css
 
-    # 이름 span 은 이 클래스를 쓰고, 5개 버튼 모두 같은 .hospital-guide-btn/.hospital-guide-name 을 쓴다
-    # (개별 버튼에 다른 인라인 style 로 글자색·크기를 덮어쓰지 않는다 → 다섯 버튼 모두 동일 스타일)
+    # 이름 span 은 이 클래스를 쓰고, 9개 버튼 모두 같은 .hospital-guide-btn/.hospital-guide-name 을 쓴다
+    # (개별 버튼에 다른 인라인 style 로 글자색·크기를 덮어쓰지 않는다 → 아홉 버튼 모두 동일 스타일)
     assert 'el("span", "hospital-guide-name", "🏥 " + h.label)' in html
     attacher = _block(html, "function attachHospitalGuideButtons(body) {", "  // ---- ")
     assert "style." not in attacher and "setAttribute(\"style\"" not in attacher
-    assert len(re.findall(r'label: "7군 ', block_items(html))) == 5
+    assert len(re.findall(r'label: "(?:7군|2군) ', block_items(html))) == 9
 
 
 # ---------------------------------------------------------------------------
-# 4. 인라인 JS 문법 검사 (esprima)
+# 4. 병원 버튼으로 연 사진 모달 아래 — '병원에 전화해서 영업확인 및 문의' 안내
+# ---------------------------------------------------------------------------
+
+HOSPITAL_CALL_NOTICE = "병원에 전화해서 영업확인 및 문의 해주시길 바랍니다."
+
+
+def test_hospital_call_notice_constant_and_modal_element(client):
+    html = _chat_html(client)
+    assert f'const HOSPITAL_CALL_NOTICE = "{HOSPITAL_CALL_NOTICE}";' in html
+    # 사진 모달 안에 안내 상자 — 처음에는 숨김(.hidden)
+    assert '<div id="photoModalNotice" class="photo-notice hidden" role="note"></div>' in html
+    assert 'class="photo-modal-body"' in html
+    modal = _block(html, '<div id="photoModal"', '<!-- 📍 지도에서 배달 위치 찍기')
+    assert modal.index('id="photoModalImg"') < modal.index('id="photoModalNotice"') < modal.index('id="photoModalClose"')
+    notice_css = _block(html, ".photo-modal .photo-notice {", "}")
+    # 상자 자체는 display 를 지정하지 않는다 → .hidden(display:none !important) 으로 깔끔하게 꺼진다
+    assert "display:" not in notice_css
+    assert "font-weight: 800;" in notice_css and "text-align: center;" in notice_css
+    assert ".hidden { display: none !important; }" in html
+
+
+def test_hospital_buttons_pass_call_notice_into_photo_modal(client):
+    html = _chat_html(client)
+    attacher = _block(html, "function attachHospitalGuideButtons(body) {", "  // 사용자 말풍선 안에 첨부 사진 썸네일 표시")
+    # 어느 병원 버튼이든(9곳 모두 같은 클릭 핸들러) 안내 문구를 세 번째 인자로 넘긴다
+    assert "openPhotoModal(h.image, h.alt, HOSPITAL_CALL_NOTICE);" in attacher
+    assert attacher.count("openPhotoModal(") == 1
+
+    fn = _block(html, "function openPhotoModal(dataUrl, altText, noticeText) {", "  // 🏥 병원 안내 말풍선 아래에")
+    # noticeText 가 있을 때만 안내 상자를 보여 주고 없으면 숨긴다
+    assert 'const noticeBox = $("photoModalNotice");' in fn
+    assert 'const notice = noticeText ? String(noticeText) : "";' in fn
+    assert "noticeBox.textContent = notice;" in fn
+    assert 'noticeBox.classList.toggle("hidden", !notice);' in fn
+    assert fn.index('noticeBox.classList.toggle("hidden", !notice);') < fn.index('$("photoModal").classList.remove("hidden");')
+
+    close = _block(html, "function closePhotoModal() {", "  // 🏥 병원 안내 말풍선 아래에")
+    # 닫을 때 안내 상자도 비우고 숨긴다 → 다음에 다른 사진을 열어도 남아 있지 않는다
+    assert "noticeBox.textContent = \"\";" in close
+    assert 'noticeBox.classList.add("hidden");' in close
+
+
+def test_non_hospital_photos_do_not_get_call_notice(client):
+    html = _chat_html(client)
+    # 첨부 사진·VietQR·도착 사진 등 기존 호출은 세 번째 인자 없이 그대로 — 안내 상자가 뜨지 않는다
+    assert 'img.addEventListener("click", () => openPhotoModal(dataUrl));' in html
+    assert 'openPhotoModal(VIETQR_IMAGE_PATH, VIETQR_IMAGE_ALT)' in html
+    assert 'openPhotoModal(img ? img.getAttribute("src") || "" : "");' in html
+    fn = _block(html, "function openPhotoModal(dataUrl, altText, noticeText) {", "  // 🏥 병원 안내 말풍선 아래에")
+    # 안내 문구 기본값이 없어야 한다 (인자 없이 열면 빈 값 → hidden)
+    assert not re.search(r"function openPhotoModal\([^)]*noticeText\s*=\s*[\"']", fn)
+    assert "noticeText ||" not in fn
+    # 병원 안내 버튼 핸들러에서만 HOSPITAL_CALL_NOTICE 를 넘긴다
+    assert html.count("HOSPITAL_CALL_NOTICE") == 2  # const 선언 1 + 버튼 핸들러 1
+
+
+# ---------------------------------------------------------------------------
+# 5. 인라인 JS 문법 검사 (esprima)
 # ---------------------------------------------------------------------------
 
 def _inline_scripts(html: str) -> list[str]:
