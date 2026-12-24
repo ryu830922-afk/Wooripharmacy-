@@ -2249,20 +2249,28 @@
     if (options.welcome !== false) addWelcome();
     updateWakeLock();
   }
-  // 서버가 알려 준 세션 정보·마지막 메시지로 ‘이미 완료·취소된 주문으로 끝난 세션’인지 판단한다.
+  // 이 브라우저에 진행 중 주문 추적 정보(ORDER_KEY)가 저장돼 있는지 — 주문을 실수로 지우지 않기 위한 안전장치.
+  function hasSavedTrackerOrder() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(ORDER_KEY) || "null");
+      return !!(saved && saved.order_id && saved.token);
+    } catch (e) { return false; }
+  }
+  // 서버가 알려 준 세션 정보·메시지로 ‘/chat 을 새로 열었을 때 새 세션으로 초기화해야 하는지’ 판단한다.
+  // 🧹 진행 중인 주문이 없으면 이전 대화(어제 배달료 확인 등)가 남아 있어도 새로 열 때마다 항상 새 세션으로 초기화한다.
   function isFinishedChatSession(data, msgs) {
     if (data && data.session_finished === true) return true;
     // 🧹 완료(completed)뿐 아니라 취소(cancelled · 10분 무응답 자동 취소 포함)된 주문으로 끝난 세션도 새 세션으로 시작한다.
     const latestStatus = String((data && data.latest_order_status) || "");
     if (latestStatus === "completed" || latestStatus === "cancelled") return true;
     if (data && data.latest_order_id) return false; // 진행 중(pending·preparing·delivering·ready_for_pickup) 주문이 있으면 그대로 복원한다
+    // 이 브라우저가 추적 중인 주문이 저장돼 있으면(서버 응답에 아직 주문이 안 보이는 순간 포함) 건드리지 않는다.
+    if (hasSavedTrackerOrder()) return false;
+    // 🧹 주문이 없는 세션 — 이전 대화가 한 건이라도 있으면 새로 열 때마다 새 세션으로 초기화한다.
     const list = Array.isArray(msgs) ? msgs : [];
-    for (let i = list.length - 1; i >= 0; i--) {
-      const m = list[i];
-      if (!m || m.role !== "assistant") continue;
-      return String(m.text || "").indexOf(COMPLETION_THANKS_TEXT) !== -1;
-    }
-    return false;
+    if (list.length > 0) return true;
+    // 직원이 직접 답변 중인 빈 세션도 새 세션으로 넘긴다. 메시지도 주문도 없는 빈 세션은 그대로 둔다(첫 인사 한 번만).
+    return !!(data && data.staff_takeover);
   }
 
   function updateStaffTakeover(flag) {
@@ -2655,7 +2663,8 @@
       const resp = await fetch("/api/chat/session/" + encodeURIComponent(sessionId) + "/messages?after_id=0");
       const data = await resp.json().catch(() => null);
       if (!data || !data.ok) return;
-      // 🧹 다른 기기·탭에서 완료된 주문으로 끝난 세션이면(플래그가 없어도) 이전 기록을 다시 그리지 않고 새 세션으로 시작한다.
+      // 🧹 진행 중 주문이 없으면(완료·취소된 주문, 또는 주문 없는 이전 대화만 남은 세션) 플래그가 없어도 이전 기록을 다시 그리지 않고 새 세션으로 시작한다.
+      //    ?order=...&token=... 링크(skipAutoReset) · 미러 모드(early return) · 진행 중 주문은 그대로 복원한다.
       if (!skipAutoReset && isFinishedChatSession(data, data.messages || [])) {
         resetToFreshSession();
         return;
@@ -8822,7 +8831,8 @@
   applyMenuHintState();
   const orderFromUrl = readOrderFromUrl();
   sessionId = getOrCreateSessionId();
-  // 🧹 배달 완료 뒤 다시 들어온 경우(?order=...&token=... 링크가 아닐 때) — 이전 채팅·트래커·예약·장바구니 잔재를 버리고 새 세션으로 깨끗하게 시작한다.
+  // 🧹 배달 완료·취소 뒤 다시 들어온 경우(?order=...&token=... 링크가 아닐 때) — 이전 채팅·트래커·예약·장바구니 잔재를 버리고 새 세션으로 깨끗하게 시작한다.
+  //    (플래그가 없어도 restoreChatSession 이 서버 세션을 보고 ‘진행 중 주문 없음’이면 새 세션으로 초기화한다.)
   const resetOnLoad = !orderFromUrl && takeResetSessionFlag();
   if (resetOnLoad) resetToFreshSession({ welcome: false });
   loadStatus();
