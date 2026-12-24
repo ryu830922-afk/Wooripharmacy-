@@ -3217,17 +3217,20 @@ async def api_chat(request: Request) -> Response:
             session = await run_in_threadpool(chat_session_store.ensure_session, session_id)
             if session.get("staff_takeover"):
                 # 사장님 직접 답변 모드(AI 일시정지) — Claude AI 를 호출하지 않고 손님 메시지만 저장한다.
-                connect_requested = ai_chat.is_pharmacist_connect_request(last_user)
+                # 2026-12-24 연욱님 요청: "내가 답변한 이후는 AI답변 자동 꺼질 수 있도록" —
+                #   직원 답장 이후(staff_takeover=True)에는 이 세션에서 AI 답변·자동 직원대기 안내를 보내지 않는다.
+                #   다만 손님 새 메시지는 저장하고 needs_staff·unread_by_staff 를 다시 올려
+                #   [👁 손님 화면 보기] 종 알람(🔔)이 다시 켜지게 한다.
                 already_waiting = bool(session.get("needs_staff"))
                 saved = await run_in_threadpool(
                     chat_session_store.append_message,
                     session_id,
                     "user",
                     user_text,
-                    mark_needs_staff=connect_requested,
+                    mark_needs_staff=True,
                 )
-                # 💬 직원 연결 요청이 새로 올라오면 사장님 기기로 잠금화면 푸시
-                if connect_requested and not already_waiting:
+                # 💬 손님 새 메시지 → 사장님 기기로 잠금화면 푸시 (이미 대기 중이면 중복 푸시 없음)
+                if not already_waiting:
                     _notify_admin_new_inquiry(session_id, user_text)
                 return JSONResponse({
                     "ok": True,
@@ -3248,7 +3251,7 @@ async def api_chat(request: Request) -> Response:
                     "session_id": session_id,
                     "user_message_id": saved["id"],
                     "assistant_message_id": None,
-                    "needs_staff": connect_requested,
+                    "needs_staff": True,
                     "server_time": now_iso(),
                 })
             if free_text_goes_to_staff:
@@ -3281,6 +3284,9 @@ async def api_chat(request: Request) -> Response:
                         )
                 # ④ 그 밖의 자유 문의·사진은 세션을 /admin [💬 손님 실시간 채팅]의
                 #    직원 답변 대기(needs_staff)로 올린다.
+                #    약제품·증상 관련 질문이면 기존 안내(📋 전체메뉴보기 포함)를,
+                #    그 밖의 문의(배송·배달·결제·취소·일반 질문 등)는 '잠시만 기다려주세요. 약국 직원이 답변드리겠습니다.'만 보낸다.
+                is_medicine_related = bool(image_base64) or ai_chat.is_medicine_or_symptom_inquiry(last_user)
                 already_waiting = bool(session.get("needs_staff"))
                 saved_user = await run_in_threadpool(
                     chat_session_store.append_message,
@@ -3312,29 +3318,39 @@ async def api_chat(request: Request) -> Response:
                 }
                 if already_waiting:
                     # 이미 직원 답변 대기 중이어도 무응답으로 두지 않는다 —
-                    # 긴 안내문은 반복하지 않고 짧은 접수 안내를 반드시 보내고 저장한다.
+                    # 약제품·증상 문의는 짧은 접수 안내를, 그 밖의 문의는 직원 답변 안내 문구를 보내고 저장한다.
+                    waiting_reply = (
+                        ai_chat.STAFF_WAITING_ACK_MESSAGE
+                        if is_medicine_related
+                        else ai_chat.STAFF_HANDOFF_GENERAL_MESSAGE
+                    )
                     saved_waiting = await run_in_threadpool(
                         chat_session_store.append_message,
                         session_id,
                         "assistant",
-                        ai_chat.STAFF_WAITING_ACK_MESSAGE,
+                        waiting_reply,
                     )
                     base_response.update({
                         "code": "staff_waiting",
-                        "reply": ai_chat.STAFF_WAITING_ACK_MESSAGE,
+                        "reply": waiting_reply,
                         "skip_ai_reply": True,
                         "assistant_message_id": saved_waiting["id"],
                     })
                     return JSONResponse(base_response)
+                guide_reply = (
+                    ai_chat.STAFF_REPLY_OFF_GUIDE_MESSAGE
+                    if is_medicine_related
+                    else ai_chat.STAFF_HANDOFF_GENERAL_MESSAGE
+                )
                 saved_guide = await run_in_threadpool(
                     chat_session_store.append_message,
                     session_id,
                     "assistant",
-                    ai_chat.STAFF_REPLY_OFF_GUIDE_MESSAGE,
+                    guide_reply,
                 )
                 base_response.update({
                     "code": "staff_reply_off",
-                    "reply": ai_chat.STAFF_REPLY_OFF_GUIDE_MESSAGE,
+                    "reply": guide_reply,
                     "skip_ai_reply": False,
                     "assistant_message_id": saved_guide["id"],
                 })
@@ -3355,10 +3371,15 @@ async def api_chat(request: Request) -> Response:
             lookup = await _run_medicine_lookup(last_user)
             if lookup is not None:
                 return JSONResponse(_medicine_lookup_response(lookup))
+        no_session_reply = (
+            ai_chat.STAFF_REPLY_OFF_GUIDE_MESSAGE
+            if (bool(image_base64) or ai_chat.is_medicine_or_symptom_inquiry(last_user))
+            else ai_chat.STAFF_HANDOFF_GENERAL_MESSAGE
+        )
         return JSONResponse({
             "ok": True,
             "code": "staff_reply_off",
-            "reply": ai_chat.STAFF_REPLY_OFF_GUIDE_MESSAGE,
+            "reply": no_session_reply,
             "products": [],
             "shop": None,
             "tools_used": [],

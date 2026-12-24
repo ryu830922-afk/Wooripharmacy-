@@ -352,6 +352,15 @@ GENERAL_INQUIRIES = [
     "두통약 추천해줘",
 ]
 
+# 2026-12-24 연욱님 요청: 약제품·증상 관련 질문이 아닌 자유 문의(배송·배달·입금·취소·인사 등)는
+# 기존 전체메뉴보기 안내 대신 '잠시만 기다려주세요. 약국 직원이 답변드리겠습니다.'로 안내한다.
+MEDICINE_OR_SYMPTOM_IN_GENERAL = {
+    "기침해요",
+    "설사해요",
+    "눈이 건조해요",
+    "두통약 추천해줘",
+}
+
 
 # '감기약 있어요'·'수면제 있나요'는 2026-12-23부터 배달K 실시간 카테고리명 매칭으로 안내한다(아래 ⑪ 참고)
 
@@ -377,7 +386,13 @@ def test_off_general_inquiry_goes_to_staff_not_not_found(client, ai_off_default,
 
     assert data["ok"] is True
     assert data["code"] == "staff_reply_off", f"{text!r} 가 직원 대기 대신 {data.get('code')} 로 처리됨"
-    assert data["reply"] == ai_chat.STAFF_REPLY_OFF_GUIDE_MESSAGE
+    if text in MEDICINE_OR_SYMPTOM_IN_GENERAL:
+        assert data["reply"] == ai_chat.STAFF_REPLY_OFF_GUIDE_MESSAGE
+        assert "전체메뉴보기" in data["reply"]
+    else:
+        assert data["reply"] == ai_chat.STAFF_HANDOFF_GENERAL_MESSAGE
+        assert data["reply"] == "잠시만 기다려주세요. 약국 직원이 답변드리겠습니다."
+        assert "전체메뉴보기" not in data["reply"]
     assert data["needs_staff"] is True
     assert "medicine_lookup" not in data
     assert fake.messages.calls == []
@@ -436,11 +451,14 @@ def test_staff_takeover_still_wins_over_medicine_lookup(client, ai_off_default, 
     assert data["reply"] == ""
     assert data["staff_takeover"] is True
     assert data["skip_ai_reply"] is True
-    assert data["needs_staff"] is False
+    # 2026-12-24 — 직원이 직접 답변하는 중에도 손님 새 메시지는 직원 알림(🔔) 대상으로 다시 올라간다
+    assert data["needs_staff"] is True
     assert fake.messages.calls == []
     assert stub_dk.calls == []
     msgs = client.get(f"/api/chat/session/{sid}/messages", params={"after_id": 0}).json()["messages"]
     assert [(m["role"], m["text"]) for m in msgs] == [("user", "타이레놀 있나요?")]
+    session = server.chat_session_store.get_session(sid)
+    assert session["staff_takeover"] is True and session["needs_staff"] is True and session["unread_by_staff"] == 1
 
 
 def test_switch_on_free_text_uses_ai_not_medicine_lookup(client, ai_off_default, install_fake, stub_dk, logged_in):

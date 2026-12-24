@@ -253,6 +253,86 @@ STAFF_REPLY_OFF_GUIDE_MESSAGE = (
 # 이미 직원 답변을 기다리는 중에 추가 문의가 들어왔을 때 보내는 짧은 안내 (무응답 방지)
 STAFF_WAITING_ACK_MESSAGE = "약국 직원이 확인 후 답변드리겠습니다."
 
+# 🤖→👨‍⚕️ 전역 AI 자동 답변 OFF(기본값)에서 자유 문의가 직원 답변 대기로 넘어갈 때,
+# 약제품·증상 관련 질문이 아니면(배송·배달·결제·취소·일반 질문 등) 보내는 고정 안내.
+# 2026-12-24 연욱님 요청: "약제품, 증상 관련 질문이외에는 잠시만 기다려주세요 약국직원이 답변 드리겠습니다
+# 문구로 안내해줘" — 기존 STAFF_REPLY_OFF_GUIDE_MESSAGE 의 '[📋 전체메뉴보기]' 문구가 어울리지 않는다.
+STAFF_HANDOFF_GENERAL_MESSAGE = "잠시만 기다려주세요. 약국 직원이 답변드리겠습니다."
+
+# 약제품·증상 관련 질문 판별에 쓰는 약·제품 키워드 (띄어쓰기 없는 소문자 기준)
+_MEDICINE_PRODUCT_KEYWORDS = (
+    "제품", "영양제", "비타민", "유산균", "마스크", "밴드", "파스", "연고", "안약", "시럽", "캡슐",
+    "알약", "주사", "조제", "제조", "처방", "복용", "효능", "성분", "재고", "품절", "매진",
+    "키트", "테스트기", "검사기", "체온계", "의약품", "진통제", "해열제", "소염제", "소화제",
+    "제산제", "지사제", "변비약", "멀미약", "수면제", "항생제", "근육이완제", "가글", "트로키",
+    "스프레이", "점안액", "인공눈물", "안연고", "물약", "먹는약", "바르는약",
+    "medicine", "pill", "vitamin", "mask", "ointment", "cream", "syrup", "capsule", "tablet",
+)
+# '약' 글자가 들어가지만 약과 무관한 낱말 — 판별 전에 지운다.
+_MEDICINE_NEUTRAL_WORDS = (
+    "약국", "예약", "계약", "약간", "약속", "요약", "조약", "협약", "약관", "약정",
+)
+# 증상 표현 보강 — is_symptom_or_condition_query 가 단독으로 잡지 못하는 어형
+_MEDICINE_SYMPTOM_EXTRA = (
+    "아파요", "아파서", "아팠", "아프", "아픈", "아픈가", "아플",
+    "쑤셔", "쑤시", "결려", "결림", "간지러", "가려워", "가렵", "가려움",
+    "열이나", "열이있", "열이심", "열감", "발열", "고열", "미열", "오한", "몸살",
+    "두통", "머리아", "머리가아", "목아", "목이아", "목칼칼", "목이칼칼",
+    "기침", "콧물", "코막", "재채기", "가래", "설사", "변비", "복통", "위통", "구토", "토해", "토할",
+    "속쓰", "알레르기", "알러지", "두드러기", "발진", "여드름", "습진", "무좀", "화상", "상처",
+    "다래끼", "결막염", "충혈", "안구건조", "눈건조", "잇몸", "구내염", "혓바늘", "입병",
+    "빈혈", "어지럼", "현기증", "멀미", "숙취", "불면", "수면장애", "피곤", "피로",
+    "생리통", "치통", "근육통", "관절통", "위염", "장염", "방광염", "질염", "요도염",
+)
+
+
+def _looks_like_medicine_name_query(raw: str) -> bool:
+    """'타이레놀 있나요?'처럼 약 이름 유무를 묻는 표현인지 (배달K 오류 폴백에서도 약 문의로 판단).
+
+    medicine_lookup.parse_medicine_query 는 '출발했나요'·'계산할게요' 같은 일반 문의도 파싱하므로
+    상품 문의 표현(has_marker)이나 제형 접미사(dosage_suffix)가 있을 때만 약제품 질문으로 본다.
+    """
+    try:
+        from medicine_lookup import parse_medicine_query  # 순환 import 방지 — 호출 시점에 불러온다
+    except Exception:  # noqa: BLE001
+        return False
+    try:
+        parsed = parse_medicine_query(raw)
+    except Exception:  # noqa: BLE001
+        return False
+    if not parsed:
+        return False
+    return bool(parsed.get("has_marker") or parsed.get("dosage_suffix"))
+
+
+def is_medicine_or_symptom_inquiry(text: Any) -> bool:
+    """손님 자유 문의가 약제품·증상 관련 질문인지 (AI 자동 답변 OFF 직원 대기 안내 문구 분기용).
+
+    - 기존 증상·질환 판별(is_symptom_or_condition_query)과 증상 어형 보강 목록
+    - '약·영양제·연고·키트·재고·조제·처방' 같은 약제품 표현, 약 이름 문의(타이레놀 있나요? 등)
+    - 배송·배달·입금·취소·인사 같은 일반/서비스 문의는 False → STAFF_HANDOFF_GENERAL_MESSAGE 로 안내
+    """
+    raw = str(text or "").strip()
+    if not raw:
+        return False
+    # '계좌이체 했어요'는 '체했(다)'와 글자가 겹쳐 증상 판별에 걸리므로 이체 표현을 빼고 증상 검사를 한다.
+    symptom_text = raw.replace("계좌이체", "계좌").replace("이체", "")
+    if is_symptom_or_condition_query(symptom_text):
+        return True
+    compact = _compact_text(symptom_text)
+    if not compact:
+        return False
+    if any(extra in compact for extra in _MEDICINE_SYMPTOM_EXTRA):
+        return True
+    stripped = compact
+    for neutral in _MEDICINE_NEUTRAL_WORDS:
+        stripped = stripped.replace(neutral, "")
+    if "약" in stripped:
+        return True
+    if any(keyword in compact for keyword in _MEDICINE_PRODUCT_KEYWORDS):
+        return True
+    return _looks_like_medicine_name_query(raw)
+
 
 def is_quick_reply_request(
     payload: Any,
