@@ -18,6 +18,8 @@
          최대 배달료 100,000동 상한 적용: delivery_fee = min(100_000, raw_fee)
        · 무료구역 밖은 상한 없이 거리 공식 그대로.
     4) 빈홈 그랜드파크(Vinhomes Grand Park) 일대 → 주문금액과 관계없이 정액 80,000동 (무료구역 밖)
+    5) Sunrise City · Sunrise Cityview 단지 → 같은 단지 통일 요금(50만동 미만 30,000동 / 50만동 이상 무료).
+       두 건물이 2.5km 무료 반경 안팎으로 갈려 배달료가 달라지던 문제를 막기 위해 2.5km 반경·지정 구역보다 우선한다.
   → 실제 계산은 delivery_fee.py 의 calculate_delivery_fee() 가 한다. (도로거리: OSRM, 실패 시 직선거리*1.4)
 - 최소 주문금액: 배달 주문(delivery)은 100,000동 이상, 포장·방문예약 주문(pickup)은 최소 주문금액 제한 없음
 - 결제: 계좌이체(입금 확인 후 배달 진행) 권장, 만나서 현금결제는 배달시간이 지연될 수 있음 (결제수단은 계좌이체·만나서 현금결제 2종)
@@ -51,6 +53,9 @@ DELIVERY_OVER_STEP_VND = 10_000
 DELIVERY_MAX_FEE_VND = 100_000
 # 빈홈 그랜드파크(Vinhomes Grand Park) 정액 배달료 (무료구역 밖이라 주문금액과 관계없이 80,000동)
 DELIVERY_VINHOMES_GRAND_PARK_FEE_VND = 80_000
+# Sunrise City · Sunrise Cityview 단지 통일 요금 (50만동 미만 30,000동 / 50만동 이상 무료)
+DELIVERY_SUNRISE_COMPLEX_FEE_VND = 30_000
+DELIVERY_SUNRISE_COMPLEX_FREE_MIN_VND = 500_000
 MIN_ORDER_VND = 100_000
 # 🛍️ 포장·방문예약(pickup) 주문은 최소 주문금액 제한이 없다 (0동 = 제한 없음).
 PICKUP_MIN_ORDER_VND = 0
@@ -425,6 +430,9 @@ DELIVERY_FEE_TEXT = (
 DELIVERY_FEE_OVER_RADIUS_TEXT = "도로거리 2.5km 초과 시 기본 30,000동 + 추가 2km당 10,000동"
 DELIVERY_MAX_FEE_TEXT = "지정 무료구역 500,000동 미만 시 최대 100,000동 상한"
 DELIVERY_VINHOMES_GRAND_PARK_TEXT = "빈홈 그랜드파크(Vinhomes Grand Park) 정액 80,000동"
+DELIVERY_SUNRISE_COMPLEX_TEXT = (
+    "Sunrise City · Sunrise Cityview 동일 요금: 50만동 미만 30,000동 / 50만동 이상 무료"
+)
 MIN_ORDER_TEXT = "100,000동 이상"
 PICKUP_MIN_ORDER_TEXT = "제한 없음"
 
@@ -438,6 +446,7 @@ DELIVERY_FEE_POLICY_TEXT = (
     "사장님이 지도에 지정한 무료구역(500,000동 이상 무료배달 지역) 안에서 500,000동 미만이면 "
     "배달료가 최대 100,000동을 넘지 않습니다. 무료구역 밖은 상한 없이 거리 공식 그대로 계산합니다. "
     "빈홈 그랜드파크(Vinhomes Grand Park) 일대는 무료구역 밖으로, 주문금액과 관계없이 정액 80,000동입니다. "
+    "Sunrise City · Sunrise Cityview 단지는 같은 단지 통일 요금으로 50만동 미만 30,000동, 50만동 이상 무료입니다. "
     "손님 주문서에서 주소를 입력하거나 지도에서 위치를 찍으면 배달비가 자동으로 계산됩니다."
 )
 MIN_ORDER_POLICY_TEXT = "최소 주문금액은 배달 주문 100,000동 이상입니다. 포장·방문예약 주문은 최소 주문금액 제한이 없습니다."
@@ -478,6 +487,7 @@ POLICY_NOTE = (
     "그 외(또는 지정 구역이라도 500,000동 미만이고 도로거리 2.5km 초과)는 도로거리 2.5km 초과 시 기본 30,000동 + 추가 2km당 10,000동이 더해집니다. "
     "지정 무료구역(500,000동 이상 무료배달 지역) 안에서 500,000동 미만이면 최대 100,000동 상한이 적용되고(무료구역 밖은 상한 없음), "
     "빈홈 그랜드파크(Vinhomes Grand Park) 일대는 정액 80,000동입니다. "
+    "Sunrise City · Sunrise Cityview 단지는 50만동 미만 30,000동 / 50만동 이상 무료입니다. "
     "최소 주문금액은 배달 주문 100,000동 이상이며, 포장·방문예약 주문은 최소 주문금액 제한이 없습니다. "
     "영업시간은 베트남 시간 기준 월~토 08:00~22:00, 배달 가능 시간은 월~토 08:00~21:40(21:40부터 배달 주문 차단)이며 매주 일요일은 정기휴무(2027년 1월 3일부터)로, 21:40~07:59 및 일요일에는 주문을 접수하지 않습니다. "
     "결제는 계좌이체(입금 확인 후 배달 진행) 또는 만나서 현금결제(배달 시간이 지연될 수 있음) 중 선택할 수 있습니다. "
@@ -512,6 +522,9 @@ def apply_shop_policy(info: dict, now: datetime | None = None, holidays=None) ->
             "delivery_over_step_vnd": DELIVERY_OVER_STEP_VND,
             "delivery_max_fee_vnd": DELIVERY_MAX_FEE_VND,
             "delivery_vinhomes_grand_park_fee_vnd": DELIVERY_VINHOMES_GRAND_PARK_FEE_VND,
+            "delivery_sunrise_complex_fee_vnd": DELIVERY_SUNRISE_COMPLEX_FEE_VND,
+            "delivery_sunrise_complex_free_min_vnd": DELIVERY_SUNRISE_COMPLEX_FREE_MIN_VND,
+            "delivery_sunrise_complex_text": DELIVERY_SUNRISE_COMPLEX_TEXT,
             "delivery_max_fee_text": DELIVERY_MAX_FEE_TEXT,
             "delivery_vinhomes_grand_park_text": DELIVERY_VINHOMES_GRAND_PARK_TEXT,
             "min_order_vnd": MIN_ORDER_VND,
@@ -533,6 +546,9 @@ def apply_shop_policy(info: dict, now: datetime | None = None, holidays=None) ->
         "delivery_over_step_vnd": DELIVERY_OVER_STEP_VND,
         "delivery_max_fee_vnd": DELIVERY_MAX_FEE_VND,
         "delivery_vinhomes_grand_park_fee_vnd": DELIVERY_VINHOMES_GRAND_PARK_FEE_VND,
+        "delivery_sunrise_complex_fee_vnd": DELIVERY_SUNRISE_COMPLEX_FEE_VND,
+        "delivery_sunrise_complex_free_min_vnd": DELIVERY_SUNRISE_COMPLEX_FREE_MIN_VND,
+        "delivery_sunrise_complex_text": DELIVERY_SUNRISE_COMPLEX_TEXT,
         "delivery_max_fee_text": DELIVERY_MAX_FEE_TEXT,
         "delivery_vinhomes_grand_park_text": DELIVERY_VINHOMES_GRAND_PARK_TEXT,
         "delivery_over_radius_text": DELIVERY_FEE_OVER_RADIUS_TEXT,

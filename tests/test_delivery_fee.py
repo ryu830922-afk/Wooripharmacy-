@@ -147,6 +147,14 @@ def test_policy_text_is_new_delivery_policy():
     assert shop_policy.DELIVERY_VINHOMES_GRAND_PARK_FEE_VND == 80_000
     assert shop_policy.DELIVERY_BASE_FEE_VND == 30_000
     assert shop_policy.DELIVERY_FREE_RADIUS_KM == 2.5
+    # Sunrise City · Sunrise Cityview 단지 통일 요금 문구
+    assert "Sunrise City · Sunrise Cityview" in shop_policy.DELIVERY_FEE_POLICY_TEXT
+    assert "Sunrise City · Sunrise Cityview" in shop_policy.POLICY_NOTE
+    assert shop_policy.DELIVERY_SUNRISE_COMPLEX_FEE_VND == 30_000
+    assert shop_policy.DELIVERY_SUNRISE_COMPLEX_FREE_MIN_VND == 500_000
+    assert shop_policy.DELIVERY_SUNRISE_COMPLEX_TEXT == (
+        "Sunrise City · Sunrise Cityview 동일 요금: 50만동 미만 30,000동 / 50만동 이상 무료"
+    )
     assert shop_policy.SHOP_ADDRESS in shop_policy.POLICY_NOTE or "500,000동" in shop_policy.POLICY_NOTE
 
 
@@ -1597,8 +1605,9 @@ def test_delivery_fee_api_geocodes_via_goong_when_key_configured(client, tmp_zon
     assert data["ok"] is True and data["estimated"] is True and data["source"] == "geocode"
     assert data["display_name"] == "Sunrise Cityview, Nguyễn Hữu Thọ, Quận 7"
     assert data["lat"] == 10.7457 and data["lng"] == 106.7014
-    # 통일 공식: 직선 1.92km → 도로 추정 2.69km (2.51~4.5km) → 30,000동, 지정 구역이라 500,000동 미만은 zone_under_min
-    assert data["rule"] == "zone_under_min" and data["delivery_fee_vnd"] == 30_000
+    # 통일 공식: 직선 1.92km → 도로 추정 2.69km (2.51~4.5km) → 30,000동. 이 좌표는 Sunrise Cityview 단지라 단지 통일 요금
+    assert data["rule"] == "sunrise_complex_zone" and data["delivery_fee_vnd"] == 30_000
+    assert data["sunrise_complex_zone"] is True
     assert data["in_free_radius"] is False
 
 
@@ -2147,14 +2156,16 @@ def test_check_delivery_fee_tool_returns_summary_and_fees(client, tmp_zones, mon
 
 
 # ---------------------------------------------------------------------------
-# 12. 구역별 예외 요금 없음 — 예전 Sunrise City / Sunrise Cityview · Midtown · Sunrise Riverside 도
-#     단일 공식(2.5km 이내 무료 · 2.5km 초과 기본 30,000동 + 추가 2km당 10,000동)으로 계산된다.
+# 12. 구역별 예외 요금 없음 — 예전 Sunrise City / Sunrise Cityview · Midtown · Sunrise Riverside 의
+#     구역별 예외 요금은 폐지되고 단일 공식(2.5km 이내 무료 · 2.5km 초과 기본 30,000동 + 추가 2km당 10,000동)으로
+#     계산된다. 단, Sunrise City · Sunrise Cityview 는 같은 단지 통일 요금(50만동 미만 30,000동 / 50만동 이상 무료)을 쓴다.
 # ---------------------------------------------------------------------------
 
 SUNRISE_CITYVIEW = (10.7457, 106.7014)
 SUNRISE_CITY = (10.7393, 106.7001)
 MIDTOWN = (10.7248, 106.7285)
 SUNRISE_RIVERSIDE = (10.6975, 106.7060)
+SUNRISE_COMPLEX_TEXT = "Sunrise City · Sunrise Cityview 동일 요금: 50만동 미만 30,000동 / 50만동 이상 무료"
 
 
 def test_special_zones_are_removed_and_always_none():
@@ -2171,7 +2182,7 @@ def test_special_zones_are_removed_and_always_none():
         assert rule not in ("sunrise_city_zone", "midtown_zone", "sunrise_riverside_zone"), rule
 
 
-@pytest.mark.parametrize("lat, lng", [SUNRISE_CITYVIEW, SUNRISE_CITY, MIDTOWN, SUNRISE_RIVERSIDE])
+@pytest.mark.parametrize("lat, lng", [MIDTOWN, SUNRISE_RIVERSIDE])
 def test_former_special_zone_within_2_5km_is_free(lat, lng):
     zones = delivery_fee.default_zones()
     # 도로거리 2.0km(2.5km 이내) → 금액과 관계없이 무료, in_free_radius=True
@@ -2187,8 +2198,6 @@ def test_former_special_zone_within_2_5km_is_free(lat, lng):
 @pytest.mark.parametrize(
     "lat, lng, distance_km, expected_fee, expected_steps",
     [
-        (SUNRISE_CITYVIEW[0], SUNRISE_CITYVIEW[1], 2.689, 30_000, 1),    # 직선 1.92km → 도로 추정 2.69km
-        (SUNRISE_CITY[0], SUNRISE_CITY[1], 1.879, 0, 0),                 # 직선 1.34km → 도로 추정 1.88km (2.5km 이내)
         (MIDTOWN[0], MIDTOWN[1], 3.359, 30_000, 1),                      # 직선 2.40km → 도로 추정 3.36km
         (SUNRISE_RIVERSIDE[0], SUNRISE_RIVERSIDE[1], 4.958, 40_000, 2),  # 직선 3.54km → 도로 추정 4.96km
     ],
@@ -2221,26 +2230,6 @@ def test_former_special_zones_follow_unified_formula(lat, lng, distance_km, expe
 def test_former_special_zones_api_uses_single_formula(client, tmp_zones):
     assert tmp_zones.meta()["is_default"] is True
 
-    # Sunrise Cityview: 도로 추정 2.69km → 30,000동 (예전 특수 구역 요금과 같은 금액이지만 단일 공식 결과)
-    sv_small = client.post(
-        "/api/delivery-fee", json={"lat": SUNRISE_CITYVIEW[0], "lng": SUNRISE_CITYVIEW[1], "subtotal_vnd": 300000}
-    ).json()
-    assert sv_small["ok"] is True and sv_small["estimated"] is True
-    assert sv_small["in_free_radius"] is False and sv_small["rule"] == "zone_under_min"
-    assert sv_small["delivery_fee_vnd"] == expected_fee_for_km(sv_small["distance_km"]) == 30_000
-    assert "500,000동 미만" in sv_small["reason"] and "배달비 30,000동" in sv_small["reason"]
-    sv_big = client.post(
-        "/api/delivery-fee", json={"lat": SUNRISE_CITYVIEW[0], "lng": SUNRISE_CITYVIEW[1], "subtotal_vnd": 500000}
-    ).json()
-    assert sv_big["delivery_fee_vnd"] == 0 and sv_big["rule"] == "free_zone" and sv_big["zone_free_applied"] is True
-
-    # Sunrise City: 도로 추정 1.88km → 2.5km 이내 무료
-    sc = client.post(
-        "/api/delivery-fee", json={"lat": SUNRISE_CITY[0], "lng": SUNRISE_CITY[1], "subtotal_vnd": 300000}
-    ).json()
-    assert sc["in_free_radius"] is True and sc["rule"] == "free_radius" and sc["delivery_fee_vnd"] == 0
-    assert "(2.5km 이내)" in sc["summary_message"]
-
     # Midtown: 도로 추정 3.36km → 30,000동
     mt_small = client.post(
         "/api/delivery-fee", json={"lat": MIDTOWN[0], "lng": MIDTOWN[1], "subtotal_vnd": 300000}
@@ -2252,24 +2241,18 @@ def test_former_special_zones_api_uses_single_formula(client, tmp_zones):
     ).json()
     assert mt_big["delivery_fee_vnd"] == 0 and mt_big["rule"] == "free_zone"
 
-    # Sunrise Riverside: 도로 추정 4.96km (4.51~6.5km) → 40,000동 (예전 25,000동 특수 요금 폐지)
+    # Sunrise Riverside: 도로 추정 4.96km (4.51~6.5km) → 40,000동 (예전 25,000동 특수 요금 폐지, 단지 통일 대상 아님)
     sr_small = client.post(
         "/api/delivery-fee", json={"lat": SUNRISE_RIVERSIDE[0], "lng": SUNRISE_RIVERSIDE[1], "subtotal_vnd": 300000}
     ).json()
     assert sr_small["rule"] == "zone_under_min" and sr_small["delivery_fee_vnd"] == 40_000
+    assert sr_small["sunrise_complex_zone"] is False
     assert "배달비 40,000동" in sr_small["reason"]
     sr_big = client.post(
         "/api/delivery-fee", json={"lat": SUNRISE_RIVERSIDE[0], "lng": SUNRISE_RIVERSIDE[1], "subtotal_vnd": 500000}
     ).json()
     assert sr_big["delivery_fee_vnd"] == 0 and sr_big["rule"] == "free_zone"
 
-    # 주소("Sunrise Cityview Block A 1205") → 내장 사전 좌표(10.7457, 106.7014) → 같은 단일 공식
-    by_addr = client.post(
-        "/api/delivery-fee", json={"address": "Sunrise Cityview Block A 1205", "subtotal_vnd": 300000}
-    ).json()
-    assert by_addr["ok"] is True and by_addr["estimated"] is True
-    assert by_addr["rule"] == "zone_under_min" and by_addr["in_free_radius"] is False
-    assert by_addr["delivery_fee_vnd"] == 30_000
     # 주소("Sunrise Riverside Block A") → 내장 사전 좌표(10.6975, 106.7060) → 40,000동
     sr_addr = client.post(
         "/api/delivery-fee", json={"address": "Sunrise Riverside Block A 1205", "subtotal_vnd": 300000}
@@ -2277,6 +2260,176 @@ def test_former_special_zones_api_uses_single_formula(client, tmp_zones):
     assert sr_addr["ok"] is True and sr_addr["estimated"] is True
     assert sr_addr["rule"] == "zone_under_min" and sr_addr["in_free_radius"] is False
     assert sr_addr["delivery_fee_vnd"] == 40_000
+
+
+# ---------------------------------------------------------------------------
+# 12-1. Sunrise City · Sunrise Cityview 단지 통일 요금
+#     — 같은 단지인데 건물 좌표가 2.5km 무료 반경 안팎으로 갈려 배달료가 달라지던 문제.
+#     — 두 건물 모두: 500,000동 미만 30,000동 / 500,000동 이상 무료 (rule="sunrise_complex_zone").
+#     — 건물 좌표는 그대로 두어 자동완성·거리·기사님 지도 길찾기는 실제 건물을 가리킨다.
+# ---------------------------------------------------------------------------
+
+def test_sunrise_complex_constants_and_landmark_coords_unchanged():
+    assert delivery_fee.SUNRISE_COMPLEX_NAME == "Sunrise City · Sunrise Cityview"
+    assert delivery_fee.SUNRISE_COMPLEX_FEE_VND == 30_000
+    assert delivery_fee.SUNRISE_COMPLEX_FREE_MIN_SUBTOTAL_VND == 500_000
+    assert delivery_fee.SUNRISE_COMPLEX_TEXT == SUNRISE_COMPLEX_TEXT
+    assert delivery_fee.SUNRISE_COMPLEX_RADIUS_KM == 0.25
+    assert tuple(delivery_fee.SUNRISE_COMPLEX_CENTERS) == (SUNRISE_CITY, SUNRISE_CITYVIEW)
+    # 건물 좌표는 실제 건물 위치 그대로
+    assert delivery_fee.HCMC_LANDMARK_COORDS["sunrise city"][:2] == SUNRISE_CITY
+    assert delivery_fee.HCMC_LANDMARK_COORDS["선라이즈 시티"][:2] == SUNRISE_CITY
+    assert delivery_fee.HCMC_LANDMARK_COORDS["sunrise cityview"][:2] == SUNRISE_CITYVIEW
+    assert delivery_fee.HCMC_LANDMARK_COORDS["선라이즈 시티뷰"][:2] == SUNRISE_CITYVIEW
+    # 가까운 다른 건물 Lotte Mart(약 0.29km)는 단지 반경(0.25km) 밖
+    assert delivery_fee.haversine_km(*SUNRISE_CITY, 10.7412, 106.7019) > delivery_fee.SUNRISE_COMPLEX_RADIUS_KM
+
+
+def test_in_sunrise_complex_zone_by_coords():
+    assert delivery_fee.in_sunrise_complex_zone(*SUNRISE_CITY) is True
+    assert delivery_fee.in_sunrise_complex_zone(*SUNRISE_CITYVIEW) is True
+    # 건물 중심에서 반경 안쪽(핀·지오코딩 오차)도 같은 단지 — 약 0.17km 북쪽
+    assert delivery_fee.in_sunrise_complex_zone(SUNRISE_CITY[0] + 0.0015, SUNRISE_CITY[1]) is True
+    # 반경 밖: Lotte Mart(약 0.29km)·Midtown·약국
+    assert delivery_fee.in_sunrise_complex_zone(10.7412, 106.7019) is False
+    assert delivery_fee.in_sunrise_complex_zone(*MIDTOWN) is False
+    assert delivery_fee.in_sunrise_complex_zone(SHOP_LAT, SHOP_LNG) is False
+    for bad in (("abc", 106.7), (None, 106.7), (float("nan"), 106.7), (10.7, "x")):
+        assert delivery_fee.in_sunrise_complex_zone(*bad) is False  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("lat, lng", [SUNRISE_CITY, SUNRISE_CITYVIEW])
+@pytest.mark.parametrize(
+    "subtotal, expected_fee, free_applied",
+    [
+        (0, 30_000, False),
+        (120_000, 30_000, False),
+        (300_000, 30_000, False),
+        (499_999, 30_000, False),
+        (500_000, 0, True),
+        (900_000, 0, True),
+    ],
+)
+def test_sunrise_complex_unified_fee_by_coords(lat, lng, subtotal, expected_fee, free_applied):
+    zones = delivery_fee.default_zones()
+    res = delivery_fee.calculate_delivery_fee(lat, lng, subtotal, zones)
+    assert res["rule"] == "sunrise_complex_zone"
+    assert res["sunrise_complex_zone"] is True
+    assert res["delivery_fee_vnd"] == expected_fee
+    assert res["fee_under_500k_vnd"] == 30_000 and res["fee_over_500k_vnd"] == 0
+    assert res["sunrise_complex_fee_applied"] is (expected_fee > 0)
+    assert res["sunrise_complex_free_applied"] is free_applied
+    assert res["zone_free_applied"] is False
+    assert res["in_free_radius"] is False  # Sunrise City(1.88km)처럼 2.5km 이내여도 단지 통일 요금이 우선
+    assert res["steps"] == 0 and res["max_fee_applied"] is False
+    assert res["sunrise_complex_fee_vnd"] == 30_000
+    assert res["sunrise_complex_free_min_subtotal_vnd"] == 500_000
+    assert res["sunrise_complex_text"] == SUNRISE_COMPLEX_TEXT
+    assert SUNRISE_COMPLEX_TEXT in res["summary_message"]
+    assert SUNRISE_COMPLEX_TEXT in res["reason"]
+    assert f"배달비 {expected_fee:,}동" in res["reason"]
+
+
+@pytest.mark.parametrize("lat, lng", [SUNRISE_CITY, SUNRISE_CITYVIEW])
+def test_sunrise_complex_unified_fee_independent_of_zone_and_distance(lat, lng):
+    # 지정 구역이 비어 있어도(구역 없음)·기본 구역이어도 같은 단지 통일 요금
+    for zones in ([], delivery_fee.default_zones()):
+        small = delivery_fee.calculate_delivery_fee(lat, lng, 300_000, zones, distance_km=1.0, distance_source="osrm")
+        big = delivery_fee.calculate_delivery_fee(lat, lng, 500_000, zones, distance_km=1.0, distance_source="osrm")
+        assert small["delivery_fee_vnd"] == 30_000 and small["rule"] == "sunrise_complex_zone"
+        assert big["delivery_fee_vnd"] == 0 and big["rule"] == "sunrise_complex_zone"
+    # 도로거리가 5km 로 나와도 단지 통일 요금은 그대로 30,000동(거리 단계 없음)
+    far_calc = delivery_fee.calculate_delivery_fee(lat, lng, 300_000, [], distance_km=5.0, distance_source="osrm")
+    assert far_calc["delivery_fee_vnd"] == 30_000 and far_calc["steps"] == 0
+
+
+@pytest.mark.parametrize(
+    "address, expected_lat, expected_lng",
+    [
+        ("Sunrise City", 10.7393, 106.7001),
+        ("선라이즈 시티", 10.7393, 106.7001),
+        ("Sunrise City Block W1 1205", 10.7393, 106.7001),
+        ("선라이즈 시티 W1동 1205호", 10.7393, 106.7001),
+        ("Sunrise Cityview", 10.7457, 106.7014),
+        ("Sunrise City View", 10.7457, 106.7014),
+        ("선라이즈 시티뷰", 10.7457, 106.7014),
+        ("sunrise city view", 10.7457, 106.7014),
+        ("Sunrise Cityview Block A 1205", 10.7457, 106.7014),
+        ("선라이즈 시티뷰 A동 1205호", 10.7457, 106.7014),
+    ],
+)
+def test_sunrise_city_and_cityview_addresses_match_same_complex(address, expected_lat, expected_lng):
+    landmark = delivery_fee.match_landmark(address)
+    assert landmark is not None and landmark["source"] == "landmark"
+    assert (landmark["lat"], landmark["lng"]) == (expected_lat, expected_lng)
+    assert delivery_fee.in_sunrise_complex_zone(landmark["lat"], landmark["lng"]) is True
+    zones = delivery_fee.default_zones()
+    small = delivery_fee.calculate_delivery_fee(landmark["lat"], landmark["lng"], 300_000, zones)
+    big = delivery_fee.calculate_delivery_fee(landmark["lat"], landmark["lng"], 500_000, zones)
+    assert small["delivery_fee_vnd"] == 30_000 and small["rule"] == "sunrise_complex_zone"
+    assert big["delivery_fee_vnd"] == 0 and big["rule"] == "sunrise_complex_zone"
+
+
+def test_sunrise_complex_api_by_coords_and_address(client, tmp_zones):
+    assert tmp_zones.meta()["is_default"] is True
+
+    for lat, lng in (SUNRISE_CITY, SUNRISE_CITYVIEW):
+        small = client.post(
+            "/api/delivery-fee", json={"lat": lat, "lng": lng, "subtotal_vnd": 300000}
+        ).json()
+        assert small["ok"] is True and small["estimated"] is True
+        assert small["rule"] == "sunrise_complex_zone"
+        assert small["delivery_fee_vnd"] == 30_000 == small["fee_under_500k_vnd"]
+        assert small["fee_over_500k_vnd"] == 0
+        assert small["sunrise_complex_zone"] is True
+        assert small["sunrise_complex_fee_applied"] is True and small["sunrise_complex_free_applied"] is False
+        assert small["sunrise_complex_fee_vnd"] == 30_000
+        assert small["sunrise_complex_free_min_subtotal_vnd"] == 500_000
+        assert small["sunrise_complex_text"] == SUNRISE_COMPLEX_TEXT
+        assert SUNRISE_COMPLEX_TEXT in small["reason"] and SUNRISE_COMPLEX_TEXT in small["summary_message"]
+        assert "배달비 30,000동" in small["reason"]
+        assert small["in_free_radius"] is False
+
+        big = client.post(
+            "/api/delivery-fee", json={"lat": lat, "lng": lng, "subtotal_vnd": 500000}
+        ).json()
+        assert big["rule"] == "sunrise_complex_zone"
+        assert big["delivery_fee_vnd"] == 0 and big["fee_under_500k_vnd"] == 30_000 and big["fee_over_500k_vnd"] == 0
+        assert big["sunrise_complex_zone"] is True
+        assert big["sunrise_complex_free_applied"] is True and big["sunrise_complex_fee_applied"] is False
+        assert SUNRISE_COMPLEX_TEXT in big["summary_message"] and "50만동 이상" in big["summary_message"]
+
+    # 주소(한글 별칭·동/호수 포함)로도 같은 단지 통일 요금 — 두 건물이어도 같은 금액
+    for address in (
+        "Sunrise City", "선라이즈 시티", "Sunrise City Block W1 1205", "선라이즈 시티 W1동 1205호",
+        "Sunrise Cityview", "Sunrise City View", "선라이즈 시티뷰", "sunrise city view", "Sunrise Cityview Block A 1205",
+    ):
+        small = client.post("/api/delivery-fee", json={"address": address, "subtotal_vnd": 300000}).json()
+        big = client.post("/api/delivery-fee", json={"address": address, "subtotal_vnd": 500000}).json()
+        assert small["ok"] is True and small["estimated"] is True and small["source"] == "geocode", address
+        assert small["rule"] == "sunrise_complex_zone" and small["delivery_fee_vnd"] == 30_000, address
+        assert SUNRISE_COMPLEX_TEXT in small["reason"], address
+        assert big["rule"] == "sunrise_complex_zone" and big["delivery_fee_vnd"] == 0, address
+
+
+def test_order_at_sunrise_complex_uses_unified_fee(client, tmp_store, tmp_zones):
+    # Sunrise City(도로 추정 1.88km, 2.5km 이내) 120,000동 주문 → 단지 통일 요금 30,000동
+    small = client.post("/api/orders", json=_order_payload(
+        delivery_lat=SUNRISE_CITY[0], delivery_lng=SUNRISE_CITY[1],
+    )).json()["order"]
+    assert small["delivery_fee_vnd"] == 30_000 and small["total_vnd"] == 150_000
+    assert small["delivery_distance_km"] == pytest.approx(1.879, abs=0.01)
+    assert SUNRISE_COMPLEX_TEXT in small["delivery_fee_reason"]
+    assert small["delivery_fee_reason"].endswith("배달비 30,000동")
+
+    # Sunrise Cityview 510,000동 주문 → 단지 통일 요금 50만동 이상 무료
+    big = client.post("/api/orders", json=_order_payload(
+        delivery_lat=SUNRISE_CITYVIEW[0], delivery_lng=SUNRISE_CITYVIEW[1],
+        items=[{"id": "101", "name": "타이레놀 500mg", "price_vnd": 15000, "qty": 34}],
+    )).json()["order"]
+    assert big["subtotal_vnd"] == 510_000
+    assert big["delivery_fee_vnd"] == 0 and big["total_vnd"] == 510_000
+    assert big["delivery_fee_reason"] == "도로거리 약 2.69km · " + SUNRISE_COMPLEX_TEXT + " → 배달비 0동"
 
 
 def test_phu_my_hung_and_happy_valley_are_free_within_2_5km():

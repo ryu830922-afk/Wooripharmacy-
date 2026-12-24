@@ -1601,6 +1601,12 @@ def _delivery_fee_calc_payload(
         "vinhomes_grand_park_zone": calc["vinhomes_grand_park_zone"],
         "vinhomes_grand_park_fee_applied": calc["vinhomes_grand_park_fee_applied"],
         "vinhomes_grand_park_fee_vnd": calc["vinhomes_grand_park_fee_vnd"],
+        "sunrise_complex_zone": calc["sunrise_complex_zone"],
+        "sunrise_complex_fee_applied": calc["sunrise_complex_fee_applied"],
+        "sunrise_complex_free_applied": calc["sunrise_complex_free_applied"],
+        "sunrise_complex_fee_vnd": calc["sunrise_complex_fee_vnd"],
+        "sunrise_complex_free_min_subtotal_vnd": calc["sunrise_complex_free_min_subtotal_vnd"],
+        "sunrise_complex_text": calc["sunrise_complex_text"],
         "max_delivery_fee_vnd": calc["max_delivery_fee_vnd"],
         "max_fee_applied": calc["max_fee_applied"],
         "rule": calc["rule"],
@@ -1672,6 +1678,12 @@ def check_delivery_fee(
             "vinhomes_grand_park_zone": False,
             "vinhomes_grand_park_fee_applied": False,
             "vinhomes_grand_park_fee_vnd": delivery_fee.VINHOMES_GRAND_PARK_FEE_VND,
+            "sunrise_complex_zone": False,
+            "sunrise_complex_fee_applied": False,
+            "sunrise_complex_free_applied": False,
+            "sunrise_complex_fee_vnd": delivery_fee.SUNRISE_COMPLEX_FEE_VND,
+            "sunrise_complex_free_min_subtotal_vnd": delivery_fee.SUNRISE_COMPLEX_FREE_MIN_SUBTOTAL_VND,
+            "sunrise_complex_text": delivery_fee.SUNRISE_COMPLEX_TEXT,
             "max_delivery_fee_vnd": delivery_fee.MAX_DELIVERY_FEE_VND,
             "max_fee_applied": False,
             "zone_name": "",
@@ -1934,6 +1946,9 @@ def _delivery_zones_payload() -> dict:
             "over_radius_step_vnd": delivery_fee.STEP_FEE_VND,
             "max_delivery_fee_vnd": delivery_fee.MAX_DELIVERY_FEE_VND,
             "vinhomes_grand_park_fee_vnd": delivery_fee.VINHOMES_GRAND_PARK_FEE_VND,
+            "sunrise_complex_fee_vnd": delivery_fee.SUNRISE_COMPLEX_FEE_VND,
+            "sunrise_complex_free_min_subtotal_vnd": delivery_fee.SUNRISE_COMPLEX_FREE_MIN_SUBTOTAL_VND,
+            "sunrise_complex_text": delivery_fee.SUNRISE_COMPLEX_TEXT,
             "road_distance_factor": delivery_fee.ROAD_DISTANCE_FACTOR,
             "text": shop_policy.DELIVERY_FEE_TEXT,
         },
@@ -2919,6 +2934,12 @@ async def api_delivery_fee(request: Request) -> Response:
             "vinhomes_grand_park_zone": False,
             "vinhomes_grand_park_fee_applied": False,
             "vinhomes_grand_park_fee_vnd": delivery_fee.VINHOMES_GRAND_PARK_FEE_VND,
+            "sunrise_complex_zone": False,
+            "sunrise_complex_fee_applied": False,
+            "sunrise_complex_free_applied": False,
+            "sunrise_complex_fee_vnd": delivery_fee.SUNRISE_COMPLEX_FEE_VND,
+            "sunrise_complex_free_min_subtotal_vnd": delivery_fee.SUNRISE_COMPLEX_FREE_MIN_SUBTOTAL_VND,
+            "sunrise_complex_text": delivery_fee.SUNRISE_COMPLEX_TEXT,
             "max_delivery_fee_vnd": delivery_fee.MAX_DELIVERY_FEE_VND,
             "max_fee_applied": False,
             "zone_name": "",
@@ -4149,7 +4170,11 @@ async def api_add_order_items(request: Request) -> Response:
             )
             new_fee = int(calc["delivery_fee_vnd"])
             free_delivery_applied = bool(
-                new_fee == 0 and (calc.get("zone_free_applied") or calc.get("in_free_radius"))
+                new_fee == 0 and (
+                    calc.get("zone_free_applied")
+                    or calc.get("in_free_radius")
+                    or calc.get("sunrise_complex_free_applied")
+                )
             )
             delivery_info = {"reason": calc["reason"], "distance_km": calc["distance_km"]}
             delivery_fee_note = calc["reason"]

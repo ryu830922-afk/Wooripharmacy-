@@ -17,6 +17,11 @@
        · 무료구역 밖에서는 상한을 두지 않고 거리 공식 그대로 계산한다.
     4) 빈홈 그랜드파크(Vinhomes Grand Park) 일대 → 주문금액과 관계없이 정액 80,000동 (구역 밖)
        rule = "vinhomes_grand_park_zone"
+    5) Sunrise City · Sunrise Cityview 단지(두 건물 좌표 각각 반경 0.25km) → 같은 단지 동일 요금
+       500,000동 미만 30,000동 / 500,000동 이상 무료 (2.5km 무료 반경·지정 구역보다 우선)
+       rule = "sunrise_complex_zone"
+       — 두 건물이 2.5km 무료 반경 안팎으로 갈려 같은 단지인데 배달료가 달라지던 문제를 막는다.
+         건물 좌표는 그대로 두어 자동완성·거리 표시·기사님 지도 길찾기는 실제 건물을 가리킨다.
   · 그 외 구역별 예외 요금은 없습니다.
 
 도로 주행거리
@@ -321,6 +326,25 @@ HCMC_LANDMARK_COORDS: dict[str, tuple[float, float, str]] = {
     "phu my hung": (10.7293, 106.7070, "Phú Mỹ Hưng, Tân Phong, Quận 7"),
     "푸미흥": (10.7293, 106.7070, "Phú Mỹ Hưng, Tân Phong, Quận 7"),
 }
+
+# Sunrise City · Sunrise Cityview 단지 통일 요금 — 같은 단지인데 건물 위치에 따라 배달료가 달랐다.
+#   Sunrise City(10.7393, 106.7001)  → 도로거리 약 1.88km (2.5km 이내 → 0동)
+#   Sunrise Cityview(10.7457, 106.7014) → 도로거리 약 2.69km (2.5km 초과 → 30,000동, 50만동 이상 무료)
+# 단지 안이면 두 건물 모두 같은 요금: 500,000동 미만 30,000동 / 500,000동 이상 무료 (rule="sunrise_complex_zone").
+# 건물 좌표(HCMC_LANDMARK_COORDS)는 바꾸지 않아 자동완성·거리·기사님 구글지도 길찾기가 실제 건물을 가리킨다.
+SUNRISE_COMPLEX_NAME = "Sunrise City · Sunrise Cityview"
+SUNRISE_COMPLEX_FEE_VND = 30_000
+SUNRISE_COMPLEX_FREE_MIN_SUBTOTAL_VND = 500_000
+SUNRISE_COMPLEX_TEXT = (
+    "Sunrise City · Sunrise Cityview 동일 요금: 50만동 미만 30,000동 / 50만동 이상 무료"
+)
+# 두 건물 좌표 각각 이 반경(km) 안이면 같은 단지로 본다. (가장 가까운 다른 건물 Lotte Mart 는 0.29km 밖)
+SUNRISE_COMPLEX_RADIUS_KM = 0.25
+SUNRISE_COMPLEX_CENTERS: tuple[tuple[float, float], ...] = (
+    HCMC_LANDMARK_COORDS["sunrise city"][:2],
+    HCMC_LANDMARK_COORDS["sunrise cityview"][:2],
+)
+
 # 단독 검색일 때만 쓰는 광역 지명 키 (예: '푸미흥', 'Phú Mỹ Hưng')
 LANDMARK_STANDALONE_ONLY_KEYS = {"phu my hung", "푸미흥"}
 # 단독 검색 판정에서 함께 지워 볼 광역 한정어 (도시·군·나라 이름)
@@ -1092,6 +1116,20 @@ def in_vinhomes_grand_park_zone(lat: float, lng: float) -> bool:
     )
 
 
+def in_sunrise_complex_zone(lat: Any, lng: Any) -> bool:
+    """Sunrise City · Sunrise Cityview 단지 여부 — 두 건물 좌표에서 각각 SUNRISE_COMPLEX_RADIUS_KM 이내면 True."""
+    try:
+        lat_f, lng_f = float(lat), float(lng)
+    except (TypeError, ValueError):
+        return False
+    if not (math.isfinite(lat_f) and math.isfinite(lng_f)):
+        return False
+    return any(
+        haversine_km(center_lat, center_lng, lat_f, lng_f) <= SUNRISE_COMPLEX_RADIUS_KM + RADIUS_EPS_KM
+        for center_lat, center_lng in SUNRISE_COMPLEX_CENTERS
+    )
+
+
 def calculate_delivery_fee(
     lat: float,
     lng: float,
@@ -1111,8 +1149,13 @@ def calculate_delivery_fee(
     반환(dict):
         distance_km, straight_distance_km, distance_source, in_free_radius, in_zone, zone_id, zone_name,
         zone_free_applied, vinhomes_grand_park_zone, vinhomes_grand_park_fee_applied, vinhomes_grand_park_fee_vnd,
+        sunrise_complex_zone, sunrise_complex_fee_applied, sunrise_complex_free_applied,
+        sunrise_complex_fee_vnd, sunrise_complex_free_min_subtotal_vnd, sunrise_complex_text,
         max_delivery_fee_vnd, max_fee_applied, subtotal_vnd, zone_min_order_vnd, steps(2km 초과 칸 수), base_fee_vnd,
         delivery_fee_vnd, rule, reason
+
+    Sunrise City · Sunrise Cityview 단지 안이면 2.5km 무료 반경·지정 구역보다 먼저 단지 통일 요금을 적용한다:
+    500,000동 미만 30,000동 / 500,000동 이상 무료 (rule="sunrise_complex_zone"). 이때 in_free_radius 는 False다.
     """
     coords = parse_coords(lat, lng)
     if coords is None:
@@ -1154,6 +1197,11 @@ def calculate_delivery_fee(
     road_based = source in ("osrm", "estimated_road", "road")
     where = f"도로거리 약 {km_text}km" if road_based else f"약국에서 약 {km_text}km"
     in_free_radius = dist <= FREE_RADIUS_KM + RADIUS_EPS_KM
+    # Sunrise City · Sunrise Cityview 단지 — 두 건물이 2.5km 무료 반경 안팎으로 갈려 같은 단지인데
+    # 배달료가 달라지던 문제를 막는다. 단지 안이면 반경·지정 구역보다 먼저 통일 요금을 적용한다.
+    sunrise_zone = in_sunrise_complex_zone(lat_f, lng_f)
+    if sunrise_zone:
+        in_free_radius = False  # 2.5km 이내여도 단지 통일 요금(50만동 미만 30,000동)을 따른다
 
     zone = find_zone(lat_f, lng_f, zones or [])
     in_zone = zone is not None
@@ -1162,8 +1210,10 @@ def calculate_delivery_fee(
     zone_min = _zone_min_order(zone) if in_zone else ZONE_FREE_MIN_SUBTOTAL_VND
     zone_free = bool(in_zone and subtotal >= zone_min)
     # 빈홈 그랜드파크(Vinhomes Grand Park) 일대 — 주문금액과 관계없이 정액 80,000동
-    vgp_zone = (not in_free_radius) and in_vinhomes_grand_park_zone(lat_f, lng_f)
+    vgp_zone = (not in_free_radius) and (not sunrise_zone) and in_vinhomes_grand_park_zone(lat_f, lng_f)
     vgp_fee_applied = bool(vgp_zone and not zone_free)
+    sunrise_free_applied = bool(sunrise_zone and subtotal >= SUNRISE_COMPLEX_FREE_MIN_SUBTOTAL_VND)
+    sunrise_fee_applied = bool(sunrise_zone and not sunrise_free_applied)
 
     radius_text = _km_text(FREE_RADIUS_KM)
     over_text = f"{radius_text}km 초과(기본 {BASE_FEE_VND:,}동 + 추가 {int(STEP_KM)}km당 {STEP_FEE_VND:,}동)"
@@ -1183,6 +1233,10 @@ def calculate_delivery_fee(
     if in_free_radius:
         fee_under_500k = 0
         fee_over_500k = 0
+    elif sunrise_zone:
+        # Sunrise City · Sunrise Cityview — 단지 통일 요금: 50만동 미만 30,000동 / 50만동 이상 무료
+        fee_under_500k = SUNRISE_COMPLEX_FEE_VND
+        fee_over_500k = 0
     elif vgp_fee_applied:
         # 빈홈 그랜드파크 — 무료구역 밖이므로 50만동 이상이어도 정액 80,000동
         fee_under_500k = VINHOMES_GRAND_PARK_FEE_VND
@@ -1196,6 +1250,17 @@ def calculate_delivery_fee(
     km1 = f"{dist:.1f}"
     if in_free_radius:
         summary = f"현재 주소는 도로거리 약 {km1}km({radius_text}km 이내)로 주문금액과 무관하게 배달비 무료입니다."
+    elif sunrise_zone:
+        if sunrise_free_applied:
+            now_text = "지금은 50만동 이상이라 배달비가 무료(0동)입니다."
+        else:
+            now_text = (
+                f"지금은 50만동 미만({subtotal:,}동)이라 배달료 {SUNRISE_COMPLEX_FEE_VND:,}동이 청구됩니다."
+            )
+        summary = (
+            f"현재 주소는 {SUNRISE_COMPLEX_NAME} 단지(도로거리 약 {km1}km)입니다. "
+            f"{SUNRISE_COMPLEX_TEXT}. {now_text}"
+        )
     elif vgp_fee_applied:
         summary = (
             f"현재 주소는 빈홈 그랜드파크(Vinhomes Grand Park) 일대(도로거리 약 {km1}km)로, "
@@ -1220,6 +1285,11 @@ def calculate_delivery_fee(
         rule = "free_radius"
         zone_free_applied = False
         reason = f"{where} · {radius_text}km 이내 무료배송 → 배달비 0동"
+    elif sunrise_zone:
+        fee = 0 if sunrise_free_applied else SUNRISE_COMPLEX_FEE_VND
+        rule = "sunrise_complex_zone"
+        zone_free_applied = False
+        reason = f"{where} · {SUNRISE_COMPLEX_TEXT} → 배달비 {fee:,}동"
     elif zone_free:
         fee = 0
         rule = "free_zone"
@@ -1269,6 +1339,12 @@ def calculate_delivery_fee(
         "vinhomes_grand_park_zone": bool(vgp_zone),
         "vinhomes_grand_park_fee_applied": vgp_fee_applied,
         "vinhomes_grand_park_fee_vnd": VINHOMES_GRAND_PARK_FEE_VND,
+        "sunrise_complex_zone": bool(sunrise_zone),
+        "sunrise_complex_fee_applied": sunrise_fee_applied,
+        "sunrise_complex_free_applied": sunrise_free_applied,
+        "sunrise_complex_fee_vnd": SUNRISE_COMPLEX_FEE_VND,
+        "sunrise_complex_free_min_subtotal_vnd": SUNRISE_COMPLEX_FREE_MIN_SUBTOTAL_VND,
+        "sunrise_complex_text": SUNRISE_COMPLEX_TEXT,
         "max_delivery_fee_vnd": MAX_DELIVERY_FEE_VND,
         "max_fee_applied": max_fee_applied,
         "subtotal_vnd": subtotal,
