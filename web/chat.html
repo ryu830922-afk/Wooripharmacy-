@@ -2235,7 +2235,7 @@
   // 🔒 사장님 전용 상태 버튼 — /api/admin/me 의 authenticated 가 true 일 때만 노출 (일반 손님은 hidden 그대로)
   let adminSession = { isAdmin: false, checked: false, busy: false, driverPlates: [], driverPlatesLoaded: false, driverPlateSaving: "" };
   // 👁 사장님 '손님 화면 보기' 미러 모드 상태 — 손님 화면과 동일한 카드·말풍선을 3초마다 미러링한다 (손님 localStorage 비오염)
-  let mirror = { active: false, orderId: "", sessionId: "", pollBusy: false, sending: false, timer: null };
+  let mirror = { active: false, orderId: "", sessionId: "", pollBusy: false, sending: false, timer: null, readBusy: false, readKey: "" };
   // 🕒 '추가 약 구매' 버튼을 누른 순간 서버 유예(5분)를 요청하는 중인지
   let addStartBusy = false;
   // 🛵 배달 출발 — 도착 예정 시간(분) 확인 모달 상태 (사장님 전용)
@@ -3505,6 +3505,11 @@
     row.appendChild(body);
     if (role === "assistant" && isOrderReceivedNoticeText(text)) row.setAttribute("data-order-notice", "1");
     $("chatList").appendChild(row);
+    // 🏦 새 '주문접수 안내' 말풍선이 붙으면 입금 안내 카드를 그 바로 아래로 다시 옮긴다 — 입금 안내 밑으로 이후 채팅이 이어지게
+    if (role === "assistant" && row.getAttribute("data-order-notice") === "1") {
+      const guide = $("transferGuideCard");
+      if (guide && guide.parentNode === $("chatList")) placeTransferGuideCard(guide);
+    }
     // 🛵 배달 기사님 실시간 위치 카드는 항상 마지막 채팅 메시지 밑에 — 새 메시지가 붙으면 같은 노드를 맨 아래로 다시 옮긴다(지도는 그대로)
     const liveCard = $("trTracking");
     if (liveCard && liveCard.parentNode === $("chatList") && !liveCard.classList.contains("hidden")) {
@@ -6176,17 +6181,38 @@
     transferGuide.fxRounded = null;
   }
 
+  // 🧾 입금 안내 카드가 들어갈 자리 — '주문접수 안내'(✅ 주문접수되었습니다 / 📅 예약주문되었습니다) 말풍선 바로 뒤.
+  //    주문접수 안내가 없으면 주문 진행 상태 카드(#tracker) 바로 뒤, 둘 다 없으면 null(맨 끝).
+  function transferGuideAnchor() {
+    const list = $("chatList");
+    if (!list) return null;
+    const notice = findLastOrderNoticeRow();
+    if (notice && notice.parentNode === list) return notice;
+    const trackerCard = $("tracker");
+    if (trackerCard && trackerCard.parentNode === list) return trackerCard;
+    return null;
+  }
+
+  // 🧾 입금 안내 카드를 기준 노드 바로 뒤에 놓는다 — 그 뒤에 오는 채팅(준비중입니다·배달 출발·손님 메시지·직원 답장)은 입금 안내 밑으로 쌓인다.
+  function placeTransferGuideCard(card) {
+    const list = $("chatList");
+    if (!list || !card) return;
+    const anchor = transferGuideAnchor();
+    if (anchor) {
+      if (anchor.nextElementSibling !== card) list.insertBefore(card, anchor.nextSibling);
+      return;
+    }
+    if (list.lastElementChild !== card) list.appendChild(card);
+  }
+
   function mountTransferGuideCard(card) {
     const list = $("chatList");
     if (!list) return;
     const existing = $("transferGuideCard");
-    if (existing && existing.parentNode === list) {
-      existing.replaceWith(card);
-      return;
-    }
-    // 🧾 입금 안내 카드는 주문접수 안내·포장 안내 말풍선 아래(채팅 맨 끝)에 붙인다.
-    //    주문 진행 상태 카드는 그 위(주문접수 안내 말풍선 바로 위)에 있다.
-    list.appendChild(card);
+    if (existing && existing !== card && existing.parentNode) existing.parentNode.removeChild(existing);
+    // 🧾 입금 안내 카드는 주문접수 안내 말풍선 바로 아래에 붙인다(주문 진행 상태 카드는 그 위).
+    //    새로고침·미러 복원 때 채팅 맨 끝(배달 출발 말풍선 밑)에 다시 붙던 문제를 막는다.
+    placeTransferGuideCard(card);
   }
 
   function scrollToTransferGuideCard(smooth) {
@@ -10393,7 +10419,33 @@
     const data = await resp.json().catch(() => null);
     if (!data || !data.ok) return;
     applyMirrorPayload(data, { initial: !!initial });
+    // 🔕 미러 화면을 보고 있으면 손님 문의를 확인한 것 — 서버에도 읽음 처리(직원 연결 요청까지 해제)를 보내
+    //    /admin 주문 카드의 🔔 종 알람이 꺼지게 한다.
+    markMirrorRead(data);
     if (initial) startTrackerAddTimer();
+  }
+
+  // 🔕 미러 모드 읽음 처리 — 화면이 보일 때만, 같은 상태는 한 번만 POST /api/admin/chats/{sid}/read { clear_needs_staff: true }
+  //    (북마크·알림으로 /chat?admin_order=... 를 바로 열거나 새로고침해도 종 알람이 꺼진다. 탭이 숨겨져 있거나 닫혀 있을 때
+  //     새 손님 메시지가 오면 unread_by_staff·needs_staff 가 다시 올라가 /admin 에서 🔔 가 다시 울린다)
+  async function markMirrorRead(data) {
+    if (!mirror.active || !mirror.sessionId || mirror.readBusy) return;
+    if (document.visibilityState === "hidden") return;
+    const unread = Number((data && data.unread_by_staff) || 0);
+    const needs = !!(data && data.needs_staff);
+    if (unread <= 0 && !needs) return;
+    const key = mirror.sessionId + ":" + String(unread) + ":" + (needs ? "1" : "0") + ":" + String((data && data.last_message_id) || "");
+    if (key === mirror.readKey) return;
+    mirror.readBusy = true;
+    try {
+      const resp = await fetch("/api/admin/chats/" + encodeURIComponent(mirror.sessionId) + "/read", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ clear_needs_staff: true })
+      });
+      if (resp.ok) mirror.readKey = key;
+    } catch (e) { /* ignore */ } finally { mirror.readBusy = false; }
   }
 
   async function pollMirror() {

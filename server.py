@@ -4912,10 +4912,16 @@ async def admin_order_mirror(request: Request) -> Response:
     session_id = str(order.get("session_id") or "").strip()
     messages: list = []
     staff_takeover = False
+    # 🔔 /admin 주문 카드 종 알람 해제 판단용 — 미러 화면이 읽음 처리(POST .../read)를 보낼지 알 수 있게 함께 내려준다.
+    #    (이 GET 자체는 읽음 처리하지 않는다 — 백그라운드 폴링·기존 테스트의 읽기 전용 동작 유지)
+    unread_by_staff = 0
+    needs_staff = False
     if session_id:
         try:
             session = await run_in_threadpool(chat_session_store.get_session, session_id)
             staff_takeover = bool(session and session["staff_takeover"])
+            unread_by_staff = int((session or {}).get("unread_by_staff") or 0)
+            needs_staff = bool((session or {}).get("needs_staff"))
             messages = await run_in_threadpool(chat_session_store.messages, session_id, after_id)
         except Exception as exc:  # noqa: BLE001 - 채팅 세션 조회 실패가 주문 미러를 막지 않는다
             log.warning("미러 채팅 세션 조회 실패(무시): %s", exc)
@@ -4926,6 +4932,8 @@ async def admin_order_mirror(request: Request) -> Response:
             "order": _admin_order(order),
             "session_id": session_id,
             "staff_takeover": staff_takeover,
+            "unread_by_staff": unread_by_staff,
+            "needs_staff": needs_staff,
             "messages": messages,
             "last_message_id": messages[-1]["id"] if messages else after_id,
             "server_time": now_iso(),

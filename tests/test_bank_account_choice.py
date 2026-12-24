@@ -383,9 +383,15 @@ def test_transfer_card_is_single_and_keyed_by_order_id_and_account_type(client):
     assert "scrollToTransferGuideCard(true);" in sync
 
     mount = _block(html, "function mountTransferGuideCard(card) {", "function scrollToTransferGuideCard(smooth) {")
-    # 입금 안내 카드는 채팅 맨 끝(주문접수 안내 말풍선·포장 안내 아래)에 붙인다 — 진행 상태 카드는 안내 말풍선 바로 위
-    assert "list.appendChild(card);" in mount
-    assert "insertBefore(card, trackerCard)" not in mount
+    # 2026-12-24 — 입금 안내 카드는 '주문접수 안내' 말풍선 바로 아래(insertBefore(anchor.nextSibling))에 고정한다.
+    #   진행 상태 카드는 안내 말풍선 바로 위, 입금 안내 밑으로 이후 채팅(준비중·배달 출발·손님 메시지)이 쌓인다.
+    assert "placeTransferGuideCard(card);" in mount
+    anchor = _block(html, "function transferGuideAnchor() {", "function placeTransferGuideCard(card) {")
+    assert "const notice = findLastOrderNoticeRow();" in anchor
+    assert 'const trackerCard = $("tracker");' in anchor
+    place = _block(html, "function placeTransferGuideCard(card) {", "function mountTransferGuideCard(card) {")
+    assert "list.insertBefore(card, anchor.nextSibling);" in place
+    assert "list.appendChild(card);" in place
 
     # 주문 접수 직후 startTracker(order) → renderTracker → syncTransferGuideCard 로 즉시 붙고,
     # 완료/취소/404/새 세션 정리에서 카드를 정리한다

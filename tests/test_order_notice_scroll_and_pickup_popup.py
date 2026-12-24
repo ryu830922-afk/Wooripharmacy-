@@ -93,10 +93,14 @@ def test_order_received_notice_is_marked_and_tracker_placed_above_it(client):
     assert "if (card.nextElementSibling === notice) return;" in place
     assert "list.insertBefore(card, notice);" in place
 
-    # 입금 안내 카드는 말풍선 아래(채팅 맨 끝)에 붙인다 — 진행 상태 카드 바로 앞이 아니다
+    # 입금 안내 카드는 '주문접수 안내' 말풍선 바로 아래에 고정한다 — 진행 상태 카드 바로 뒤·안내 말풍선 바로 뒤
     guide = _block(html, "function mountTransferGuideCard(card) {", "function scrollToTransferGuideCard(smooth) {")
-    assert "list.appendChild(card);" in guide
-    assert "insertBefore(card, trackerCard)" not in guide
+    assert "placeTransferGuideCard(card);" in guide
+    place = _block(html, "function placeTransferGuideCard(card) {", "function mountTransferGuideCard(card) {")
+    assert "list.insertBefore(card, anchor.nextSibling);" in place
+    anchor = _block(html, "function transferGuideAnchor() {", "function placeTransferGuideCard(card) {")
+    assert "const notice = findLastOrderNoticeRow();" in anchor
+    assert 'const trackerCard = $("tracker");' in anchor
 
 
 # ---------------------------------------------------------------------------

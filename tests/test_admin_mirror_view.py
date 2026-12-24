@@ -295,3 +295,98 @@ def test_sw_js_parses_with_esprima_mirror(client):
     resp = client.get("/sw.js")
     assert resp.status_code == 200
     esprima.parseScript(resp.text)
+
+
+# ---------------------------------------------------------------------------
+# 5. 🔕 손님 문의 확인 시 종 알람(🔔) 해제 — 미러 응답 unread/needs_staff + 읽음 처리
+# ---------------------------------------------------------------------------
+
+
+def _order_card(client, oid):
+    listed = client.get("/api/admin/orders").json()["orders"]
+    return {o["order_id"]: o for o in listed}[oid]
+
+
+def test_mirror_response_includes_unread_and_needs_staff(client, tmp_store, stub_dk):
+    sid = "mirror-alarm-session-0001"
+    oid = _create(client, session_id=sid)["order_id"]
+    store = server.chat_session_store
+    store.append_message(sid, "user", "직원 연결해 주세요", mark_needs_staff=True)
+    _admin_login(client)
+    data = client.get(f"/api/admin/orders/{oid}/mirror").json()
+    assert data["unread_by_staff"] == 1
+    assert data["needs_staff"] is True
+    # GET mirror 는 읽기 전용 — 종 알람이 GET 만으로 꺼지지 않는다
+    assert _order_card(client, oid)["chat_unread_count"] == 1
+    assert _order_card(client, oid)["chat_needs_staff"] is True
+
+
+def test_chat_read_endpoint_clears_bell_and_new_message_relights_it(client, tmp_store, stub_dk):
+    sid = "mirror-alarm-clear-0001"
+    oid = _create(client, session_id=sid)["order_id"]
+    store = server.chat_session_store
+    store.append_message(sid, "user", "문의드립니다", mark_needs_staff=True)
+    _admin_login(client)
+    card = _order_card(client, oid)
+    assert card["chat_unread_count"] == 1 and card["chat_needs_staff"] is True
+
+    # [👁 손님 화면 보기] 클릭·미러 화면이 보내는 읽음 처리
+    resp = client.post(f"/api/admin/chats/{sid}/read", json={"clear_needs_staff": True})
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["ok"] is True and body["session"]["unread_by_staff"] == 0
+    card = _order_card(client, oid)
+    assert card["chat_unread_count"] == 0 and card["chat_needs_staff"] is False
+    mirror = client.get(f"/api/admin/orders/{oid}/mirror").json()
+    assert mirror["unread_by_staff"] == 0 and mirror["needs_staff"] is False
+
+    # 읽은 뒤 새 손님 메시지가 오면 🔔 종 알람이 다시 켜진다
+    store.append_message(sid, "user", "하나 더 여쭤볼게요", mark_needs_staff=True)
+    card = _order_card(client, oid)
+    assert card["chat_unread_count"] == 1 and card["chat_needs_staff"] is True
+    mirror = client.get(f"/api/admin/orders/{oid}/mirror").json()
+    assert mirror["unread_by_staff"] == 1 and mirror["needs_staff"] is True
+
+
+def test_chat_read_endpoint_requires_admin(client, tmp_store, stub_dk):
+    sid = "mirror-alarm-auth-0001"
+    _create(client, session_id=sid)
+    resp = client.post(f"/api/admin/chats/{sid}/read", json={"clear_needs_staff": True})
+    assert resp.status_code == 401
+
+
+def test_admin_click_on_mirror_link_clears_bell_and_marks_read(client):
+    html = client.get("/admin").text
+    card = html[html.index("function buildOrderCard(order)"):html.index("function buildOrderSteps(order)")]
+    handler_idx = card.index('mirrorLink.addEventListener("click", () => {')
+    handler = card[handler_idx:card.index("actions.appendChild(mirrorLink);")]
+    # 클릭 즉시 화면에서 종 알람 제거 (낙관적 업데이트)
+    assert "order.chat_unread_count = 0;" in handler
+    assert "order.chat_needs_staff = false;" in handler
+    assert 'mirrorLink.classList.remove("chat-alarm");' in handler
+    assert 'delete mirrorLink.dataset.chatAlarm;' in handler
+    assert 'mirrorLink.querySelector(".mirror-bell")' in handler
+    # 서버에도 읽음 처리 — clear_needs_staff: true · 새 탭 이동을 막지 않게 keepalive · 응답을 기다리지 않는다
+    assert 'fetch("/api/admin/chats/" + encodeURIComponent(order.session_id) + "/read", {' in handler
+    assert 'body: JSON.stringify({ clear_needs_staff: true })' in handler
+    assert "keepalive: true" in handler
+    assert "await " not in handler
+    assert "state.chatReadPending.add(order.session_id);" in handler
+    # 5초 폴링이 읽음 요청 중 종 알람을 되살리지 않게 로컬 잠금
+    assert "chatReadPending: new Set()," in html
+    assert "if (o && o.session_id && state.chatReadPending.has(o.session_id)) {" in html
+
+
+def test_chat_mirror_mode_marks_read_when_visible(client):
+    html = client.get("/chat").text
+    fn = html[html.index("async function markMirrorRead(data) {"):html.index("async function startMirrorMode() {")]
+    assert "if (document.visibilityState === \"hidden\") return;" in fn
+    assert 'fetch("/api/admin/chats/" + encodeURIComponent(mirror.sessionId) + "/read", {' in fn
+    assert 'body: JSON.stringify({ clear_needs_staff: true })' in fn
+    # 같은 상태는 한 번만 — 3초 폴링마다 반복 요청하지 않는다
+    assert "if (key === mirror.readKey) return;" in fn
+    assert "if (resp.ok) mirror.readKey = key;" in fn
+    # 미러 응답을 받을 때마다(최초 로드·폴링·탭 복귀) 읽음 판단
+    load = html[html.index("async function loadMirrorOnce(initial) {"):html.index("async function pollMirror() {")]
+    assert "markMirrorRead(data);" in load
+

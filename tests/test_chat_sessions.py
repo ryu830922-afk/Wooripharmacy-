@@ -581,7 +581,10 @@ def test_admin_page_chat_tab_removed_but_mirror_alarm_and_order_polling_kept(cli
     assert 'id="chatSessionList"' not in html and 'id="chatConvMessages"' not in html
     assert 'id="chatReplyForm"' not in html and 'id="chatReplyInput"' not in html and 'id="chatReplySend"' not in html
     assert 'id="chatTakeoverBtn"' not in html and 'id="chatCloseBtn"' not in html
-    assert "/api/admin/chats" not in html
+    # 2026-12-24 — 채팅 탭은 제거됐고, [👁 손님 화면 보기] 종 알람 해제용 읽음 처리(POST .../read)만 남는다
+    chat_api_lines = [ln.strip() for ln in html.splitlines() if "/api/admin/chats" in ln]
+    assert len(chat_api_lines) == 1
+    assert chat_api_lines[0].startswith('fetch("/api/admin/chats/"') and chat_api_lines[0].endswith('"/read", {')
     assert "👨‍⚕️ 직접 답변하기 (AI 일시정지)" not in html
     assert "🤖 AI 상담 다시 켜기" not in html
     assert "selectChat" not in html and "loadChats" not in html and "chatTick" not in html

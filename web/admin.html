@@ -1024,6 +1024,8 @@
     zoneMap: null, zoneLayers: null, draftLayer: null,
     // 🚨 기사 도착 후 5분 미응답 — 이미 알림을 보낸 주문 ID(새로 진입한 주문만 1회 알림)
     seenArrivalUnanswered: new Set(),
+    // 🔕 손님 문의 확인 — [👁 손님 화면 보기]를 눌러 읽음 요청(POST .../read)이 끝나기 전까지 5초 폴링이 종 알람을 되살리지 않게 잠근다
+    chatReadPending: new Set(),
     // 🔔 도착 알림 — 지금 보내는 중인 주문 키(order_id + ":ping")
     pinging: new Set(),
     // 🚫 주문 취소 사유 모달 · 주문 차단 모달 · 차단 리스트
@@ -2091,6 +2093,15 @@
     }
     state.seenArrivalUnanswered = new Set(unansweredNow.map((o) => o.order_id));
 
+    // 🔕 손님 문의 확인 직후 — 읽음 요청(POST .../read) 응답이 오기 전에 5초 폴링 결과가 도착해도 종 알람이 잠깐 되살아나지 않게 잠근다.
+    if (state.chatReadPending && state.chatReadPending.size) {
+      orders.forEach((o) => {
+        if (o && o.session_id && state.chatReadPending.has(o.session_id)) {
+          o.chat_unread_count = 0;
+          o.chat_needs_staff = false;
+        }
+      });
+    }
     state.orders = orders;
     state.counts = counts;
     state.completedTab = res.data.completed_tab || null;
@@ -2659,6 +2670,32 @@
       ? "🔔 직원 연결 요청이 있어요 · "
       : (chatUnread > 0 ? "🔔 읽지 않은 손님 메시지 " + chatUnread + "건이 있어요 · " : ""))
       + "실제 손님이 보고 있는 /chat 화면 그대로를 새 탭에서 엽니다 (실시간 미러 · 하단 입력창에서 보내는 답장은 약국 직원 말풍선으로 손님에게 도착)";
+    if (chatUnread > 0 || chatNeedsStaff) {
+      // 🔕 손님 문의 확인 — [👁 손님 화면 보기]를 누르면 종 알람을 바로 끄고 서버에도 읽음 처리(clear_needs_staff)를 보낸다.
+      //    새 탭(미러 화면)이 직접 읽음 처리를 하지 못해도 종 알람이 남지 않게 하고, 새 탭 이동은 막지 않는다.
+      mirrorLink.addEventListener("click", () => {
+        if (!order.session_id) return;
+        order.chat_unread_count = 0;
+        order.chat_needs_staff = false;
+        mirrorLink.classList.remove("chat-alarm");
+        delete mirrorLink.dataset.chatAlarm;
+        const bellNode = mirrorLink.querySelector(".mirror-bell");
+        if (bellNode) bellNode.remove();
+        mirrorLink.title = "실제 손님이 보고 있는 /chat 화면 그대로를 새 탭에서 엽니다 (실시간 미러 · 하단 입력창에서 보내는 답장은 약국 직원 말풍선으로 손님에게 도착)";
+        // keepalive — 새 탭으로 전환돼도 요청이 끊기지 않게. 응답을 기다리지 않고 바로 미러 화면을 연다.
+        state.chatReadPending.add(order.session_id);
+        fetch("/api/admin/chats/" + encodeURIComponent(order.session_id) + "/read", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ clear_needs_staff: true }),
+          keepalive: true
+        }).catch(() => { /* ignore */ }).then(() => {
+          state.chatReadPending.delete(order.session_id);
+          loadOrders(false);
+        });
+      });
+    }
     actions.appendChild(mirrorLink);
     // 📤 직원 공유(Zalo) — 최신 주문 내용(수정된 총액·사유 포함)을 공유 시트 또는 클립보드로
     const shareBtn = el("button", "act share-act", "📤 직원 공유(Zalo)");
