@@ -98,9 +98,11 @@ def test_admin_cancelled_tab_and_stat_card_are_labeled_order_cancelled(client):
     assert '<button class="tab" data-filter="cancelled" type="button">주문 취소건</button>' in html
     assert '<div class="num" id="cnt-cancelled">0</div><div class="lab">주문 취소건</div>' in html
     assert 'data-filter="cancelled" type="button">취소</button>' not in html
-    # 탭 순서 그대로 — 전체 → 접수 대기 → 준비 중 → 배달 출발 → 배달 종료건 → 주문 취소건 → 손님 실시간 채팅 → 예약주문건 → 포장 완료
+    # 탭 순서 그대로 — 전체 → 접수 대기 → 준비 중 → 배달 출발 → 배달 종료건 → 주문 취소건 → 예약주문건 → 포장 완료
+    # (2026-12-24 — [💬 손님 실시간 채팅] 탭은 완전히 제거됐다)
     tabs_start = html.index('<div class="tabs" id="tabs"')
     tabs_html = html[tabs_start:html.index("</div>", tabs_start)]
+    assert 'id="chatsTab"' not in tabs_html and "손님 실시간 채팅" not in tabs_html
     order = [
         'data-filter="all"',
         'data-filter="pending"',
@@ -108,7 +110,6 @@ def test_admin_cancelled_tab_and_stat_card_are_labeled_order_cancelled(client):
         'data-filter="delivering"',
         'data-filter="completed"',
         'data-filter="cancelled"',
-        'id="chatsTab"',
         'data-filter="scheduled"',
         'data-filter="ready_for_pickup"',
     ]
@@ -357,12 +358,13 @@ def test_admin_order_card_and_chat_modal_show_ack_pending_and_done_badge(client)
     assert 'card.appendChild(ackBox);' in card
     # 사장님 전용 상태 바 안내도 도착 위치 확인 상태 반영
     assert 'else if (arrived) hintText = "🛵 배달 도착 기록됨 · " + arrivalLocationBadgeInfo(order).text;' in html
-    # 채팅 탭(손님 실시간 채팅) 대화 내역 — '배달기사가 도착했습니다' 말풍선 옆 배지
-    # (주문 카드 [💬 손님 채팅] 모달은 제거 — 손님과의 대화는 채팅 탭·손님 화면 보기 미러에서 한다)
+    # (주문 카드 [💬 손님 채팅] 모달·[💬 손님 실시간 채팅] 탭은 제거 — 손님과의 대화는 [👁 손님 화면 보기] 미러에서 한다)
     assert "function chatMessageNode" not in html
     assert "state.orderChat" not in html
-    assert "meta.appendChild(arrivalAckBadgeNode(state.chatArrival));" in html
-    assert "state.chatArrival = res.data.arrival || null;" in html
+    assert "meta.appendChild(arrivalAckBadgeNode(state.chatArrival));" not in html
+    assert 'id="chatsView"' not in html
+    # 도착 확인 배지 노드 빌더(arrivalAckBadgeNode)는 그대로 남긴다
+    assert "function arrivalAckBadgeNode(arrival) {" in html
 
 
 def test_admin_chat_detail_arrival_ack_state_pending_then_done_via_ack_and_chat(client, tmp_store, stub_dk):

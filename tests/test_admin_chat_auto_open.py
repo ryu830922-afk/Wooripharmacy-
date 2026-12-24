@@ -29,151 +29,77 @@ def _block(html: str, start: str, end: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# /admin HTML — 새 문의 자동 오픈 · 알림음 · 상단 배너 · 전체 탭 대기 배너
+# /admin HTML — [💬 손님 실시간 채팅] 탭 완전 제거 · 주문 카드 종 알람 배지는 유지
 # ---------------------------------------------------------------------------
 
-
-def test_admin_has_new_inquiry_auto_open_banner_and_sound(client):
+def test_admin_chat_tab_removed_and_order_card_bell_alarm_kept(client):
+    """2026-12-24 연욱님 결정 — /admin 화면에서 [💬 손님 실시간 채팅] 탭·패널·대기 배너를 완전히 없앤다.
+    손님 문의 알림은 주문 카드 [👁 손님 화면 보기] 버튼의 🔔 종 알람 배지(chat_needs_staff·chat_unread_count)가 맡는다."""
     html = client.get("/admin").text
 
-    # 🔔 상단 알림 배너 (클릭하면 해당 대화방 바로 열기)
-    assert 'id="chatAlertBanner"' in html
-    assert 'class="chat-alert-banner hidden"' in html
-    assert "💬 새 손님 문의가 접수되었습니다!" in html
-    assert 'id="chatAlertBannerSub"' in html
-    assert 'id="chatAlertBanner" class="chat-alert-banner hidden"' in html
+    # 상단 버튼 · 탭 · 패널 · 대기 배너 모두 제거
+    for gone in (
+        'id="chatsBtn"', 'id="chatsBtnBadge"', 'id="chatsTab"', 'id="chatsBadge"',
+        'id="chatsView"', 'id="chatsUpdated"', 'id="pendingChatsBanner"', 'id="pendingChatsBannerText"',
+        'id="chatAlertBanner"', 'id="chatAlertBannerSub"',
+        'id="chatSessionList"', 'id="chatConvHead"', 'id="chatConvMessages"',
+        'id="chatReplyForm"', 'id="chatReplyInput"', 'id="chatReplySend"',
+        'id="chatTakeoverBtn"', 'id="chatCloseBtn"', 'id="chatShowAiBtn"', 'id="chatShowClosedBtn"',
+    ):
+        assert gone not in html, gone
+    assert "손님 실시간 채팅" not in html
+    assert "답변 대기 중인 손님 문의" not in html
+    assert "chat-alert-banner" not in html and "pending-chats-banner" not in html
 
-    # 💬 전체 주문 탭 위쪽 얇은 안내 배너 — 0건이면 숨김
-    assert 'id="pendingChatsBanner"' in html
-    assert 'id="pendingChatsBannerText"' in html
-    assert "💬 답변 대기 중인 손님 문의 0건 — 눌러서 바로 보기" in html
-    assert html.index('id="pendingChatsBanner"') < html.index('class="stats"')
-    pending_fn = _block(html, "function renderPendingChatBanner() {", "function renderChatCounts() {")
-    assert 'const waiting = Number((state.chatCounts || {}).needs_staff || 0);' in pending_fn
-    assert 'text.textContent = "💬 답변 대기 중인 손님 문의 " + waiting + "건 — 눌러서 바로 보기";' in pending_fn
-    assert 'banner.classList.toggle("hidden", waiting <= 0);' in pending_fn
-    # 대기 배너 클릭 → 채팅 탭 + 첫 대기 문의 열기
-    pending_click = _block(html, 'const pendingChatsBannerEl = $("pendingChatsBanner");', 'const chatShowAiBtnEl')
-    assert 'pendingChatsBannerEl.addEventListener("click"' in pending_click
-    assert 'setView("chats");' in pending_click
-    assert "if (pending) await selectChat(pending.session_id);" in pending_click
-    assert "s.needs_staff && !s.closed" in pending_click
+    # 채팅 패널 전용 JS · 3초 채팅 폴링 · 문의 알림음 제거 (서버 /api/admin/chats* API 는 유지)
+    for gone_fn in (
+        "function loadChats(", "function renderChatSessions(", "function renderChatDetail(",
+        "function selectChat(", "function loadChatDetail(", "function sendChatReply(",
+        "function closeSelectedChat(", "function toggleTakeover(", "function toggleClosedChatsView(",
+        "function renderChatCounts(", "function renderPendingChatBanner(",
+        "function chatTick(", "function playChatChime(", "function scheduleChatChime(",
+        "function hideChatAlertBanner(", "function showChatAlertBanner(",
+        "function visibleChatSessions(", "function isChatOpenFor(",
+        "state.chatTimer", "chatTick()", "/api/admin/chats",
+    ):
+        assert gone_fn not in html, gone_fn
 
-    # 알림음 — 기존 [🔊 알림음 켜짐] 상태를 존중하는 새 문의 전용 짧은 알림음
-    assert "function scheduleChatChime(ctx)" in html and "function playChatChime()" in html
-    chat_chime = _block(html, "function playChatChime() {", "function updateSoundButton() {")
-    assert "if (!state.soundOn) return;" in chat_chime
-    assert "scheduleChatChime(ctx);" in chat_chime
-    assert "💬 새 손님 문의! 소리를 들으려면 화면을 한 번 눌러 주세요." in chat_chime
-    # 주문 알림음(playChime)과 구분되는 함수 — 주문은 그대로 playChime
-    assert "function playChime()" in html
-    # 알림음 토글·테스트 버튼 유지
-    assert 'id="soundBtn"' in html and 'id="testSoundBtn"' in html
+    # /admin 은 주문판으로 바로 뜬다 — AI 답변 설정·배달 구역 화면 전환은 그대로
+    assert 'setView("orders");' in html
+    assert '$("ordersView").classList.toggle("hidden", state.view !== "orders");' in html
+    assert '$("settingsView").classList.toggle("hidden", state.view !== "settings");' in html
+    assert '$("zonesView").classList.toggle("hidden", state.view !== "zones");' in html
+    assert 'id="settingsBtn"' in html and 'id="zonesBtn"' in html
+    assert 'id="tabs"' in html and 'id="ordersGrid"' in html
+    assert "전체<span id=\"allBadge\" class=\"tab-badge hidden\"></span>" in html
 
-    # 🔔 새 문의 자동 오픈 로직 — 알림음 → 상단 배너 → 채팅 탭 자동 열기 + 새 문의 선택
-    load_chats = _block(html, "async function loadChats(manual) {", "async function selectChat(sessionId) {")
-    assert "if (freshStaff.length) {" in load_chats
-    fresh = load_chats[load_chats.index("if (freshStaff.length) {"):]
-    assert "playChatChime();" in fresh
-    assert "showChatAlertBanner(newest, freshStaff.length);" in fresh
-    assert "await autoOpenNewStaffChat(newest.session_id);" in fresh
-    assert fresh.index("playChatChime();") < fresh.index("showChatAlertBanner(newest, freshStaff.length);")
-    assert fresh.index("showChatAlertBanner(newest, freshStaff.length);") < fresh.index("await autoOpenNewStaffChat(newest.session_id);")
-
-    auto_open = _block(html, "async function autoOpenNewStaffChat(newestSessionId) {", "function renderPendingChatBanner() {")
-    assert 'if (state.view !== "chats") setView("chats");' in auto_open
-    assert "if (!busyWithOther) await selectChat(newestSessionId);" in auto_open
-
-    # 상단 배너 클릭 → 해당 대화방 바로 열기
-    alert_click = _block(html, 'const chatAlertBannerEl = $("chatAlertBanner");', 'const pendingChatsBannerEl')
-    assert 'chatAlertBannerEl.addEventListener("click"' in alert_click
-    assert "const sid = state.chatAlertSessionId;" in alert_click
-    assert "hideChatAlertBanner();" in alert_click
-    assert "if (sid) openChatTarget(sid);" in alert_click
-    target = _block(html, "async function openChatTarget(sessionId) {", "async function autoOpenNewStaffChat")
-    assert 'if (state.view !== "chats") setView("chats");' in target
-    assert "await selectChat(sessionId);" in target
-
-    # 알림 배너 자동 숨김(15초) — 중복 팝업 방지
-    assert "const CHAT_ALERT_BANNER_MS = 15000;" in html
-    assert "state.chatAlertTimer = setTimeout(() => hideChatAlertBanner(), CHAT_ALERT_BANNER_MS);" in html
-
-
-def test_admin_new_inquiry_dedupe_baseline_and_first_load(client):
-    html = client.get("/admin").text
-
-    # 중복 알림 방지 키 = 세션 ID + 마지막 메시지 시각
-    key_fn = _block(html, "function chatAlertKey(s) {", "function chatDisplayLabel(s) {")
-    assert 'return String((s && s.session_id) || "") + "|" + String((s && s.last_message_at) || "");' in key_fn
-    assert "seenChatAlertKeys: new Set()" in html
-
-    load_chats = _block(html, "async function loadChats(manual) {", "async function selectChat(sessionId) {")
-    # 첫 로드 기준선(baseline): 이미 쌓여 있던 대기 문의로는 창·소리가 튀어나오지 않는다
-    assert "const firstLoad = state.chatFirstLoad;" in load_chats
-    assert "if (!firstLoad && !viewing) {" in load_chats
-    assert "if (s.needs_staff && !s.closed && !state.seenChatAlertKeys.has(key)) {" in load_chats
-    assert "freshStaff.push({ session: s, key: key });" in load_chats
-    # 처리한 키(첫 로드 포함)는 기록 → 다음 폴링에서 같은 문의로 다시 열리거나 소리가 반복되지 않는다
-    assert "state.seenChatAlertKeys.add(key);" in load_chats
-    assert load_chats.index("if (s.needs_staff && !s.closed && !state.seenChatAlertKeys.has(key)) {") < load_chats.index("state.seenChatAlertKeys.add(key);")
-    assert "state.chatFirstLoad = false;" in load_chats
-    # AI 자동 안내 세션(needs_staff=False)은 알림·자동 오픈 대상에서 제외
-    assert "if (s.needs_staff && !s.closed && !state.seenChatAlertKeys.has(key))" in load_chats
-    assert "else if (s.staff_takeover && unread > prevUnread)" in load_chats
-    # 이미 그 대화를 보고 있을 때는 새 창/소리 반복 없이 메시지만 갱신
-    assert 'return state.view === "chats" && !!sessionId && state.selectedChatId === sessionId;' in html
-    # 로그아웃·재로그인 시 기준선·배너 초기화 (초기 state 는 seenChatAlertKeys: new Set(),)
-    assert html.count("state.seenChatAlertKeys = new Set();") >= 2  # showLogin + showBoard
-    assert "seenChatAlertKeys: new Set()," in html
-    assert html.count("hideChatAlertBanner();") >= 3
-
-
-def test_admin_badge_counts_only_needs_staff_and_ai_sessions_hidden_by_default(client):
-    html = client.get("/admin").text
-
-    # 🔴 배지 숫자 = needs_staff(직원 답변 대기) 만. AI 자동 안내(unread_by_staff)·attention 은 세지 않는다
-    counts = _block(html, "function renderChatCounts() {", "function renderChatSessions() {")
-    assert "const waiting = Number(c.needs_staff || 0);" in counts
-    assert "node.textContent = waiting ? String(waiting) : \"\";" in counts
-    assert "node.classList.toggle(\"hidden\", !waiting);" in counts
-    assert "c.attention" not in counts
-    assert "c.unread" not in counts
-    assert "renderPendingChatBanner();" in counts
-
-    # 🧹 한 손님(session_id)당 카드 1개 · needs_staff/staff_takeover 만 기본 목록, AI 응대만 한 세션은 토글로
-    visible = _block(html, "function visibleChatSessions() {", "function hideChatAlertBanner() {")
-    assert "const seen = new Set();" in visible
-    assert "if (!sid || seen.has(sid)) return false;" in visible
-    assert "seen.add(sid);" in visible
-    assert "if (s.needs_staff || s.staff_takeover) return true;" in visible
-    assert "return !!state.showAiChats;" in visible
-    assert "showAiChats: false," in html
-    assert 'id="chatShowAiBtn"' in html
-    assert "AI 응대중인 손님 보기" in html and "AI 응대중인 손님 숨기기" in html
-    sessions_fn = _block(html, "function renderChatSessions() {", "async function loadChats(manual) {")
-    assert "const sessions = visibleChatSessions();" in sessions_fn
-    assert 'top.appendChild(el("b", "cs-id", chatDisplayLabel(s)));' in sessions_fn
-
-    # 카드 제목 — 서버 display_label 우선(verify_nc_* 처럼 앞 8글자가 같아도 구분)
-    label_fn = _block(html, "function chatDisplayLabel(s) {", "function isChatOpenFor(sessionId) {")
-    assert "if (s && s.display_label) return String(s.display_label);" in label_fn
-    assert 'sid.length <= 8 ? "손님 " + sid : "손님 " + sid.slice(0, 4) + "…" + sid.slice(-4);' in label_fn
+    # 🔔 주문 카드 [👁 손님 화면 보기] 종 알람 배지는 100% 그대로 — 직원 연결 요청·읽지 않은 손님 메시지
+    card = html[html.index("function buildOrderCard(order)"):html.index("function buildOrderSteps(order)")]
+    assert "const chatUnread = Number(order.chat_unread_count || 0);" in card
+    assert "const chatNeedsStaff = !!order.chat_needs_staff;" in card
+    assert "if (chatUnread > 0 || chatNeedsStaff) {" in card
+    assert 'mirrorLink.classList.add("chat-alarm");' in card
+    assert 'const bell = el("span", "mirror-bell", "🔔" + (chatUnread > 0 ? " " + chatUnread : ""));' in card
+    assert "mirrorLink.appendChild(bell);" in card
+    assert ".act.mirror-act.chat-alarm" in html and ".mirror-bell" in html
+    assert "@keyframes mirror-bell-pulse" in html and "@keyframes mirror-bell-ring" in html
+    assert ".act.mirror-act.chat-alarm, .mirror-bell { animation: none; }" in html
 
 
 def test_admin_existing_features_preserved(client):
     html = client.get("/admin").text
-    # 5초 주문 폴링 · 3초 채팅 폴링 그대로
+    # 5초 주문 폴링 그대로 (채팅 전용 3초 폴링은 제거)
     assert "state.timer = setInterval(() => loadOrders(false), 5000);" in html
-    assert "state.chatTimer = setInterval(() => chatTick(), 3000);" in html
-    assert "async function chatTick() {" in html
-    # 주문 상태 버튼 · AI 답변 설정 · 배달 구역 · 로그아웃 · 직원 답변/종료 그대로
+    assert "setInterval(() => chatTick(), 3000)" not in html
+    # 주문 상태 버튼 · AI 답변 설정 · 배달 구역 · 로그아웃 · 주문 카드 도착 확인 배지 그대로
     assert "async function updateStatus(order, newStatus, label, btn, etaMinutes)" in html
     assert "/api/admin/ai-settings" in html
     assert 'id="zonesBtn"' in html and "/api/admin/delivery-zones" in html
     assert 'id="logoutBtn"' in html and "/api/admin/logout" in html
-    assert "async function sendChatReply()" in html and "async function closeSelectedChat()" in html
-    assert '"/api/admin/chats/" + encodeURIComponent(id) + "/reply"' in html
-    assert "renderChatSessions();" in html
+    assert "function arrivalLocationBadgeInfo(src)" in html
+    assert "function arrivalAckBadgeNode(arrival)" in html
+    assert "function api(url, options)" in html and "function toast(message)" in html and "function el(tag, cls, text)" in html
+    assert "function fmtVnd(n)" not in html and 'const fmtVnd = (n) =>' in html
 
 
 # ---------------------------------------------------------------------------

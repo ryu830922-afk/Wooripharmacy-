@@ -178,21 +178,18 @@ def test_admin_close_api_requires_login_and_closes_session(client):
     assert relisted["counts"]["closed"] == 0
 
 
-def test_admin_page_has_close_inquiry_button_and_closed_filter(client):
+def test_admin_page_chat_tab_close_ui_removed_but_close_api_intact(client):
+    """2026-12-24 — [💬 손님 실시간 채팅] 탭(문의 종료 버튼·종료된 문의 보기 포함)은 /admin 화면에서 완전히 제거.
+    서버 /api/admin/chats/{sid}/close API 와 ?include_closed=1 조회는 그대로 남는다(위 API 테스트에서 검증)."""
     html = client.get("/admin").text
-    assert "✅ 문의 종료" in html
-    assert "종료된 문의 보기" in html
-    assert 'id="chatCloseBtn"' in html
-    # 주문 카드 [💬 손님 채팅] 모달은 제거 — 문의 종료는 채팅 탭의 [✅ 문의 종료] 하나만 남는다
+    assert 'id="chatCloseBtn"' not in html
+    assert 'id="chatShowClosedBtn"' not in html
+    assert 'id="chatsView"' not in html
+    assert "✅ 문의 종료" not in html
+    assert "종료된 문의 보기" not in html and "종료된 문의 숨기기" not in html
+    assert "function closeSelectedChat()" not in html
+    assert "function toggleClosedChatsView()" not in html
+    assert "/api/admin/chats" not in html
+    assert "include_closed=1" not in html
     assert 'id="orderChatCloseBtn"' not in html
-    assert 'id="chatShowClosedBtn"' in html
-    assert "/close" in html
-    assert '"/api/admin/chats/" + encodeURIComponent(id) + "/close"' in html
-    # 주문 카드 모달 전용이던 closeOrderChatInquiry(sid 로 종료)는 제거됐다
-    assert '"/api/admin/chats/" + encodeURIComponent(sid) + "/close"' not in html
-    assert "include_closed=1" in html
-    assert "function closeSelectedChat()" in html
     assert "function closeOrderChatInquiry()" not in html
-    assert "function toggleClosedChatsView()" in html
-    assert "종료된 문의 보기" in html and "종료된 문의 숨기기" in html
-    assert "종료됨" in html

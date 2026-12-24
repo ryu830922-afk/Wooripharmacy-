@@ -527,9 +527,11 @@ def test_admin_has_scheduled_tab_with_count_badge_and_sorting(client):
         '<span id="allBadge" class="tab-badge hidden"></span></button>'
     ) in html
     assert '<button class="tab" data-filter="completed" type="button">배달 종료건</button>' in html
-    # 탭 순서: 📅 예약주문건은 💬 손님 실시간 채팅 바로 오른쪽, 📦 포장 완료는 📅 예약주문건 바로 오른쪽(마지막) — 2026-12-23 연욱님 요청
+    # 탭 순서: 📅 예약주문건은 주문 취소건 바로 오른쪽, 📦 포장 완료는 📅 예약주문건 바로 오른쪽(마지막)
+    # (2026-12-24 — 그 사이에 있던 [💬 손님 실시간 채팅] 탭은 완전히 제거됐다)
     tabs_start = html.index('<div class="tabs" id="tabs"')
     tabs_html = html[tabs_start:html.index("</div>", tabs_start)]
+    assert 'id="chatsTab"' not in tabs_html and "손님 실시간 채팅" not in tabs_html
     order = [
         'data-filter="all"',
         'data-filter="pending"',
@@ -537,7 +539,6 @@ def test_admin_has_scheduled_tab_with_count_badge_and_sorting(client):
         'data-filter="delivering"',
         'data-filter="completed"',
         'data-filter="cancelled"',
-        'id="chatsTab"',
         'data-filter="scheduled"',
         'data-filter="ready_for_pickup"',
     ]
@@ -546,9 +547,9 @@ def test_admin_has_scheduled_tab_with_count_badge_and_sorting(client):
     assert tabs_html.rstrip().endswith(
         '<button class="tab" data-filter="ready_for_pickup" type="button">📦 포장 완료</button>'
     )
-    # 손님 실시간 채팅 버튼 바로 다음 버튼이 예약주문건(사이에 다른 버튼 없음)
+    # 주문 취소건 버튼 바로 다음 버튼이 예약주문건(사이에 다른 버튼 없음)
     assert re.search(
-        r'id="chatsTab".*?</button>\s*<button class="tab" data-filter="scheduled"',
+        r'data-filter="cancelled".*?</button>\s*<button class="tab" data-filter="scheduled"',
         tabs_html,
         flags=re.S,
     )

@@ -565,21 +565,32 @@ def test_admin_order_card_removes_chat_button_and_mirror_has_bell_alarm(client):
     assert "@keyframes mirror-bell-pulse" in html and "@keyframes mirror-bell-ring" in html
     assert "@media (prefers-reduced-motion: reduce) {" in html
     assert ".act.mirror-act.chat-alarm, .mirror-bell { animation: none; }" in html
-    # 손님과의 채팅은 [💬 손님 실시간 채팅] 탭 + [👁 손님 화면 보기] 미러에서 그대로 가능
-    assert "💬 손님 실시간 채팅" in html
-    assert 'id="chatReplyForm"' in html and 'id="chatReplySend"' in html
+    # 2026-12-24 — 손님과의 채팅은 [👁 손님 화면 보기] 미러(/chat?admin_order=)에서만 한다.
+    # [💬 손님 실시간 채팅] 탭·패널은 완전히 제거됐다.
+    assert "💬 손님 실시간 채팅" not in html
+    assert "손님 실시간 채팅" not in html
+    assert 'id="chatsView"' not in html and 'id="chatsTab"' not in html and 'id="chatsBtn"' not in html
+    assert 'id="chatReplyForm"' not in html and 'id="chatReplySend"' not in html
 
 
-def test_admin_page_has_realtime_chat_tab_and_takeover_controls(client):
+def test_admin_page_chat_tab_removed_but_mirror_alarm_and_order_polling_kept(client):
     html = client.get("/admin").text
-    assert 'id="chatsTab"' in html and "💬 손님 실시간 채팅" in html
-    assert 'id="chatsView"' in html and 'id="chatSessionList"' in html and 'id="chatConvMessages"' in html
-    assert "/api/admin/chats" in html
-    assert 'id="chatReplyForm"' in html and 'id="chatReplyInput"' in html and 'id="chatReplySend"' in html
-    assert "👨‍⚕️ 직접 답변하기 (AI 일시정지)" in html
-    assert "🤖 AI 상담 다시 켜기" in html
-    assert "/takeover" in html and "/reply" in html
-    assert "selectChat" in html and "loadChats" in html and "chatTick" in html
-    assert "setInterval(() => chatTick(), 3000)" in html
+    # [💬 손님 실시간 채팅] 탭·패널·전용 JS 제거
+    assert 'id="chatsTab"' not in html and 'id="chatsView"' not in html
+    assert 'id="chatsBtn"' not in html and 'id="pendingChatsBanner"' not in html
+    assert 'id="chatSessionList"' not in html and 'id="chatConvMessages"' not in html
+    assert 'id="chatReplyForm"' not in html and 'id="chatReplyInput"' not in html and 'id="chatReplySend"' not in html
+    assert 'id="chatTakeoverBtn"' not in html and 'id="chatCloseBtn"' not in html
+    assert "/api/admin/chats" not in html
+    assert "👨‍⚕️ 직접 답변하기 (AI 일시정지)" not in html
+    assert "🤖 AI 상담 다시 켜기" not in html
+    assert "selectChat" not in html and "loadChats" not in html and "chatTick" not in html
+    assert "setInterval(() => chatTick(), 3000)" not in html
+    assert "직접상담중" not in html and "AI응대중" not in html
+    # 주문 알림음·5초 주문 폴링·주문 카드 종 알람 배지는 그대로
     assert "playChime" in html
-    assert "직원 연결" in html and "직접상담중" in html and "AI응대중" in html
+    assert "state.timer = setInterval(() => loadOrders(false), 5000);" in html
+    assert "const chatUnread = Number(order.chat_unread_count || 0);" in html
+    assert 'mirrorLink.classList.add("chat-alarm");' in html
+    assert 'el("span", "mirror-bell", "🔔"' in html
+    assert "👁 손님 화면 보기" in html

@@ -73,30 +73,6 @@
   .banner.warn { background: var(--amber-soft); color: #78350f; border: 1px solid #fcd34d; }
   .banner code { background: rgba(255,255,255,.7); padding: 1px 5px; border-radius: 5px; font-size: 12px; }
 
-  /* 🔔 새 손님 문의 자동 오픈 배너 · 전체 주문 탭 상단 '답변 대기' 배너 */
-  .chat-alert-banner {
-    display: block; width: 100%; text-align: left; margin: 0 0 10px; padding: 11px 13px;
-    border-radius: 12px; border: 1px solid #fca5a5; background: #fee2e2; color: #991b1b;
-    font-size: 14px; line-height: 1.45; cursor: pointer;
-    animation: chat-alert-pulse 1.1s ease-in-out infinite;
-  }
-  .chat-alert-banner:active { transform: scale(.99); }
-  .chat-alert-banner b { font-weight: 800; }
-  .chat-alert-banner .chat-alert-sub { display: block; font-size: 12px; font-weight: 700; color: #b91c1c; margin-top: 2px; }
-  @keyframes chat-alert-pulse {
-    0%, 100% { box-shadow: 0 0 0 0 rgba(220,38,38,.28); }
-    50% { box-shadow: 0 0 0 4px rgba(220,38,38,.18); }
-  }
-  .pending-chats-banner {
-    display: block; width: 100%; text-align: left; margin: 0 0 10px; padding: 9px 12px;
-    border-radius: 12px; border: 1px solid #fca5a5; background: #fff1f2; color: #991b1b;
-    font-size: 13px; font-weight: 800; line-height: 1.45;
-  }
-  .pending-chats-banner:active { transform: scale(.99); }
-  @media (prefers-reduced-motion: reduce) {
-    .chat-alert-banner { animation: none; }
-  }
-
   .stats { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin-bottom: 10px; }
   .stat { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 10px 8px; text-align: center; box-shadow: var(--shadow); cursor: pointer; }
   .stat .num { font-size: 22px; font-weight: 800; line-height: 1.15; }
@@ -118,54 +94,6 @@
     min-width: 18px; height: 18px; border-radius: 999px; background: var(--red); color: #fff;
     font-size: 11px; font-weight: 800; padding: 0 5px; margin-left: 4px; vertical-align: middle; line-height: 1;
   }
-
-  /* ---- 💬 손님 실시간 채팅 ---- */
-  .chats-layout { display: grid; grid-template-columns: 1fr; gap: 10px; margin-top: 8px; }
-  @media (min-width: 760px) { .chats-layout { grid-template-columns: 270px 1fr; align-items: start; } }
-  .chat-session-list { display: flex; flex-direction: column; gap: 6px; max-height: 62dvh; overflow-y: auto; }
-  .chat-session {
-    display: block; width: 100%; text-align: left; border: 1px solid var(--line); border-radius: 12px;
-    background: #f8fafc; padding: 9px 10px; color: var(--text); cursor: pointer;
-  }
-  .chat-session:active { transform: scale(.99); }
-  .chat-session.needs-staff { border-color: #fca5a5; background: #fff1f2; border-left: 5px solid var(--red); }
-  .chat-session.active { border-color: var(--teal); box-shadow: 0 0 0 2px rgba(15,118,110,.14); background: var(--teal-soft); }
-  .chat-session .cs-top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-bottom: 3px; }
-  .chat-session .cs-id { font-size: 13px; font-weight: 800; letter-spacing: .2px; }
-  .chat-session .cs-preview { font-size: 12px; color: #475569; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .chat-session .cs-time { font-size: 11px; color: var(--muted); margin-top: 2px; }
-  .cs-badge { display: inline-block; font-size: 10.5px; font-weight: 800; padding: 2px 7px; border-radius: 999px; white-space: nowrap; }
-  .cs-badge.staff-req { background: var(--red-soft); color: #991b1b; }
-  .cs-badge.takeover { background: var(--teal-soft); color: var(--teal-dark); }
-  .cs-badge.ai { background: #e2e8f0; color: #475569; }
-  .cs-unread {
-    display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px;
-    border-radius: 999px; background: var(--red); color: #fff; font-size: 10.5px; font-weight: 800; padding: 0 5px;
-  }
-  .chat-conv { border: 1px solid var(--line); border-radius: 14px; background: #fff; display: flex; flex-direction: column; min-height: 420px; overflow: hidden; }
-  .chat-conv-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 10px 12px; border-bottom: 1px solid var(--line); background: #f8fafc; }
-  .chat-conv-head .cs-head-title { font-size: 14px; font-weight: 800; }
-  .chat-conv-head .cs-head-badges { display: flex; flex-wrap: wrap; gap: 4px; }
-  .chat-conv-head .settings-updated { margin-left: auto; }
-  .chat-conv-messages { flex: 1 1 auto; overflow-y: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; max-height: 46dvh; min-height: 220px; background: #f1f5f9; }
-  .admin-msg { max-width: 86%; border-radius: 13px; padding: 8px 11px; font-size: 13.5px; line-height: 1.45; box-shadow: 0 1px 2px rgba(15,23,42,.04); }
-  .admin-msg .am-meta { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); margin-bottom: 2px; }
-  .admin-msg .am-text { white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; }
-  .admin-msg.role-user { align-self: flex-start; background: #fff; border: 1px solid var(--line); }
-  .admin-msg.role-assistant { align-self: flex-end; background: #eef2f1; border: 1px solid #dbe4e2; }
-  .admin-msg.role-staff { align-self: flex-end; background: var(--teal-soft); border: 1px solid #99d5cc; }
-  .admin-msg.role-staff .am-meta { color: var(--teal-dark); font-weight: 700; }
-  .chat-conv-controls { padding: 8px 12px 0; display: flex; gap: 7px; }
-  .chat-conv-controls .zbtn { flex: 1 1 auto; }
-  .chat-reply-form { display: flex; gap: 7px; align-items: flex-end; padding: 8px 12px 12px; }
-  .chat-reply-form textarea {
-    flex: 1 1 auto; min-width: 0; resize: none; border: 1px solid #cbd5e1; border-radius: 12px;
-    padding: 10px 11px; font-family: inherit; font-size: 15px; line-height: 1.4; min-height: 44px; max-height: 120px; outline: none;
-  }
-  .chat-reply-form textarea:focus { border-color: var(--teal); box-shadow: 0 0 0 3px rgba(15,118,110,.14); }
-  .chat-reply-form textarea:disabled { background: #f1f5f9; }
-  .chat-reply-form button { flex: 0 0 auto; min-width: 92px; border-radius: 12px; padding: 12px 13px; }
-  .chat-reply-form button:disabled { opacity: .45; }
 
   /* 👁 손님 화면 보기 — 실제 손님이 보고 있는 /chat 화면 그대로를 새 탭에서 연다 (/chat?admin_order=...) */
   .act.mirror-act { background: #fff7ed; color: #9a3412; border: 1px solid #fdba74; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
@@ -360,17 +288,8 @@
   .tracking-input { flex: 1 1 auto; min-width: 0; border: 1px solid #93c5fd; border-radius: 9px; padding: 8px 9px; font-size: 13px; color: var(--text); background: #fff; outline: none; }
   .tracking-input:focus { border-color: var(--teal); box-shadow: 0 0 0 3px rgba(15,118,110,.14); }
   .tracking-row .tracking-save { flex: 0 0 auto; min-width: 54px; padding: 8px 12px; font-size: 12.5px; border-radius: 9px; }
-  /* 💬 문의 종료 · 종료된 문의 보기 */
-  .chat-list-col { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
-  .chat-list-tools { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 5px; }
-  .chat-filter-btn { border: 1px solid var(--line); background: #fff; color: #475569; border-radius: 999px; padding: 4px 10px; font-size: 11.5px; font-weight: 800; }
-  .chat-filter-btn.on { background: var(--teal-soft); border-color: #99d5cc; color: var(--teal-dark); }
-  .chat-filter-btn:active { transform: scale(.97); }
-  .chat-session.closed { opacity: .72; background: #f8fafc; }
-  .cs-badge.closed { background: #e2e8f0; color: #475569; }
   .zbtn.danger { color: var(--red); border-color: #fca5a5; background: #fff; }
   .zbtn.danger:active { background: #fef2f2; }
-  .chat-close-btn { padding: 5px 10px; font-size: 12px; border-radius: 999px; margin-left: auto; }
   .history { font-size: 11.5px; color: var(--muted); line-height: 1.55; }
   .history span { white-space: nowrap; }
   .actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 2px; }
@@ -563,7 +482,6 @@
       <button id="testSoundBtn" class="ctrl-btn" type="button">🔔 알림음 테스트</button>
       <button id="notifyBtn" class="ctrl-btn" type="button">🔔 브라우저 알림 켜기</button>
       <button id="pushBtn" class="ctrl-btn" type="button" title="폰이 꺼져 있어도 새 주문·문의·자동 취소를 잠금화면으로 알려줘요 (누르면 켜기/끄기)">📲 잠금화면 푸시 켜기</button>
-      <button id="chatsBtn" class="ctrl-btn" type="button" aria-pressed="false">💬 손님 실시간 채팅<span id="chatsBtnBadge" class="ctrl-badge hidden"></span></button>
       <button id="settingsBtn" class="ctrl-btn" type="button" aria-pressed="false">⚙️ AI 답변 설정</button>
       <button id="zonesBtn" class="ctrl-btn" type="button" aria-pressed="false">🗺️ 배달 구역 설정</button>
       <button id="driverPlatesBtn" class="ctrl-btn" type="button">🛵 기사 번호 설정</button>
@@ -580,17 +498,7 @@
   <div id="aiBanner" class="banner warn hidden">
     ⚠️ AI 채팅이 아직 설정되지 않았습니다 — Render → Environment 에 <code>ANTHROPIC_API_KEY</code> 를 등록하면 고객 AI 상담이 동작합니다.
   </div>
-  <!-- 🔔 새 손님 문의(needs_staff) 자동 오픈 알림 배너 — 클릭하면 해당 대화방을 바로 연다 -->
-  <button id="chatAlertBanner" class="chat-alert-banner hidden" type="button">
-    <b>💬 새 손님 문의가 접수되었습니다!</b>
-    <span id="chatAlertBannerSub" class="chat-alert-sub"></span>
-  </button>
-
   <div id="ordersView">
-    <!-- 💬 답변 대기 중인 손님 문의 건수 — 0건이면 숨김 · 클릭하면 채팅 탭으로 이동 -->
-    <button id="pendingChatsBanner" class="pending-chats-banner hidden" type="button" title="답변 대기 중인 손님 문의를 바로 엽니다">
-      <span id="pendingChatsBannerText">💬 답변 대기 중인 손님 문의 0건 — 눌러서 바로 보기</span>
-    </button>
     <div class="stats" role="tablist" aria-label="상태별 주문 수">
       <div class="stat pending" data-filter="pending" role="tab" tabindex="0"><div class="num" id="cnt-pending">0</div><div class="lab">접수 대기</div></div>
       <div class="stat preparing" data-filter="preparing" role="tab" tabindex="0"><div class="num" id="cnt-preparing">0</div><div class="lab">준비 중</div></div>
@@ -607,7 +515,6 @@
       <button class="tab" data-filter="delivering" type="button">배달 출발</button>
       <button class="tab" data-filter="completed" type="button">배달 종료건</button>
       <button class="tab" data-filter="cancelled" type="button">주문 취소건</button>
-      <button class="tab chat-tab" id="chatsTab" type="button">💬 손님 실시간 채팅<span id="chatsBadge" class="tab-badge hidden"></span></button>
       <button class="tab" data-filter="scheduled" type="button">📅 예약주문건<span id="scheduledBadge" class="tab-badge hidden"></span></button>
       <button class="tab" data-filter="ready_for_pickup" type="button">📦 포장 완료</button>
     </div>
@@ -630,7 +537,7 @@
         <label for="aiAutoReplyEnabled" id="aiAutoReplyState" class="switch-state">OFF — 빠른질문만 자동·AI 답변 (자유 질문은 직원 직접 답변)</label>
       </div>
       <div class="settings-help">
-        <b>OFF(기본)</b>: 손님이 아래 <b>빠른 질문 버튼</b>을 누르면 기존 규칙·AI 답변이 그대로 나가고, 직접 입력한 <b>자유 질문·사진</b>은 AI를 부르지 않고 <b>[💬 손님 실시간 채팅]</b>에 직원 답변 대기로 올라갑니다.<br>
+        <b>OFF(기본)</b>: 손님이 아래 <b>빠른 질문 버튼</b>을 누르면 기존 규칙·AI 답변이 그대로 나가고, 직접 입력한 <b>자유 질문·사진</b>은 AI를 부르지 않고 직원 답변 대기로 올라갑니다.<br>
         <b>ON</b>: 자유 질문·사진도 모두 기존 AI 자동 답변을 합니다. 스위치를 바꾸면 즉시 저장됩니다.
       </div>
     </div>
@@ -711,39 +618,6 @@
     <div id="zoneList" class="zone-list"></div>
   </section>
 
-  <!-- 💬 손님 실시간 채팅 (주문 목록·AI 설정·배달 구역과 탭 전환) -->
-  <section id="chatsView" class="settings-card hidden" aria-label="손님 실시간 채팅">
-    <div class="settings-head">
-      <h2>💬 손님 실시간 채팅</h2>
-      <button id="chatCloseBtn" class="zbtn danger chat-close-btn" type="button" disabled title="주문 없이 문의만 하는 손님의 문의를 종료합니다">✅ 문의 종료</button>
-      <span id="chatsUpdated" class="settings-updated"></span>
-    </div>
-    <p class="settings-desc">
-      손님이 <b>/chat</b> 에서 보낸 대화가 3초마다 새로 표시됩니다.
-      [🔔 직원 연결 요청] 손님을 누르면 대화가 열리고, 여기서 <b>답장을 보내면 AI 자동응대가 멈추고</b> 사장님(약국 직원) 말풍선이 손님 화면에 바로 나갑니다.
-      <b>[🤖 AI 상담 다시 켜기]</b>를 누르면 그 손님은 다시 AI 자동응대로 돌아갑니다.
-    </p>
-    <div class="chats-layout">
-      <div class="chat-list-col">
-        <div class="chat-list-tools">
-          <button id="chatShowAiBtn" class="chat-filter-btn" type="button" aria-pressed="false" title="AI가 자동 응대한 손님도 함께 보기">AI 응대중인 손님 보기</button>
-          <button id="chatShowClosedBtn" class="chat-filter-btn" type="button" aria-pressed="false" title="종료된 문의도 함께 보기">종료된 문의 보기</button>
-        </div>
-        <div id="chatSessionList" class="chat-session-list" aria-label="손님 대화 목록"></div>
-      </div>
-      <div class="chat-conv">
-        <div id="chatConvHead" class="chat-conv-head">손님을 선택해 주세요.</div>
-        <div id="chatConvMessages" class="chat-conv-messages" aria-live="polite"></div>
-        <div class="chat-conv-controls">
-          <button id="chatTakeoverBtn" class="zbtn" type="button" disabled>👨‍⚕️ 직접 답변하기 (AI 일시정지)</button>
-        </div>
-        <form id="chatReplyForm" class="chat-reply-form" autocomplete="off">
-          <textarea id="chatReplyInput" rows="1" maxlength="2000" placeholder="손님에게 보낼 답장을 입력하세요 (Enter 전송 · Shift+Enter 줄바꿈)" disabled></textarea>
-          <button id="chatReplySend" class="act primary" type="submit" disabled>답장 보내기</button>
-        </form>
-      </div>
-    </div>
-  </section>
 </div>
 
 <div id="toast" role="status" aria-live="polite"></div>
@@ -1143,23 +1017,15 @@
     knownIds: new Set(), firstLoad: true, timer: null, updating: new Set(),
     amountEdit: { orderId: "", total: "", reason: "", saving: false },
     trackingFocus: "", trackingSaving: false, trackingDraft: { orderId: "", value: "" },
-    showClosedChats: false, closingChat: false,
     view: "orders", settingsDirty: false, settingsSaving: false,
     zones: [], zonesUpdated: "", zonesLoaded: false, zonesSaving: false, isDefaultZones: false,
     defaultZones: [], zonesFit: false,
     drawing: false, drawPoints: [], selectedZoneId: null,
     zoneMap: null, zoneLayers: null, draftLayer: null,
-    // 💬 손님 실시간 채팅
-    chats: [], chatCounts: {}, chatFirstLoad: true, chatTimer: null,
-    chatKnownSessions: new Set(), chatKnownUnread: {},
-    // 🔔 새 문의 자동 오픈 — 한 번 알림/자동 표시한 문의 키(세션 ID + 마지막 메시지 시각)
-    seenChatAlertKeys: new Set(), chatAlertTimer: null, chatAlertSessionId: "",
     // 🚨 기사 도착 후 5분 미응답 — 이미 알림을 보낸 주문 ID(새로 진입한 주문만 1회 알림)
     seenArrivalUnanswered: new Set(),
     // 🔔 도착 알림 — 지금 보내는 중인 주문 키(order_id + ":ping")
     pinging: new Set(),
-    showAiChats: false,
-    selectedChatId: null, chatDetail: null, chatMessages: [], chatArrival: null,
     // 🚫 주문 취소 사유 모달 · 주문 차단 모달 · 차단 리스트
     cancelModal: { orderId: "", saving: false, reason: "" },
     // 📅 임시 휴무일 관리 (/api/admin/holidays)
@@ -1235,34 +1101,6 @@
     scheduleChime(ctx);
     if (ctx.state !== "running") {
       toast("🔔 새 주문! 소리를 들으려면 화면을 한 번 눌러 주세요.");
-    }
-  }
-  // 💬 새 손님 문의 알림음 — 주문 알림음(4음 상행)과 구분되는 짧은 2음+반복음
-  function scheduleChatChime(ctx) {
-    try {
-      const now = ctx.currentTime + 0.03;
-      const notes = [[1318.51, 0], [1760, 0.16], [1760, 0.32]];
-      notes.forEach((pair) => {
-        const freq = pair[0], offset = pair[1];
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = "triangle";
-        osc.frequency.value = freq;
-        gain.gain.setValueAtTime(0.0001, now + offset);
-        gain.gain.exponentialRampToValueAtTime(0.35, now + offset + 0.02);
-        gain.gain.exponentialRampToValueAtTime(0.0001, now + offset + 0.35);
-        osc.connect(gain); gain.connect(ctx.destination);
-        osc.start(now + offset); osc.stop(now + offset + 0.4);
-      });
-    } catch (e) { /* ignore */ }
-  }
-  function playChatChime() {
-    if (!state.soundOn) return;
-    const ctx = ensureAudio();
-    if (!ctx) return;
-    scheduleChatChime(ctx);
-    if (ctx.state !== "running") {
-      toast("💬 새 손님 문의! 소리를 들으려면 화면을 한 번 눌러 주세요.");
     }
   }
   function updateSoundButton() {
@@ -1507,17 +1345,7 @@
   // ---- login / logout ----
   function showLogin(message) {
     if (state.timer) { clearInterval(state.timer); state.timer = null; }
-    if (state.chatTimer) { clearInterval(state.chatTimer); state.chatTimer = null; }
-    state.selectedChatId = null;
-    state.chatDetail = null;
-    state.chatMessages = [];
-    state.chatFirstLoad = true;
-    state.chatKnownSessions = new Set();
-    state.chatKnownUnread = {};
-    state.seenChatAlertKeys = new Set();
-    state.chatAlertSessionId = "";
     state.seenArrivalUnanswered = new Set();
-    hideChatAlertBanner();
     state.amountEdit = { orderId: "", total: "", reason: "", saving: false };
     $("boardView").classList.add("hidden");
     $("loginView").classList.remove("hidden");
@@ -1546,26 +1374,13 @@
     state.orders = [];
     state.settingsDirty = false;
     state.zonesFit = false;
-    state.chatFirstLoad = true;
-    state.chatKnownSessions = new Set();
-    state.chatKnownUnread = {};
-    state.seenChatAlertKeys = new Set();
-    state.chatAlertSessionId = "";
     state.seenArrivalUnanswered = new Set();
-    hideChatAlertBanner();
-    state.selectedChatId = null;
-    state.chatDetail = null;
-    state.chatMessages = [];
-    state.chatArrival = null;
     showSettingsFeedback("", "");
     setView("orders");
     syncTabs();
     renderOrders();
-    renderChatSessions();
-    renderChatDetail();
     loadAISettings();
     loadOrders(true);
-    loadChats(false);
     loadBlockedCustomers(false);
     // 📅 임시 휴무일 목록
     state.holidays = [];
@@ -1583,8 +1398,6 @@
     });
     if (state.timer) clearInterval(state.timer);
     state.timer = setInterval(() => loadOrders(false), 5000);
-    if (state.chatTimer) clearInterval(state.chatTimer);
-    state.chatTimer = setInterval(() => chatTick(), 3000);
   }
 
   $("loginForm").addEventListener("submit", async (ev) => {
@@ -1628,11 +1441,10 @@
 
   // ---- ⚙️ AI 답변 설정 · 🗺️ 배달 구역 설정 (주문 목록과 탭 전환) ----
   function setView(view) {
-    state.view = (view === "settings" || view === "zones" || view === "chats") ? view : "orders";
+    state.view = (view === "settings" || view === "zones") ? view : "orders";
     $("ordersView").classList.toggle("hidden", state.view !== "orders");
     $("settingsView").classList.toggle("hidden", state.view !== "settings");
     $("zonesView").classList.toggle("hidden", state.view !== "zones");
-    $("chatsView").classList.toggle("hidden", state.view !== "chats");
     const btn = $("settingsBtn");
     btn.textContent = state.view === "settings" ? "📋 주문 목록 보기" : "⚙️ AI 답변 설정";
     btn.classList.toggle("on", state.view === "settings");
@@ -1641,25 +1453,12 @@
     zbtn.textContent = state.view === "zones" ? "📋 주문 목록 보기" : "🗺️ 배달 구역 설정";
     zbtn.classList.toggle("on", state.view === "zones");
     zbtn.setAttribute("aria-pressed", state.view === "zones" ? "true" : "false");
-    const cbtn = $("chatsBtn");
-    if (cbtn) {
-      cbtn.classList.toggle("on", state.view === "chats");
-      cbtn.setAttribute("aria-pressed", state.view === "chats" ? "true" : "false");
-      cbtn.dataset.label = state.view === "chats" ? "📋 주문 목록 보기" : "💬 손님 실시간 채팅";
-      syncChatsButtonLabel();
-    }
     if (state.view === "settings" && !state.settingsDirty) loadAISettings();
     if (state.view === "settings") loadShopHolidays();
     if (state.view === "zones") {
       ensureZoneMap();
       loadZones();
       invalidateMapSoon(state.zoneMap);
-    }
-    if (state.view === "chats") {
-      loadChats(false);
-      renderChatSessions();
-      renderChatDetail();
-      if (state.selectedChatId) loadChatDetail(true);
     }
     syncTabs();
   }
@@ -2217,490 +2016,6 @@
   $("zoneCancelBtn").addEventListener("click", () => cancelZoneDrawing(false));
   $("zoneRestoreDefaultBtn").addEventListener("click", restoreDefaultZones);
 
-  // ---- 💬 손님 실시간 채팅 (3초 폴링 · 직원 연결 요청 · AI 일시정지 직접 답변) ----
-  function syncChatsButtonLabel() {
-    const btn = $("chatsBtn");
-    const badge = $("chatsBtnBadge");
-    if (!btn) return;
-    const label = btn.dataset.label || "💬 손님 실시간 채팅";
-    btn.textContent = label;
-    if (badge) btn.appendChild(badge);
-  }
-
-  // ---- 🔔 새 손님 문의 자동 오픈 · 대기 배너 도우미 ----
-  const CHAT_ALERT_BANNER_MS = 15000;
-  // 중복 알림 방지 키 — 한 문의(세션 + 마지막 메시지 시각)는 한 번만 자동 오픈·알림한다
-  function chatAlertKey(s) {
-    return String((s && s.session_id) || "") + "|" + String((s && s.last_message_at) || "");
-  }
-  // 카드 제목 — 서버가 준 고유 display_label 우선, 없으면 앞4·뒤4 (verify_nc_* 처럼 앞 8글자가 겹쳐도 구분)
-  function chatDisplayLabel(s) {
-    if (s && s.display_label) return String(s.display_label);
-    const sid = String((s && s.session_id) || "");
-    if (!sid) return "손님";
-    return sid.length <= 8 ? "손님 " + sid : "손님 " + sid.slice(0, 4) + "…" + sid.slice(-4);
-  }
-  function isChatOpenFor(sessionId) {
-    return state.view === "chats" && !!sessionId && state.selectedChatId === sessionId;
-  }
-  // 한 손님(session_id)당 카드는 항상 1개.
-  // 직원 답변이 필요한 문의(needs_staff)·직접 상담 중(staff_takeover)만 기본 표시하고,
-  // AI가 자동 안내만 한 세션(needs_staff=False)은 [AI 응대중인 손님 보기]를 켰을 때만 보여준다.
-  function visibleChatSessions() {
-    const seen = new Set();
-    return (state.chats || []).filter((s) => {
-      const sid = String((s && s.session_id) || "");
-      if (!sid || seen.has(sid)) return false;
-      seen.add(sid);
-      if (s.closed) return !!state.showClosedChats;
-      if (s.needs_staff || s.staff_takeover) return true;
-      return !!state.showAiChats;
-    });
-  }
-  function hideChatAlertBanner() {
-    const banner = $("chatAlertBanner");
-    if (banner) banner.classList.add("hidden");
-    if (state.chatAlertTimer) { clearTimeout(state.chatAlertTimer); state.chatAlertTimer = null; }
-  }
-  function showChatAlertBanner(session, count) {
-    const banner = $("chatAlertBanner");
-    if (!banner || !session) return;
-    state.chatAlertSessionId = session.session_id;
-    const sub = $("chatAlertBannerSub");
-    if (sub) {
-      const extra = count > 1 ? " 외 " + (count - 1) + "건" : "";
-      sub.textContent = chatDisplayLabel(session) + extra + " · 눌러서 대화 열기";
-    }
-    banner.classList.remove("hidden");
-    if (state.chatAlertTimer) clearTimeout(state.chatAlertTimer);
-    state.chatAlertTimer = setTimeout(() => hideChatAlertBanner(), CHAT_ALERT_BANNER_MS);
-  }
-  async function openChatTarget(sessionId) {
-    if (!sessionId) return;
-    if (state.view !== "chats") setView("chats");
-    await selectChat(sessionId);
-  }
-  // 새 문의가 들어오면 채팅 탭을 자동으로 연다. 이미 다른 손님과 상담 중이면 대화를 뺏지 않고
-  // 목록 최신화 + 상단 배너만 띄우고, 그 손님이 없으면 새 문의를 바로 선택해 연다.
-  async function autoOpenNewStaffChat(newestSessionId) {
-    const current = (state.chats || []).find((x) => x.session_id === state.selectedChatId);
-    const busyWithOther = state.view === "chats" && !!current && current.session_id !== newestSessionId
-      && (current.needs_staff || current.staff_takeover);
-    if (state.view !== "chats") setView("chats");
-    if (!busyWithOther) await selectChat(newestSessionId);
-  }
-  function renderPendingChatBanner() {
-    const banner = $("pendingChatsBanner");
-    const text = $("pendingChatsBannerText");
-    if (!banner) return;
-    const waiting = Number((state.chatCounts || {}).needs_staff || 0);
-    if (text) text.textContent = "💬 답변 대기 중인 손님 문의 " + waiting + "건 — 눌러서 바로 보기";
-    banner.classList.toggle("hidden", waiting <= 0);
-  }
-
-  function renderChatCounts() {
-    const c = state.chatCounts || {};
-    // 🔴 배지 숫자는 '직원 답변이 필요한 문의(needs_staff)'만 — AI 자동 안내만 한 세션은 세지 않는다.
-    const waiting = Number(c.needs_staff || 0);
-    ["chatsBadge", "chatsBtnBadge"].forEach((id) => {
-      const node = $(id);
-      if (!node) return;
-      node.textContent = waiting ? String(waiting) : "";
-      node.classList.toggle("hidden", !waiting);
-    });
-    const parts = [];
-    if (waiting > 0) parts.push("답변 대기 문의 " + waiting);
-    if (Number(c.staff_takeover || 0) > 0) parts.push("직접 상담 중 " + c.staff_takeover);
-    const tip = parts.length ? "손님 실시간 채팅 · " + parts.join(" · ") : "손님 실시간 채팅";
-    const tab = $("chatsTab");
-    if (tab) {
-      tab.title = tip;
-      tab.textContent = "💬 손님 실시간 채팅";
-      const b = $("chatsBadge");
-      if (b) tab.appendChild(b);
-    }
-    const btn = $("chatsBtn");
-    if (btn) {
-      btn.title = tip;
-      syncChatsButtonLabel();
-    }
-    renderPendingChatBanner();
-  }
-
-  function renderChatSessions() {
-    const list = $("chatSessionList");
-    if (!list) return;
-    list.innerHTML = "";
-    const sessions = visibleChatSessions();
-    if (!sessions.length) {
-      const msg = (state.chats || []).length
-        ? "직원 답변을 기다리는 손님 문의가 없어요. AI 응대만 한 대화는 [AI 응대중인 손님 보기]에서 볼 수 있어요."
-        : "아직 손님 채팅이 없어요. 손님이 /chat 에서 대화를 시작하면 여기에 표시됩니다.";
-      list.appendChild(el("div", "zone-empty", msg));
-      return;
-    }
-    sessions.forEach((s) => {
-      const item = el("button", "chat-session" + (s.needs_staff ? " needs-staff" : "") + (s.closed ? " closed" : "") + (s.session_id === state.selectedChatId ? " active" : ""));
-      item.type = "button";
-      item.dataset.sessionId = s.session_id;
-      const top = el("div", "cs-top");
-      top.appendChild(el("b", "cs-id", chatDisplayLabel(s)));
-      if (s.closed) top.appendChild(el("span", "cs-badge closed", "종료됨"));
-      else if (s.needs_staff) top.appendChild(el("span", "cs-badge staff-req", "🔔 직원 연결"));
-      if (!s.closed) {
-        if (s.staff_takeover) top.appendChild(el("span", "cs-badge takeover", "직접상담중"));
-        else top.appendChild(el("span", "cs-badge ai", "AI응대중"));
-      }
-      if (Number(s.unread_by_staff || 0) > 0) top.appendChild(el("span", "cs-unread", String(s.unread_by_staff)));
-      item.appendChild(top);
-      item.appendChild(el("div", "cs-preview", s.last_message || "메시지 없음"));
-      item.appendChild(el("div", "cs-time", relativeTime(s.last_message_at || s.updated_at)));
-      item.addEventListener("click", () => {
-        if (state.chatAlertSessionId === s.session_id) { state.chatAlertSessionId = ""; hideChatAlertBanner(); }
-        selectChat(s.session_id);
-      });
-      list.appendChild(item);
-    });
-  }
-
-  async function loadChats(manual) {
-    const res = await api("/api/admin/chats" + (state.showClosedChats ? "?include_closed=1" : ""));
-    if (res.status === 401) { showLogin("로그인이 필요합니다. 다시 로그인해 주세요."); return; }
-    if (res.status === 0 || !res.data || !res.data.ok) return;
-    const sessions = Array.isArray(res.data.sessions) ? res.data.sessions : [];
-    const counts = res.data.counts || {};
-
-    // 첫 로드에 이미 쌓여 있던 대기 문의는 기준선(baseline)으로만 기록 — 페이지를 열자마자 창이 튀어나오지 않게.
-    const firstLoad = state.chatFirstLoad;
-    const freshStaff = [];
-    const freshMessages = [];
-    sessions.forEach((s) => {
-      const sid = s.session_id;
-      const key = chatAlertKey(s);
-      const prevUnread = Number(state.chatKnownUnread[sid] || 0);
-      const unread = Number(s.unread_by_staff || 0);
-      const viewing = isChatOpenFor(sid);
-      if (!firstLoad && !viewing) {
-        // 직원 답변이 필요한 문의(needs_staff=True, 종료 안 됨)만 자동 오픈·알림 대상.
-        if (s.needs_staff && !s.closed && !state.seenChatAlertKeys.has(key)) {
-          freshStaff.push({ session: s, key: key });
-        } else if (s.staff_takeover && unread > prevUnread) {
-          freshMessages.push(s);
-        }
-      }
-      state.seenChatAlertKeys.add(key);
-      state.chatKnownSessions.add(sid);
-      state.chatKnownUnread[sid] = unread;
-    });
-    state.chatFirstLoad = false;
-    if (state.seenChatAlertKeys.size > 800) {
-      // 오래된 키 정리 — 현재 목록에 있는 세션의 키만 남긴다
-      state.seenChatAlertKeys = new Set(sessions.map((s) => chatAlertKey(s)));
-    }
-
-    state.chats = sessions;
-    state.chatCounts = counts;
-    const stamp = String(res.data.server_time || "").replace("T", " ").slice(11, 19);
-    const upd = $("chatsUpdated");
-    if (upd) upd.textContent = stamp ? "3초마다 자동 새로고침 · 마지막 업데이트 " + stamp : "";
-    renderChatCounts();
-    renderChatSessions();
-
-    if (freshStaff.length) {
-      const newest = freshStaff[0].session;
-      playChatChime();
-      showChatAlertBanner(newest, freshStaff.length);
-      await autoOpenNewStaffChat(newest.session_id);
-    } else if (freshMessages.length) {
-      playChatChime();
-      toast("💬 손님 새 메시지 " + freshMessages.length + "건");
-    }
-    if (manual) toast("손님 채팅 목록을 새로 불러왔어요.");
-  }
-
-  async function selectChat(sessionId) {
-    state.selectedChatId = sessionId;
-    const box = $("chatConvMessages");
-    if (box) delete box.dataset.rendered;
-    renderChatSessions();
-    await loadChatDetail(true);
-  }
-
-  async function loadChatDetail(markRead) {
-    const id = state.selectedChatId;
-    if (!id) return;
-    const res = await api("/api/admin/chats/" + encodeURIComponent(id) + (markRead ? "?mark_read=1" : ""));
-    if (res.status === 401) { showLogin("세션이 만료되었습니다. 다시 로그인해 주세요."); return; }
-    if (res.status === 404) {
-      state.selectedChatId = null;
-      state.chatDetail = null;
-      state.chatMessages = [];
-      state.chatArrival = null;
-      renderChatDetail();
-      renderChatSessions();
-      return;
-    }
-    if (!res.data || !res.data.ok) return;
-    const prevCount = (state.chatMessages || []).length;
-    state.chatDetail = res.data.session;
-    state.chatMessages = Array.isArray(res.data.messages) ? res.data.messages : [];
-    // 🛵 기사 도착 · 손님 확인 상태 (확인 전 / 확인 완료) — 말풍선 옆 배지용
-    state.chatArrival = res.data.arrival || null;
-    if (markRead) {
-      state.chatKnownUnread[id] = 0;
-      const idx = state.chats.findIndex((x) => x.session_id === id);
-      if (idx >= 0 && res.data.session) state.chats[idx] = res.data.session;
-      renderChatSessions();
-    }
-    renderChatDetail(prevCount !== state.chatMessages.length);
-  }
-
-  function renderChatDetail(scrollToEnd) {
-    const head = $("chatConvHead");
-    const box = $("chatConvMessages");
-    const input = $("chatReplyInput");
-    const sendBtn = $("chatReplySend");
-    const takeoverBtn = $("chatTakeoverBtn");
-    const closeBtn = $("chatCloseBtn");
-    if (!head || !box) return;
-    const s = state.chatDetail;
-    if (!state.selectedChatId || !s) {
-      head.textContent = "손님을 선택해 주세요.";
-      box.innerHTML = "";
-      box.appendChild(el("div", "zone-empty", "왼쪽에서 손님을 누르면 대화 내역이 여기에 표시됩니다."));
-      if (input) { input.disabled = true; input.value = ""; }
-      if (sendBtn) sendBtn.disabled = true;
-      if (takeoverBtn) {
-        takeoverBtn.disabled = true;
-        takeoverBtn.textContent = "👨‍⚕️ 직접 답변하기 (AI 일시정지)";
-        takeoverBtn.classList.remove("draw-on");
-      }
-      if (closeBtn) { closeBtn.disabled = true; closeBtn.textContent = "✅ 문의 종료"; }
-      return;
-    }
-
-    head.innerHTML = "";
-    head.appendChild(el("div", "cs-head-title", "손님 " + String(s.session_id || "").slice(0, 8)));
-    const badges = el("div", "cs-head-badges");
-    if (s.closed) badges.appendChild(el("span", "cs-badge closed", "종료된 문의"));
-    else if (s.needs_staff) badges.appendChild(el("span", "cs-badge staff-req", "🔔 직원 연결 요청"));
-    if (!s.closed) {
-      if (s.staff_takeover) badges.appendChild(el("span", "cs-badge takeover", "직접상담중 · AI 일시정지"));
-      else badges.appendChild(el("span", "cs-badge ai", "AI응대중"));
-    }
-    head.appendChild(badges);
-    head.appendChild(el("span", "settings-updated", "마지막 활동 " + shortTime(s.last_message_at || s.updated_at) + " · " + relativeTime(s.last_message_at || s.updated_at)));
-
-    const wasNearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
-    box.innerHTML = "";
-    const msgs = state.chatMessages || [];
-    if (!msgs.length) box.appendChild(el("div", "zone-empty", "아직 메시지가 없습니다."));
-    msgs.forEach((m) => {
-      const role = m.role === "staff" ? "staff" : (m.role === "user" ? "user" : "assistant");
-      const row = el("div", "admin-msg role-" + role);
-      const meta = el("div", "am-meta");
-      meta.appendChild(el("b", null, role === "user" ? "👤 손님" : (role === "staff" ? "👨‍⚕️ 약국 직원" : "🤖 AI")));
-      meta.appendChild(el("span", null, shortTime(m.created_at)));
-      // 🛵 '배달기사가 도착했습니다' 말풍선 옆 — ⏳ 확인 전 / ✅ 확인 완료 (HH:MM)
-      if (role === "assistant" && String(m.text || "").indexOf("배달기사가 도착했습니다") >= 0) {
-        meta.appendChild(arrivalAckBadgeNode(state.chatArrival));
-      }
-      row.appendChild(meta);
-      row.appendChild(el("div", "am-text", m.text));
-      box.appendChild(row);
-    });
-    if (scrollToEnd || wasNearBottom || !box.dataset.rendered) {
-      box.scrollTop = box.scrollHeight;
-      box.dataset.rendered = "1";
-    }
-
-    if (input) input.disabled = false;
-    if (sendBtn) sendBtn.disabled = false;
-    if (takeoverBtn) {
-      takeoverBtn.disabled = false;
-      if (s.staff_takeover) {
-        takeoverBtn.textContent = "🤖 AI 상담 다시 켜기";
-        takeoverBtn.classList.add("draw-on");
-      } else {
-        takeoverBtn.textContent = "👨‍⚕️ 직접 답변하기 (AI 일시정지)";
-        takeoverBtn.classList.remove("draw-on");
-      }
-    }
-    if (closeBtn) {
-      closeBtn.disabled = !!s.closed || !!state.closingChat;
-      closeBtn.textContent = s.closed ? "✅ 종료된 문의" : "✅ 문의 종료";
-    }
-  }
-
-  // ---- ✅ 문의 종료 (주문 없이 문의만 하는 손님 세션을 활성 목록에서 제거) ----
-  async function closeSelectedChat() {
-    const id = state.selectedChatId;
-    if (!id || state.closingChat) return;
-    state.closingChat = true;
-    const btn = $("chatCloseBtn");
-    if (btn) { btn.disabled = true; btn.textContent = "종료 중…"; }
-    try {
-      const res = await api("/api/admin/chats/" + encodeURIComponent(id) + "/close", { method: "POST" });
-      if (res.status === 401) { showLogin("세션이 만료되었습니다. 다시 로그인해 주세요."); return; }
-      if (res.data && res.data.ok) {
-        if (res.data.counts) { state.chatCounts = res.data.counts; renderChatCounts(); }
-        state.chatKnownUnread[id] = 0;
-        const before = state.chats || [];
-        const idx = before.findIndex((x) => x.session_id === id);
-        // 활성 목록에서 즉시 제거 (종료된 문의 보기 중이면 종료됨 뱃지로 갱신)
-        if (state.showClosedChats) {
-          if (idx >= 0 && res.data.session) state.chats[idx] = res.data.session;
-        } else {
-          state.chats = before.filter((x) => x.session_id !== id);
-        }
-        const next = (state.chats || []).find((x) => x.session_id !== id && !x.closed);
-        if (next) {
-          state.selectedChatId = next.session_id;
-          const box = $("chatConvMessages");
-          if (box) delete box.dataset.rendered;
-          renderChatSessions();
-          await loadChatDetail(true);
-        } else {
-          state.selectedChatId = null;
-          state.chatDetail = null;
-          state.chatMessages = [];
-          renderChatSessions();
-          renderChatDetail();
-        }
-        toast("✅ 문의를 종료했어요. 활성 목록에서 제거되었습니다.");
-      } else {
-        toast((res.data && res.data.error) || "문의를 종료하지 못했어요.");
-      }
-    } finally {
-      state.closingChat = false;
-      const b = $("chatCloseBtn");
-      if (b && state.chatDetail) { b.disabled = !!state.chatDetail.closed; b.textContent = state.chatDetail.closed ? "✅ 종료된 문의" : "✅ 문의 종료"; }
-    }
-  }
-
-  async function toggleClosedChatsView() {
-    state.showClosedChats = !state.showClosedChats;
-    const btn = $("chatShowClosedBtn");
-    if (btn) {
-      btn.classList.toggle("on", state.showClosedChats);
-      btn.setAttribute("aria-pressed", state.showClosedChats ? "true" : "false");
-      btn.textContent = state.showClosedChats ? "종료된 문의 숨기기" : "종료된 문의 보기";
-    }
-    await loadChats(false);
-  }
-
-  async function toggleTakeover() {
-    const id = state.selectedChatId;
-    const s = state.chatDetail;
-    if (!id || !s) return;
-    const next = !s.staff_takeover;
-    const btn = $("chatTakeoverBtn");
-    if (btn) btn.disabled = true;
-    try {
-      const res = await api("/api/admin/chats/" + encodeURIComponent(id) + "/takeover", {
-        method: "POST",
-        body: JSON.stringify({ staff_takeover: next })
-      });
-      if (res.status === 401) { showLogin("세션이 만료되었습니다. 다시 로그인해 주세요."); return; }
-      if (res.data && res.data.ok) {
-        state.chatDetail = res.data.session;
-        if (res.data.counts) { state.chatCounts = res.data.counts; renderChatCounts(); }
-        const idx = state.chats.findIndex((x) => x.session_id === id);
-        if (idx >= 0 && res.data.session) state.chats[idx] = res.data.session;
-        renderChatSessions();
-        renderChatDetail();
-        toast(next ? "👨‍⚕️ 직접 답변 모드로 전환했어요. AI 자동응대가 멈춥니다." : "🤖 AI 상담을 다시 켰어요.");
-      } else {
-        toast((res.data && res.data.error) || "모드를 바꾸지 못했어요.");
-        renderChatDetail();
-      }
-    } finally {
-      if (btn) btn.disabled = false;
-    }
-  }
-
-  async function sendChatReply() {
-    const id = state.selectedChatId;
-    if (!id) return;
-    const input = $("chatReplyInput");
-    const text = String((input && input.value) || "").trim();
-    if (!text) { toast("답장 내용을 입력해 주세요."); if (input) input.focus(); return; }
-    const btn = $("chatReplySend");
-    if (btn) btn.disabled = true;
-    try {
-      const res = await api("/api/admin/chats/" + encodeURIComponent(id) + "/reply", {
-        method: "POST",
-        body: JSON.stringify({ text: text })
-      });
-      if (res.status === 401) { showLogin("세션이 만료되었습니다. 다시 로그인해 주세요."); return; }
-      if (res.data && res.data.ok) {
-        if (input) input.value = "";
-        state.chatDetail = res.data.session;
-        state.chatMessages = (state.chatMessages || []).concat(res.data.message ? [res.data.message] : []);
-        if (res.data.counts) { state.chatCounts = res.data.counts; renderChatCounts(); }
-        const idx = state.chats.findIndex((x) => x.session_id === id);
-        if (idx >= 0 && res.data.session) state.chats[idx] = res.data.session;
-        state.chatKnownUnread[id] = 0;
-        renderChatSessions();
-        renderChatDetail(true);
-        toast("👨‍⚕️ 답장을 보냈어요 · AI 자동응대가 멈췄습니다.");
-      } else {
-        toast((res.data && res.data.error) || "답장을 보내지 못했어요.");
-      }
-    } finally {
-      if (btn) btn.disabled = false;
-    }
-  }
-
-  async function chatTick() {
-    if ($("boardView").classList.contains("hidden")) return;
-    await loadChats(false);
-    if (state.view === "chats" && state.selectedChatId) await loadChatDetail(true);
-  }
-
-  // 🔔 상단 알림 배너 클릭 → 해당 손님 대화방 바로 열기
-  const chatAlertBannerEl = $("chatAlertBanner");
-  if (chatAlertBannerEl) chatAlertBannerEl.addEventListener("click", () => {
-    const sid = state.chatAlertSessionId;
-    hideChatAlertBanner();
-    if (sid) openChatTarget(sid);
-  });
-  // 💬 전체 주문 탭 상단 '답변 대기 중인 손님 문의 N건' 배너 클릭 → 채팅 탭 + 첫 대기 문의 열기
-  const pendingChatsBannerEl = $("pendingChatsBanner");
-  if (pendingChatsBannerEl) pendingChatsBannerEl.addEventListener("click", async () => {
-    const pending = visibleChatSessions().find((s) => s.needs_staff && !s.closed) || (state.chats || []).find((s) => s.needs_staff && !s.closed);
-    setView("chats");
-    if (pending) await selectChat(pending.session_id);
-  });
-  // 🤖 [AI 응대중인 손님 보기] 토글 — needs_staff=False 자동 안내 세션까지 목록에 표시
-  const chatShowAiBtnEl = $("chatShowAiBtn");
-  if (chatShowAiBtnEl) chatShowAiBtnEl.addEventListener("click", () => {
-    state.showAiChats = !state.showAiChats;
-    chatShowAiBtnEl.classList.toggle("on", state.showAiChats);
-    chatShowAiBtnEl.setAttribute("aria-pressed", state.showAiChats ? "true" : "false");
-    chatShowAiBtnEl.textContent = state.showAiChats ? "AI 응대중인 손님 숨기기" : "AI 응대중인 손님 보기";
-    renderChatSessions();
-  });
-
-  const chatsTabBtn = $("chatsTab");
-  if (chatsTabBtn) chatsTabBtn.addEventListener("click", () => setView("chats"));
-  const chatsTopBtn = $("chatsBtn");
-  if (chatsTopBtn) chatsTopBtn.addEventListener("click", () => setView(state.view === "chats" ? "orders" : "chats"));
-  const chatTakeoverBtnEl = $("chatTakeoverBtn");
-  if (chatTakeoverBtnEl) chatTakeoverBtnEl.addEventListener("click", toggleTakeover);
-  const chatCloseBtnEl = $("chatCloseBtn");
-  if (chatCloseBtnEl) chatCloseBtnEl.addEventListener("click", closeSelectedChat);
-  const chatShowClosedBtnEl = $("chatShowClosedBtn");
-  if (chatShowClosedBtnEl) chatShowClosedBtnEl.addEventListener("click", toggleClosedChatsView);
-  const chatReplyFormEl = $("chatReplyForm");
-  if (chatReplyFormEl) chatReplyFormEl.addEventListener("submit", (ev) => { ev.preventDefault(); sendChatReply(); });
-  const chatReplyInputEl = $("chatReplyInput");
-  if (chatReplyInputEl) {
-    chatReplyInputEl.addEventListener("keydown", (ev) => {
-      if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); sendChatReply(); }
-    });
-  }
-
   // 📍 도착 위치 확인 상태 — confirmed '✅ 주문장소가 맞습니다 (HH:MM)' / wrong '⚠️ 주문 장소가 아니에요 (HH:MM)' / 미응답 '⏳ 손님 확인 전'
   function arrivalLocationBadgeInfo(src) {
     const o = src || {};
@@ -2845,8 +2160,6 @@
     document.querySelectorAll(".tab[data-filter]").forEach((tab) => {
       tab.classList.toggle("active", state.view === "orders" && tab.dataset.filter === state.filter);
     });
-    const chatsTab = $("chatsTab");
-    if (chatsTab) chatsTab.classList.toggle("active", state.view === "chats");
     document.querySelectorAll(".stat").forEach((stat) => {
       stat.classList.toggle("active", stat.dataset.filter === state.filter);
     });
