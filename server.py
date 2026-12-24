@@ -2140,6 +2140,20 @@ def _notify_order_completed(order: dict) -> None:
     )
 
 
+def _notify_order_tracking_url(order: dict) -> None:
+    """🔗 그랩 추적 링크가 새로 공유되면 손님 기기로 잠금화면 Web Push(짧게) — 키가 없으면 no-op."""
+    order_id = str((order or {}).get("order_id") or "")
+    if not order_id:
+        return
+    _push_order(
+        order_id,
+        orders.TRACKING_URL_CHAT_MESSAGE_PREFIX,
+        f"{order_id} · 눌러서 실시간 배달 위치를 확인하세요.",
+        url="/chat",
+        tag=_order_push_tag(order_id, "tracking"),
+    )
+
+
 async def _send_driver_arrived_notice(order: dict) -> bool:
     """기사 도착 알림('배달기사가 도착했습니다. (도착 HH:MM)')을 주문의 손님 채팅 세션에 딱 1회 저장한다.
 
@@ -2310,6 +2324,24 @@ async def _send_driver_plate_notice(order: dict, driver_plate: str) -> bool:
         return True
     except Exception as exc:  # noqa: BLE001 - 채팅 안내 저장 실패로 번호 저장을 막지 않는다
         log.warning("기사 오토바이 번호 채팅 안내 저장 실패(무시): %s", exc)
+        return False
+
+
+async def _send_tracking_url_chat_notice(order: dict) -> bool:
+    """🔗 그랩 추적 링크를 손님 채팅 세션에 안내 말풍선으로 1회 저장한다.
+
+    서버가 바뀐 링크를 저장할 때만(같은 링크 재저장·삭제는 제외) 호출한다.
+    말풍선 안 URL 은 /chat 이 자동으로 새 탭에서 열리는 링크로 바꿔 보여 준다.
+    """
+    session_id = str(order.get("session_id") or "")
+    text = orders.tracking_url_chat_message(order.get("tracking_url"))
+    if not session_id or not text:
+        return False
+    try:
+        await run_in_threadpool(chat_session_store.append_message, session_id, "assistant", text)
+        return True
+    except Exception as exc:  # noqa: BLE001 - 채팅 안내 저장 실패로 링크 저장을 막지 않는다
+        log.warning("그랩 추적 링크 채팅 안내 저장 실패(무시): %s", exc)
         return False
 
 
@@ -4980,7 +5012,14 @@ async def admin_order_amount(request: Request) -> Response:
 
 @mcp.custom_route("/api/admin/orders/{order_id}/tracking", methods=["POST"])
 async def admin_order_tracking(request: Request) -> Response:
-    """사장님이 그랩 등 외부 배달 추적 링크를 저장/삭제한다 — {"tracking_url": ...}."""
+    """사장님이 그랩 등 외부 배달 추적 링크를 저장/삭제한다 — {"tracking_url": ...}.
+
+    그랩 공유 문구 전체를 붙여넣어도 그 안의 https:// 주소만 뽑아 저장한다(orders.clean_tracking_url).
+    새 링크가 기존과 달라 바뀐 경우(빈 값 삭제 제외)에만 손님 채팅 세션에
+    '🛵 실시간 배달 위치 추적 링크가 공유되었어요!\n{url}' assistant 말풍선을 1회 저장하고
+    잠금화면 Web Push 를 보낸다. 같은 링크를 다시 저장하면 changed=False, chat_notice_sent=False (중복 없음).
+    응답: {"ok": true, "changed": bool, "chat_notice_sent": bool, "tracking_url": str, "order": {...}}
+    """
     if not _admin_authed(request):
         return _unauthorized()
     order_id = request.path_params.get("order_id", "")
@@ -4995,10 +5034,27 @@ async def admin_order_tracking(request: Request) -> Response:
             status_code=400,
         )
     try:
-        order = await run_in_threadpool(order_store.update_tracking_url, order_id, payload.get("tracking_url"))
+        order, changed = await run_in_threadpool(
+            order_store.set_tracking_url, order_id, payload.get("tracking_url")
+        )
     except orders.OrderError as exc:
         return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
-    return JSONResponse({"ok": True, "order": _admin_order(order), "server_time": now_iso()})
+    tracking_url = str(order.get("tracking_url") or "")
+    chat_notice_sent = False
+    if changed and tracking_url:
+        chat_notice_sent = await _send_tracking_url_chat_notice(order)
+        if chat_notice_sent:
+            _notify_order_tracking_url(order)
+    return JSONResponse(
+        {
+            "ok": True,
+            "changed": changed,
+            "chat_notice_sent": chat_notice_sent,
+            "tracking_url": tracking_url,
+            "order": _admin_order(order),
+            "server_time": now_iso(),
+        }
+    )
 
 
 @mcp.custom_route("/api/admin/orders/{order_id}/ping-arrival", methods=["POST"])

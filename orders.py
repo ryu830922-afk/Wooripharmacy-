@@ -26,6 +26,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 VN_TZ = timezone(timedelta(hours=7))
 
@@ -441,6 +442,13 @@ SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,80}$")
 # 그랩 등 외부 배달 추적 링크 — http:// 또는 https:// URL 만 허용 (최대 500자)
 MAX_TRACKING_URL = 500
 _TRACKING_URL_RE = re.compile(r"^https?://[^\s<>\"']+$", re.IGNORECASE)
+# 그랩 공유 문구 전체를 붙여넣었을 때 그 안에서 첫 http(s) 주소를 찾는다 (예: 'Track the journey https://...')
+_TRACKING_URL_SEARCH_RE = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
+_TRACKING_URL_TRAILING_PUNCT = ".,;:!?…"
+_TRACKING_URL_CLOSING_PAIRS = {")": "(", "]": "[", "}": "{"}
+# 🛵 그랩 추적 링크 공유 채팅 안내 — 링크가 새로 저장·변경됐을 때 손님 채팅 세션에 1회 기록
+TRACKING_URL_CHAT_MESSAGE_PREFIX = "🛵 실시간 배달 위치 추적 링크가 공유되었어요!"
+TRACKING_URL_CHAT_MESSAGE_TEMPLATE = TRACKING_URL_CHAT_MESSAGE_PREFIX + "\n{tracking_url}"
 
 # 🛵 배달기사 도착·위치 사진·완료 + 손님 알림 문구
 DRIVER_ARRIVED_EVENT_LABEL = "🛵 배달기사 도착"
@@ -1268,8 +1276,53 @@ def option_note_has_child_age_weight(option_note: Any) -> bool:
     return bool(_CHILD_AGE_NOTE_RE.search(text)) and bool(_CHILD_WEIGHT_NOTE_RE.search(text))
 
 
+def _trim_tracking_url_tail(candidate: str) -> str:
+    """URL 끝에 붙은 문장 부호(., ; : ! ? …)와 짝 없는 닫는 괄호를 떼어 낸다."""
+    url = str(candidate or "")
+    while url:
+        last = url[-1]
+        if last in _TRACKING_URL_TRAILING_PUNCT:
+            url = url[:-1]
+            continue
+        opener = _TRACKING_URL_CLOSING_PAIRS.get(last)
+        if opener and url.count(last) > url.count(opener):
+            url = url[:-1]
+            continue
+        break
+    return url
+
+
+def _is_valid_tracking_url(value: str) -> bool:
+    """http(s) URL 이고 길이·호스트(점이 있는 도메인)가 올바른지 확인한다."""
+    if not value or len(value) > MAX_TRACKING_URL:
+        return False
+    if not _TRACKING_URL_RE.fullmatch(value):
+        return False
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        return False
+    if parts.scheme.lower() not in ("http", "https"):
+        return False
+    netloc = parts.netloc or ""
+    if not netloc or any(ch.isspace() for ch in netloc):
+        return False
+    host = parts.hostname or ""
+    if not host or "." not in host or host.startswith(".") or host.endswith(".") or ".." in host:
+        return False
+    labels = host.split(".")
+    if any(not label for label in labels) or len(labels[-1]) < 2:
+        return False
+    return True
+
+
 def clean_tracking_url(raw: Any) -> str:
-    """그랩 등 외부 배달 추적 링크를 검증한다. 빈 문자열은 삭제(허용), 그 외에는 http(s) URL 만 허용."""
+    """그랩 등 외부 배달 추적 링크를 검증한다. 빈 문자열은 삭제(허용), 그 외에는 http(s) URL 만 허용.
+
+    그랩 공유 문구 전체를 붙여넣어도 된다 — 예: 'Track the journey https://tracking.green-express.vn/abc'
+    처럼 주변 문구가 있으면 그 안의 첫 http(s) 주소만 뽑아 끝 문장 부호를 정리한 뒤 검증한다.
+    'https://exa mple.com' 처럼 공백이 낀 불완전한 주소는 그대로 invalid_tracking_url 로 거부한다.
+    """
     if raw is None:
         return ""
     if not isinstance(raw, str):
@@ -1281,20 +1334,33 @@ def clean_tracking_url(raw: Any) -> str:
     value = raw.strip()
     if not value:
         return ""
-    if len(value) > MAX_TRACKING_URL or not _TRACKING_URL_RE.fullmatch(value):
+    candidate = ""
+    if _TRACKING_URL_RE.fullmatch(value):
+        candidate = _trim_tracking_url_tail(value)
+    else:
+        match = _TRACKING_URL_SEARCH_RE.search(value)
+        if match:
+            candidate = _trim_tracking_url_tail(match.group(0))
+    if not _is_valid_tracking_url(candidate):
         raise OrderError(
             "그랩 추적 링크는 http:// 또는 https:// 로 시작하는 올바른 URL 이어야 합니다.",
             code="invalid_tracking_url",
             status_code=400,
         )
-    host_part = value.split("://", 1)[1]
-    if not host_part or host_part.startswith("/"):
-        raise OrderError(
-            "그랩 추적 링크는 http:// 또는 https:// 로 시작하는 올바른 URL 이어야 합니다.",
-            code="invalid_tracking_url",
-            status_code=400,
-        )
-    return value
+    return candidate
+
+
+def tracking_url_chat_message(tracking_url: Any) -> str:
+    """🛵 그랩 추적 링크 공유 채팅 안내 문구 — 링크가 비어 있으면 빈 문자열(발송 안 함)."""
+    url = str(tracking_url or "").strip()
+    if not url:
+        return ""
+    return TRACKING_URL_CHAT_MESSAGE_TEMPLATE.format(tracking_url=url)
+
+
+def is_tracking_url_chat_message(text: Any) -> bool:
+    """손님 채팅의 그랩 추적 링크 공유 안내인지."""
+    return str(text or "").strip().startswith(TRACKING_URL_CHAT_MESSAGE_PREFIX)
 
 
 def _clean_coords(lat: Any, lng: Any) -> tuple[float, float]:
@@ -2949,18 +3015,32 @@ class OrderStore:
 
     def update_tracking_url(self, order_id: str, tracking_url: Any) -> dict:
         """그랩 등 외부 배달 추적 링크를 저장한다. 빈 문자열이면 삭제."""
+        updated, _changed = self.set_tracking_url(order_id, tracking_url)
+        return updated
+
+    def set_tracking_url(self, order_id: str, tracking_url: Any) -> tuple[dict, bool]:
+        """그랩 등 외부 배달 추적 링크를 저장하고 (주문, 바뀌었는지) 를 돌려준다.
+
+        - 빈 문자열이면 삭제(허용). 같은 링크를 다시 저장하면 changed=False (손님 채팅 중복 안내 방지).
+        - 새 링크가 기존과 다르면 changed=True.
+        """
         url = clean_tracking_url(tracking_url)
         order_id = str(order_id or "").strip()
         with self._lock:
             conn = self._db()
-            row = conn.execute("SELECT order_id FROM orders WHERE order_id = ?", (order_id,)).fetchone()
+            row = conn.execute(
+                "SELECT order_id, tracking_url FROM orders WHERE order_id = ?", (order_id,)
+            ).fetchone()
             if row is None:
                 raise OrderError("주문을 찾을 수 없습니다.", code="not_found", status_code=404)
-            with conn:
-                conn.execute("UPDATE orders SET tracking_url = ? WHERE order_id = ?", (url, order_id))
+            previous = str(row["tracking_url"] or "").strip()
+            changed = url != previous
+            if changed:
+                with conn:
+                    conn.execute("UPDATE orders SET tracking_url = ? WHERE order_id = ?", (url, order_id))
             updated = self._fetch(conn, order_id)
         assert updated is not None
-        return updated
+        return updated, changed
 
     def update_driver_plate(
         self, order_id: str, driver_plate: Any, *, now: datetime | None = None

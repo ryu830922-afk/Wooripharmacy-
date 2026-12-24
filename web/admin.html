@@ -3643,8 +3643,8 @@
     input.type = "url";
     input.inputMode = "url";
     input.id = inputId;
-    input.maxLength = 500;
-    input.placeholder = "https://... (그랩 실시간 위치 링크)";
+    input.maxLength = 2000;
+    input.placeholder = "그랩 공유 문구 붙여넣기 또는 https://... (그랩 실시간 위치 링크)";
     const draft = state.trackingDraft && state.trackingDraft.orderId === order.order_id
       ? state.trackingDraft.value
       : (order.tracking_url || "");
@@ -3683,8 +3683,9 @@
   async function saveTrackingUrl(orderId, rawValue) {
     if (state.trackingSaving) return;
     const value = String(rawValue || "").trim();
-    if (value && !/^https?:\/\//i.test(value)) {
-      toast("그랩 추적 링크는 http:// 또는 https:// 로 시작해야 해요.");
+    // 그랩 공유 문구 전체('Track the journey https://...')를 붙여넣어도 된다 — 주소 추출·검증은 서버가 한다.
+    if (value && !/https?:\/\//i.test(value)) {
+      toast("그랩 추적 링크에는 http:// 또는 https:// 주소가 들어 있어야 해요.");
       return;
     }
     state.trackingSaving = true;
@@ -3700,9 +3701,13 @@
       const updated = res.data.order;
       const idx = state.orders.findIndex((o) => o.order_id === orderId);
       if (idx >= 0 && updated) state.orders[idx] = updated;
+      // 입력칸에는 서버가 공유 문구에서 뽑아 저장한 깨끗한 주소(order.tracking_url)가 바로 보인다.
+      const savedUrl = (updated && updated.tracking_url) || res.data.tracking_url || "";
       state.trackingDraft = { orderId: "", value: "" };
       state.trackingFocus = "";
-      toast(value ? "그랩 추적 링크를 저장했어요" : "그랩 추적 링크를 삭제했어요");
+      if (!savedUrl) toast("그랩 추적 링크를 삭제했어요");
+      else if (res.data.chat_notice_sent) toast("✅ 그랩 추적 링크를 저장하고 손님창에 보냈어요!");
+      else toast("그랩 추적 링크를 저장했어요");
       renderOrders();
     } else {
       toast((res.data && res.data.error) || "추적 링크를 저장하지 못했어요.");

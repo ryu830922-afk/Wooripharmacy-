@@ -148,6 +148,15 @@
   .bubble .menu-inline-btn:focus-visible { outline: 2px solid #0f766e; outline-offset: 2px; }
   .bubble code { background: rgba(15,118,110,.09); padding: 1px 5px; border-radius: 5px; font-size: 13px; }
   .msg.user .bubble code { background: rgba(255,255,255,.2); }
+  /* 🔗 말풍선 안 http(s) 주소 — 누르면 새 탭에서 바로 열리는 파란 링크 버튼 (그랩 실시간 위치 등) */
+  .bubble a.chat-url-link {
+    display: inline-block; max-width: 100%; margin: 3px 0; padding: 9px 12px;
+    background: #2563eb; color: #fff; border-radius: 10px; font-weight: 800;
+    text-decoration: none; word-break: break-all; overflow-wrap: anywhere;
+  }
+  .bubble a.chat-url-link:hover { background: #1d4ed8; }
+  .bubble a.chat-url-link:active { background: #1e40af; }
+  .msg.user .bubble a.chat-url-link { background: #fff; color: #1d4ed8; }
   /* 사장님이 /admin [AI 답변 설정]에서 저장한 첫 인사 공지 박스 */
   .bubble .welcome-notice {
     margin-top: 9px; padding: 9px 11px; border-radius: 11px;
@@ -1413,7 +1422,7 @@
     <div class="tr-tracking-title">🛵 배달 기사님 실시간 위치</div>
     <div id="trDriverMap" class="tr-driver-map hidden" role="application" aria-label="배달 기사 위치 지도"></div>
     <div id="trDriverUpdated" class="tr-tracking-time hidden"></div>
-    <a id="trTrackingLink" class="tr-tracking-link hidden" target="_blank" rel="noopener noreferrer">🛵 그랩/배달 기사 실시간 위치 보기</a>
+    <a id="trTrackingLink" class="tr-tracking-link hidden" target="_blank" rel="noopener noreferrer" title="🛵 그랩/배달 기사 실시간 위치 보기" aria-label="🛵 그랩 실시간 위치 보기">🛵 그랩 실시간 위치 보기</a>
     <div id="trTrackingEmpty" class="tr-tracking-empty hidden">🛵 기사님이 위치 공유를 시작하면 여기에 표시돼요.</div>
   </div>
   <div id="trAddNotice" class="tracker-add-notice" aria-live="polite"></div>
@@ -2204,6 +2213,62 @@
     });
   }
 
+  // 🔗 말풍선 안 https://... / http://... 주소를 누르면 새 탭에서 바로 열리는 링크로 바꾼다.
+  //    - DOM createElement("a") 로만 만들고 innerHTML 문자열 주입은 하지 않는다 (XSS 방지).
+  //    - http/https 주소만 허용 · target="_blank" rel="noopener noreferrer" (고객 /chat 창은 그대로 유지)
+  const CHAT_URL_RE = /https?:\/\/[^\s<>"']+/gi;
+  function trimChatUrlTail(url) {
+    let out = String(url || "");
+    while (out) {
+      const last = out.charAt(out.length - 1);
+      if (").,;:!?…".indexOf(last) >= 0) { out = out.slice(0, -1); continue; }
+      if (")]}".indexOf(last) >= 0) {
+        const opener = last === ")" ? "(" : (last === "]" ? "[" : "{");
+        const closes = out.split(last).length - 1;
+        const opens = out.split(opener).length - 1;
+        if (closes > opens) { out = out.slice(0, -1); continue; }
+      }
+      break;
+    }
+    return out;
+  }
+  function linkifyBubbleUrls(bubble) {
+    if (!bubble || !document.createTreeWalker) return;
+    const walker = document.createTreeWalker(bubble, NodeFilter.SHOW_TEXT, null);
+    const textNodes = [];
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      if (!node || !node.nodeValue || node.nodeValue.indexOf("http") < 0) continue;
+      const parent = node.parentElement;
+      if (parent && parent.closest && parent.closest("a, button, .welcome-notice")) continue;
+      textNodes.push(node);
+    }
+    textNodes.forEach((node) => {
+      const text = node.nodeValue;
+      CHAT_URL_RE.lastIndex = 0;
+      let match;
+      let lastIndex = 0;
+      let frag = null;
+      while ((match = CHAT_URL_RE.exec(text)) !== null) {
+        const url = trimChatUrlTail(match[0]);
+        if (!/^https?:\/\/[^\s]+$/i.test(url) || url.length > 500) continue;
+        if (!frag) frag = document.createDocumentFragment();
+        if (match.index > lastIndex) frag.appendChild(document.createTextNode(text.slice(lastIndex, match.index)));
+        const a = document.createElement("a");
+        a.className = "chat-url-link";
+        a.href = url;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        a.textContent = url;
+        frag.appendChild(a);
+        lastIndex = match.index + url.length;
+      }
+      if (!frag) return;
+      if (lastIndex < text.length) frag.appendChild(document.createTextNode(text.slice(lastIndex)));
+      node.parentNode.replaceChild(frag, node);
+    });
+  }
+
   function formatReply(text, opts) {
     const raw = String(text || "").replace(/\r\n/g, "\n").trim();
     if (!raw) return "";
@@ -2849,6 +2914,8 @@
     }
     const bubble = el("div", "bubble");
     bubble.innerHTML = formatReply(text, { lookupEmphasis: role === "assistant" });
+    // 🔗 말풍선 안 http(s) 주소(그랩 추적 링크 등)는 누르면 바로 열리는 링크로 바꾼다 (DOM createElement 사용)
+    linkifyBubbleUrls(bubble);
     if (role === "assistant" && notice) {
       // 첫 인사 말풍선 안에 눈에 잘 띄는 공지 박스로 표시
       const box = el("div", "welcome-notice");
@@ -7597,7 +7664,8 @@
       && isFinite(Number(order.driver_lat)) && isFinite(Number(order.driver_lng));
     const rawUrl = String(order.tracking_url || "").trim();
     const trackingUrl = /^https?:\/\//i.test(rawUrl) ? rawUrl : "";
-    const showBox = active && (status === "delivering" || (status === "preparing" && (hasDriverPos || !!trackingUrl)));
+    // 🔗 그랩 추적 링크가 있으면 준비 중·배달 출발 어느 활성 상태에서도 바로 보여 준다.
+    const showBox = active && (status === "delivering" || !!trackingUrl || (status === "preparing" && hasDriverPos));
     if (!showBox) {
       box.classList.add("hidden");
       destroyTrackerMap();
