@@ -366,6 +366,14 @@ ADDRESS_DETAIL_REQUIRED_MESSAGE = "건물명 또는 동/호수를 입력해 주�
 HANDOFF_NOTE_PREFIX = "[수령:"
 ROOM_NUMBER_REQUIRED_MESSAGE = "맡겨주세요를 선택하시면 방·호실을 꼭 입력해 주세요. (예: 101동 1204호 / I동 502호)"
 HANDOFF_PAYMENT_REQUIRED_MESSAGE = "맡겨주세요는 계좌이체 주문에서만 선택할 수 있습니다."
+# 🏦 계좌이체 입금 계좌 선택(선택 사항 · /chat 화면에서 필수 선택) — ""(구 주문·미선택), "vn"(베트남계좌 신한), "kr"(한국계좌 국민)
+BANK_ACCOUNT_TYPE_VN = "vn"
+BANK_ACCOUNT_TYPE_KR = "kr"
+BANK_ACCOUNT_TYPE_LABELS: dict[str, str] = {
+    BANK_ACCOUNT_TYPE_VN: "베트남계좌(신한)",
+    BANK_ACCOUNT_TYPE_KR: "한국계좌(국민)",
+}
+INVALID_BANK_ACCOUNT_TYPE_MESSAGE = "입금 계좌 선택 값이 올바르지 않습니다. (vn: 베트남계좌 / kr: 한국계좌)"
 PAYMENT_ALIASES = {
     "bank_transfer": "bank_transfer",
     "bank-transfer": "bank_transfer",
@@ -1084,6 +1092,23 @@ def normalize_payment(value: Any) -> str:
     return code
 
 
+def normalize_bank_account_type(value: Any) -> str:
+    """🏦 입금 계좌 선택(bank_account_type) — 비어 있으면 ""(구 주문·미선택), "vn"/"kr" 만 허용한다.
+
+    백엔드에서는 선택 사항으로 두어 기존 API 호출·테스트를 깨지 않는다. (/chat 화면에서만 필수 선택)
+    """
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise OrderError(INVALID_BANK_ACCOUNT_TYPE_MESSAGE, code="invalid_bank_account_type")
+    key = value.strip().lower()
+    if not key:
+        return ""
+    if key not in BANK_ACCOUNT_TYPE_LABELS:
+        raise OrderError(INVALID_BANK_ACCOUNT_TYPE_MESSAGE, code="invalid_bank_account_type")
+    return key
+
+
 # ---------------------------------------------------------------------------
 # 입력 검증
 # ---------------------------------------------------------------------------
@@ -1581,6 +1606,10 @@ def validate_order_payload(payload: Any) -> dict:
     # 📅 예약주문 일시(선택) — 비어 있으면 지금 주문.
     scheduled_for = clean_scheduled_for(payload.get("scheduled_for"), order_type)
     payment_method = normalize_payment(payload.get("payment_method"))
+    # 🏦 입금 계좌 선택(선택 사항) — 값은 항상 검증하고, 계좌이체가 아니면 저장하지 않는다(빈 문자열).
+    bank_account_type = normalize_bank_account_type(payload.get("bank_account_type"))
+    if payment_method != "bank_transfer":
+        bank_account_type = ""
     note = _text(payload.get("note"), field="요청 메모", max_len=500, required=False, multiline=True)
 
     # 수령 방법(직접 받을게요 / 맡겨주세요) + 방·호실 — 배달 주문에만 적용한다.
@@ -1612,6 +1641,8 @@ def validate_order_payload(payload: Any) -> dict:
         "address": address,
         "address_detail": address_detail,
         "payment_method": payment_method,
+        "bank_account_type": bank_account_type,
+        "bank_account_type_label": BANK_ACCOUNT_TYPE_LABELS.get(bank_account_type, ""),
         "handoff_type": handoff_type,
         "handoff_type_label": HANDOFF_TYPE_LABELS.get(handoff_type, ""),
         "room_number": room_number,
@@ -1640,6 +1671,7 @@ CREATE TABLE IF NOT EXISTS orders (
     address TEXT NOT NULL,
     address_detail TEXT NOT NULL DEFAULT '',
     payment_method TEXT NOT NULL,
+    bank_account_type TEXT NOT NULL DEFAULT '',
     handoff_type TEXT NOT NULL DEFAULT '',
     room_number TEXT NOT NULL DEFAULT '',
     note TEXT NOT NULL DEFAULT '',
@@ -1762,6 +1794,7 @@ _ORDER_EXTRA_COLUMNS: tuple[tuple[str, str], ...] = (
     ("visit_time", "TEXT NOT NULL DEFAULT ''"),
     ("scheduled_for", "TEXT NOT NULL DEFAULT ''"),
     ("address_detail", "TEXT NOT NULL DEFAULT ''"),
+    ("bank_account_type", "TEXT NOT NULL DEFAULT ''"),
     ("handoff_type", "TEXT NOT NULL DEFAULT ''"),
     ("room_number", "TEXT NOT NULL DEFAULT ''"),
     ("added_note", "TEXT NOT NULL DEFAULT ''"),
@@ -1954,11 +1987,11 @@ class OrderStore:
                     """
                     INSERT INTO orders (
                         order_id, token, driver_token, customer_name, phone, order_type, visit_time, scheduled_for,
-                        address, address_detail, payment_method, note, photo_data_url,
+                        address, address_detail, payment_method, bank_account_type, note, photo_data_url,
                         handoff_type, room_number,
                         session_id, items_json, subtotal_vnd, delivery_fee_vnd, delivery_lat, delivery_lng,
                         delivery_distance_km, delivery_fee_reason, total_vnd, status, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
                     """,
                     (
                         order_id,
@@ -1972,6 +2005,7 @@ class OrderStore:
                         validated["address"],
                         address_detail,
                         validated["payment_method"],
+                        validated.get("bank_account_type") or "",
                         validated.get("note") or "",
                         validated.get("photo_data_url") or "",
                         handoff_type,
@@ -2066,6 +2100,12 @@ class OrderStore:
             "address_detail": address_detail,
             "payment_method": row["payment_method"],
             "payment_label": PAYMENT_METHODS.get(row["payment_method"], row["payment_method"]),
+            "bank_account_type": (
+                (row["bank_account_type"] or "") if "bank_account_type" in row.keys() else ""
+            ),
+            "bank_account_type_label": BANK_ACCOUNT_TYPE_LABELS.get(
+                ((row["bank_account_type"] or "") if "bank_account_type" in row.keys() else ""), ""
+            ),
             "handoff_type": handoff_type,
             "handoff_type_label": HANDOFF_TYPE_LABELS.get(handoff_type, ""),
             "room_number": room_number,

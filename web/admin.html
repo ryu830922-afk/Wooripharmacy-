@@ -1029,6 +1029,15 @@
     if (order.handoff_type === "direct") return "직접 받을게요";
     return "";
   }
+  // 🏦 계좌이체 입금 계좌 선택 라벨 — 손님이 선택한 계좌(베트남계좌=신한 / 한국계좌=국민)를 주문 카드에 작게 보여준다.
+  //    (구 주문처럼 bank_account_type 이 비어 있으면 빈 문자열 → 기존 결제수단 라벨을 그대로 쓴다)
+  function bankAccountChoiceLabel(order) {
+    if (!order || order.payment_method !== "bank_transfer") return "";
+    const type = String(order.bank_account_type || "").trim();
+    if (type === "vn") return "계좌이체 · 베트남계좌(신한)";
+    if (type === "kr") return "계좌이체 · 한국계좌(국민)";
+    return "";
+  }
   // 서버가 memo 맨 앞에 넣은 [수령: ...] 한 줄은 handoffLabel 로 따로 보여주므로 중복 표시하지 않는다.
   function stripHandoffNotePrefix(note) {
     const text = String(note || "");
@@ -1085,7 +1094,7 @@
     }
     lines.push("");
     const feeVnd = Number(order.delivery_fee_vnd || 0);
-    lines.push("💳 결제수단: " + (order.payment_label || order.payment_method || "-"));
+    lines.push("💳 결제수단: " + (bankAccountChoiceLabel(order) || order.payment_label || order.payment_method || "-"));
     lines.push("상품 합계: " + fmtVnd(order.subtotal_vnd));
     lines.push("배달비: " + (isPickup ? "0동 (포장·방문예약)" : (feeVnd > 0 ? fmtVnd(feeVnd) : "무료 (0동)")));
     lines.push("총 결제 금액: " + fmtVnd(order.total_vnd));
@@ -3282,7 +3291,7 @@
     } else {
       addKv("주소", document.createTextNode("-"));
     }
-    addKv("결제", document.createTextNode(order.payment_label || order.payment_method || "-"));
+    addKv("결제", document.createTextNode(bankAccountChoiceLabel(order) || order.payment_label || order.payment_method || "-"));
     card.appendChild(kv);
 
     // 🛵 기사 오토바이 번호 — 배달 출발 때 선택한 번호가 있으면 카드에 작게 보여준다

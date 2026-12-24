@@ -556,6 +556,8 @@
     word-break: break-word; overflow-wrap: anywhere;
   }
   .form-error { color: var(--red); font-size: 12.5px; margin-top: 6px; font-weight: 600; }
+  /* 주문서 빨간 오류 문구는 [주문 접수하기] 버튼 바로 위(drawer-foot)에 항상 보이게 둔다 */
+  .drawer-foot .form-error { margin: 0 0 8px; font-size: 13px; font-weight: 800; text-align: center; }
   /* 결제수단 버튼 (계좌이체 / 현금결제) + 계좌이체 시 입금 계좌·QR 안내 */
   .pay-options { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .pay-btn {
@@ -596,7 +598,56 @@
   .pay-info .account-line span { font-size: 12px; color: #334155; }
   .pay-info .copy-btn { border: 1px solid #99d5cc; background: #fff; color: var(--teal-dark); border-radius: 8px; padding: 2px 8px; font-size: 11.5px; font-weight: 700; }
   .pay-info .account-sub { font-size: 11.5px; color: #334155; }
+  /* 🏦 계좌이체 입금 계좌 선택 카드 (선택 버튼 · 선택됨 강조 · 미선택 빨간 테두리) */
+  .pay-info .account-choice-list { display: flex; flex-direction: column; gap: 7px; border-radius: 12px; transition: outline-color .15s; }
+  .pay-info .account-choice-list.needs-choice { outline: 2.5px solid var(--red); outline-offset: 2px; }
+  .pay-info .account-choice-list.needs-choice .account-choice { border-color: #fca5a5; }
+  .pay-info .account-row.account-choice { padding: 8px 10px; border: 1.5px solid #99d5cc; border-radius: 12px; background: #fff; transition: border-color .15s, background .15s, box-shadow .15s; }
+  .pay-info .account-choice-list .account-choice:first-of-type { border-top: 1.5px solid #99d5cc; }
+  .pay-info .account-choice-list .account-choice.active { border-color: var(--teal); background: var(--teal-soft); box-shadow: 0 0 0 2px rgba(15,118,110,.16); }
+  .pay-info .account-choice-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .pay-info .account-choice-main { min-width: 0; flex: 1 1 auto; }
+  .pay-info .account-select-btn {
+    flex: 0 0 auto; border: 1.5px solid #0f766e; background: #fff; color: var(--teal-dark);
+    border-radius: 10px; padding: 7px 11px; font-size: 12.5px; font-weight: 800; white-space: nowrap;
+  }
+  .pay-info .account-select-btn.active { background: var(--teal); border-color: var(--teal); color: #fff; }
+  .pay-info .account-select-btn:active { transform: scale(.97); }
   .pay-info .pay-info-foot { margin-top: 6px; font-size: 11.5px; color: #0f766e; font-weight: 700; }
+  /* 🏦 주문 후 채팅창 입금 안내 카드 (계좌이체 — 베트남계좌 VietQR / 한국계좌 네이버 환율) */
+  .transfer-guide-card {
+    flex: 0 0 auto; align-self: stretch; width: 100%; max-width: 100%;
+    background: #fff; border: 1.5px solid #93c5fd; border-left: 5px solid #2563eb;
+    border-radius: 16px; padding: 13px 12px 12px;
+    box-shadow: 0 3px 14px rgba(37,99,235,.12);
+    scroll-margin-top: 8px;
+  }
+  .transfer-guide-card .tg-head { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+  .transfer-guide-card .tg-icon { font-size: 16px; }
+  .transfer-guide-card .tg-title { margin: 0; font-size: 15px; font-weight: 800; color: #1e3a8a; }
+  .transfer-guide-card .tg-qr-wrap { text-align: center; margin: 4px 0 8px; }
+  .transfer-guide-card .tg-qr { display: block; width: min(220px, 78%); height: auto; margin: 0 auto; border-radius: 10px; border: 1px solid #cbd5e1; background: #fff; cursor: zoom-in; }
+  .transfer-guide-card .tg-row { display: flex; align-items: baseline; gap: 8px; padding: 4px 0; }
+  .transfer-guide-card .tg-label { flex: 0 0 46px; font-size: 11.5px; font-weight: 700; color: var(--muted); }
+  .transfer-guide-card .tg-value { font-size: 13.5px; font-weight: 800; color: #0f172a; letter-spacing: .2px; }
+  .transfer-guide-card .tg-kr-amount { margin-top: 7px; padding: 9px 10px; border-radius: 11px; background: #eff6ff; border: 1px solid #bfdbfe; }
+  .transfer-guide-card .tg-amount { font-size: 15px; font-weight: 900; color: #1d4ed8; line-height: 1.35; }
+  .transfer-guide-card .tg-detail { margin-top: 3px; font-size: 11.5px; color: #475569; line-height: 1.45; }
+  .transfer-guide-card .tg-warn { margin-top: 4px; font-size: 11.5px; font-weight: 700; color: #b45309; }
+  .transfer-guide-card .tg-amount-loading { font-size: 12.5px; font-weight: 700; color: #1e40af; }
+  .transfer-guide-card .tg-error { font-size: 12.5px; font-weight: 800; color: #b91c1c; line-height: 1.45; }
+  .transfer-guide-card .tg-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 9px; }
+  .transfer-guide-card .tg-copy-btn {
+    border: 1.5px solid #2563eb; background: #eff6ff; color: #1e40af;
+    border-radius: 10px; padding: 8px 12px; font-size: 12.5px; font-weight: 800;
+  }
+  .transfer-guide-card .tg-copy-btn:active { transform: scale(.97); }
+  .transfer-guide-card .tg-copy-btn:disabled { border-color: #cbd5e1; background: #f1f5f9; color: #94a3b8; }
+  .transfer-guide-card .tg-retry-btn {
+    margin-top: 6px; border: 1px solid #fca5a5; background: #fef2f2; color: #b91c1c;
+    border-radius: 8px; padding: 6px 10px; font-size: 12px; font-weight: 800;
+  }
+  .transfer-guide-card .tg-foot { margin-top: 8px; font-size: 11.5px; font-weight: 700; color: #1d4ed8; }
   /* 🇰🇷 한국계좌 입금 버튼 + 네이버 환율 원화 계산 결과 (50원 단위 반올림) */
   .pay-info .krw-calc-btn {
     display: block; width: 100%; margin-top: 8px; padding: 11px 12px; border-radius: 11px;
@@ -1331,18 +1382,30 @@
           <button type="button" id="payCash" class="pay-btn" data-payment="cash" aria-pressed="false">💵 만나서 현금결제</button>
         </div>
         <div id="payInfoBank" class="pay-info">
-          <div class="pay-info-title">💸 계좌이체 — 입금 확인 후 배달을 진행해요</div>
-          <img src="/shinhan-qr.jpg" alt="신한베트남은행 VietQR (RYU YEONWOOK 700-027-731495)" class="pay-qr" loading="lazy">
-          <div class="account-row">
-            <div class="account-label">베트남계좌 · SHINHAN BANK</div>
-            <div class="account-line"><b>700-027-731495</b><span>Ryu yeon wook</span><button type="button" class="copy-btn" data-copy="700-027-731495">복사</button></div>
-          </div>
-          <div class="account-row">
-            <div class="account-label">한국계좌 · 국민은행</div>
-            <div class="account-line"><b>574401-01-310736</b><span>류연욱</span><button type="button" class="copy-btn" data-copy="574401-01-310736">복사</button></div>
-            <div class="account-sub">네이버 환율로 입금해 주세요</div>
-            <button type="button" id="krwCalcBtn" class="krw-calc-btn" aria-expanded="false" aria-controls="krwCalcBox">🇰🇷 한국계좌 입금 (원화 계산)</button>
-            <div id="krwCalcBox" class="krw-calc-box hidden" role="status" aria-live="polite"></div>
+          <div class="pay-info-title">💸 계좌이체 — 입금하실 계좌를 선택해 주세요</div>
+          <input id="fBankAccountType" name="bank_account_type" type="hidden" value="">
+          <div id="bankAccountChoices" class="account-choice-list" role="radiogroup" aria-label="입금 계좌 선택">
+            <div class="account-row account-choice" id="accountChoiceVn" data-account-type="vn">
+              <div class="account-choice-head">
+                <div class="account-choice-main">
+                  <div class="account-label">베트남계좌 · SHINHAN BANK</div>
+                  <div class="account-line"><b>700-027-731495</b><span>Ryu yeon wook</span></div>
+                </div>
+                <button type="button" class="account-select-btn" data-account-type="vn" role="radio" aria-checked="false" aria-pressed="false">선택</button>
+              </div>
+            </div>
+            <div class="account-row account-choice" id="accountChoiceKr" data-account-type="kr">
+              <div class="account-choice-head">
+                <div class="account-choice-main">
+                  <div class="account-label">한국계좌 · 국민은행</div>
+                  <div class="account-line"><b>574401-01-310736</b><span>류연욱</span></div>
+                </div>
+                <button type="button" class="account-select-btn" data-account-type="kr" role="radio" aria-checked="false" aria-pressed="false">선택</button>
+              </div>
+              <div class="account-sub">네이버 환율로 입금해 주세요</div>
+              <button type="button" id="krwCalcBtn" class="krw-calc-btn" aria-expanded="false" aria-controls="krwCalcBox">🇰🇷 한국계좌 입금 (원화 계산)</button>
+              <div id="krwCalcBox" class="krw-calc-box hidden" role="status" aria-live="polite"></div>
+            </div>
           </div>
           <div class="pay-info-foot">입금 후 캡처본을 채팅으로 보내 주세요</div>
         </div>
@@ -1373,10 +1436,10 @@
         <div id="orderPhotoPreview" class="photo-preview hidden" aria-live="polite" style="margin-top:8px"></div>
         <div class="form-note">계좌이체 확인증·처방전·약 포장 사진을 첨부하면 약국에서 주문과 함께 바로 확인할 수 있어요. (선택)</div>
       </div>
-      <div id="formError" class="form-error hidden" role="alert"></div>
     </form>
   </div>
   <div class="drawer-foot">
+    <div id="formError" class="form-error hidden" role="alert"></div>
     <div id="orderCountdown" class="order-countdown hidden" role="region" aria-label="주문 접수 취소 유예">
       <div id="orderCountdownText" class="order-countdown-text" aria-live="polite">잠시 후 주문이 접수됩니다 (3초)</div>
       <div class="order-countdown-track"><div id="orderCountdownBar" class="order-countdown-bar"></div></div>
@@ -2097,6 +2160,16 @@
   const KRW_CALC_TIMEOUT_MS = 7000;  // 환율 조회가 이 시간을 넘기면 멈추지 않고 지연 안내 + 다시 시도 버튼을 띄운다
   const KRW_CALC_TIMEOUT_MESSAGE = "환율 조회가 지연되고 있어요. 잠시 후 다시 시도해 주세요.";
   const KRW_ACCOUNT_NUMBER = "574401-01-310736";
+  // 🏦 계좌이체 입금 계좌 선택(vn: 베트남계좌 신한 / kr: 한국계좌 국민) — /chat 주문서에서 필수 선택
+  //    선택한 계좌에 따라 주문 후 채팅창 입금 안내 카드가 달라진다 (vn: VietQR / kr: 네이버 환율 원화).
+  const BANK_ACCOUNT_ERROR_MESSAGE = "계좌를 선택해주세요.";
+  const BANK_ACCOUNT_VN = "vn";
+  const BANK_ACCOUNT_KR = "kr";
+  const BANK_ACCOUNT_COPY_TOAST = "계좌번호가 복사되었어요!";
+  const VN_BANK_ACCOUNT_NUMBER = "700-027-731495";
+  const VN_BANK_ACCOUNT_HOLDER = "Ryu yeon wook";
+  const VIETQR_IMAGE_PATH = "/shinhan-qr.jpg";
+  const VIETQR_IMAGE_ALT = "신한베트남은행 VietQR (RYU YEONWOOK 700-027-731495)";
 
   // ---- toast ----
   let toastTimer = null;
@@ -2610,6 +2683,7 @@
   function resetToFreshSession(opts) {
     if (mirror.active) return;   // 👁 미러 모드에서는 세션 회전·localStorage 정리를 하지 않는다
     const options = opts || {};
+    removeTransferGuideCard();
     clearCompletedScreenTimer();
     if (!options.keepThanksScreen) hideCompletedThanksScreen();
     if (tracker.timer) clearInterval(tracker.timer);
@@ -4674,6 +4748,7 @@
       totals.classList.add("hidden");
       $("orderSubmit").disabled = true;
       hideKrwCalc();
+      resetBankAccountChoice();
       if (addToOrder) {
         updateAddModeBanners();
         ensureAddOrderPreview();
@@ -5562,6 +5637,8 @@
     $("payInfoCash").classList.toggle("hidden", !isCash);
     // 계좌이체로 돌아왔는데 원화 계산 상자가 열려 있으면 최신 금액으로 다시 계산한다.
     if (!isCash && krwCalc.active) scheduleKrwCalcRefresh(0);
+    // 현금결제로 바꾸면 입금 계좌 선택·오류 강조를 깔끔하게 비운다(계좌이체로 다시 오면 다시 선택해야 한다).
+    if (isCash) resetBankAccountChoice();
     // 결제수단이 계좌이체가 아니면 [맡겨주세요]를 비활성화하고, 선택돼 있었다면 [직접 받을게요]로 되돌린다.
     setHandoffType(currentHandoffType());
   }
@@ -5570,30 +5647,68 @@
     btn.addEventListener("click", () => setPaymentMethod(btn.dataset.payment));
   });
 
-  document.querySelectorAll(".copy-btn").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const text = btn.dataset.copy || "";
-      let ok = false;
-      try {
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          await navigator.clipboard.writeText(text);
-          ok = true;
-        }
-      } catch (e) { ok = false; }
-      if (!ok) {
-        try {
-          const ta = document.createElement("textarea");
-          ta.value = text;
-          ta.style.position = "fixed"; ta.style.opacity = "0";
-          document.body.appendChild(ta);
-          ta.select();
-          ok = document.execCommand("copy");
-          document.body.removeChild(ta);
-        } catch (e) { ok = false; }
-      }
-      toast(ok ? "계좌번호를 복사했어요 · " + text : "복사에 실패했어요. 계좌번호를 길게 눌러 선택해 주세요.");
+  // 🏦 계좌이체 입금 계좌 선택 — 베트남계좌(vn) / 한국계좌(kr) 중 하나를 선택해야 주문을 접수할 수 있다.
+  //    [주문 접수하기]는 계속 누를 수 있고, 선택 없이 누르면 #formError 에 빨간 "계좌를 선택해주세요." 를 띄우고
+  //    계좌 선택 상자를 빨간 테두리로 강조하며 부드럽게 스크롤한다. 선택하면 즉시 오류·강조를 지운다.
+  function currentBankAccountType() { return $("fBankAccountType") ? $("fBankAccountType").value : ""; }
+  function clearBankAccountError() {
+    const box = $("bankAccountChoices");
+    if (box) box.classList.remove("needs-choice");
+    const node = $("formError");
+    if (node && String(node.textContent || "").trim() === BANK_ACCOUNT_ERROR_MESSAGE) showFormError("");
+  }
+  function showBankAccountRequiredError() {
+    showFormError(BANK_ACCOUNT_ERROR_MESSAGE);
+    const box = $("bankAccountChoices");
+    if (!box) return;
+    box.classList.add("needs-choice");
+    if (typeof box.scrollIntoView === "function") {
+      try { box.scrollIntoView({ behavior: "smooth", block: "center" }); } catch (e) { try { box.scrollIntoView(false); } catch (err) { /* ignore */ } }
+    }
+  }
+  function setBankAccountType(value) {
+    const selected = (value === BANK_ACCOUNT_VN || value === BANK_ACCOUNT_KR) ? value : "";
+    if ($("fBankAccountType")) $("fBankAccountType").value = selected;
+    document.querySelectorAll(".account-choice").forEach((row) => {
+      row.classList.toggle("active", row.getAttribute("data-account-type") === selected);
+    });
+    document.querySelectorAll(".account-select-btn").forEach((btn) => {
+      const on = btn.getAttribute("data-account-type") === selected;
+      btn.classList.toggle("active", on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+      btn.setAttribute("aria-checked", on ? "true" : "false");
+      btn.textContent = on ? "✓ 선택됨" : "선택";
+    });
+    const box = $("bankAccountChoices");
+    if (box) box.classList.remove("needs-choice");
+    if (selected) clearBankAccountError();
+    // 🇰🇷 한국계좌를 선택하면 원화 계산 미리보기를 자동으로 펼쳐 네이버 환율 금액을 보여 준다.
+    if (selected === BANK_ACCOUNT_KR) {
+      if (!krwCalc.active && cart.length) toggleKrwCalc();
+    } else if (krwCalc.active) {
+      hideKrwCalc();
+    }
+  }
+  function resetBankAccountChoice() {
+    setBankAccountType("");
+    const node = $("formError");
+    if (node && String(node.textContent || "").trim() === BANK_ACCOUNT_ERROR_MESSAGE) showFormError("");
+  }
+  document.querySelectorAll(".account-select-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      setBankAccountType(btn.getAttribute("data-account-type") || "");
     });
   });
+
+  // 계좌번호 복사 버튼(.copy-btn) — 정적 버튼이 있으면 연결한다. (주문 후 입금 안내 카드의 복사 버튼은 만들 때 직접 연결)
+  function bindCopyButton(btn) {
+    if (!btn) return;
+    btn.addEventListener("click", () => {
+      const text = btn.dataset.copy || "";
+      copyAndToast(text, BANK_ACCOUNT_COPY_TOAST, "복사에 실패했어요. 계좌번호를 길게 눌러 선택해 주세요.");
+    });
+  }
+  document.querySelectorAll(".copy-btn").forEach(bindCopyButton);
 
   // ---- 🇰🇷 한국계좌 입금 (원화 계산 — 네이버 환율 · 50원 단위 반올림) ----
   function cartPayableTotal() {
@@ -5752,6 +5867,224 @@
   const krwCalcBtnEl = $("krwCalcBtn");
   if (krwCalcBtnEl) krwCalcBtnEl.addEventListener("click", toggleKrwCalc);
 
+  // ---- 🏦 주문 후 채팅창 입금 안내 카드 (계좌이체 · 베트남계좌 VietQR / 한국계좌 네이버 환율) ----
+  //    주문번호+계좌종류+총금액을 키로 카드를 하나만 유지한다 — 5초 폴링·새로고침까지 중복 생성 없이 복원·유지된다.
+  const transferGuide = { key: "", fxSeq: 0, fxStatus: "idle", fxRounded: null };
+
+  function transferGuideKey(order) {
+    if (!order) return "";
+    if (String(order.payment_method || "") !== "bank_transfer") return "";
+    const type = String(order.bank_account_type || "");
+    if (type !== BANK_ACCOUNT_VN && type !== BANK_ACCOUNT_KR) return "";
+    const status = String(order.status || "");
+    if (status === "completed" || status === "cancelled") return "";
+    return String(order.order_id || "") + "|" + type + "|" + String(Number(order.total_vnd || 0));
+  }
+
+  function removeTransferGuideCard() {
+    const existing = $("transferGuideCard");
+    if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+    transferGuide.key = "";
+    transferGuide.fxSeq += 1;
+    transferGuide.fxStatus = "idle";
+    transferGuide.fxRounded = null;
+  }
+
+  function mountTransferGuideCard(card) {
+    const list = $("chatList");
+    if (!list) return;
+    const existing = $("transferGuideCard");
+    if (existing && existing.parentNode === list) {
+      existing.replaceWith(card);
+      return;
+    }
+    const trackerCard = $("tracker");
+    if (trackerCard && trackerCard.parentNode === list) list.insertBefore(card, trackerCard);
+    else list.appendChild(card);
+  }
+
+  function scrollToTransferGuideCard(smooth) {
+    const card = $("transferGuideCard");
+    const list = $("chatList");
+    if (!card || !list) return;
+    const go = () => {
+      try {
+        if (smooth && typeof card.scrollIntoView === "function") card.scrollIntoView({ behavior: "smooth", block: "start" });
+        else list.scrollTop = Math.max(0, card.offsetTop - list.offsetTop - 8);
+      } catch (e) { list.scrollTop = list.scrollHeight; }
+    };
+    go();
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(go);
+    setTimeout(go, 160);
+  }
+
+  function buildTransferCardBase(title, order, type) {
+    const card = el("section", "transfer-guide-card");
+    card.id = "transferGuideCard";
+    card.setAttribute("role", "region");
+    card.setAttribute("aria-label", title);
+    card.setAttribute("data-order-id", String(order.order_id || ""));
+    card.setAttribute("data-bank-account-type", type);
+    const head = el("div", "tg-head");
+    head.appendChild(el("span", "tg-icon", "🏦"));
+    const titleEl = el("h2", "tg-title", title);
+    head.appendChild(titleEl);
+    card.appendChild(head);
+    return card;
+  }
+
+  function appendTransferAccountRow(card, label, value) {
+    const row = el("div", "tg-row");
+    row.appendChild(el("span", "tg-label", label));
+    row.appendChild(el("span", "tg-value", value));
+    card.appendChild(row);
+  }
+
+  function makeTransferCopyButton(label, text, toastMessage) {
+    const btn = el("button", "tg-copy-btn", label);
+    btn.type = "button";
+    btn.addEventListener("click", () => {
+      copyAndToast(text, toastMessage || BANK_ACCOUNT_COPY_TOAST, "복사에 실패했어요. 길게 눌러 직접 선택해 주세요.");
+    });
+    return btn;
+  }
+
+  // 🇻🇳 베트남계좌(신한) — VietQR 이미지(누르면 #photoModal 로 크게 보기) + 계좌번호·예금주·총 동 금액·계좌번호 복사
+  function buildVietnamTransferCard(order) {
+    const card = buildTransferCardBase("🏦 베트남계좌 (신한은행) 입금 안내", order, BANK_ACCOUNT_VN);
+    const qrWrap = el("div", "tg-qr-wrap");
+    qrWrap.innerHTML = '<img class="tg-qr" src="/shinhan-qr.jpg" alt="' + VIETQR_IMAGE_ALT + '" role="button" tabindex="0" aria-label="신한베트남은행 VietQR 크게 보기">';
+    const qr = qrWrap.firstChild;
+    if (qr) {
+      qr.addEventListener("click", () => openPhotoModal(VIETQR_IMAGE_PATH, VIETQR_IMAGE_ALT));
+      qr.addEventListener("keydown", (ev) => {
+        if ((ev.key === "Enter" || ev.key === " ") && !ev.isComposing) { ev.preventDefault(); openPhotoModal(VIETQR_IMAGE_PATH, VIETQR_IMAGE_ALT); }
+      });
+    }
+    card.appendChild(qrWrap);
+    appendTransferAccountRow(card, "계좌", "SHINHAN BANK " + VN_BANK_ACCOUNT_NUMBER);
+    appendTransferAccountRow(card, "예금주", VN_BANK_ACCOUNT_HOLDER);
+    card.appendChild(el("div", "tg-amount", "총 " + fmtVnd(order.total_vnd) + " 입금하시면 됩니다."));
+    const actions = el("div", "tg-actions");
+    actions.appendChild(makeTransferCopyButton("📋 계좌번호 복사", VN_BANK_ACCOUNT_NUMBER));
+    card.appendChild(actions);
+    card.appendChild(el("div", "tg-foot", "입금 후 캡쳐본을 채팅으로 보내 주세요"));
+    return card;
+  }
+
+  // 🇰🇷 한국계좌(국민) — VietQR 없이 계좌번호·예금주 + 네이버 환율 원화 입금액(실시간 조회)·계좌번호/금액 복사
+  function buildKoreaTransferCard(order) {
+    const card = buildTransferCardBase("🏦 한국계좌 (국민은행) 입금 안내", order, BANK_ACCOUNT_KR);
+    appendTransferAccountRow(card, "계좌", "국민은행 " + KRW_ACCOUNT_NUMBER);
+    appendTransferAccountRow(card, "예금주", "류연욱");
+    const amountBox = el("div", "tg-kr-amount");
+    amountBox.id = "transferKrAmount";
+    amountBox.setAttribute("role", "status");
+    amountBox.setAttribute("aria-live", "polite");
+    amountBox.appendChild(el("div", "tg-amount-loading", "네이버 환율을 불러오는 중…"));
+    card.appendChild(amountBox);
+    const actions = el("div", "tg-actions");
+    actions.appendChild(makeTransferCopyButton("📋 계좌번호 복사", KRW_ACCOUNT_NUMBER));
+    const copyAmount = el("button", "tg-copy-btn", "📋 금액 복사");
+    copyAmount.type = "button";
+    copyAmount.id = "transferCopyAmountBtn";
+    copyAmount.disabled = true;
+    copyAmount.addEventListener("click", () => {
+      if (transferGuide.fxRounded === null || transferGuide.fxRounded === undefined) return;
+      const amount = String(transferGuide.fxRounded);
+      copyAndToast(amount, "입금 금액이 복사되었어요! · " + Number(amount).toLocaleString("ko-KR") + "원", "복사에 실패했어요. 길게 눌러 직접 선택해 주세요.");
+    });
+    actions.appendChild(copyAmount);
+    card.appendChild(actions);
+    card.appendChild(el("div", "tg-foot", "입금 후 캡쳐본을 채팅으로 보내 주세요"));
+    return card;
+  }
+
+  function renderKoreaTransferRateLoading() {
+    const box = $("transferKrAmount");
+    if (!box) return;
+    box.innerHTML = "";
+    box.appendChild(el("div", "tg-amount-loading", "네이버 환율을 불러오는 중…"));
+  }
+  function renderKoreaTransferRateResult(order, data) {
+    const box = $("transferKrAmount");
+    if (!box) return;
+    const rounded = Math.max(0, Number(data.rounded_krw || 0));
+    const vnd = Math.max(0, Number(data.vnd || (order && order.total_vnd) || 0));
+    const rate100 = Number(data.rate_100vnd_krw || 0);
+    box.innerHTML = "";
+    box.appendChild(el("div", "tg-amount", "네이버 환율 적용: " + rounded.toLocaleString("ko-KR") + "원 입금하시면 됩니다."));
+    box.appendChild(el("div", "tg-detail", "총 " + fmtVnd(vnd) + " · 네이버 환율 100동 = " + rate100.toFixed(2) + "원 (50원 단위 반올림)"));
+    if (data.stale) box.appendChild(el("div", "tg-warn", "⚠️ 네이버 환율을 새로 불러오지 못해 마지막으로 확인한 환율로 계산했어요."));
+    transferGuide.fxStatus = "ok";
+    transferGuide.fxRounded = rounded;
+    const copyBtn = $("transferCopyAmountBtn");
+    if (copyBtn) copyBtn.disabled = false;
+  }
+  function renderKoreaTransferRateError(order) {
+    const box = $("transferKrAmount");
+    if (!box) return;
+    const vnd = Math.max(0, Number((order && order.total_vnd) || 0));
+    box.innerHTML = "";
+    box.appendChild(el("div", "tg-error", "네이버 환율을 확인해 총 " + fmtVnd(vnd) + " 상당 원화로 입금해 주세요."));
+    const retry = el("button", "tg-retry-btn", "🔄 환율 다시 불러오기");
+    retry.type = "button";
+    retry.addEventListener("click", () => {
+      const current = (tracker.order && tracker.order.order_id === order.order_id) ? tracker.order : order;
+      transferGuide.fxSeq += 1;
+      loadKoreaTransferRate(current, transferGuide.fxSeq);
+    });
+    box.appendChild(retry);
+    transferGuide.fxStatus = "error";
+    transferGuide.fxRounded = null;
+    const copyBtn = $("transferCopyAmountBtn");
+    if (copyBtn) copyBtn.disabled = true;
+  }
+  function loadKoreaTransferRate(order, seq) {
+    const box = $("transferKrAmount");
+    if (!box) return;
+    const totalVnd = Math.max(0, Math.round(Number((order && order.total_vnd) || 0)));
+    if (totalVnd <= 0) { renderKoreaTransferRateError(order); return; }
+    transferGuide.fxStatus = "loading";
+    renderKoreaTransferRateLoading();
+    const controller = (typeof AbortController !== "undefined") ? new AbortController() : null;
+    const timeoutId = controller ? setTimeout(() => controller.abort(), KRW_CALC_TIMEOUT_MS) : null;
+    const fetchOptions = controller ? { signal: controller.signal } : undefined;
+    fetch(KRW_CALC_RATE_PATH + "?vnd=" + encodeURIComponent(String(totalVnd)), fetchOptions)
+      .then((resp) => resp.json().catch(() => null).then((data) => ({ resp: resp, data: data })))
+      .then((out) => {
+        if (timeoutId) clearTimeout(timeoutId);
+        if (seq !== transferGuide.fxSeq) return;
+        const data = out.data;
+        if (out.resp.ok && data && data.ok && data.rounded_krw !== null && data.rounded_krw !== undefined) {
+          renderKoreaTransferRateResult(order, data);
+        } else {
+          renderKoreaTransferRateError(order);
+        }
+      })
+      .catch(() => {
+        if (timeoutId) clearTimeout(timeoutId);
+        if (seq !== transferGuide.fxSeq) return;
+        renderKoreaTransferRateError(order);
+      });
+  }
+
+  // 🏦 주문 진행 카드·폴링·복원 때마다 호출 — 계좌이체 + 계좌 선택 주문이면 입금 안내 카드를 하나만 유지한다.
+  function syncTransferGuideCard(order) {
+    const key = transferGuideKey(order);
+    if (!key) { removeTransferGuideCard(); return; }
+    if (transferGuide.key === key && $("transferGuideCard")) return;   // 같은 주문·계좌·금액 — 폴링마다 다시 그리지 않는다
+    transferGuide.key = key;
+    transferGuide.fxSeq += 1;
+    transferGuide.fxStatus = "idle";
+    transferGuide.fxRounded = null;
+    const type = String(order.bank_account_type || "");
+    const card = type === BANK_ACCOUNT_VN ? buildVietnamTransferCard(order) : buildKoreaTransferCard(order);
+    mountTransferGuideCard(card);
+    if (type === BANK_ACCOUNT_KR) loadKoreaTransferRate(order, transferGuide.fxSeq);
+    scrollToTransferGuideCard(true);
+  }
+
   // ---- ⏱️ 주문 후 3초 주문 취소 유예 ----
   // [주문 접수하기] 검증을 통과하면 바로 POST /api/orders 하지 않고 3초 카운트다운([주문 취소] 버튼 활성)을 보여 준다.
   // 3초 안에 [주문 취소]를 누르면 POST 하지 않고 장바구니·주문서 입력값을 그대로 유지한다.
@@ -5870,9 +6203,17 @@
     const visitDate = orderFieldValue("fVisitDate");
     const visitTime = orderFieldValue("fVisitTime");
     const payment = $("fPayment").value;
+    const bankAccountType = payment === "bank_transfer" ? currentBankAccountType() : "";
     const note = $("fNote").value.trim();
     const handoffType = pickup ? "" : currentHandoffType();
     const roomNumber = orderFieldValue("fRoomNumber");
+
+    // 🏦 계좌이체는 입금 계좌(베트남계좌/한국계좌)를 선택해야 주문을 접수한다.
+    //    [주문 접수하기]는 계속 누를 수 있고, 선택 없이 누르면 빨간 "계좌를 선택해주세요." 안내 + 계좌 상자 빨간 강조·스크롤.
+    if (payment === "bank_transfer" && !bankAccountType) {
+      showBankAccountRequiredError();
+      return;
+    }
 
     if (!name) { showFormError("주문자 이름을 입력해 주세요."); $("fName").focus(); return; }
     if (!phone || phone.replace(/\D/g, "").length < 8) { showFormError("전화번호를 정확히 입력해 주세요. (예: +84 366 551 106)"); $("fPhone").focus(); return; }
@@ -5964,6 +6305,7 @@
       payload.handoff_type = handoffType;
       payload.room_number = handoffType === "leave_at_door" ? roomNumber : "";
     }
+    if (payment === "bank_transfer" && bankAccountType) payload.bank_account_type = bankAccountType;
     if (scheduledFor) payload.scheduled_for = scheduledFor;
     Object.assign(payload, deliveryFields);
     if (orderPhoto) payload.photo_data_url = orderPhoto.dataUrl;
@@ -7861,6 +8203,7 @@
     const trBox = $("trTracking");
     if (trBox) trBox.classList.add("hidden");
     hideTrackerCard();
+    removeTransferGuideCard();
     updateOrderStatusBar(null);
     updateAdminControls(null);
     if (clearSaved) {
@@ -7908,6 +8251,7 @@
       }
     } catch (e) { try { localStorage.removeItem(ORDER_KEY); } catch (err) { /* ignore */ } }
     hideTrackerCard();
+    removeTransferGuideCard();
     updateOrderStatusBar(null);
     updateWakeLock();
     syncQuickOrderButtons();
@@ -8562,6 +8906,8 @@
     updateWakeLock();
     syncQuickOrderButtons();
     if (!order) return;
+    // 🏦 계좌이체 + 계좌 선택(vn/kr) 주문이면 채팅창에 입금 안내 카드를 하나만 유지한다(완료·취소면 지운다).
+    syncTransferGuideCard(order);
     const status = order.status || "pending";
     // 🧹 완료·취소(10분 무응답 자동 취소 포함)된 주문 카드를 그리는 순간에도 다음 접속 때 새 세션으로
     //    초기화하도록 플래그를 남긴다 (미러 모드에서는 setResetSessionOnLoad 내부에서 건너뛴다)
