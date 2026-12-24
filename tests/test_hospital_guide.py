@@ -1,19 +1,26 @@
 # -*- coding: utf-8 -*-
-"""🏥 빠른질문 '병원 안내' — 7군 병원 3곳 안내 사진을 AI 호출 없이 바로 띄운다.
+"""🏥 빠른질문 '병원 안내' — 7군 병원 5곳 안내 사진을 AI 호출 없이 바로 띄운다.
 
 연욱님 요청(2026-12-24):
 "빠른질문 병원안내 넣어주고 7군 삼성하늘병원 문구 클릭시 사진 띄워주고,"
 "이어서 7군 서울바른병원 문구클릭시 사진띄워줘"
 "이어서 7군 참사랑병원 문구 클릭시 사진 띄워줘"
+"이어서 7군 이안한방병원 문구 클릭시 사진 나오게해줘 삼성하늘병원, 서울바른병원,이안한방병원 병원이름은
+ 글자크기 한단계 키워주고 진하게 검은색으로 해줘"
+"7군 삼성하늘병원은 두군데야 처음보낸 삼성하늘병원 푸미흥점이라고 적어주고 바로 밑에 7군 삼성하늘병원
+ 미드타운점 추가해주고 문구 클릭시 사진 띄워줘"
 
 검증:
-- 정적 라우트 /images/{filename} — samsung-sky-clinic.jpg · seoul-barun-clinic.jpg · cham-sarang-clinic.jpg 를
+- 정적 라우트 /images/{filename} — samsung-sky-clinic.jpg · samsung-sky-midtown-clinic.jpg ·
+  seoul-barun-clinic.jpg · cham-sarang-clinic.jpg · lian-oriental-clinic.jpg 를
   200 OK · image/jpeg · web/images 파일과 바이트 동일하게 제공하고, 허용 목록 밖 파일명·경로 이동은 404.
 - web/chat.html 하단 빠른질문 칩에 '병원 안내' 가 기존 2개 칩(영업 및 배달시간 · 배달받을 장소 배달료 확인)과
   함께 항상 표시된다(/api/shop 목록과 무관하게 renderQuickReplies 가 뒤에 붙인다).
-- '병원 안내' 를 누르면 /api/chat 호출 없이 즉시 말풍선을 띄우고,
-  7군 삼성하늘병원 · 7군 서울바른병원 · 7군 참사랑병원 버튼을 보여 준다.
+- '병원 안내' 를 누르면 /api/chat 호출 없이 즉시 말풍선을 띄우고, 5개 병원 버튼을 정확한 순서로 보여 준다:
+  7군 삼성하늘병원 푸미흥점 · 7군 삼성하늘병원 미드타운점 · 7군 서울바른병원 · 7군 참사랑병원 · 7군 이안한방병원.
 - 병원 버튼을 누르면 #photoModal 이 해당 /images/...jpg 를 크게 연다(닫기 버튼·배경 탭·Esc 로 닫힘).
+- 병원 이름(.hospital-guide-name)은 5개 버튼 공통으로 한 단계 큰 글씨(17px) · 굵게(font-weight 800) ·
+  진한 검은색(#111111)으로 표시된다.
 - 세션 복원(재접속) 때도 같은 말풍선 문구를 보고 병원 버튼이 다시 붙는다.
 - 인라인 JS esprima 문법 검사 통과.
 """
@@ -29,9 +36,11 @@ ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "web"
 
 HOSPITALS = [
-    ("7군 삼성하늘병원", "samsung-sky-clinic.jpg", "/images/samsung-sky-clinic.jpg"),
+    ("7군 삼성하늘병원 푸미흥점", "samsung-sky-clinic.jpg", "/images/samsung-sky-clinic.jpg"),
+    ("7군 삼성하늘병원 미드타운점", "samsung-sky-midtown-clinic.jpg", "/images/samsung-sky-midtown-clinic.jpg"),
     ("7군 서울바른병원", "seoul-barun-clinic.jpg", "/images/seoul-barun-clinic.jpg"),
     ("7군 참사랑병원", "cham-sarang-clinic.jpg", "/images/cham-sarang-clinic.jpg"),
+    ("7군 이안한방병원", "lian-oriental-clinic.jpg", "/images/lian-oriental-clinic.jpg"),
 ]
 
 
@@ -45,6 +54,10 @@ def _block(html: str, start: str, end: str) -> str:
     i = html.index(start)
     j = html.index(end, i)
     return html[i:j]
+
+
+def block_items(html: str) -> str:
+    return _block(html, "const HOSPITAL_GUIDE_ITEMS = [", "const MAX_QUICK_REPLIES = 8;")
 
 
 # ---------------------------------------------------------------------------
@@ -74,7 +87,7 @@ def test_hospital_image_route_rejects_unknown_and_traversal(client):
             assert resp.json().get("ok") is False
 
 
-def test_server_allowlist_contains_all_three_flyers():
+def test_server_allowlist_contains_all_five_flyers():
     src = (ROOT / "server.py").read_text(encoding="utf-8")
     start = src.index("HOSPITAL_GUIDE_IMAGES = (")
     block = src[start:src.index("\n)", start)]
@@ -113,21 +126,39 @@ def test_quick_chip_css_wraps_on_narrow_screens(client):
 
 
 # ---------------------------------------------------------------------------
-# 3. '병원 안내' — AI API 호출 없이 즉시 응답 + 병원 3곳 버튼
+# 3. '병원 안내' — AI API 호출 없이 즉시 응답 + 병원 5곳 버튼
 # ---------------------------------------------------------------------------
 
-def test_hospital_guide_items_list_all_three_clinics(client):
+def test_hospital_guide_items_list_all_five_clinics(client):
     html = _chat_html(client)
     block = _block(html, "const HOSPITAL_GUIDE_ITEMS = [", "const MAX_QUICK_REPLIES = 8;")
-    # 순서: 삼성하늘병원 → 서울바른병원 → 참사랑병원
+    # 순서: 삼성하늘 푸미흥점 → 삼성하늘 미드타운점 → 서울바른병원 → 참사랑병원 → 이안한방병원
     pos = [block.index(f'label: "{label}"') for label, _f, _r in HOSPITALS]
     assert pos == sorted(pos)
+    labels = re.findall(r'label: "([^"]+)"', block)
+    assert labels == [
+        "7군 삼성하늘병원 푸미흥점",
+        "7군 삼성하늘병원 미드타운점",
+        "7군 서울바른병원",
+        "7군 참사랑병원",
+        "7군 이안한방병원",
+    ]
+    assert labels == [label for label, _f, _r in HOSPITALS]
+    assert len(labels) == 5
+    # label 과 image 가 한 묶음씩 정확히 대응한다 (항목별 순서 고정)
+    pairs = re.findall(r'label: "([^"]+)",\s*subtitle: "[^"]*",\s*image: "([^"]+)"', block)
+    assert pairs == [(label, route) for label, _f, route in HOSPITALS]
     for _label, _filename, route in HOSPITALS:
         assert f'image: "{route}"' in block
-    # 병원별 한 줄 설명
-    assert "푸미흥점 · 클릭하시면 진료시간·진료과목 안내 사진이 열려요!" in block
+    # 병원별 아랫줄 설명
+    assert 'subtitle: "클릭하시면 진료시간·진료과목 안내 사진이 열려요!"' in block
+    assert 'subtitle: "가정의학과·소아청소년과 · 과별 진료시간 안내 사진이 열려요!"' in block
+    assert 'subtitle: "미드타운 M5 · 월~토 09:00~19:00 · 매주 수요일 휴진"' in block
     for word in ("소아청소년과", "내과", "피부과", "이비인후과", "재활의학과", "화요일 휴진"):
         assert word in block
+    # 미드타운점·이안한방병원 — 아랫줄 설명·사진·대체 텍스트
+    assert 'alt: "삼성하늘병원 미드타운점 과별 진료시간 안내"' in block
+    assert 'alt: "7군 이안한방병원 진료 안내"' in block
 
 
 def test_hospital_guide_is_handled_without_calling_chat_api(client):
@@ -189,6 +220,33 @@ def test_hospital_guide_button_style_exists(client):
     css = _block(html, ".hospital-guide-btn {", ".hospital-guide-btn:active")
     assert "width: 100%;" in css
     assert "text-align: left;" in css
+
+
+def test_hospital_guide_name_css_larger_bold_dark_black(client):
+    """병원 이름(5개 버튼 공통 .hospital-guide-name) — 한 단계 큰 글씨(17px) · 굵게(800) · 진한 검은색(#111111)."""
+    html = _chat_html(client)
+    name_css = _block(html, ".hospital-guide-name {", "}")
+    assert "display: block;" in name_css
+
+    size = re.search(r"font-size:\s*([0-9.]+)px", name_css)
+    assert size, name_css
+    assert float(size.group(1)) >= 16, f"병원 이름 글씨가 충분히 크지 않다: {name_css}"
+    assert float(size.group(1)) > 14, "기존 14px 보다 한 단계 커야 한다"
+
+    weight = re.search(r"font-weight:\s*([0-9]+)", name_css)
+    assert weight and int(weight.group(1)) >= 800, name_css
+    assert "font-weight: 800;" in name_css
+
+    color = re.search(r"color:\s*(#[0-9a-fA-F]{3,6})", name_css)
+    assert color, name_css
+    assert color.group(1).lower() in ("#111", "#111111", "#000", "#000000"), name_css
+
+    # 이름 span 은 이 클래스를 쓰고, 5개 버튼 모두 같은 .hospital-guide-btn/.hospital-guide-name 을 쓴다
+    # (개별 버튼에 다른 인라인 style 로 글자색·크기를 덮어쓰지 않는다 → 다섯 버튼 모두 동일 스타일)
+    assert 'el("span", "hospital-guide-name", "🏥 " + h.label)' in html
+    attacher = _block(html, "function attachHospitalGuideButtons(body) {", "  // ---- ")
+    assert "style." not in attacher and "setAttribute(\"style\"" not in attacher
+    assert len(re.findall(r'label: "7군 ', block_items(html))) == 5
 
 
 # ---------------------------------------------------------------------------

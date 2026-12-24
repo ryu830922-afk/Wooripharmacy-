@@ -993,7 +993,8 @@
     text-align: left; cursor: zoom-in;
   }
   .hospital-guide-btn:active { transform: scale(.98); }
-  .hospital-guide-name { display: block; }
+  /* 병원 이름은 한 단계 크게(17px) · 더 굵게 · 진한 검은색으로 — 5개 병원 버튼 공통 */
+  .hospital-guide-name { display: block; font-size: 17px; font-weight: 800; color: #111111; line-height: 1.35; }
   .hospital-guide-sub { display: block; margin-top: 3px; font-size: 11.5px; font-weight: 600; color: #334155; line-height: 1.4; white-space: normal; }
   /* ---- 👶 아이 나이·몸무게 입력 (어린이 조제약) ---- */
   .child-field { margin-bottom: 12px; }
@@ -1912,10 +1913,16 @@
   const HOSPITAL_GUIDE_INTRO = "🏥 7군 병원 안내예요. 아래 병원 이름을 누르시면 진료시간·진료과목 안내 사진이 크게 열려요!";
   const HOSPITAL_GUIDE_ITEMS = [
     {
-      label: "7군 삼성하늘병원",
-      subtitle: "푸미흥점 · 클릭하시면 진료시간·진료과목 안내 사진이 열려요!",
+      label: "7군 삼성하늘병원 푸미흥점",
+      subtitle: "클릭하시면 진료시간·진료과목 안내 사진이 열려요!",
       image: "/images/samsung-sky-clinic.jpg",
       alt: "삼성하늘병원 푸미흥점 진료시간·진료과목 안내"
+    },
+    {
+      label: "7군 삼성하늘병원 미드타운점",
+      subtitle: "가정의학과·소아청소년과 · 과별 진료시간 안내 사진이 열려요!",
+      image: "/images/samsung-sky-midtown-clinic.jpg",
+      alt: "삼성하늘병원 미드타운점 과별 진료시간 안내"
     },
     {
       label: "7군 서울바른병원",
@@ -1928,6 +1935,12 @@
       subtitle: "내과·소아과·피부과·이비인후과·비뇨기과 · 매주 화요일 휴진",
       image: "/images/cham-sarang-clinic.jpg",
       alt: "참사랑병원 진료과목·진료시간·연락처 안내"
+    },
+    {
+      label: "7군 이안한방병원",
+      subtitle: "미드타운 M5 · 월~토 09:00~19:00 · 매주 수요일 휴진",
+      image: "/images/lian-oriental-clinic.jpg",
+      alt: "7군 이안한방병원 진료 안내"
     }
   ];
   const MAX_QUICK_REPLIES = 8;
