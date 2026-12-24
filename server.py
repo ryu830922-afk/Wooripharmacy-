@@ -41,6 +41,7 @@ import ai_chat
 import ai_settings
 import chat_sessions
 import delivery_fee
+import delivery_note_i18n
 import deliveryk
 import exchange_rate
 import medicine_lookup
@@ -1871,7 +1872,11 @@ def _driver_order(order: dict) -> dict:
     💵 결제 정보 — 기사님이 '계좌이체(CK RỒI)'인지 '현금 결제(총금액 수금)'인지 바로 알 수 있게
     payment_method(정규화)와 총 결제 금액(total_vnd)·상품 합계·배달비를 함께 내려준다.
     total_vnd 는 사장님 주문판·손님 채팅의 '결제 예정' 금액과 같은 값(약 추가·금액 수정 반영).
+    📝 note(고객 추가 요청 메모, 서버가 붙인 '[수령: ...]' 줄 제외)와 note_vi(베트남어 번역,
+    메모가 없으면 "") — 맡겨주세요(leave_at_door) 기사 화면 배지에 베트남어로 보여준다.
     """
+    customer_note = delivery_note_i18n.customer_request_note(order.get("note", ""))
+    note_vi = delivery_note_i18n.translate_delivery_note_vi(customer_note) if customer_note else ""
     return {
         "order_id": order.get("order_id", ""),
         "customer_name": order.get("customer_name", ""),
@@ -1882,6 +1887,9 @@ def _driver_order(order: dict) -> dict:
         "handoff_type": order.get("handoff_type", ""),
         "handoff_type_label": order.get("handoff_type_label", ""),
         "room_number": order.get("room_number", ""),
+        # 📝 고객 추가 요청 메모(베트남 배달기사용 베트남어 번역 포함) — 메모가 없으면 빈 문자열
+        "note": customer_note,
+        "note_vi": note_vi,
         "delivery_lat": order.get("delivery_lat"),
         "delivery_lng": order.get("delivery_lng"),
         "status": order.get("status", ""),
@@ -4256,7 +4264,7 @@ async def api_driver_order(request: Request) -> Response:
     # 🔔 기사 도착 후 무응답 자동 알림음·안내(5분→7분→10분) — 도래한 단계를 1회씩 처리
     await _process_arrival_escalations(order_id)
     return JSONResponse(
-        {"ok": True, "order": _driver_order(order), "server_time": now_iso()},
+        {"ok": True, "order": await run_in_threadpool(_driver_order, order), "server_time": now_iso()},
         headers={"Cache-Control": "no-store"},
     )
 
@@ -4295,7 +4303,7 @@ async def api_driver_location(request: Request) -> Response:
             "driver_lat": order["driver_lat"],
             "driver_lng": order["driver_lng"],
             "driver_updated_at": order["driver_updated_at"],
-            "order": _driver_order(order),
+            "order": await run_in_threadpool(_driver_order, order),
             "server_time": now_iso(),
         },
         headers={"Cache-Control": "no-store"},
@@ -4340,7 +4348,7 @@ async def api_driver_arrive(request: Request) -> Response:
             "status_label": order["status_label"],
             "driver_arrived_at": order.get("driver_arrived_at", ""),
             "chat_notice_sent": chat_notice_sent,
-            "order": _driver_order(order),
+            "order": await run_in_threadpool(_driver_order, order),
             "server_time": now_iso(),
         },
         headers={"Cache-Control": "no-store"},
@@ -4389,7 +4397,7 @@ async def api_driver_photo(request: Request) -> Response:
             "photo_count": len(photos),
             "max_photos": orders.MAX_DRIVER_ARRIVAL_PHOTOS,
             "chat_notice_sent": False,
-            "order": _driver_order(order),
+            "order": await run_in_threadpool(_driver_order, order),
             "server_time": now_iso(),
         },
         headers={"Cache-Control": "no-store"},
@@ -4430,7 +4438,7 @@ async def api_driver_photo_delete(request: Request) -> Response:
             "driver_arrival_photos": photos,
             "photo_count": len(photos),
             "max_photos": orders.MAX_DRIVER_ARRIVAL_PHOTOS,
-            "order": _driver_order(order),
+            "order": await run_in_threadpool(_driver_order, order),
             "server_time": now_iso(),
         },
         headers={"Cache-Control": "no-store"},
@@ -4463,7 +4471,7 @@ async def api_driver_complete(request: Request) -> Response:
             "status": order["status"],
             "status_label": order["status_label"],
             "thanks_notice_sent": thanks_sent,
-            "order": _driver_order(order),
+            "order": await run_in_threadpool(_driver_order, order),
             "server_time": now_iso(),
         },
         headers={"Cache-Control": "no-store"},

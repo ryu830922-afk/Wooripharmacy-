@@ -386,8 +386,10 @@ def test_driver_html_shows_leave_at_door_badge_in_info_card(client):
     is_fn = _block(html, "function isLeaveAtDoor() {", "function actionHintHtml(handoff) {")
     assert 'String(order.handoff_type || "").trim() === "leave_at_door"' in is_fn
     badge_fn = _block(html, "function renderHandoffBadge() {", "var lastPhotoThumbsKey")
-    assert "if (isLeaveAtDoor()) {" in badge_fn
-    assert 'box.textContent = "📦 문 앞/맡기기 · Để hàng tại cửa / lễ tân";' in badge_fn
+    assert "if (!isLeaveAtDoor()) {" in badge_fn
+    assert '"📦 Hãy để hàng lại · 맡겨주세요"' in badge_fn
+    assert '"📝 " + noteVi' in badge_fn
+    assert "문 앞/맡기기" not in badge_fn
     assert ".handoff-banner {" in html
     render = _block(html, "function renderOrder() {", "// 📷 도착 위치 사진 목록(최대 2장)")
     assert "renderHandoffBadge();" in render
