@@ -494,6 +494,7 @@ def test_send_message_allows_hospital_guide_before_closed_hours_guard(client):
 
 EMERGENCY_TEL_LINKS = [
     "tel:02835113500", "tel:02835113333", "tel:02838731000", "tel:02835113450",
+    "tel:02822015015", "tel:1900561539", "tel:0903052432",
     "tel:*1155", "tel:02839311311", "tel:02839109999",
     "tel:*9999", "tel:02836224988", "tel:02837442000", "tel:02838227848",
     "tel:115", "tel:+82232100404",
@@ -529,7 +530,7 @@ def test_emergency_guide_chip_added_next_to_hospital_guide_and_always_enabled(cl
 def test_emergency_guide_intro_and_tel_links_exact(client):
     html = _chat_html(client)
     assert 'const EMERGENCY_GUIDE_INTRO = "🚑 호치민 2·7군 24시간 응급실 · 앰뷸런스 안내\\n(각 번호를 누르면 바로 전화로 연결됩니다.)";' in html
-    assert 'const EMERGENCY_GUIDE_NOTE = "※ 세 병원 모두 한국어 통역사 개인 직통번호는 공개돼 있지 않아 대표번호로 요청하시면 연결됩니다.";' in html
+    assert 'const EMERGENCY_GUIDE_NOTE = "※ 각 병원 모두 한국어 통역사 개인 직통번호는 공개돼 있지 않아 대표번호로 요청하시면 연결됩니다.";' in html
     block = _block(html, "const EMERGENCY_GUIDE_ITEMS = [", "// 🏥 병원 안내 목록")
     for link in EMERGENCY_TEL_LINKS:
         assert f'href: "{link}"' in block, link
@@ -538,6 +539,11 @@ def test_emergency_guide_intro_and_tel_links_exact(client):
         "7군 · FV Hospital (푸미흥)", "6 Nguyễn Lương Bằng, 구 7군",
         "🚑 응급실·앰뷸런스 028-3511-3500", "🇰🇷 대표·한국어 통역 028-3511-3333", "24시간 무료 요청",
         "심장·뇌졸중 028-3873-1000", "산부인과 응급 028-3511-3450",
+        "7군 · Bệnh viện Tim Tâm Đức (심장전문병원)",
+        "04 Nguyễn Lương Bằng, P. Tân Mỹ (FV병원 바로 옆)",
+        "외래 월~금 07:00~16:00 · 토 07:00~11:30 (응급·입원 24시간)",
+        "❤️ 심장 응급실 (24시간) 028-22-015-015",
+        "대표·예약 1900-561-539", "예약 휴대전화 0903-052-432",
         "2군 · AIH (American International Hospital)", "199 Nguyễn Hoàng, 구 2군",
         "🚑 응급실·앰뷸런스 *1155", "응급 직통 028-3931-1311",
         "🇰🇷 대표·한국어 통역 028-3910-9999", "외국인센터 내선 8121 · Zalo 0907-533-680",
@@ -548,6 +554,33 @@ def test_emergency_guide_intro_and_tel_links_exact(client):
         "🇰🇷 영사안전콜센터 +82-2-3210-0404", "24시간 7개국어 통역",
     ):
         assert text in block, text
+
+
+def test_emergency_guide_tam_duc_heart_hospital_added_after_fv_before_aih(client):
+    html = _chat_html(client)
+    block = _block(html, "const EMERGENCY_GUIDE_ITEMS = [", "// 🏥 병원 안내 목록")
+    fv = block.index('title: "7군 · FV Hospital (푸미흥)"')
+    tam = block.index('title: "7군 · Bệnh viện Tim Tâm Đức (심장전문병원)"')
+    aih = block.index('title: "2군 · AIH (American International Hospital)"')
+    assert fv < tam < aih
+    # 땀득 심장병원 항목은 FV·AIH·FMP·공통 긴급 백업까지 총 5개 카드
+    assert block.count("title: \"") == 5
+
+    # 땀득 항목 안의 tel: 링크 3개가 그 항목에만 있다
+    entry = block[tam:aih]
+    for link in ("tel:02822015015", "tel:1900561539", "tel:0903052432"):
+        assert f'href: "{link}"' in entry, link
+    # 심장 응급실 버튼은 primary(빨강) 강조
+    assert 'href: "tel:02822015015", label: "❤️ 심장 응급실 (24시간) 028-22-015-015", primary: true' in entry
+
+    # 진료시간 줄은 DOM createElement(el) 로만 그린다
+    fn = _block(html, "function attachEmergencyGuideCard(body) {", "// 🏥 병원 안내 말풍선 아래에 병원별 버튼을 붙인다")
+    assert 'if (item.hours) card.appendChild(el("div", "emergency-guide-hours", item.hours));' in fn
+    assert ".emergency-guide-hours {" in html
+    # 인라인 JS 는 esprima 로 문법 검사
+    esprima = pytest.importorskip("esprima")
+    for src in _inline_scripts(html):
+        esprima.parseScript(src)
 
 
 def test_emergency_guide_renders_tel_anchors_safely_without_html_injection(client):

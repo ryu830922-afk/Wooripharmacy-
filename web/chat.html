@@ -275,6 +275,7 @@
   .emergency-guide-card { border: 1.5px solid #fca5a5; background: #fef2f2; border-radius: 12px; padding: 10px 11px; }
   .emergency-guide-title { font-size: 15px; font-weight: 800; color: #111111; line-height: 1.35; }
   .emergency-guide-address { margin-top: 2px; font-size: 11.5px; font-weight: 600; color: #475569; line-height: 1.4; }
+  .emergency-guide-hours { margin-top: 1px; font-size: 11.5px; font-weight: 600; color: #475569; line-height: 1.4; }
   .emergency-guide-call {
     display: block; margin-top: 7px; padding: 10px 12px; border-radius: 11px;
     border: 1.5px solid #f87171; background: #ffffff; color: #991b1b;
@@ -1938,7 +1939,7 @@
   // 🚑 사장님 요청(2026-12-24): 빠른질문에 '응급상황' 버튼 추가 — /api/shop 목록과 상관없이 renderQuickReplies 가 항상 '병원 안내' 바로 옆에 붙인다.
   const EMERGENCY_GUIDE_CHIP = "응급상황";
   const EMERGENCY_GUIDE_INTRO = "🚑 호치민 2·7군 24시간 응급실 · 앰뷸런스 안내\n(각 번호를 누르면 바로 전화로 연결됩니다.)";
-  const EMERGENCY_GUIDE_NOTE = "※ 세 병원 모두 한국어 통역사 개인 직통번호는 공개돼 있지 않아 대표번호로 요청하시면 연결됩니다.";
+  const EMERGENCY_GUIDE_NOTE = "※ 각 병원 모두 한국어 통역사 개인 직통번호는 공개돼 있지 않아 대표번호로 요청하시면 연결됩니다.";
   // 🚑 응급 전화 목록 — { title, address, phones:[{ href:"tel:...", label, sub?, primary? }] }
   //    href 는 반드시 tel: 로 시작해야 버튼으로 그린다 (DOM createElement("a") 로만 안전하게 생성 · HTML 주입 없음)
   const EMERGENCY_GUIDE_ITEMS = [
@@ -1950,6 +1951,16 @@
         { href: "tel:02835113333", label: "🇰🇷 대표·한국어 통역 028-3511-3333", sub: "24시간 무료 요청", primary: true },
         { href: "tel:02838731000", label: "심장·뇌졸중 028-3873-1000" },
         { href: "tel:02835113450", label: "산부인과 응급 028-3511-3450" }
+      ]
+    },
+    {
+      title: "7군 · Bệnh viện Tim Tâm Đức (심장전문병원)",
+      address: "04 Nguyễn Lương Bằng, P. Tân Mỹ (FV병원 바로 옆)",
+      hours: "외래 월~금 07:00~16:00 · 토 07:00~11:30 (응급·입원 24시간)",
+      phones: [
+        { href: "tel:02822015015", label: "❤️ 심장 응급실 (24시간) 028-22-015-015", primary: true },
+        { href: "tel:1900561539", label: "대표·예약 1900-561-539" },
+        { href: "tel:0903052432", label: "예약 휴대전화 0903-052-432" }
       ]
     },
     {
@@ -2537,6 +2548,7 @@
       const card = el("div", "emergency-guide-card");
       card.appendChild(el("div", "emergency-guide-title", item.title));
       if (item.address) card.appendChild(el("div", "emergency-guide-address", item.address));
+      if (item.hours) card.appendChild(el("div", "emergency-guide-hours", item.hours));
       (item.phones || []).forEach((p) => {
         const href = String(p.href || "");
         if (href.indexOf("tel:") !== 0) return;
