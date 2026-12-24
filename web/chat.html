@@ -257,6 +257,33 @@
     border-radius: 999px; padding: 6px 10px; font-size: 12px; font-weight: 700; white-space: nowrap;
   }
   .chip:active { background: var(--teal-soft); }
+  /* 🕗 영업·배달 가능 시간(월~토 08:00~21:40) 외·일요일·임시 휴무일 — '병원 안내'·'응급상황' 외 빠른질문 칩은 회색 비활성화 */
+  .chip:disabled, .chip.chip-closed-disabled { border-color: #cbd5e1; background: #f1f5f9; color: #94a3b8; opacity: .6; cursor: not-allowed; }
+  .chip:disabled:active, .chip.chip-closed-disabled:active { background: #f1f5f9; }
+  /* 🏥 '병원 안내' 칩은 영업시간 외·일요일·임시 휴무일에도 24시간 활성 — 회색 비활성 스타일에 덮이지 않게 밝고 또렷하게 유지 */
+  .chip.hospital-guide-chip, .chip.hospital-guide-chip:disabled {
+    border-color: #0f766e; background: #0f766e; color: #ffffff; opacity: 1; cursor: pointer; font-weight: 800;
+  }
+  .chip.hospital-guide-chip:active { background: #115e59; }
+  /* 🚑 '응급상황' 칩도 영업시간 외·일요일·임시 휴무일에도 24시간 활성 — 빨간색으로 눈에 띄게 유지 */
+  .chip.emergency-guide-chip, .chip.emergency-guide-chip:disabled {
+    border-color: #dc2626; background: #dc2626; color: #ffffff; opacity: 1; cursor: pointer; font-weight: 800;
+  }
+  .chip.emergency-guide-chip:active { background: #b91c1c; }
+  /* 🚑 '응급상황' 응급실·앰뷸런스 전화 카드 (누르면 tel: 로 바로 전화 연결) */
+  .emergency-guide-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+  .emergency-guide-card { border: 1.5px solid #fca5a5; background: #fef2f2; border-radius: 12px; padding: 10px 11px; }
+  .emergency-guide-title { font-size: 15px; font-weight: 800; color: #111111; line-height: 1.35; }
+  .emergency-guide-address { margin-top: 2px; font-size: 11.5px; font-weight: 600; color: #475569; line-height: 1.4; }
+  .emergency-guide-call {
+    display: block; margin-top: 7px; padding: 10px 12px; border-radius: 11px;
+    border: 1.5px solid #f87171; background: #ffffff; color: #991b1b;
+    font-size: 14px; font-weight: 800; text-align: left; text-decoration: none; line-height: 1.35;
+  }
+  .emergency-guide-call.primary { background: #dc2626; border-color: #dc2626; color: #ffffff; font-size: 15px; }
+  .emergency-guide-call:active { transform: scale(.98); }
+  .emergency-guide-sub { display: block; margin-top: 2px; font-size: 11.5px; font-weight: 600; opacity: .9; }
+  .emergency-guide-note { font-size: 11.5px; color: #475569; line-height: 1.45; margin: 2px 2px 4px; }
 
   .composer {
     display: flex; flex-direction: column; align-items: stretch; gap: 0;
@@ -1908,6 +1935,51 @@
   const DEFAULT_QUICK_REPLIES = ["영업 및 배달시간", "배달받을 장소 배달료 확인"];
   // 🏥 사장님 요청(2026-12-24): 빠른질문에 '병원 안내' 버튼 추가 — /api/shop 목록과 상관없이 renderQuickReplies 가 항상 뒤에 붙인다.
   const HOSPITAL_GUIDE_CHIP = "병원 안내";
+  // 🚑 사장님 요청(2026-12-24): 빠른질문에 '응급상황' 버튼 추가 — /api/shop 목록과 상관없이 renderQuickReplies 가 항상 '병원 안내' 바로 옆에 붙인다.
+  const EMERGENCY_GUIDE_CHIP = "응급상황";
+  const EMERGENCY_GUIDE_INTRO = "🚑 호치민 2·7군 24시간 응급실 · 앰뷸런스 안내\n(각 번호를 누르면 바로 전화로 연결됩니다.)";
+  const EMERGENCY_GUIDE_NOTE = "※ 세 병원 모두 한국어 통역사 개인 직통번호는 공개돼 있지 않아 대표번호로 요청하시면 연결됩니다.";
+  // 🚑 응급 전화 목록 — { title, address, phones:[{ href:"tel:...", label, sub?, primary? }] }
+  //    href 는 반드시 tel: 로 시작해야 버튼으로 그린다 (DOM createElement("a") 로만 안전하게 생성 · HTML 주입 없음)
+  const EMERGENCY_GUIDE_ITEMS = [
+    {
+      title: "7군 · FV Hospital (푸미흥)",
+      address: "6 Nguyễn Lương Bằng, 구 7군",
+      phones: [
+        { href: "tel:02835113500", label: "🚑 응급실·앰뷸런스 028-3511-3500", primary: true },
+        { href: "tel:02835113333", label: "🇰🇷 대표·한국어 통역 028-3511-3333", sub: "24시간 무료 요청", primary: true },
+        { href: "tel:02838731000", label: "심장·뇌졸중 028-3873-1000" },
+        { href: "tel:02835113450", label: "산부인과 응급 028-3511-3450" }
+      ]
+    },
+    {
+      title: "2군 · AIH (American International Hospital)",
+      address: "199 Nguyễn Hoàng, 구 2군",
+      phones: [
+        { href: "tel:*1155", label: "🚑 응급실·앰뷸런스 *1155", primary: true },
+        { href: "tel:02839311311", label: "응급 직통 028-3931-1311" },
+        { href: "tel:02839109999", label: "🇰🇷 대표·한국어 통역 028-3910-9999", sub: "외국인센터 내선 8121 · Zalo 0907-533-680", primary: true }
+      ]
+    },
+    {
+      title: "2·7군 · Family Medical Practice (FMP)",
+      address: "푸미흥 41 Đặng Đức Thuật / 타오디엔",
+      phones: [
+        { href: "tel:*9999", label: "🚑 24시간 앰뷸런스 *9999", sub: "또는 028-3744-9000", primary: true },
+        { href: "tel:02836224988", label: "7군 028-3622-4988" },
+        { href: "tel:02837442000", label: "2군 028-3744-2000" },
+        { href: "tel:02838227848", label: "1군(24시간) 028-3822-7848" }
+      ]
+    },
+    {
+      title: "공통 긴급 백업",
+      address: "",
+      phones: [
+        { href: "tel:115", label: "🇻🇳 공공 구급차 115", sub: "베트남어 위주", primary: true },
+        { href: "tel:+82232100404", label: "🇰🇷 영사안전콜센터 +82-2-3210-0404", sub: "24시간 7개국어 통역", primary: true }
+      ]
+    }
+  ];
   // 🏥 병원 안내 목록 — 병원을 추가할 때는 아래 배열에 { label, subtitle, image, alt } 한 줄만 넣으면 된다.
   //    (사진은 web/images/ 에 두고 server.py 의 HOSPITAL_GUIDE_IMAGES 허용 목록에 파일명을 추가)
   //    사장님 요청(2026-12-24): 안내 문구를 두 줄로 교체 — 병원별로 일부 변경된 정보가 있을 수 있으니 병원에 직접 문의 안내 포함
@@ -2449,6 +2521,38 @@
     return t.indexOf(HOSPITAL_GUIDE_INTRO) >= 0 || t.indexOf("병원 안내입니다") >= 0 || t.indexOf("병원 안내예요") >= 0;
   }
 
+  // 🚑 '응급상황' 말풍선 문구인지 — 세션 복원·재접속 때도 전화 카드를 다시 붙일 수 있게 확인한다.
+  function isEmergencyGuideIntroText(text) {
+    const t = String(text || "");
+    return t.indexOf(EMERGENCY_GUIDE_INTRO) >= 0 || t.indexOf("24시간 응급실 · 앰뷸런스 안내") >= 0;
+  }
+
+  // 🚑 '응급상황' 말풍선 아래에 병원별 응급실·앰뷸런스 전화 버튼 카드를 붙인다 (누르면 tel: 로 바로 전화 · AI 호출 없음)
+  function attachEmergencyGuideCard(body) {
+    if (!body || body.querySelector(".emergency-guide-list")) return;
+    const wrap = el("div", "emergency-guide-list");
+    wrap.setAttribute("role", "group");
+    wrap.setAttribute("aria-label", "호치민 2·7군 24시간 응급실 · 앰뷸런스 안내");
+    EMERGENCY_GUIDE_ITEMS.forEach((item) => {
+      const card = el("div", "emergency-guide-card");
+      card.appendChild(el("div", "emergency-guide-title", item.title));
+      if (item.address) card.appendChild(el("div", "emergency-guide-address", item.address));
+      (item.phones || []).forEach((p) => {
+        const href = String(p.href || "");
+        if (href.indexOf("tel:") !== 0) return;
+        const a = document.createElement("a");
+        a.className = "emergency-guide-call" + (p.primary ? " primary" : "");
+        a.setAttribute("href", href);
+        a.textContent = p.label;
+        if (p.sub) a.appendChild(el("span", "emergency-guide-sub", p.sub));
+        card.appendChild(a);
+      });
+      wrap.appendChild(card);
+    });
+    wrap.appendChild(el("div", "emergency-guide-note", EMERGENCY_GUIDE_NOTE));
+    body.appendChild(wrap);
+  }
+
   // 🏥 병원 안내 말풍선 아래에 병원별 버튼을 붙인다 — 누르면 #photoModal 로 안내 사진을 크게 연다 (AI 호출 없음)
   function attachHospitalGuideButtons(body) {
     if (!body || body.querySelector(".hospital-guide-list")) return;
@@ -2876,6 +2980,43 @@
     if (holiday) return customHolidayOrderMessage(holiday);
     return CLOSED_DELIVERY_HOURS_TOAST;
   }
+  // 🏥🕗 빠른질문 칩 — 영업시간 외·일요일·임시 휴무일에는 '병원 안내'·'응급상황'만 24시간 활성(밝고 누를 수 있게), 나머지 빠른질문 칩은 비활성화(회색)
+  function isHospitalGuideChip(text) {
+    return String(text || "").replace(/\s+/g, "") === HOSPITAL_GUIDE_CHIP.replace(/\s+/g, "");
+  }
+  function isEmergencyGuideChip(text) {
+    return String(text || "").replace(/\s+/g, "") === EMERGENCY_GUIDE_CHIP.replace(/\s+/g, "");
+  }
+  function syncQuickReplyChips() {
+    const box = $("quickChips");
+    if (!box) return;
+    const closed = isClosedByDeliveryHours();
+    const closedTip = closedDeliveryHoursToast();
+    box.querySelectorAll(".chip").forEach((chip) => {
+      if (isHospitalGuideChip(chip.textContent)) {
+        // 🏥 병원 안내는 영업시간 외·일요일·임시 휴무일에도 항상 활성 (disabled=false · 클릭 가능 · 밝은 색)
+        chip.disabled = false;
+        chip.classList.remove("chip-closed-disabled");
+        chip.classList.add("hospital-guide-chip");
+        chip.setAttribute("aria-disabled", "false");
+        chip.title = "";
+        return;
+      }
+      if (isEmergencyGuideChip(chip.textContent)) {
+        // 🚑 응급상황도 영업시간 외·일요일·임시 휴무일에도 항상 활성 (disabled=false · 클릭 가능 · 빨간색)
+        chip.disabled = false;
+        chip.classList.remove("chip-closed-disabled");
+        chip.classList.add("emergency-guide-chip");
+        chip.setAttribute("aria-disabled", "false");
+        chip.title = "";
+        return;
+      }
+      chip.disabled = closed;
+      chip.classList.toggle("chip-closed-disabled", closed);
+      chip.setAttribute("aria-disabled", closed ? "true" : "false");
+      chip.title = closed ? closedTip : "";
+    });
+  }
   // 🛒 지금 주문할게요 · 📅 예약주문 · 👋 다음에 주문할게요 — 진행 중이거나 배달시간 외면 3버튼 모두 비활성화, 아니면 재활성화
   function syncQuickOrderButtons() {
     const busy = isOrderInProgress();
@@ -2898,6 +3039,8 @@
     });
     // 🚚 주문 진행 중·배달시간 외 — [📋 전체메뉴보기] 비활성화 + '여기를 눌러 주문하세요 ↓' 배지 숨김
     syncMenuOrderButton();
+    // 🏥🕗 빠른질문 칩 — 영업시간 외에는 '병원 안내'·'응급상황'만 활성, 나머지 빠른질문 칩은 비활성화
+    syncQuickReplyChips();
   }
 
   // 🚚 주문 진행 중 — 전체메뉴보기 버튼을 회색으로 비활성화하고 말풍선 배지도 숨긴다.
@@ -3270,6 +3413,10 @@
     // 🏥 '병원 안내' 말풍선(세션 복원·폴링 포함)에는 병원별 사진 열기 버튼을 다시 붙인다
     if (role === "assistant" && isHospitalGuideIntroText(text)) {
       attachHospitalGuideButtons(body);
+    }
+    // 🚑 '응급상황' 말풍선(세션 복원·폴링 포함)에는 응급 전화 버튼 카드를 다시 붙인다
+    if (role === "assistant" && isEmergencyGuideIntroText(text)) {
+      attachEmergencyGuideCard(body);
     }
 
     if (role === "assistant" && severeButton) {
@@ -4356,6 +4503,28 @@
     scrollToBottom(true);
   }
 
+  // 🚑 '응급상황' 버튼/입력인지 — 띄어쓰기·대소문자 차이를 무시하고 비교한다.
+  function isEmergencyGuideMessage(text) {
+    const compact = String(text || "").replace(/\s+/g, "").toLowerCase();
+    if (!compact) return false;
+    return compact === "응급상황" || compact.includes("응급상황");
+  }
+
+  // 🚑 '응급상황'을 누르면 Claude API 호출 없이 즉시 2·7군 24시간 응급실·앰뷸런스 전화 카드를 띄우고 맨 아래로 스크롤한다.
+  function openEmergencyGuidePrompt(message) {
+    $("chatInput").value = "";
+    autoGrow();
+    history.push({ role: "user", content: message });
+    addMessage("user", message);
+    addMessage("assistant", EMERGENCY_GUIDE_INTRO);
+    history.push({ role: "assistant", content: EMERGENCY_GUIDE_INTRO });
+    recordLocalSessionMessages([
+      { role: "user", text: message },
+      { role: "assistant", text: EMERGENCY_GUIDE_INTRO }
+    ]);
+    scrollToBottom(true);
+  }
+
   // '약국 직원상담' 버튼/입력(및 예전 문구 '찾으시는 약이 없는 경우' 직접 입력)인지 — 띄어쓰기 차이를 무시하고 비교한다.
   function isPharmacistConnectMessage(text) {
     const compact = String(text || "").replace(/\s+/g, "").toLowerCase();
@@ -4480,8 +4649,13 @@
     const photo = chatPhoto;
     const isQuickReply = !!(options && options.quickReply) && !photo;
     if ((!message && !photo) || sending) return;
-    if (isDeliveryFeeCheckMessage(message)) { openDeliveryFeeAddressPrompt(message); return; }
+    // 🏥 '병원 안내'는 영업시간 외·일요일·임시 휴무일에도 24시간 가장 먼저 처리한다 (AI 호출 없음 · 영업시간 가드보다 앞)
     if (!photo && isHospitalGuideMessage(message)) { openHospitalGuidePrompt(message); return; }
+    // 🚑 '응급상황'도 영업시간 외·일요일·임시 휴무일에도 24시간 가장 먼저 처리한다 (AI 호출 없음 · 영업시간 가드보다 앞)
+    if (!photo && isEmergencyGuideMessage(message)) { openEmergencyGuidePrompt(message); return; }
+    // 🕗 영업시간 외·일요일·임시 휴무일 — 빠른질문은 '병원 안내'·'응급상황'만 허용하고 나머지 빠른질문은 비활성화 안내만 띄운다
+    if (isQuickReply && isClosedByDeliveryHours()) { toast(closedDeliveryHoursToast()); return; }
+    if (isDeliveryFeeCheckMessage(message)) { openDeliveryFeeAddressPrompt(message); return; }
     if (isPharmacistConnectMessage(message)) { openPharmacistConnectPrompt(message); return; }
     sending = true;
     $("sendBtn").disabled = true;
@@ -4597,6 +4771,8 @@
     const finalList = items.length ? items.slice() : DEFAULT_QUICK_REPLIES.slice();
     // 🏥 사장님 요청 — '병원 안내' 버튼은 /api/shop 빠른질문 목록과 상관없이 항상 함께 보여 준다.
     if (!finalList.includes(HOSPITAL_GUIDE_CHIP)) finalList.push(HOSPITAL_GUIDE_CHIP);
+    // 🚑 사장님 요청 — '응급상황' 버튼도 항상 '병원 안내' 바로 옆에 함께 보여 준다.
+    if (!finalList.includes(EMERGENCY_GUIDE_CHIP)) finalList.push(EMERGENCY_GUIDE_CHIP);
     const box = $("quickChips");
     box.innerHTML = "";
     finalList.forEach((text) => {
@@ -4604,8 +4780,12 @@
       btn.className = "chip";
       btn.type = "button";
       btn.textContent = text;
+      if (isHospitalGuideChip(text)) btn.classList.add("hospital-guide-chip");
+      if (isEmergencyGuideChip(text)) btn.classList.add("emergency-guide-chip");
       box.appendChild(btn);
     });
+    // 🏥🕗 영업시간 외에는 '병원 안내'만 활성, 나머지 빠른질문 칩은 비활성화 상태를 바로 반영한다
+    syncQuickReplyChips();
   }
 
   function shopHoursLabel(info) {
@@ -9679,6 +9859,9 @@
   $("quickChips").addEventListener("click", (ev) => {
     if (mirror.active) return;
     const chip = ev.target.closest(".chip");
+    if (!chip || chip.disabled) return;
+    // 🕗 영업시간 외·일요일·임시 휴무일 — '병원 안내'·'응급상황'만 24시간 동작하고 나머지 빠른질문은 비활성화 안내만 띄운다
+    if (!isHospitalGuideChip(chip.textContent) && !isEmergencyGuideChip(chip.textContent) && isClosedByDeliveryHours()) { toast(closedDeliveryHoursToast()); return; }
     if (chip) sendMessage(chip.textContent, { quickReply: true });
   });
   $("cartBtn").addEventListener("click", () => { if (mirror.active) return; openDrawer(); });

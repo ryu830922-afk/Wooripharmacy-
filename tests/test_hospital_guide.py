@@ -382,3 +382,232 @@ def test_chat_inline_js_parses_with_esprima(client):
     assert scripts
     for src in scripts:
         esprima.parseScript(src)
+
+
+# ---------------------------------------------------------------------------
+# 6. 🌙 영업시간 외·일요일·임시 휴무일 — 빠른질문은 '병원 안내'만 24시간 활성
+#    (나머지 빠른질문 칩·주문 버튼 4개는 그대로 비활성화)
+# ---------------------------------------------------------------------------
+
+def test_hospital_guide_chip_css_stays_bright_when_closed(client):
+    html = _chat_html(client)
+    # 영업시간 외 비활성 칩(회색) 스타일 — '병원 안내' 외 빠른질문 칩에 적용된다
+    disabled_css = _block(html, ".chip:disabled, .chip.chip-closed-disabled {", "}")
+    assert "opacity: .6;" in disabled_css
+    assert "cursor: not-allowed;" in disabled_css
+    # '병원 안내' 칩은 :disabled 상태 스타일까지 포함해 밝은 색·불투명·포인터로 덮어쓴다 (회색에 덮이지 않음)
+    hospital_css = _block(html, ".chip.hospital-guide-chip, .chip.hospital-guide-chip:disabled {", "}")
+    assert "opacity: 1;" in hospital_css
+    assert "cursor: pointer;" in hospital_css
+    assert "color: #ffffff;" in hospital_css
+    assert "background: #0f766e;" in hospital_css
+    # :disabled 스타일보다 뒤에 선언돼 있어야 한다 (같은 우선순위라도 뒤 규칙이 이기도록)
+    assert html.index(".chip:disabled, .chip.chip-closed-disabled {") < html.index(".chip.hospital-guide-chip, .chip.hospital-guide-chip:disabled {")
+
+
+def test_sync_quick_reply_chips_only_hospital_enabled_when_closed(client):
+    html = _chat_html(client)
+    # '병원 안내' 칩 판별 — 띄어쓰기 무관하게 HOSPITAL_GUIDE_CHIP 과 비교
+    fn = _block(html, "function isHospitalGuideChip(text) {", "function syncQuickReplyChips() {")
+    assert 'HOSPITAL_GUIDE_CHIP.replace(/\\s+/g, "")' in fn
+
+    sync = _block(html, "function syncQuickReplyChips() {", "// 🛒 지금 주문할게요 · 📅 예약주문 · 👋 다음에 주문할게요")
+    assert "const closed = isClosedByDeliveryHours();" in sync
+    assert 'box.querySelectorAll(".chip").forEach((chip) => {' in sync
+    # '병원 안내' 칩 — 영업시간 외·일요일·임시 휴무일에도 무조건 활성 + 밝은 클래스 유지
+    hosp = sync[sync.index("if (isHospitalGuideChip(chip.textContent)) {"):sync.index("chip.disabled = closed;")]
+    assert "chip.disabled = false;" in hosp
+    assert 'chip.classList.remove("chip-closed-disabled");' in hosp
+    assert 'chip.classList.add("hospital-guide-chip");' in hosp
+    assert 'chip.setAttribute("aria-disabled", "false");' in hosp
+    # 나머지 빠른질문 칩 — closed 일 때만 비활성화 + 회색 + aria-disabled=true + 영업종료 안내 title
+    rest = sync[sync.index("chip.disabled = closed;"):]
+    assert "chip.disabled = closed;" in rest
+    assert 'chip.classList.toggle("chip-closed-disabled", closed);' in rest
+    assert 'chip.setAttribute("aria-disabled", closed ? "true" : "false");' in rest
+    assert 'chip.title = closed ? closedTip : "";' in rest
+    # closedTip 은 휴무 사유까지 포함하는 안내 문구
+    assert "const closedTip = closedDeliveryHoursToast();" in sync
+
+
+def test_render_quick_replies_marks_hospital_chip_and_syncs_closed_state(client):
+    html = _chat_html(client)
+    render = _block(html, "function renderQuickReplies(list) {", "function shopHoursLabel(")
+    # 기존 .chip 버튼 생성은 그대로, '병원 안내' 칩에만 hospital-guide-chip 클래스를 붙인다
+    assert 'btn.className = "chip";' in render
+    assert "if (isHospitalGuideChip(text)) btn.classList.add(\"hospital-guide-chip\");" in render
+    # 렌더 직후(초기 로드 · /api/shop 로드 · 재렌더) 영업시간 외 비활성 상태를 바로 반영
+    assert "syncQuickReplyChips();" in render
+    assert render.index("box.appendChild(btn);") < render.index("syncQuickReplyChips();")
+    # 빠른질문 칩 목록은 기본 2개 + 항상 '병원 안내' (그대로 유지)
+    assert 'const DEFAULT_QUICK_REPLIES = ["영업 및 배달시간", "배달받을 장소 배달료 확인"];' in html
+    assert "if (!finalList.includes(HOSPITAL_GUIDE_CHIP)) finalList.push(HOSPITAL_GUIDE_CHIP);" in render
+
+
+def test_sync_quick_order_buttons_also_syncs_chips_and_keeps_four_buttons_disabled(client):
+    html = _chat_html(client)
+    quick = _block(html, "function syncQuickOrderButtons() {", "// 🚚 주문 진행 중 — 전체메뉴보기 버튼을 회색으로")
+    # 주문 버튼은 지금 주문할게요·예약주문·다음에 주문할게요 3개 + 전체메뉴보기 1개 모두 그대로 닫힘 시 disabled
+    assert '["orderNowBtn", "scheduleOrderBtn", "leaveChatBtn"].forEach' in quick
+    assert "if (closed) {" in quick and "btn.disabled = true;" in quick
+    assert "syncMenuOrderButton();" in quick
+    # 빠른질문 칩 동기화도 같은 시점에 함께 실행된다 (/api/shop 로드·visibilitychange·주문 상태 변경)
+    assert "syncQuickReplyChips();" in quick
+    assert quick.index("syncMenuOrderButton();") < quick.index("syncQuickReplyChips();")
+
+
+def test_quick_chips_click_handler_blocks_closed_non_hospital_and_allows_hospital(client):
+    html = _chat_html(client)
+    handler = _block(html, '$("quickChips").addEventListener("click", (ev) => {', '$("cartBtn").addEventListener("click"')
+    assert "if (!chip || chip.disabled) return;" in handler
+    assert 'if (!isHospitalGuideChip(chip.textContent) && !isEmergencyGuideChip(chip.textContent) && isClosedByDeliveryHours()) { toast(closedDeliveryHoursToast()); return; }' in handler
+    # '병원 안내'는 그대로 quickReply 로 sendMessage 에 들어간다 (기존 계약 문구 유지)
+    assert "    if (chip) sendMessage(chip.textContent, { quickReply: true });" in handler
+    assert handler.index("isEmergencyGuideChip(chip.textContent)") < handler.index("sendMessage(chip.textContent")
+
+
+def test_send_message_allows_hospital_guide_before_closed_hours_guard(client):
+    html = _chat_html(client)
+    send = _block(html, "async function sendMessage(text, options) {", 'fetch("/api/chat"')
+    hosp_line = "if (!photo && isHospitalGuideMessage(message)) { openHospitalGuidePrompt(message); return; }"
+    closed_line = "if (isQuickReply && isClosedByDeliveryHours()) { toast(closedDeliveryHoursToast()); return; }"
+    assert hosp_line in send
+    assert closed_line in send
+    # '병원 안내' 가로채기가 영업시간 외 빠른질문 가드보다 먼저 — 영업시간 외에도 병원 목록이 열린다
+    assert send.index(hosp_line) < send.index(closed_line)
+    assert send.index(closed_line) < send.index("sending = true;")
+    # 영업시간 외 빠른질문 가드는 /api/chat 호출(fetch) 전에 반환한다
+    send_start = html.index("async function sendMessage(text, options) {")
+    assert send_start + send.index(closed_line) < html.index('fetch("/api/chat"', send_start)
+    # 빠른질문 가드는 quickReply 요청에만 적용 (자유 질문·사진은 기존 그대로)
+    assert "const isQuickReply = !!(options && options.quickReply) && !photo;" in send
+    # 기존 즉시 분기(배달료 확인·직원상담)와 hospital guide 말풍선 즉시 열기(무 API 호출)는 그대로
+    assert 'if (isDeliveryFeeCheckMessage(message)) { openDeliveryFeeAddressPrompt(message); return; }' in send
+    assert 'if (isPharmacistConnectMessage(message)) { openPharmacistConnectPrompt(message); return; }' in send
+    prompt = _block(html, "function openHospitalGuidePrompt(message) {", "// '약국 직원상담' 버튼/입력")
+    assert "fetch(" not in prompt
+
+
+# ---------------------------------------------------------------------------
+# 7. 🚑 빠른질문 '응급상황' — 24시간 활성 · tel: 원터치 전화 카드 (AI 호출 없음)
+# ---------------------------------------------------------------------------
+
+EMERGENCY_TEL_LINKS = [
+    "tel:02835113500", "tel:02835113333", "tel:02838731000", "tel:02835113450",
+    "tel:*1155", "tel:02839311311", "tel:02839109999",
+    "tel:*9999", "tel:02836224988", "tel:02837442000", "tel:02838227848",
+    "tel:115", "tel:+82232100404",
+]
+
+
+def test_emergency_guide_chip_added_next_to_hospital_guide_and_always_enabled(client):
+    html = _chat_html(client)
+    assert 'const EMERGENCY_GUIDE_CHIP = "응급상황";' in html
+    render = _block(html, "function renderQuickReplies(list) {", "function shopHoursLabel(")
+    # /api/shop 목록과 상관없이 '병원 안내' 바로 뒤에 '응급상황'을 항상 붙인다
+    assert "if (!finalList.includes(EMERGENCY_GUIDE_CHIP)) finalList.push(EMERGENCY_GUIDE_CHIP);" in render
+    assert render.index("finalList.push(HOSPITAL_GUIDE_CHIP)") < render.index("finalList.push(EMERGENCY_GUIDE_CHIP)")
+    assert render.index("finalList.push(EMERGENCY_GUIDE_CHIP)") < render.index("finalList.forEach")
+    assert "if (isEmergencyGuideChip(text)) btn.classList.add(\"emergency-guide-chip\");" in render
+
+    # 영업시간 외에도 두 칩 모두 disabled=false 로 살아 있고, 나머지 칩만 closed 로 비활성화
+    sync = _block(html, "function syncQuickReplyChips() {", "// 🛒 지금 주문할게요 · 📅 예약주문 · 👋 다음에 주문할게요")
+    em = sync[sync.index("if (isEmergencyGuideChip(chip.textContent)) {"):sync.index("chip.disabled = closed;")]
+    assert "chip.disabled = false;" in em
+    assert 'chip.classList.remove("chip-closed-disabled");' in em
+    assert 'chip.classList.add("emergency-guide-chip");' in em
+    assert 'chip.setAttribute("aria-disabled", "false");' in em
+    assert "chip.disabled = closed;" in sync[sync.index("chip.disabled = closed;"):]
+
+    # 빨간 24시간 활성 CSS (:disabled 상태까지 밝게 덮어씀)
+    css = _block(html, ".chip.emergency-guide-chip, .chip.emergency-guide-chip:disabled {", "}")
+    assert "opacity: 1;" in css and "cursor: pointer;" in css
+    assert "color: #ffffff;" in css and "background: #dc2626;" in css
+    assert html.index(".chip:disabled, .chip.chip-closed-disabled {") < html.index(".chip.emergency-guide-chip, .chip.emergency-guide-chip:disabled {")
+
+
+def test_emergency_guide_intro_and_tel_links_exact(client):
+    html = _chat_html(client)
+    assert 'const EMERGENCY_GUIDE_INTRO = "🚑 호치민 2·7군 24시간 응급실 · 앰뷸런스 안내\\n(각 번호를 누르면 바로 전화로 연결됩니다.)";' in html
+    assert 'const EMERGENCY_GUIDE_NOTE = "※ 세 병원 모두 한국어 통역사 개인 직통번호는 공개돼 있지 않아 대표번호로 요청하시면 연결됩니다.";' in html
+    block = _block(html, "const EMERGENCY_GUIDE_ITEMS = [", "// 🏥 병원 안내 목록")
+    for link in EMERGENCY_TEL_LINKS:
+        assert f'href: "{link}"' in block, link
+    # 병원명·주소·버튼 문구 원문 그대로
+    for text in (
+        "7군 · FV Hospital (푸미흥)", "6 Nguyễn Lương Bằng, 구 7군",
+        "🚑 응급실·앰뷸런스 028-3511-3500", "🇰🇷 대표·한국어 통역 028-3511-3333", "24시간 무료 요청",
+        "심장·뇌졸중 028-3873-1000", "산부인과 응급 028-3511-3450",
+        "2군 · AIH (American International Hospital)", "199 Nguyễn Hoàng, 구 2군",
+        "🚑 응급실·앰뷸런스 *1155", "응급 직통 028-3931-1311",
+        "🇰🇷 대표·한국어 통역 028-3910-9999", "외국인센터 내선 8121 · Zalo 0907-533-680",
+        "2·7군 · Family Medical Practice (FMP)", "푸미흥 41 Đặng Đức Thuật / 타오디엔",
+        "🚑 24시간 앰뷸런스 *9999", "또는 028-3744-9000",
+        "7군 028-3622-4988", "2군 028-3744-2000", "1군(24시간) 028-3822-7848",
+        "공통 긴급 백업", "🇻🇳 공공 구급차 115", "베트남어 위주",
+        "🇰🇷 영사안전콜센터 +82-2-3210-0404", "24시간 7개국어 통역",
+    ):
+        assert text in block, text
+
+
+def test_emergency_guide_renders_tel_anchors_safely_without_html_injection(client):
+    html = _chat_html(client)
+    fn = _block(html, "function attachEmergencyGuideCard(body) {", "// 🏥 병원 안내 말풍선 아래에 병원별 버튼을 붙인다")
+    # tel: 로 시작하는 링크만 document.createElement("a") 로 만들고 setAttribute("href", ...) · textContent 사용
+    assert 'const a = document.createElement("a");' in fn
+    assert 'if (href.indexOf("tel:") !== 0) return;' in fn
+    assert 'a.setAttribute("href", href);' in fn
+    assert "a.textContent = p.label;" in fn
+    assert "innerHTML" not in fn
+    assert "onclick" not in fn.lower()
+    # 안내 문구 카드 마지막에 하단 안내(note)를 붙인다
+    assert 'wrap.appendChild(el("div", "emergency-guide-note", EMERGENCY_GUIDE_NOTE));' in fn
+    # 말풍선을 그릴 때(복원·폴링 포함) 응급 안내 문구면 전화 카드를 다시 붙인다
+    add = _block(html, "function addMessage(role, text, products, notice, feeButton, severeButton) {", "function buildProductCard(p) {")
+    assert 'if (role === "assistant" && isEmergencyGuideIntroText(text)) {' in add
+    assert "attachEmergencyGuideCard(body);" in add
+    intro = _block(html, "function isEmergencyGuideIntroText(text) {", "// 🚑 '응급상황' 말풍선 아래에")
+    assert "t.indexOf(EMERGENCY_GUIDE_INTRO) >= 0" in intro
+    assert 't.indexOf("24시간 응급실 · 앰뷸런스 안내") >= 0' in intro
+
+
+def test_emergency_guide_handled_without_calling_chat_api_and_before_closed_guard(client):
+    html = _chat_html(client)
+    fn = _block(html, "function isEmergencyGuideMessage(text) {", "// 🚑 '응급상황'을 누르면")
+    assert '.replace(/\\s+/g, "")' in fn
+    assert 'compact === "응급상황"' in fn
+
+    # 즉시 안내 함수 — fetch(API 호출) 없이 말풍선·세션 기록·스크롤만 한다
+    prompt = _block(html, "function openEmergencyGuidePrompt(message) {", "// '약국 직원상담' 버튼/입력")
+    assert "fetch(" not in prompt
+    assert 'addMessage("assistant", EMERGENCY_GUIDE_INTRO);' in prompt
+    assert 'history.push({ role: "assistant", content: EMERGENCY_GUIDE_INTRO });' in prompt
+    assert "recordLocalSessionMessages([" in prompt
+    assert "scrollToBottom(true);" in prompt
+
+    send = _block(html, "async function sendMessage(text, options) {", 'fetch("/api/chat"')
+    em_line = "if (!photo && isEmergencyGuideMessage(message)) { openEmergencyGuidePrompt(message); return; }"
+    closed_line = "if (isQuickReply && isClosedByDeliveryHours()) { toast(closedDeliveryHoursToast()); return; }"
+    hosp_line = "if (!photo && isHospitalGuideMessage(message)) { openHospitalGuidePrompt(message); return; }"
+    assert em_line in send and hosp_line in send
+    # 응급상황 가로채기는 영업시간 외 빠른질문 가드보다 앞 — 영업시간 외에도 응급 카드가 열린다
+    assert send.index(em_line) < send.index(closed_line)
+    assert send.index(hosp_line) < send.index(closed_line)
+    assert send.index(closed_line) < send.index("sending = true;")
+    send_start = html.index("async function sendMessage(text, options) {")
+    assert send_start + send.index(em_line) < html.index('fetch("/api/chat"', send_start)
+
+
+def test_emergency_and_hospital_chips_only_ones_enabled_when_closed(client):
+    html = _chat_html(client)
+    sync = _block(html, "function syncQuickReplyChips() {", "// 🛒 지금 주문할게요 · 📅 예약주문 · 👋 다음에 주문할게요")
+    # 병원 안내·응급상황 두 칩만 예외, 나머지 칩은 closed 로 disabled
+    assert sync.count("chip.disabled = false;") == 2
+    assert "chip.disabled = closed;" in sync
+    handler = _block(html, '$("quickChips").addEventListener("click", (ev) => {', '$("cartBtn").addEventListener("click"')
+    assert "if (!isHospitalGuideChip(chip.textContent) && !isEmergencyGuideChip(chip.textContent) && isClosedByDeliveryHours())" in handler
+    # 4개 주문 버튼 비활성화 로직은 그대로
+    quick = _block(html, "function syncQuickOrderButtons() {", "// 🚚 주문 진행 중 — 전체메뉴보기 버튼을 회색으로")
+    assert '["orderNowBtn", "scheduleOrderBtn", "leaveChatBtn"].forEach' in quick
+    assert "const closed = isClosedByDeliveryHours();" in quick
+    assert "syncMenuOrderButton();" in quick and "syncQuickReplyChips();" in quick
