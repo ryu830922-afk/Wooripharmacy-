@@ -38,6 +38,19 @@
   .pill { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12.5px; font-weight: 800; background: var(--teal-soft); color: var(--teal-dark); }
   .pill.completed { background: var(--green-soft); color: #166534; }
   .pill.cancelled { background: var(--red-soft); color: #991b1b; }
+  /* 📦 맡겨주세요(leave_at_door) 안내 배지 — 문 앞/건물 데스크에 두고 가기 */
+  .handoff-banner { margin: 8px 0 4px; padding: 9px 12px; border-radius: 12px; background: #ede9fe; border: 1.5px solid #7c3aed; color: #4c1d95; font-size: 14px; font-weight: 900; text-align: center; word-break: keep-all; }
+  /* 💵 결제 · Thanh toán — 계좌이체면 CK RỒI(수금 없음), 현금결제면 받을 총금액을 크게 */
+  .pay-banner { border-radius: 14px; padding: 12px 14px; margin: 8px 0 10px; border: 2px solid transparent; }
+  .pay-banner.bank { background: var(--green-soft); border-color: var(--green); color: #14532d; }
+  .pay-banner.cash { background: #ffedd5; border-color: #ea580c; color: #7c2d12; }
+  .pay-banner.unknown { background: #f1f5f9; border-color: #94a3b8; color: #334155; }
+  .pay-k { font-size: 12px; font-weight: 800; opacity: .85; }
+  .pay-badge { font-size: 24px; font-weight: 900; letter-spacing: .2px; line-height: 1.25; margin-top: 2px; word-break: keep-all; }
+  .pay-banner.cash .pay-badge { font-size: 20px; }
+  .pay-amount { font-size: 30px; font-weight: 900; letter-spacing: -.4px; line-height: 1.2; margin-top: 2px; }
+  .pay-sub { font-size: 14px; font-weight: 800; margin-top: 3px; }
+  .pay-breakdown { font-size: 12.5px; font-weight: 700; opacity: .85; margin-top: 2px; }
   .map-btn {
     display: block; margin-top: 10px; text-align: center; text-decoration: none;
     background: #eff6ff; color: #1e40af; border: 1px solid #bfdbfe; border-radius: 12px;
@@ -102,6 +115,9 @@
   .big-btn.photo { background: var(--blue); }
   .big-btn.complete { background: var(--green); }
   .big-btn:disabled { background: #cbd5e1; color: #f8fafc; box-shadow: none; cursor: default; transform: none; filter: none; }
+  /* 📷 위치 사진을 아직 안 찍었을 때 도착 버튼 — 눌러도 안 되는 잠긴 상태임을 분명히 */
+  .big-btn.locked:disabled { background: #e2e8f0; color: #64748b; border: 2px dashed #94a3b8; }
+  .big-btn.locked:disabled span { opacity: 1; color: #b45309; font-weight: 800; }
   .big-btn.done { background: #64748b; }
   .step-badge {
     margin-top: 7px; border-radius: 12px; padding: 9px 12px; font-size: 13.5px; font-weight: 800;
@@ -112,10 +128,18 @@
   .hidden-file { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
   .photo-preview { margin-top: 8px; text-align: center; }
   .photo-preview img { width: 100%; max-height: 220px; object-fit: cover; border-radius: 12px; border: 1px solid var(--line); cursor: zoom-in; }
-  .photo-preview button {
-    margin-top: 6px; border: 1px solid #cbd5e1; background: #fff; color: #334155;
-    border-radius: 10px; padding: 7px 12px; font-size: 12.5px; font-weight: 800; cursor: pointer;
+  /* 📷 도착 위치 사진 썸네일 — 최대 2장 나란히, 탭하면 크게 보기 · ✕ 로 지우고 다시 찍기 */
+  .photo-thumbs { display: grid; grid-template-columns: 1fr; gap: 8px; }
+  .photo-thumbs.two { grid-template-columns: 1fr 1fr; }
+  .photo-thumb-cell { position: relative; }
+  .photo-thumb-cell img { display: block; width: 100%; height: 190px; }
+  .photo-thumbs.two .photo-thumb-cell img { height: 150px; }
+  .photo-del-btn {
+    position: absolute; top: 6px; right: 6px; width: 30px; height: 30px; border-radius: 999px;
+    border: none; background: rgba(15,23,42,.78); color: #fff; font-size: 15px; font-weight: 900;
+    line-height: 1; cursor: pointer; padding: 0;
   }
+  .photo-thumbs-hint { margin-top: 4px; font-size: 11.5px; font-weight: 700; color: var(--muted); }
   .photo-modal { position: fixed; inset: 0; background: rgba(15,23,42,.88); z-index: 99; display: flex; align-items: center; justify-content: center; padding: 16px; }
   .photo-modal img { max-width: 100%; max-height: 86vh; border-radius: 12px; background: #fff; }
   .photo-modal button {
@@ -141,26 +165,30 @@
   <section id="infoCard" class="card hidden">
     <div class="row"><span class="k">주문번호 · Mã đơn</span><b id="orderId">-</b></div>
     <div class="row"><span class="k">상태 · Trạng thái</span><span id="orderStatus" class="pill">-</span></div>
+    <!-- 💵 결제 · Thanh toán — 계좌이체면 CK RỒI(수금 없음), 현금결제면 받을 총금액을 크게 보여준다 -->
+    <div id="payBanner" class="pay-banner hidden" aria-live="polite"></div>
+    <!-- 📦 맡겨주세요(leave_at_door) — 문 앞/건물 데스크에 두고 가라고 기사님께 알린다 -->
+    <div id="handoffBanner" class="handoff-banner hidden" role="note"></div>
     <div class="row col"><span class="k">배달 주소 · Địa chỉ giao hàng</span><b id="address">-</b></div>
     <div class="row col"><span class="k">건물명 · 동/호수 · Toà nhà / Số phòng</span><b id="addressDetail">-</b></div>
     <div class="row"><span class="k">고객 연락처 · SĐT khách</span><a id="phoneLink" href="#">-</a></div>
     <a id="directionsBtn" class="map-btn hidden" target="_blank" rel="noopener noreferrer">🗺️ 구글지도 길찾기 · Chỉ đường Google Maps</a>
   </section>
 
-  <!-- 🛵 배달 처리: 도착 → 위치 사진 → 배달 완료 -->
+  <!-- 📷 배달 처리: 위치 사진 → 도착 → 배달 완료 (위치 사진을 먼저 찍어야 도착 버튼이 열린다) -->
   <section id="actionCard" class="card hidden" aria-label="배달 처리 · Xử lý giao hàng">
     <div class="action-title">배달 처리 순서<span>Thứ tự thao tác giao hàng</span></div>
-    <button id="arriveBtn" class="big-btn arrive" type="button">🛵 배달기사 도착했습니다<span>Đã đến nơi</span></button>
-    <div id="arriveStatus" class="step-badge hidden" role="status" aria-live="polite"></div>
-    <button id="photoBtn" class="big-btn photo" type="button">📷 위치 사진 찍기<span>Chụp ảnh giao hàng</span></button>
+    <button id="photoBtn" class="big-btn photo" type="button">📷 위치 사진 찍기 (1/2)<span>Chụp ảnh giao hàng</span></button>
     <input id="arrivalPhotoInput" class="hidden-file" type="file" accept="image/*" capture="environment" aria-label="도착 위치 사진 촬영 · Chụp ảnh vị trí giao hàng">
     <div id="photoStatus" class="step-badge hidden" role="status" aria-live="polite"></div>
     <div id="photoPreviewBox" class="photo-preview hidden">
-      <img id="photoPreviewImg" alt="도착 위치 사진 · Ảnh vị trí giao hàng">
-      <button id="photoPreviewOpen" type="button">🔍 크게 보기 · Xem lớn</button>
+      <div id="photoThumbs" class="photo-thumbs"></div>
+      <div class="photo-thumbs-hint">눌러서 크게 보기 · Nhấn để xem lớn · ✕ 삭제 (도착 전)</div>
     </div>
+    <button id="arriveBtn" class="big-btn arrive" type="button">🛵 배달기사 도착했습니다<span>Đã đến nơi</span></button>
+    <div id="arriveStatus" class="step-badge hidden" role="status" aria-live="polite"></div>
     <button id="completeBtn" class="big-btn complete" type="button">✅ 배달 완료<span>Đã giao hàng</span></button>
-    <div id="actionHint" class="hint">도착 → 사진 찍기 → 배달 완료 순서로 눌러 주세요.<br>Nhấn theo thứ tự: Đã đến nơi → Chụp ảnh → Đã giao hàng.</div>
+    <div id="actionHint" class="hint">사진 찍기 → 도착 → 배달 완료 순서로 눌러 주세요.<br>Nhấn theo thứ tự: Chụp ảnh → Đã đến nơi → Đã giao hàng.</div>
   </section>
 
   <section id="shareCard" class="card hidden">
@@ -202,6 +230,9 @@
   };
   // 📷 도착 위치 사진 — 손님 채팅의 사진 첨부와 같은 canvas 리사이즈·압축(긴 변 1280px, JPEG 0.82, ~350KB)
   var MAX_PHOTO_SIDE = 1280;
+  // 📷 도착 위치 사진은 최대 2장까지 (첫 장은 도착 버튼을 열고, 두 번째는 이어 붙인다)
+  var MAX_ARRIVAL_PHOTOS = 2;
+  var lastActionHintHandoff = null;
   var PHOTO_JPEG_QUALITY = 0.82;
   var PHOTO_TARGET_CHARS = 500000;
 
@@ -324,6 +355,81 @@
     }
   }
 
+  // ---- 💵 결제 · Thanh toán — 계좌이체면 CK RỒI(수금 없음), 현금결제면 받을 총금액을 크게 ----
+  var lastPaymentKey = "";
+  function fmtVnd(n) {
+    var num = Math.max(0, Math.round(Number(n) || 0));
+    return String(num).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  }
+  function paymentKind(orderData) {
+    var method = String((orderData && orderData.payment_method) || "").trim().toLowerCase();
+    if (method === "bank_transfer" || method === "bank-transfer" || method === "transfer") return "bank";
+    if (method === "cash" || method === "pay_on_delivery" || method === "pay-on-delivery" || method === "cod") return "cash";
+    return "unknown";
+  }
+  function renderPaymentBanner() {
+    var box = $("payBanner");
+    if (!box) return;
+    if (!order) { box.className = "pay-banner hidden"; box.textContent = ""; lastPaymentKey = ""; return; }
+    var kind = paymentKind(order);
+    var total = Number(order.total_vnd) || 0;
+    var subtotal = Number(order.subtotal_vnd);
+    var fee = Number(order.delivery_fee_vnd);
+    var key = [kind, total, order.subtotal_vnd == null ? "" : subtotal, order.delivery_fee_vnd == null ? "" : fee, order.payment_method || ""].join("|");
+    if (key === lastPaymentKey && !box.classList.contains("hidden")) return;
+    lastPaymentKey = key;
+    box.className = "pay-banner " + kind;
+    box.textContent = "";
+
+    var k = document.createElement("div");
+    k.className = "pay-k";
+    k.textContent = "💵 결제 · Thanh toán";
+    box.appendChild(k);
+
+    var badge = document.createElement("div");
+    badge.className = "pay-badge";
+
+    if (kind === "bank") {
+      // 💳 계좌이체 — 이미 이체 완료, 기사는 돈을 받지 않는다
+      badge.textContent = "CK RỒI";
+      box.appendChild(badge);
+      var bankSub = document.createElement("div");
+      bankSub.className = "pay-sub";
+      bankSub.textContent = "계좌이체 완료 · Không thu tiền";
+      box.appendChild(bankSub);
+      return;
+    }
+
+    if (kind === "cash") {
+      // 💵 현금결제 — 기사가 받을 총금액을 크게 (약 추가·금액 수정되면 폴링으로 바로 갱신)
+      badge.textContent = "현금 결제 · Tiền mặt";
+      box.appendChild(badge);
+      var amount = document.createElement("div");
+      amount.className = "pay-amount";
+      amount.textContent = "총금액 " + fmtVnd(total) + "đ";
+      box.appendChild(amount);
+      var cashSub = document.createElement("div");
+      cashSub.className = "pay-sub";
+      cashSub.textContent = "Thu tiền: " + fmtVnd(total) + "đ";
+      box.appendChild(cashSub);
+      if (isFinite(subtotal) && isFinite(fee) && fee > 0 && subtotal + fee === total) {
+        var breakdown = document.createElement("div");
+        breakdown.className = "pay-breakdown";
+        breakdown.textContent = "상품 " + fmtVnd(subtotal) + "đ + 배달비 " + fmtVnd(fee) + "đ";
+        box.appendChild(breakdown);
+      }
+      return;
+    }
+
+    // 결제수단을 알 수 없는 옛 주문 — 현금/계좌이체를 단정하지 않고 확인 안내만
+    badge.textContent = "결제 확인 필요 · Kiểm tra";
+    box.appendChild(badge);
+    var unknownSub = document.createElement("div");
+    unknownSub.className = "pay-sub";
+    unknownSub.textContent = "결제 방법을 약국에 확인해 주세요. · Hỏi lại nhà thuốc";
+    box.appendChild(unknownSub);
+  }
+
   function renderOrder() {
     if (!order) return;
     $("loadingBox").classList.add("hidden");
@@ -332,6 +438,13 @@
     var pill = $("orderStatus");
     pill.textContent = statusLabel(order);
     pill.className = "pill " + (order.status || "");
+    renderPaymentBanner();
+    renderHandoffBadge();
+    var handoff = String(order.handoff_type || "").trim();
+    if (handoff !== lastActionHintHandoff) {
+      lastActionHintHandoff = handoff;
+      $("actionHint").innerHTML = actionHintHtml(handoff);
+    }
     $("address").textContent = order.address || "-";
     if ($("addressDetail")) $("addressDetail").textContent = order.address_detail || "-";
     var phone = String(order.phone || "").trim();
@@ -358,42 +471,150 @@
     updateActionUI();
   }
 
-  // 🛵 도착 · 📷 사진 · ✅ 완료 버튼 상태
+  // 📷 도착 위치 사진 목록(최대 2장) — 예전 주문처럼 목록이 없으면 단일 사진을 1장으로 본다
+  function arrivalPhotoList(orderData) {
+    var list = orderData && Array.isArray(orderData.driver_arrival_photos) ? orderData.driver_arrival_photos : [];
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+      var one = String(list[i] || "").trim();
+      if (one) out.push(one);
+    }
+    if (!out.length) {
+      var single = String((orderData && orderData.driver_arrival_photo_data_url) || "").trim();
+      if (single) out.push(single);
+    }
+    return out.slice(0, MAX_ARRIVAL_PHOTOS);
+  }
+  function hasArrivalPhoto(orderData) {
+    return arrivalPhotoList(orderData).length > 0;
+  }
+  function isLeaveAtDoor() {
+    return !!order && String(order.handoff_type || "").trim() === "leave_at_door";
+  }
+  function actionHintHtml(handoff) {
+    if (handoff === "leave_at_door") {
+      return "사진 찍기 → 맡겼습니다 → 배달 완료 순서로 눌러 주세요.<br>Nhấn theo thứ tự: Chụp ảnh → Đã để hàng → Đã giao hàng.";
+    }
+    return "사진 찍기 → 도착 → 배달 완료 순서로 눌러 주세요.<br>Nhấn theo thứ tự: Chụp ảnh → Đã đến nơi → Đã giao hàng.";
+  }
+  function renderHandoffBadge() {
+    var box = $("handoffBanner");
+    if (!box) return;
+    if (isLeaveAtDoor()) {
+      box.textContent = "📦 문 앞/맡기기 · Để hàng tại cửa / lễ tân";
+      box.classList.remove("hidden");
+    } else {
+      box.classList.add("hidden");
+      box.textContent = "";
+    }
+  }
+
+  var lastPhotoThumbsKey = "";
+  function renderPhotoThumbs(photos) {
+    var box = $("photoPreviewBox");
+    var wrap = $("photoThumbs");
+    if (!box || !wrap) return;
+    if (!photos.length) {
+      box.classList.add("hidden");
+      wrap.textContent = "";
+      wrap.classList.remove("two");
+      lastPhotoThumbsKey = "";
+      return;
+    }
+    box.classList.remove("hidden");
+    wrap.classList.toggle("two", photos.length >= 2);
+    var locked = !!(order && (String(order.driver_arrived_at || "").trim() || isFinalStatus(order.status)));
+    var key = photos.length + "|" + locked + "|" + photos.join("|");
+    if (key === lastPhotoThumbsKey) return;
+    lastPhotoThumbsKey = key;
+    wrap.textContent = "";
+    for (var i = 0; i < photos.length; i++) {
+      (function (idx) {
+        var cell = document.createElement("div");
+        cell.className = "photo-thumb-cell";
+        var img = document.createElement("img");
+        img.src = photos[idx];
+        img.alt = "도착 위치 사진 " + (idx + 1) + " · Ảnh vị trí giao hàng";
+        img.addEventListener("click", function () { openPhotoModal(idx); });
+        cell.appendChild(img);
+        if (!locked) {
+          var del = document.createElement("button");
+          del.type = "button";
+          del.className = "photo-del-btn";
+          del.textContent = "✕";
+          del.setAttribute("aria-label", "사진 삭제 후 다시 찍기 · Xóa ảnh");
+          del.addEventListener("click", function (ev) {
+            if (ev && typeof ev.stopPropagation === "function") ev.stopPropagation();
+            handleDeletePhoto(idx);
+          });
+          cell.appendChild(del);
+        }
+        wrap.appendChild(cell);
+      })(i);
+    }
+  }
+
+  // 📷 사진(최대 2장) → 🛵 도착/📦 맡겼습니다 → ✅ 완료 버튼 상태
   function updateActionUI() {
     if (!order) return;
     var final = isFinalStatus(order.status);
     var arrivedAt = String(order.driver_arrived_at || "");
     var arrived = !!arrivedAt;
-    var photoUrl = String(order.driver_arrival_photo_data_url || "");
+    var photos = arrivalPhotoList(order);
+    var photoCount = photos.length;
+    var hasPhoto = photoCount > 0;
+    var leaveAtDoor = isLeaveAtDoor();
 
     var arriveBtn = $("arriveBtn");
     if (arrived) {
       arriveBtn.disabled = true;
       arriveBtn.className = "big-btn arrive done";
-      arriveBtn.innerHTML = "✅ 배달기사 도착 완료<span>Đã đến nơi</span>";
-      setStepBadge($("arriveStatus"), "🛵 배달기사 도착 " + shortTime(arrivedAt) + " · Đã đến nơi (" + shortTime(arrivedAt) + ")", "");
+      arriveBtn.innerHTML = leaveAtDoor
+        ? "✅ 맡겼습니다 완료<span>Đã để hàng</span>"
+        : "✅ 배달기사 도착 완료<span>Đã đến nơi</span>";
+      setStepBadge(
+        $("arriveStatus"),
+        leaveAtDoor
+          ? "📦 맡겼습니다 완료 " + shortTime(arrivedAt) + " · Đã để hàng (" + shortTime(arrivedAt) + ")"
+          : "🛵 배달기사 도착 " + shortTime(arrivedAt) + " · Đã đến nơi (" + shortTime(arrivedAt) + ")",
+        ""
+      );
     } else {
-      arriveBtn.disabled = busy.arrive || final;
-      arriveBtn.className = "big-btn arrive";
-      arriveBtn.innerHTML = busy.arrive ? "전송 중…<span>Đang gửi…</span>" : "🛵 배달기사 도착했습니다<span>Đã đến nơi</span>";
+      // 📷 위치 사진을 먼저 찍기 전에는 '배달기사 도착했습니다'(맡겨주세요는 '맡겼습니다') 버튼을 잠가 둔다
+      arriveBtn.disabled = busy.arrive || final || !hasPhoto;
+      arriveBtn.className = "big-btn arrive" + (!hasPhoto ? " locked" : "");
+      if (busy.arrive) {
+        arriveBtn.innerHTML = "전송 중…<span>Đang gửi…</span>";
+      } else if (!hasPhoto) {
+        arriveBtn.innerHTML = leaveAtDoor
+          ? "📦 맡겼습니다<span>📷 먼저 위치 사진을 찍어 주세요 · Chụp ảnh trước</span>"
+          : "🛵 배달기사 도착했습니다<span>📷 먼저 위치 사진을 찍어 주세요 · Chụp ảnh trước</span>";
+      } else {
+        arriveBtn.innerHTML = leaveAtDoor
+          ? "📦 맡겼습니다<span>Đã để hàng</span>"
+          : "🛵 배달기사 도착했습니다<span>Đã đến nơi</span>";
+      }
       setStepBadge($("arriveStatus"), "", "");
     }
 
     var photoBtn = $("photoBtn");
-    photoBtn.disabled = busy.photo || final;
+    photoBtn.disabled = busy.photo || final || photoCount >= MAX_ARRIVAL_PHOTOS;
+    photoBtn.classList.toggle("hidden", photoCount >= MAX_ARRIVAL_PHOTOS);
     photoBtn.innerHTML = busy.photo
       ? "사진 전송 중…<span>Đang tải ảnh lên…</span>"
-      : (photoUrl ? "📷 위치 사진 다시 찍기<span>Chụp lại ảnh giao hàng</span>" : "📷 위치 사진 찍기<span>Chụp ảnh giao hàng</span>");
-    if (photoUrl) {
-      setStepBadge($("photoStatus"), "📷 도착 위치 사진 등록됨 " + shortTime(order.driver_arrival_photo_at || "") + " · Đã chụp ảnh", "");
-      var box = $("photoPreviewBox");
-      box.classList.remove("hidden");
-      $("photoPreviewImg").src = photoUrl;
+      : (photoCount === 0
+          ? "📷 위치 사진 찍기 (1/2)<span>Chụp ảnh giao hàng</span>"
+          : "📷 사진 추가 찍기 (2/2)<span>Chụp thêm ảnh giao hàng</span>");
+    if (hasPhoto) {
+      setStepBadge(
+        $("photoStatus"),
+        "📷 도착 위치 사진 (" + photoCount + "/" + MAX_ARRIVAL_PHOTOS + ") 등록됨 " + shortTime(order.driver_arrival_photo_at || "") + " · Đã chụp " + photoCount + " ảnh",
+        photoCount >= MAX_ARRIVAL_PHOTOS ? "" : "wait"
+      );
     } else {
       setStepBadge($("photoStatus"), "", "");
-      $("photoPreviewBox").classList.add("hidden");
-      $("photoPreviewImg").removeAttribute("src");
     }
+    renderPhotoThumbs(photos);
 
     var completeBtn = $("completeBtn");
     completeBtn.disabled = busy.complete || final;
@@ -596,6 +817,7 @@
     }
     if (resp.status === 409) {
       if (data && data.order && isFinalStatus(data.order.status)) { order = data.order; finishOrder(); return; }
+      if (data && (data.error || data.message)) $("actionHint").textContent = data.error || data.message;
       loadSummary({ silent: true });
       return;
     }
@@ -605,6 +827,12 @@
   async function handleArrive() {
     if (!order || busy.arrive || finished || isFinalStatus(order.status)) return;
     if (order.driver_arrived_at) return;
+    // 📷 위치 사진을 먼저 찍어야 도착 알림을 보낸다 (버튼 disabled + 클릭 핸들러에서도 한 번 더 막음)
+    if (!hasArrivalPhoto(order)) {
+      toastHint("먼저 위치 사진을 찍어 주세요. / Vui lòng chụp ảnh giao hàng trước.");
+      updateActionUI();
+      return;
+    }
     busy.arrive = true;
     updateActionUI();
     try {
@@ -680,12 +908,48 @@
       if (out.resp.status === 200 && out.data && out.data.ok && out.data.order) {
         order = out.data.order;
         renderOrder();
-        toastHint("📷 도착 위치 사진을 올렸어요. · Đã tải ảnh lên.");
+        var count = arrivalPhotoList(order).length;
+        toastHint("📷 도착 위치 사진 (" + count + "/" + MAX_ARRIVAL_PHOTOS + ")을 올렸어요. · Đã tải ảnh lên.");
       } else {
         handleActionError(out.resp, out.data, "사진을 올리지 못했어요. 다시 시도해 주세요.");
       }
     } catch (err) {
       $("actionHint").textContent = (err && err.message) || "사진을 올리지 못했어요. 다시 시도해 주세요.";
+    } finally {
+      busy.photo = false;
+      if (!finished && order) updateActionUI();
+    }
+  }
+
+  async function handleDeletePhoto(idx) {
+    if (!order || busy.photo || finished || isFinalStatus(order.status)) return;
+    if (String(order.driver_arrived_at || "").trim()) return;
+    var photos = arrivalPhotoList(order);
+    if (idx < 0 || idx >= photos.length) return;
+    var ask = "이 사진을 지우고 다시 찍을까요? · Xóa ảnh này để chụp lại?";
+    try {
+      if (typeof window.confirm === "function" && !window.confirm(ask)) return;
+    } catch (e) { /* confirm 을 막은 브라우저는 그대로 진행 */ }
+    busy.photo = true;
+    updateActionUI();
+    try {
+      var resp = await fetch("/api/driver/" + encodeURIComponent(ORDER_ID) + "/photo/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: TOKEN, index: idx })
+      });
+      var data = await resp.json().catch(function () { return null; });
+      if (resp.status === 200 && data && data.ok && data.order) {
+        order = data.order;
+        renderOrder();
+        toastHint("🗑 사진을 지웠어요. 다시 찍어 주세요. · Đã xóa ảnh.");
+      } else if (resp.status === 403) {
+        handleActionError(resp, data, "기사님 위치 공유 링크가 올바르지 않습니다. · Liên kết không hợp lệ.");
+      } else {
+        $("actionHint").textContent = (data && (data.error || data.message)) || "사진을 지우지 못했어요. 다시 시도해 주세요.";
+      }
+    } catch (e) {
+      $("actionHint").textContent = "네트워크 연결이 원활하지 않아요. 다시 시도해 주세요. · Lỗi kết nối mạng.";
     } finally {
       busy.photo = false;
       if (!finished && order) updateActionUI();
@@ -745,10 +1009,10 @@
     await handleArrivalPhotoFile(file);
   });
   $("completeBtn").addEventListener("click", handleComplete);
-  $("photoPreviewImg").addEventListener("click", function () { openPhotoModal(); });
-  $("photoPreviewOpen").addEventListener("click", function () { openPhotoModal(); });
-  function openPhotoModal() {
-    var src = $("photoPreviewImg").getAttribute("src") || "";
+  function openPhotoModal(idx) {
+    var photos = arrivalPhotoList(order);
+    var pick = typeof idx === "number" ? idx : 0;
+    var src = photos[pick] || "";
     if (!/^data:image\//i.test(src)) return;
     $("photoModalImg").src = src;
     $("photoModal").classList.remove("hidden");

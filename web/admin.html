@@ -383,6 +383,9 @@
     border: 1px solid #cbd5e1; background: #f1f5f9; cursor: zoom-in;
   }
   .order-photo-thumb:active { transform: scale(.98); }
+  /* 🛵 배달기사 도착 위치 사진 1~2장 나란히 (각각 눌러서 크게 보기) */
+  .driver-arrival-photo-row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .driver-arrival-photo-row.two .order-photo-thumb { width: 96px; height: 96px; }
   .photo-modal {
     position: fixed; inset: 0; z-index: 95; background: rgba(15,23,42,.85);
     display: flex; align-items: center; justify-content: center; padding: 16px;
@@ -3310,18 +3313,25 @@
       card.appendChild(photoBox);
     }
 
-    // 🛵 배달기사 도착 위치 사진 — 기사가 찍어 올린 도착 위치 사진 (클릭 시 크게 보기)
+    // 🛵 배달기사 도착 위치 사진 — 기사가 찍어 올린 도착 위치 사진 1~2장 (각각 클릭 시 크게 보기)
     const arrivalPhotoUrl = safePhotoUrl(order.driver_arrival_photo_data_url);
-    if (arrivalPhotoUrl) {
+    const arrivalPhotoList = (Array.isArray(order.driver_arrival_photos) ? order.driver_arrival_photos : [])
+      .map((u) => safePhotoUrl(u)).filter((u) => !!u);
+    if (!arrivalPhotoList.length && arrivalPhotoUrl) arrivalPhotoList.push(arrivalPhotoUrl);
+    if (arrivalPhotoList.length) {
       const arrivalPhotoBox = el("div", "order-photo driver-arrival-photo");
       const arrivalAt = String(order.driver_arrived_at || "").replace("T", " ").slice(11, 16);
-      arrivalPhotoBox.appendChild(el("span", "order-photo-label", "🛵 배달기사 도착 위치 사진" + (arrivalAt ? " (도착 " + arrivalAt + ")" : "") + " (클릭해서 크게 보기)"));
-      const arrivalThumb = el("img", "order-photo-thumb");
-      arrivalThumb.src = arrivalPhotoUrl;
-      arrivalThumb.alt = order.order_id + " 배달기사 도착 위치 사진";
-      arrivalThumb.loading = "lazy";
-      arrivalThumb.addEventListener("click", () => openPhotoModal(arrivalPhotoUrl));
-      arrivalPhotoBox.appendChild(arrivalThumb);
+      arrivalPhotoBox.appendChild(el("span", "order-photo-label", "🛵 배달기사 도착 위치 사진" + (arrivalPhotoList.length > 1 ? " " + arrivalPhotoList.length + "장" : "") + (arrivalAt ? " (도착 " + arrivalAt + ")" : "") + " (클릭해서 크게 보기)"));
+      const arrivalRow = el("div", "driver-arrival-photo-row" + (arrivalPhotoList.length > 1 ? " two" : ""));
+      arrivalPhotoList.forEach((url, idx) => {
+        const arrivalThumb = el("img", "order-photo-thumb");
+        arrivalThumb.src = url;
+        arrivalThumb.alt = order.order_id + " 배달기사 도착 위치 사진" + (arrivalPhotoList.length > 1 ? " " + (idx + 1) : "");
+        arrivalThumb.loading = "lazy";
+        arrivalThumb.addEventListener("click", () => openPhotoModal(url));
+        arrivalRow.appendChild(arrivalThumb);
+      });
+      arrivalPhotoBox.appendChild(arrivalRow);
       card.appendChild(arrivalPhotoBox);
     }
     // 🛵 배달기사 도착 시각 · 손님 도착 확인 상태(확인 전 / 확인 완료) — 사진 유무와 상관없이 항상 표시
@@ -3332,7 +3342,7 @@
       const ackBox = el("div", "amount-adj arrival-ack " + locInfo.cls);
       ackBox.appendChild(document.createTextNode("🛵 배달기사 도착 " + arrivedAtText + " · "));
       ackBox.appendChild(el("span", "arrival-ack-badge " + locInfo.cls, locInfo.text));
-      if (!arrivalPhotoUrl) ackBox.appendChild(document.createTextNode(" · 사진 미촬영"));
+      if (!arrivalPhotoList.length) ackBox.appendChild(document.createTextNode(" · 사진 미촬영"));
       card.appendChild(ackBox);
     }
 

@@ -502,7 +502,8 @@ def test_driver_page_has_arrive_photo_complete_buttons_in_korean_and_vietnamese(
     assert "driver_arrived_at" in html and "driver_arrival_photo_data_url" in html
     # 완료·취소된 주문은 버튼 비활성
     assert "completeBtn.disabled = busy.complete || final;" in html
-    assert "arriveBtn.disabled = busy.arrive || final;" in html
+    # 📷 위치 사진을 먼저 찍어야 도착 버튼이 열린다 (사진 없으면 disabled)
+    assert "arriveBtn.disabled = busy.arrive || final || !hasPhoto;" in html
 
 
 def test_chat_page_has_arrival_photo_thankyou_and_cancel_reason(client):

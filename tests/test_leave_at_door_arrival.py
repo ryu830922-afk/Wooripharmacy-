@@ -212,7 +212,11 @@ def test_leave_at_door_photo_after_arrive_does_not_duplicate_chat_message(client
     assert len([c for c in captured_push if c["title"] == "🛵 배달기사가 도착했습니다!"]) == 1
 
 
-def test_leave_at_door_photo_before_arrive_still_sends_leave_notice_once(client, tmp_store, stub_dk, captured_push):
+def test_leave_at_door_photo_before_arrive_sends_leave_notice_only_when_arrive_pressed(
+    client, tmp_store, stub_dk, captured_push
+):
+    """📷 사진 먼저 찍기(새 기사 화면 순서) — 사진 업로드만으로는 안내·푸시를 보내지 않고
+    기사가 '맡겼습니다'(/arrive)를 누를 때 '맡겼습니다 빠른 픽업 부탁드립니다' 1회만 보낸다."""
     sid = "leave-photo-0002"
     order_id, _token = _leave_order(client, sid)
     _to_delivering(client, order_id)
@@ -222,13 +226,20 @@ def test_leave_at_door_photo_before_arrive_still_sends_leave_notice_once(client,
         f"/api/driver/{order_id}/photo", json={"token": dtoken, "photo_data_url": TINY_PHOTO}
     )
     assert uploaded.status_code == 200, uploaded.text
-    assert uploaded.json()["chat_notice_sent"] is True
-    assert _assistant_texts(_session_messages(client, sid)).count(LEAVE_MSG) == 1
+    # 사진 업로드만으로는 손님 채팅 안내·푸시 없음 (기사가 아직 도착/맡겼습니다를 누르지 않았다)
+    assert uploaded.json()["chat_notice_sent"] is False
+    assert _assistant_texts(_session_messages(client, sid)).count(LEAVE_MSG) == 0
+    assert [c for c in captured_push if c["title"] == "🛵 배달기사가 도착했습니다!"] == []
 
     arrived = client.post(f"/api/driver/{order_id}/arrive", json={"token": dtoken})
     assert arrived.status_code == 200
-    assert arrived.json()["chat_notice_sent"] is False
+    assert arrived.json()["chat_notice_sent"] is True
     assert _assistant_texts(_session_messages(client, sid)).count(LEAVE_MSG) == 1
+    pushes = [c for c in captured_push if c["title"] == "🛵 배달기사가 도착했습니다!"]
+    assert len(pushes) == 1 and pushes[0]["body"] == f"{order_id} {LEAVE_MSG}"
+    # 사진은 도착 안내와 함께 손님 조회 응답에 남아 있다
+    assert arrived.json()["order"]["driver_arrival_photos"] == [TINY_PHOTO]
+    assert arrived.json()["order"]["driver_arrival_photo_data_url"] == TINY_PHOTO
 
 
 def test_direct_order_photo_upload_does_not_send_leave_notice(client, tmp_store, stub_dk):

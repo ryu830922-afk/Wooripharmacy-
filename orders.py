@@ -430,6 +430,10 @@ ADD_ITEMS_BLOCKED_MESSAGES = {
 }
 MAX_ADDED_NOTE = 300
 MAX_PHOTO_BYTES = 2 * 1024 * 1024  # 주문서 첨부 사진(리사이즈 후) 최대 2MB
+# 📷 기사 도착 위치 사진 — 최대 2장까지 보관한다(두 번째 사진이 첫 번째를 덮어쓰지 않는다)
+MAX_DRIVER_ARRIVAL_PHOTOS = 2
+DRIVER_ARRIVAL_PHOTOS_LIMIT_MESSAGE = "도착 위치 사진은 최대 2장까지 등록할 수 있습니다. · Chỉ được đăng tối đa 2 ảnh."
+DRIVER_ARRIVAL_PHOTO_LOCKED_MESSAGE = "배달기사 도착 후에는 사진을 삭제할 수 없습니다. · Không thể xóa ảnh sau khi báo đã đến nơi."
 ALLOWED_PHOTO_MEDIA_TYPES = ("image/jpeg", "image/png", "image/webp", "image/gif")
 _PHOTO_DATA_URL_RE = re.compile(r"^data:(image/(?:jpeg|png|webp|gif));base64,(.*)$", re.IGNORECASE | re.DOTALL)
 # 주문 ↔ 손님 채팅 세션 연결 (/chat 브라우저 session_id 와 같은 형식 — 영문·숫자·-·_, 8~80자)
@@ -1334,6 +1338,31 @@ def _clean_session_id(raw: Any) -> str:
     return text
 
 
+def load_driver_arrival_photos(row: sqlite3.Row | dict) -> list[str]:
+    """주문 행에서 기사 도착 위치 사진 목록(최대 2장, data URL)을 읽는다.
+
+    - 새 저장 방식: driver_arrival_photos_json (JSON 배열)
+    - 예전 주문(단일 사진만 있음): driver_arrival_photo_data_url 1장을 목록으로 돌려준다
+    """
+    keys = row.keys() if hasattr(row, "keys") else []
+    photos: list[str] = []
+    raw_json = (row["driver_arrival_photos_json"] or "") if "driver_arrival_photos_json" in keys else ""
+    if raw_json:
+        try:
+            parsed = json.loads(raw_json)
+        except (TypeError, ValueError):
+            parsed = []
+        if isinstance(parsed, list):
+            for item in parsed:
+                if isinstance(item, str) and item.strip():
+                    photos.append(item.strip())
+    if not photos and "driver_arrival_photo_data_url" in keys:
+        legacy = str(row["driver_arrival_photo_data_url"] or "").strip()
+        if legacy:
+            photos = [legacy]
+    return photos[:MAX_DRIVER_ARRIVAL_PHOTOS]
+
+
 def _clean_photo_data_url(raw: Any) -> str:
     """주문서 첨부 사진(photo_data_url)을 검증한다. 비어 있으면 빈 문자열, 아니면 data URL 전체를 돌려준다."""
     if raw is None:
@@ -1568,6 +1597,7 @@ CREATE TABLE IF NOT EXISTS orders (
     driver_arrived_at TEXT NOT NULL DEFAULT '',
     driver_arrival_photo_data_url TEXT NOT NULL DEFAULT '',
     driver_arrival_photo_at TEXT NOT NULL DEFAULT '',
+    driver_arrival_photos_json TEXT NOT NULL DEFAULT '',
     customer_arrival_ack_at TEXT NOT NULL DEFAULT '',
     arrival_location_status TEXT NOT NULL DEFAULT '',
     arrival_location_responded_at TEXT NOT NULL DEFAULT '',
@@ -1674,6 +1704,7 @@ _ORDER_EXTRA_COLUMNS: tuple[tuple[str, str], ...] = (
     ("driver_arrived_at", "TEXT NOT NULL DEFAULT ''"),
     ("driver_arrival_photo_data_url", "TEXT NOT NULL DEFAULT ''"),
     ("driver_arrival_photo_at", "TEXT NOT NULL DEFAULT ''"),
+    ("driver_arrival_photos_json", "TEXT NOT NULL DEFAULT ''"),
     ("customer_arrival_ack_at", "TEXT NOT NULL DEFAULT ''"),
     ("arrival_location_status", "TEXT NOT NULL DEFAULT ''"),
     ("arrival_location_responded_at", "TEXT NOT NULL DEFAULT ''"),
@@ -1903,6 +1934,8 @@ class OrderStore:
     # -- 조회 ---------------------------------------------------------------
 
     def _row_to_order(self, conn: sqlite3.Connection, row: sqlite3.Row, *, now: datetime | None = None) -> dict:
+        arrival_photos = load_driver_arrival_photos(row)
+        arrival_photo_first = arrival_photos[0] if arrival_photos else ""
         events = conn.execute(
             "SELECT status, at, label, note FROM order_events WHERE order_id = ? ORDER BY id ASC",
             (row["order_id"],),
@@ -1995,12 +2028,12 @@ class OrderStore:
             "driver_lng": row["driver_lng"] if "driver_lng" in row.keys() else None,
             "driver_updated_at": (row["driver_updated_at"] or "") if "driver_updated_at" in row.keys() else "",
             "driver_arrived_at": (row["driver_arrived_at"] or "") if "driver_arrived_at" in row.keys() else "",
-            "driver_arrival_photo_data_url": (
-                (row["driver_arrival_photo_data_url"] or "") if "driver_arrival_photo_data_url" in row.keys() else ""
-            ),
+            "driver_arrival_photo_data_url": arrival_photo_first,
             "driver_arrival_photo_at": (
                 (row["driver_arrival_photo_at"] or "") if "driver_arrival_photo_at" in row.keys() else ""
             ),
+            # 📷 기사 도착 위치 사진 목록 (최대 2장) — driver_arrival_photo_data_url 은 그중 첫 번째 사진
+            "driver_arrival_photos": arrival_photos,
             "customer_arrival_ack_at": (
                 (row["customer_arrival_ack_at"] or "") if "customer_arrival_ack_at" in row.keys() else ""
             ),
@@ -2251,7 +2284,12 @@ class OrderStore:
     def save_driver_arrival_photo(
         self, order_id: str, driver_token: Any, photo_data_url: Any, *, now: datetime | None = None
     ) -> dict:
-        """기사가 찍은 도착 위치 사진(data URL)을 저장한다 — 기존 주문 사진과 같은 검증/저장 방식."""
+        """기사가 찍은 도착 위치 사진(data URL)을 저장한다 — 최대 2장까지 차례대로 추가된다.
+
+        - 첫 사진은 driver_arrival_photo_data_url(기존 단일 사진 호환 필드)에도 저장된다
+        - 두 번째 사진은 첫 번째 사진을 덮어쓰지 않고 driver_arrival_photos_json 목록에 이어 붙인다
+        - 이미 2장이면 409 photo_limit — 화면에서 삭제(✕) 후 다시 찍는다
+        """
         order_id = str(order_id or "").strip()
         try:
             clean = _clean_photo_data_url(photo_data_url)
@@ -2269,19 +2307,80 @@ class OrderStore:
                     code="invalid_status_transition",
                     status_code=409,
                 )
+            photos = load_driver_arrival_photos(row)
+            if len(photos) >= MAX_DRIVER_ARRIVAL_PHOTOS:
+                raise OrderError(
+                    DRIVER_ARRIVAL_PHOTOS_LIMIT_MESSAGE,
+                    code="photo_limit",
+                    status_code=409,
+                )
+            photos = photos + [clean]
+            first = photos[0]
             at = now_vn(now)
             with conn:
                 conn.execute(
                     """
                     UPDATE orders
-                       SET driver_arrival_photo_data_url = ?, driver_arrival_photo_at = ?, updated_at = ?
+                       SET driver_arrival_photos_json = ?, driver_arrival_photo_data_url = ?,
+                           driver_arrival_photo_at = ?, updated_at = ?
                      WHERE order_id = ?
                     """,
-                    (clean, at, at, order_id),
+                    (json.dumps(photos, ensure_ascii=False), first, at, at, order_id),
                 )
                 conn.execute(
                     "INSERT INTO order_events (order_id, status, at, label, note) VALUES (?, ?, ?, ?, ?)",
-                    (order_id, status, at, DRIVER_ARRIVED_PHOTO_EVENT_LABEL, ""),
+                    (order_id, status, at, DRIVER_ARRIVED_PHOTO_EVENT_LABEL, f"{len(photos)}/{MAX_DRIVER_ARRIVAL_PHOTOS}"),
+                )
+            updated = self._fetch(conn, order_id)
+        assert updated is not None
+        return updated
+
+    def delete_driver_arrival_photo(
+        self, order_id: str, driver_token: Any, index: Any, *, now: datetime | None = None
+    ) -> dict:
+        """기사가 도착하기 전에 도착 위치 사진 1장을 지우고 다시 찍을 수 있다.
+
+        - index: 0 또는 1 (목록 순서) — 범위 밖이면 404 photo_not_found
+        - completed / cancelled → 409 invalid_status_transition
+        - 이미 배달기사 도착을 누른 뒤 → 409 photo_locked (손님에게 보여 준 사진은 지우지 않는다)
+        """
+        order_id = str(order_id or "").strip()
+        try:
+            idx = int(index)
+        except (TypeError, ValueError):
+            raise OrderError("삭제할 사진 번호가 올바르지 않습니다.", code="invalid_photo_index", status_code=400) from None
+        with self._lock:
+            conn = self._db()
+            row = self._require_driver_order(conn, order_id, driver_token)
+            status = row["status"]
+            if status in ("completed", "cancelled"):
+                raise OrderError(
+                    "이미 완료되거나 취소된 주문입니다.",
+                    code="invalid_status_transition",
+                    status_code=409,
+                )
+            if (row["driver_arrived_at"] or "").strip():
+                raise OrderError(
+                    DRIVER_ARRIVAL_PHOTO_LOCKED_MESSAGE,
+                    code="photo_locked",
+                    status_code=409,
+                )
+            photos = load_driver_arrival_photos(row)
+            if idx < 0 or idx >= len(photos):
+                raise OrderError("삭제할 사진을 찾을 수 없습니다.", code="photo_not_found", status_code=404)
+            remaining = photos[:idx] + photos[idx + 1:]
+            first = remaining[0] if remaining else ""
+            photo_at = (row["driver_arrival_photo_at"] or "") if remaining else ""
+            at = now_vn(now)
+            with conn:
+                conn.execute(
+                    """
+                    UPDATE orders
+                       SET driver_arrival_photos_json = ?, driver_arrival_photo_data_url = ?,
+                           driver_arrival_photo_at = ?, updated_at = ?
+                     WHERE order_id = ?
+                    """,
+                    (json.dumps(remaining, ensure_ascii=False), first, photo_at, at, order_id),
                 )
             updated = self._fetch(conn, order_id)
         assert updated is not None

@@ -753,6 +753,13 @@
   .tr-arrival { margin-top: 10px; padding: 10px; border: 1px solid #99d5cc; background: var(--teal-soft); border-radius: 12px; display: flex; flex-direction: column; gap: 8px; }
   .tr-arrival-text { font-size: 13px; font-weight: 800; color: var(--teal-dark); }
   .tr-arrival-photo { width: 100%; max-height: 210px; object-fit: cover; border-radius: 10px; border: 1px solid #99d5cc; cursor: zoom-in; background: #fff; }
+  /* 📷 도착 위치 사진 2장까지 나란히 (인라인 카드 · 팝업 · 채팅 말풍선) */
+  .arrival-photo-grid { display: grid; grid-template-columns: 1fr; gap: 6px; }
+  .arrival-photo-grid.two { grid-template-columns: 1fr 1fr; }
+  .arrival-popup-photo-grid { display: grid; grid-template-columns: 1fr; gap: 6px; }
+  .arrival-popup-photo-grid.two { grid-template-columns: 1fr 1fr; }
+  .chat-arrival-photos { display: flex; gap: 6px; flex-wrap: wrap; }
+  .chat-arrival-photos.two .chat-arrival-photo { width: calc(50% - 3px); max-width: 150px; }
   .tr-arrival-photo-hint { font-size: 11.5px; color: var(--teal-dark); font-weight: 700; text-align: center; }
   .tr-thank { margin-top: 12px; padding: 12px 10px; border-radius: 12px; background: var(--green-soft, #dcfce7); color: #166534; font-size: 14.5px; font-weight: 900; text-align: center; }
   .modal-actions { display: flex; gap: 8px; margin-top: 12px; }
@@ -1352,7 +1359,10 @@
   <div id="trDriverArrival" class="tr-arrival hidden" role="status" aria-live="polite">
     <div id="trDriverArrivalText" class="tr-arrival-text"></div>
     <div id="trArrivalUrgent" class="tr-arrival-urgent hidden" role="alert">🚨 기사님 도착 후 5분이 지났어요! 바로 확인해 주세요.</div>
-    <img id="trDriverArrivalPhoto" class="tr-arrival-photo hidden" alt="배달기사 도착 위치 사진">
+    <div id="trDriverArrivalPhotos" class="arrival-photo-grid">
+      <img id="trDriverArrivalPhoto" class="tr-arrival-photo hidden" alt="배달기사 도착 위치 사진">
+      <img id="trDriverArrivalPhoto2" class="tr-arrival-photo hidden" alt="배달기사 도착 위치 사진 2">
+    </div>
     <div id="trDriverArrivalPhotoHint" class="tr-arrival-photo-hint hidden">📷 도착 위치 사진 (눌러서 크게 보기)</div>
     <div id="trArrivalAckRow" class="tr-ack-row" role="group" aria-label="주문 장소 확인">
       <button id="trArrivalAckBtn" class="tr-ack-btn" type="button" data-choice="confirmed">주문장소가 맞습니다</button>
@@ -1533,7 +1543,10 @@
     <div id="statusPopupTitle" class="arrival-popup-title">🛵 배달기사가 도착했습니다!</div>
     <div id="statusPopupState" class="arrival-popup-state hidden" role="status">⏳ 확인 전</div>
     <div id="statusPopupDesc" class="arrival-popup-desc">기사님이 도착했어요 · 1층에서 받아 주세요</div>
-    <img id="statusPopupPhoto" class="arrival-popup-photo hidden" alt="배달기사 도착 위치 사진">
+    <div id="statusPopupPhotoGrid" class="arrival-popup-photo-grid">
+      <img id="statusPopupPhoto" class="arrival-popup-photo hidden" alt="배달기사 도착 위치 사진">
+      <img id="statusPopupPhoto2" class="arrival-popup-photo hidden" alt="배달기사 도착 위치 사진 2">
+    </div>
     <div id="statusPopupPhotoHint" class="arrival-popup-photo-hint hidden">📷 도착 위치 사진 (눌러서 크게 보기)</div>
     <div id="statusPopupAckRow" class="arrival-popup-ack-row" role="group" aria-label="주문 장소 확인">
       <button id="statusPopupAck" class="arrival-popup-ack" type="button" data-choice="confirmed">주문장소가 맞습니다</button>
@@ -6870,9 +6883,27 @@
     };
   }
 
-  // 🛵 도착 위치 사진 URL — 기사님이 올린 data URL(JPEG·PNG·WEBP·GIF)만 허용한다
+  // 🛵 도착 위치 사진 URL 목록(최대 2장) — 기사님이 올린 data URL(JPEG·PNG·WEBP·GIF)만 허용한다
+  //    새 목록(driver_arrival_photos)이 없으면 예전 단일 사진(driver_arrival_photo_data_url) 1장으로 본다
+  function arrivalPhotoUrlsOf(order) {
+    const valid = (value) => {
+      const raw = String(value || "").trim();
+      return /^data:image\/(jpeg|png|webp|gif);base64,/i.test(raw) ? raw : "";
+    };
+    const out = [];
+    const list = order && Array.isArray(order.driver_arrival_photos) ? order.driver_arrival_photos : [];
+    list.forEach((item) => {
+      const url = valid(item);
+      if (url) out.push(url);
+    });
+    if (!out.length) {
+      const single = valid(order && order.driver_arrival_photo_data_url);
+      if (single) out.push(single);
+    }
+    return out.slice(0, 2);
+  }
   function arrivalPhotoUrlOf(order) {
-    const raw = String((order && order.driver_arrival_photo_data_url) || "").trim();
+    const raw = String(arrivalPhotoUrlsOf(order)[0] || "").trim();
     return /^data:image\/(jpeg|png|webp|gif);base64,/i.test(raw) ? raw : "";
   }
 
@@ -6881,12 +6912,17 @@
   function syncStatusPopupPhoto() {
     const modal = $("statusPopupModal");
     const img = $("statusPopupPhoto");
+    const img2 = $("statusPopupPhoto2");
+    const grid = $("statusPopupPhotoGrid");
     const hint = $("statusPopupPhotoHint");
     if (!img) return;
     const kind = String(statusPopup.kind || "");
     const showKinds = ["arrived", "manual", "5m", "7m", "completed"];
     const visible = !!(modal && statusPopup.open && !modal.classList.contains("hidden"));
-    const photoUrl = visible && showKinds.indexOf(kind) >= 0 ? arrivalPhotoUrlOf(tracker.order) : "";
+    const show = visible && showKinds.indexOf(kind) >= 0;
+    const photoUrl = show ? arrivalPhotoUrlOf(tracker.order) : "";
+    const photoUrl2 = show ? (arrivalPhotoUrlsOf(tracker.order)[1] || "") : "";
+    if (grid) grid.classList.toggle("two", !!(photoUrl && photoUrl2));
     if (photoUrl) {
       img.onerror = () => {
         img.classList.add("hidden");
@@ -6894,17 +6930,33 @@
       };
       if (img.getAttribute("src") !== photoUrl) img.src = photoUrl;
       img.classList.remove("hidden");
-      if (hint) hint.classList.remove("hidden");
+      if (hint) {
+        hint.textContent = photoUrl2 ? "📷 도착 위치 사진 2장 (눌러서 크게 보기)" : "📷 도착 위치 사진 (눌러서 크게 보기)";
+        hint.classList.remove("hidden");
+      }
     } else {
       img.classList.add("hidden");
       img.removeAttribute("src");
       if (hint) hint.classList.add("hidden");
+    }
+    if (img2) {
+      if (photoUrl2) {
+        img2.onerror = () => {
+          img2.classList.add("hidden");
+        };
+        if (img2.getAttribute("src") !== photoUrl2) img2.src = photoUrl2;
+        img2.classList.remove("hidden");
+      } else {
+        img2.classList.add("hidden");
+        img2.removeAttribute("src");
+      }
     }
   }
 
   // 📷 도착 안내 말풍선('배달기사가 도착했습니다' · 맡겨주세요는 '맡겼습니다 빠른 픽업 부탁드립니다')에 도착 위치 사진을 붙인다 — 카드가 화면 밖이어도 채팅 맨 아래에서 바로 보인다
   function syncArrivalChatPhoto(order) {
     const photoUrl = arrivalPhotoUrlOf(order);
+    const photoUrls = arrivalPhotoUrlsOf(order);
     const bubbles = document.querySelectorAll("#chatList .msg.assistant .bubble");
     let target = null;
     for (let i = bubbles.length - 1; i >= 0; i--) {
@@ -6913,20 +6965,37 @@
           || bubbleText.indexOf(LEAVE_AT_DOOR_ARRIVED_CHAT_MESSAGE) >= 0) { target = bubbles[i]; break; }
     }
     if (!target) return;
-    let img = target.querySelector("img.chat-arrival-photo");
+    let wrap = target.querySelector(".chat-arrival-photos");
     if (!photoUrl) {
-      if (img) img.remove();
+      if (wrap) wrap.remove();
       return;
     }
-    if (!img) {
-      img = document.createElement("img");
-      img.className = "chat-arrival-photo";
-      img.alt = "배달기사 도착 위치 사진 (눌러서 크게 보기)";
-      img.addEventListener("click", () => openPhotoModal(img.getAttribute("src") || ""));
-      img.onerror = () => { img.style.display = "none"; };
-      target.appendChild(img);
+    if (!wrap) {
+      wrap = document.createElement("div");
+      wrap.className = "chat-arrival-photos";
+      target.appendChild(wrap);
     }
-    if (img.getAttribute("src") !== photoUrl) img.src = photoUrl;
+    wrap.classList.toggle("two", photoUrls.length >= 2);
+    // 사진 장수가 바뀌면(1장 → 2장) 다시 그린다 — 탭하면 각 사진을 크게 보기
+    if (wrap.getAttribute("data-count") !== String(photoUrls.length)) {
+      wrap.textContent = "";
+      wrap.setAttribute("data-count", String(photoUrls.length));
+      photoUrls.forEach((src, idx) => {
+        let img = document.createElement("img");
+        img.className = "chat-arrival-photo";
+        img.alt = "배달기사 도착 위치 사진" + (photoUrls.length > 1 ? " " + (idx + 1) : "") + " (눌러서 크게 보기)";
+        img.addEventListener("click", () => openPhotoModal(img.getAttribute("src") || ""));
+        img.onerror = () => { img.style.display = "none"; };
+        img.src = src;
+        wrap.appendChild(img);
+      });
+      return;
+    }
+    const imgs = wrap.querySelectorAll("img.chat-arrival-photo");
+    photoUrls.forEach((src, idx) => {
+      const img = imgs[idx];
+      if (img && img.getAttribute("src") !== src) img.src = src;
+    });
   }
 
   // 🔔 #statusPopupModal 이 열려 있을 때 — 도착 위치 확인 상태 배지(⏳ 확인 전 / ✅ 주문장소가 맞습니다 / ⚠️ 주문 장소가 아니에요)와 2버튼을 즉시 맞춘다
@@ -8143,7 +8212,9 @@
     const leaveAtDoor = isLeaveAtDoorOrder(order);
     const arrivedAt = String((order && order.driver_arrived_at) || "").trim();
     const photoUrl = arrivalPhotoUrlOf(order);
-    if (!arrivedAt && !photoUrl) {
+    const photoUrl2 = arrivalPhotoUrlsOf(order)[1] || "";
+    // 📷 사진만 먼저 올라온 상태(기사가 아직 '도착/맡겼습니다'를 누르기 전)에는 도착 안내를 띄우지 않는다
+    if (!arrivedAt) {
       box.classList.add("hidden");
       box.classList.remove("urgent");
       return;
@@ -8155,7 +8226,10 @@
       ? "📦 " + LEAVE_AT_DOOR_ARRIVED_CHAT_MESSAGE + (hhmm ? " (도착 " + hhmm + ")" : "")
       : "🛵 배달기사가 도착했습니다." + (hhmm ? " (도착 " + hhmm + ")" : "");
     const img = $("trDriverArrivalPhoto");
+    const img2 = $("trDriverArrivalPhoto2");
+    const photoGrid = $("trDriverArrivalPhotos");
     const photoHint = $("trDriverArrivalPhotoHint");
+    if (photoGrid) photoGrid.classList.toggle("two", !!(photoUrl && photoUrl2));
     if (photoUrl) {
       if (img) {
         img.onerror = () => {
@@ -8164,12 +8238,31 @@
         };
         if (img.getAttribute("src") !== photoUrl) img.src = photoUrl;
         img.classList.remove("hidden");
-        if (photoHint) photoHint.classList.remove("hidden");
+        if (photoHint) {
+          photoHint.textContent = photoUrl2 ? "📷 도착 위치 사진 2장 (눌러서 크게 보기)" : "📷 도착 위치 사진 (눌러서 크게 보기)";
+          photoHint.classList.remove("hidden");
+        }
+      }
+      if (img2) {
+        if (photoUrl2) {
+          img2.onerror = () => {
+            img2.classList.add("hidden");
+          };
+          if (img2.getAttribute("src") !== photoUrl2) img2.src = photoUrl2;
+          img2.classList.remove("hidden");
+        } else {
+          img2.classList.add("hidden");
+          img2.removeAttribute("src");
+        }
       }
     } else {
       if (img) {
         img.classList.add("hidden");
         img.removeAttribute("src");
+      }
+      if (img2) {
+        img2.classList.add("hidden");
+        img2.removeAttribute("src");
       }
       if (photoHint) photoHint.classList.add("hidden");
     }
@@ -8657,14 +8750,22 @@
   });
   $("photoModalClose").addEventListener("click", closePhotoModal);
   $("photoModal").addEventListener("click", (ev) => { if (ev.target === $("photoModal")) closePhotoModal(); });
-  // 🛵 도착 위치 사진을 누르면 크게 보기
+  // 🛵 도착 위치 사진을 누르면 크게 보기 (1·2번째 사진 모두)
   $("trDriverArrivalPhoto").addEventListener("click", () => {
     const img = $("trDriverArrivalPhoto");
     openPhotoModal(img ? img.getAttribute("src") || "" : "");
   });
-  // 📷 도착 팝업 안 도착 위치 사진도 누르면 크게 보기
+  $("trDriverArrivalPhoto2").addEventListener("click", () => {
+    const img = $("trDriverArrivalPhoto2");
+    openPhotoModal(img ? img.getAttribute("src") || "" : "");
+  });
+  // 📷 도착 팝업 안 도착 위치 사진도 누르면 크게 보기 (1·2번째 사진 모두)
   $("statusPopupPhoto").addEventListener("click", () => {
     const img = $("statusPopupPhoto");
+    openPhotoModal(img ? img.getAttribute("src") || "" : "");
+  });
+  $("statusPopupPhoto2").addEventListener("click", () => {
+    const img = $("statusPopupPhoto2");
     openPhotoModal(img ? img.getAttribute("src") || "" : "");
   });
   $("quickChips").addEventListener("click", (ev) => {

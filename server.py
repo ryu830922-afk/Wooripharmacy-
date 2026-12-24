@@ -1822,14 +1822,54 @@ def _previous_order_summary(order: dict) -> dict:
     }
 
 
+def _driver_arrival_photos(order: dict) -> list:
+    """주문에서 기사 도착 위치 사진 목록(최대 2장)을 꺼낸다 — 예전 단일 사진만 있는 주문도 1장 목록으로."""
+    photos = order.get("driver_arrival_photos")
+    out: list = []
+    if isinstance(photos, list):
+        for item in photos:
+            text = str(item or "").strip()
+            if text:
+                out.append(text)
+    if not out:
+        single = str(order.get("driver_arrival_photo_data_url") or "").strip()
+        if single:
+            out.append(single)
+    return out[: orders.MAX_DRIVER_ARRIVAL_PHOTOS]
+
+
+def _driver_payment_method(order: dict) -> str:
+    """기사님 화면용 결제수단 — 수금 여부만 구분한다.
+
+    - 계좌이체(bank_transfer) → "bank_transfer" (기사가 돈을 받지 않는다)
+    - 현금결제(cash) · 배달 시 결제(pay_on_delivery·COD) → "cash" (기사가 현금을 받는다)
+    - 그 밖의 값·빈 값은 저장된 값을 그대로 돌려준다(기사 화면은 '확인 필요'로 표시).
+    """
+    raw = str(order.get("payment_method") or "").strip()
+    if raw == "bank_transfer":
+        return "bank_transfer"
+    if raw in ("cash", "pay_on_delivery"):
+        return "cash"
+    return raw
+
+
 def _driver_order(order: dict) -> dict:
-    """기사님 모바일 화면용 주문 요약 — 주문번호·배달주소·목적지 좌표·연락처·상태·도착/사진·현재 공유 여부."""
+    """기사님 모바일 화면용 주문 요약 — 주문번호·배달주소·목적지 좌표·연락처·상태·도착/사진·현재 공유 여부.
+
+    💵 결제 정보 — 기사님이 '계좌이체(CK RỒI)'인지 '현금 결제(총금액 수금)'인지 바로 알 수 있게
+    payment_method(정규화)와 총 결제 금액(total_vnd)·상품 합계·배달비를 함께 내려준다.
+    total_vnd 는 사장님 주문판·손님 채팅의 '결제 예정' 금액과 같은 값(약 추가·금액 수정 반영).
+    """
     return {
         "order_id": order.get("order_id", ""),
         "customer_name": order.get("customer_name", ""),
         "phone": order.get("phone", ""),
         "address": order.get("address", ""),
         "address_detail": order.get("address_detail", ""),
+        # 📦 수령 방식 — leave_at_door(맡겨주세요)면 기사 화면 버튼이 '📦 맡겼습니다 · Đã để hàng'로 바뀐다
+        "handoff_type": order.get("handoff_type", ""),
+        "handoff_type_label": order.get("handoff_type_label", ""),
+        "room_number": order.get("room_number", ""),
         "delivery_lat": order.get("delivery_lat"),
         "delivery_lng": order.get("delivery_lng"),
         "status": order.get("status", ""),
@@ -1840,9 +1880,20 @@ def _driver_order(order: dict) -> dict:
         "driver_arrived_at": order.get("driver_arrived_at", ""),
         "driver_arrival_photo_data_url": order.get("driver_arrival_photo_data_url", ""),
         "driver_arrival_photo_at": order.get("driver_arrival_photo_at", ""),
+        # 📷 도착 위치 사진 목록 (최대 2장) — 첫 번째 사진은 driver_arrival_photo_data_url 에도 들어 있다
+        "driver_arrival_photos": _driver_arrival_photos(order),
         # 📍 손님 도착 위치 확인 — '주문장소가 맞습니다'(confirmed) / '주문 장소가 아니에요'(wrong)
         "arrival_location_status": order.get("arrival_location_status", ""),
         "arrival_location_responded_at": order.get("arrival_location_responded_at", ""),
+        # 💵 결제 — 계좌이체(bank_transfer)면 CK RỒI(수금 없음), 현금(cash)이면 total_vnd 수금
+        "payment_method": _driver_payment_method(order),
+        "payment_label": (
+            order.get("payment_label")
+            or orders.PAYMENT_METHODS.get(str(order.get("payment_method") or "").strip(), "")
+        ),
+        "subtotal_vnd": int(order.get("subtotal_vnd") or 0),
+        "delivery_fee_vnd": int(order.get("delivery_fee_vnd") or 0),
+        "total_vnd": int(order.get("total_vnd") or 0),
         "cancel_reason": order.get("cancel_reason", ""),
         "tracking_url": order.get("tracking_url", ""),
         "sharing": bool(order.get("driver_updated_at")),
@@ -4249,8 +4300,12 @@ async def api_driver_arrive(request: Request) -> Response:
         )
     chat_notice_sent = False
     if changed:
+        # 📷 맡겨주세요 주문은 위치 사진을 먼저 올리면(/photo) 그때 도착 안내·푸시를 이미 보낸다.
+        #    이어서 도착을 눌렀을 때 푸시를 또 보내지 않도록, 도착 안내 플래그를 미리 확인한다.
+        arrival_notice_already_sent = bool(order.get("arrival_chat_notice_sent"))
         chat_notice_sent = await _send_driver_arrived_notice(order)
-        _notify_order_arrived(order)
+        if not arrival_notice_already_sent:
+            _notify_order_arrived(order)
     return JSONResponse(
         {
             "ok": True,
@@ -4269,7 +4324,12 @@ async def api_driver_arrive(request: Request) -> Response:
 
 @mcp.custom_route("/api/driver/{order_id}/photo", methods=["POST"])
 async def api_driver_photo(request: Request) -> Response:
-    """📷 기사 도착 위치 사진 업로드 — {"token": ..., "photo_data_url": "data:image/jpeg;base64,..."}."""
+    """📷 기사 도착 위치 사진 업로드 — {"token": ..., "photo_data_url": "data:image/jpeg;base64,..."}.
+
+    사진은 최대 2장까지 차례로 추가된다(두 번째 사진이 첫 사진을 덮어쓰지 않음).
+    사진 업로드만으로는 손님 채팅 안내·푸시를 보내지 않는다 — 기사가 '배달기사 도착했습니다'를
+    누를 때(/arrive) 안내 문구와 함께 사진 전부가 전달된다. 기사는 도착 전 사진을 지우고 다시 찍을 수 있다.
+    """
     order_id = request.path_params.get("order_id", "")
     payload = await _read_json_object(request)
     if payload is None:
@@ -4290,13 +4350,9 @@ async def api_driver_photo(request: Request) -> Response:
             status_code=exc.status_code,
             headers={"Cache-Control": "no-store"},
         )
-    # 📦 맡겨주세요(leave_at_door) — 도착 처리(기사 도착)보다 위치 사진이 먼저 올라온 경우에도
-    #    '맡겼습니다 빠른 픽업 부탁드립니다' 안내를 1회만 보낸다 (이미 보냈으면 플래그로 중복 없음)
-    chat_notice_sent = False
-    if orders.is_leave_at_door_handoff(order):
-        chat_notice_sent = await _send_driver_arrived_notice(order)
-        if chat_notice_sent:
-            _notify_order_arrived(order)
+    # 📷 사진 업로드는 저장만 한다 — 손님 채팅 안내('맡겼습니다…'·'배달기사가 도착했습니다.')·푸시는
+    #    기사가 '배달기사 도착했습니다'를 누를 때(/arrive) 한 번만 보낸다.
+    photos = _driver_arrival_photos(order)
     return JSONResponse(
         {
             "ok": True,
@@ -4304,7 +4360,51 @@ async def api_driver_photo(request: Request) -> Response:
             "driver_arrived_at": order.get("driver_arrived_at", ""),
             "driver_arrival_photo_at": order.get("driver_arrival_photo_at", ""),
             "driver_arrival_photo_data_url": order.get("driver_arrival_photo_data_url", ""),
-            "chat_notice_sent": chat_notice_sent,
+            "driver_arrival_photos": photos,
+            "photo_count": len(photos),
+            "max_photos": orders.MAX_DRIVER_ARRIVAL_PHOTOS,
+            "chat_notice_sent": False,
+            "order": _driver_order(order),
+            "server_time": now_iso(),
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@mcp.custom_route("/api/driver/{order_id}/photo/delete", methods=["POST"])
+async def api_driver_photo_delete(request: Request) -> Response:
+    """🗑 기사 도착 위치 사진 삭제(도착 전에만) — {"token": ..., "index": 0}.
+
+    지운 자리에 다시 찍어 최대 2장까지 올릴 수 있다. 도착을 누른 뒤에는 삭제할 수 없다(409 photo_locked).
+    """
+    order_id = request.path_params.get("order_id", "")
+    payload = await _read_json_object(request)
+    if payload is None:
+        return JSONResponse(
+            {"ok": False, "code": "bad_json", "error": "요청 형식이 올바르지 않습니다."},
+            status_code=400,
+            headers={"Cache-Control": "no-store"},
+        )
+    token = _driver_request_token(request, payload)
+    index = payload.get("index")
+    try:
+        order = await run_in_threadpool(order_store.delete_driver_arrival_photo, order_id, token, index)
+    except orders.OrderError as exc:
+        return JSONResponse(
+            {"ok": False, "code": exc.code, "error": exc.message},
+            status_code=exc.status_code,
+            headers={"Cache-Control": "no-store"},
+        )
+    photos = _driver_arrival_photos(order)
+    return JSONResponse(
+        {
+            "ok": True,
+            "order_id": order["order_id"],
+            "driver_arrival_photo_at": order.get("driver_arrival_photo_at", ""),
+            "driver_arrival_photo_data_url": order.get("driver_arrival_photo_data_url", ""),
+            "driver_arrival_photos": photos,
+            "photo_count": len(photos),
+            "max_photos": orders.MAX_DRIVER_ARRIVAL_PHOTOS,
             "order": _driver_order(order),
             "server_time": now_iso(),
         },
