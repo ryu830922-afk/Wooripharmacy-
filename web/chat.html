@@ -254,7 +254,7 @@
     padding: 8px 12px calc(10px + env(safe-area-inset-bottom, 0px));
     background: var(--card); border-top: 1px solid var(--line);
   }
-  .composer-row { display: flex; align-items: flex-end; gap: 8px; }
+  .composer-row { display: flex; align-items: flex-end; gap: 8px; position: relative; }
   .composer textarea {
     flex: 1 1 auto; min-width: 0; resize: none; border: 1px solid #cbd5e1; border-radius: 14px; padding: 10px 12px;
     max-height: 120px; line-height: 1.4; outline: none; background: #fff;
@@ -272,6 +272,38 @@
     border: 1px solid #cbd5e1; display: inline-flex; align-items: center; justify-content: center;
   }
   .composer-row .photo-btn:active { background: #e2e8f0; }
+  /* 📷 계좌이체 캡쳐본 안내 시 카메라 버튼 위 주황색 화살표 (3초만 표시) */
+  .camera-hint-arrow {
+    position: absolute; left: 21px; bottom: calc(100% + 6px);
+    transform: translateX(-50%); z-index: 80; pointer-events: none;
+    display: flex; flex-direction: column; align-items: center; gap: 0;
+    animation: camera-hint-bounce 0.55s ease-in-out infinite alternate;
+  }
+  .camera-hint-pill {
+    background: #ea580c; color: #fff; font-size: 12px; font-weight: 800; line-height: 1.3;
+    padding: 4px 10px; border-radius: 999px; white-space: nowrap; border: 1.5px solid #fff;
+    box-shadow: 0 3px 10px rgba(234,88,12,.45);
+  }
+  .camera-hint-tri {
+    color: #f97316; font-size: 22px; line-height: 1; font-weight: 900;
+    text-shadow: 0 1px 2px rgba(0,0,0,.25);
+  }
+  @keyframes camera-hint-bounce {
+    0% { transform: translate(-50%, 0); }
+    100% { transform: translate(-50%, -7px); }
+  }
+  .composer-row .photo-btn.camera-hint-ring {
+    background: #fff7ed; border-color: #f97316;
+    box-shadow: 0 0 0 4px rgba(249,115,22,.55), 0 0 14px rgba(249,115,22,.65);
+    animation: camera-hint-ring-pulse 0.6s ease-in-out infinite alternate;
+  }
+  @keyframes camera-hint-ring-pulse {
+    from { box-shadow: 0 0 0 3px rgba(249,115,22,.45), 0 0 10px rgba(249,115,22,.45); }
+    to { box-shadow: 0 0 0 6px rgba(249,115,22,.7), 0 0 18px rgba(249,115,22,.8); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .camera-hint-arrow, .composer-row .photo-btn.camera-hint-ring { animation: none !important; }
+  }
   .photo-input { display: none; }
   .photo-preview { display: flex; align-items: center; gap: 10px; padding: 0 2px 8px; }
   .photo-thumb-wrap { position: relative; flex: 0 0 auto; }
@@ -1188,6 +1220,10 @@
     <div class="composer-row">
       <input id="chatPhotoInput" class="photo-input" type="file" accept="image/*" aria-label="사진 또는 카메라로 첨부">
       <button id="chatPhotoBtn" class="photo-btn" type="button" aria-label="사진·카메라 첨부" title="사진·카메라 첨부">📷</button>
+      <div id="cameraHintArrow" class="camera-hint-arrow hidden" role="note" aria-label="사진 첨부 버튼을 눌러 계좌이체 캡쳐본을 보내 주세요">
+        <span class="camera-hint-pill">사진 첨부</span>
+        <span class="camera-hint-tri" aria-hidden="true">▼</span>
+      </div>
       <textarea id="chatInput" rows="1" maxlength="2000" placeholder="필요한 약 및 증상 입력해주세요" enterkeyhint="send" aria-label="메시지 입력"></textarea>
       <button id="sendBtn" type="submit">전송</button>
     </div>
@@ -1927,6 +1963,65 @@
     toastTimer = setTimeout(() => node.classList.remove("show"), ms || 2200);
   }
 
+  // ---- 📷 계좌이체 캡쳐본 안내 → 카메라 버튼(📷) 위 주황색 화살표 3초 표시 ----
+  // 사장님이 '준비 중'으로 바꿔 "계좌이체 선택하셨으므로 이체 후 캡쳐본 보내주세요" 안내가 오면
+  // 하단 입력창 왼쪽 카메라 버튼 위에 주황색 화살표를 3초 동안 띄우고, 3초가 지나거나 카메라 버튼을 누르면 즉시 숨긴다.
+  const CAMERA_HINT_DURATION_MS = 3000;
+  const CAMERA_HINT_SEEN_KEY = "woori_camera_hint_seen_v1";
+  const CAMERA_HINT_EXACT_TEXT = "계좌이체 선택하셨으므로 이체 후 캡쳐본 보내주세요";
+  let cameraHintTimer = null;
+  function loadCameraHintShownIds() {
+    try {
+      const raw = JSON.parse(sessionStorage.getItem(CAMERA_HINT_SEEN_KEY) || "[]");
+      return new Set(Array.isArray(raw) ? raw.map(String) : []);
+    } catch (e) { return new Set(); }
+  }
+  const cameraHintShownIds = loadCameraHintShownIds();
+  function rememberCameraHintShownId(key) {
+    cameraHintShownIds.add(key);
+    try {
+      const list = Array.from(cameraHintShownIds).slice(-50);
+      sessionStorage.setItem(CAMERA_HINT_SEEN_KEY, JSON.stringify(list));
+    } catch (e) { /* sessionStorage 를 못 쓰면 메모리 기록만으로 중복을 막는다 */ }
+  }
+  function isCameraTransferHintText(text) {
+    const s = String(text || "");
+    if (s.indexOf(CAMERA_HINT_EXACT_TEXT) !== -1) return true;
+    // 맞춤법 변형(캡처본·캡춰본 등)과 줄바꿈·공백 차이도 안전하게 잡는다
+    return /이체\s*후\s*(?:캡쳐|캡처|캡춰)\s*본?\s*보내\s*주세요/.test(s);
+  }
+  function cameraHintMessageKey(msgId, text) {
+    if (typeof msgId === "number" && isFinite(msgId)) return "msg-" + msgId;
+    return "txt-" + String(text || "").replace(/\s+/g, "").slice(0, 40);
+  }
+  function showCameraTransferHint() {
+    if (MIRROR_MODE || mirror.active) return;   // 👁 미러 모드에서는 띄우지 않는다
+    const arrow = $("cameraHintArrow");
+    const btn = $("chatPhotoBtn");
+    if (!arrow || !btn) return;
+    arrow.classList.remove("hidden");
+    btn.classList.add("camera-hint-ring");
+    clearTimeout(cameraHintTimer);
+    cameraHintTimer = setTimeout(hideCameraTransferHint, CAMERA_HINT_DURATION_MS);
+  }
+  function hideCameraTransferHint() {
+    clearTimeout(cameraHintTimer);
+    cameraHintTimer = null;
+    const arrow = $("cameraHintArrow");
+    const btn = $("chatPhotoBtn");
+    if (arrow) arrow.classList.add("hidden");
+    if (btn) btn.classList.remove("camera-hint-ring");
+  }
+  function maybeShowCameraTransferHint(text, msgId) {
+    if (MIRROR_MODE || mirror.active) return false;   // 👁 미러 모드(/chat?admin_order=...)에서는 표시하지 않는다
+    if (!isCameraTransferHintText(text)) return false;
+    const key = cameraHintMessageKey(msgId, text);
+    if (cameraHintShownIds.has(key)) return false;   // 같은 메시지로 다시(폴링·새로고침) 띄우지 않는다
+    rememberCameraHintShownId(key);
+    showCameraTransferHint();
+    return true;
+  }
+
   // ---- 사진 첨부 (리사이즈·압축 · 미리보기 · 붙여넣기) ----
   function compressImageFile(file, options) {
     const opts = options || {};
@@ -2284,6 +2379,7 @@
     renderedIds.clear();
     lastMessageId = 0;
     history = [];
+    hideCameraTransferHint();
     updateStaffTakeover(false);
     hideTrackerCard();
     updateOrderStatusBar(null);
@@ -2675,6 +2771,8 @@
       addMessage("assistant", msg.text, msg.products || [], null, !!msg.show_delivery_fee_button, !!msg.show_severe_symptom_button);
       if (msg.show_child_info_button) attachChildInfoButton();
       history.push({ role: "assistant", content: msg.text });
+      // 📷 계좌이체 캡쳐본 안내 — 카메라 버튼 위 주황색 화살표 3초 (같은 메시지 id 는 한 번만)
+      maybeShowCameraTransferHint(msg.text, msg.id);
       if (isArrivalNotice) scrollToBottom(true);   // 🛵 도착 말풍선 + [확인했습니다] 버튼을 즉시 화면에 보여 준다
       if (isArrival5mNotice) {
         // 🔔 도착 후 5분 무응답 — 주문 폴링을 기다리지 않고 지금 바로 3초 긴급 도착 알람 + 5분 팝업 (일반 띵은 중복으로 울리지 않는다)
@@ -2730,6 +2828,8 @@
           addMessage("assistant", m.text, m.products || [], null, !!m.show_delivery_fee_button, !!m.show_severe_symptom_button);
           if (m.show_child_info_button) attachChildInfoButton();
           history.push({ role: "assistant", content: m.text });
+          // 📷 이미 보여 준 메시지(sessionStorage 기록)는 새로고침해도 다시 띄우지 않는다
+          maybeShowCameraTransferHint(m.text, m.id);
         }
       });
     } catch (e) { /* ignore */ }
@@ -4013,6 +4113,7 @@
       addMessage("assistant", reply, data.products || [], null, !!data.show_delivery_fee_button, !!data.show_severe_symptom_button);
       history.push({ role: "assistant", content: reply });
       if (typeof data.assistant_message_id === "number") rememberServerMessage({ id: data.assistant_message_id });
+      maybeShowCameraTransferHint(reply, data.assistant_message_id);
       if (data.show_child_info_button) showChildInfoPrompt();
       if (data.shop) {
         const s = data.shop;
@@ -8726,7 +8827,7 @@
   });
   $("chatInput").addEventListener("input", autoGrow);
   // 📷 버튼 → 모바일에서는 카메라 촬영·사진첩 선택, PC 에서는 파일 선택 창이 열린다
-  $("chatPhotoBtn").addEventListener("click", () => { $("chatPhotoInput").click(); });
+  $("chatPhotoBtn").addEventListener("click", () => { hideCameraTransferHint(); $("chatPhotoInput").click(); });
   $("chatPhotoInput").addEventListener("change", async (ev) => {
     const file = ev.target.files && ev.target.files[0];
     ev.target.value = "";

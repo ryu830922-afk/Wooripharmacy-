@@ -1,0 +1,234 @@
+# -*- coding: utf-8 -*-
+"""📷 계좌이체 캡쳐본 안내 시 카메라 버튼(📷) 위 주황색 화살표 3초 표시.
+
+연욱님 요청(2026-12-24):
+"계좌이체선택하셨으므로 이체 후 캡쳐본 보내주세요 메세지 안내시 카메라 모양에
+ 누를수 있도록 화살표 주황색으로 3초만 표시해줘"
+
+검증:
+- 하단 입력창 카메라 버튼(#chatPhotoBtn) 바로 위에 주황색(#ea580c·#f97316) 화살표(#cameraHintArrow)가
+  위치하고, 아래로 향하는 ▼ 와 '사진 첨부' 라벨, 위아래 바운스 애니메이션을 가진다.
+- pointer-events: none · 높은 z-index · 카메라 버튼 주황 링 글로우(.camera-hint-ring).
+- 표시 시간은 정확히 3000ms (CAMERA_HINT_DURATION_MS = 3000).
+- 트리거 문구 '계좌이체 선택하셨으므로 이체 후 캡쳐본 보내주세요' 와 맞춤법 변형(캡처본 등)을 잡는다.
+- 폴링(handlePolledMessage)·복원(restoreChatSession)·AI 답변(sendMessage)에서 호출되며
+  같은 메시지 id 는 다시 띄우지 않는다(메모리 Set + sessionStorage).
+- 카메라 버튼을 누르면 남은 시간과 상관없이 즉시 숨긴다.
+- 미러 모드(/chat?admin_order=...)에서는 표시하지 않는다.
+- 인라인 JS esprima 문법 검사 통과.
+"""
+
+from __future__ import annotations
+
+import re
+
+import pytest
+
+
+def _chat_html(client):
+    return client.get("/chat").text
+
+
+def _block(html: str, start: str, end: str) -> str:
+    i = html.index(start)
+    j = html.index(end, i)
+    return html[i:j]
+
+
+def _js_regex_from_html(html: str) -> str:
+    """isCameraTransferHintText 안의 JS 정규식 리터럴(이체 후 ... 보내 주세요)을 꺼낸다."""
+    m = re.search(r"return /(이체.*?보내\\s\*주세요)/\.test\(s\);", html)
+    assert m, "이체 후 캡쳐본 정규식을 찾지 못했다"
+    return m.group(1)
+
+
+# ---------------------------------------------------------------------------
+# 1. 주황색 화살표 요소 · CSS
+# ---------------------------------------------------------------------------
+
+def test_arrow_element_sits_right_above_camera_button(client):
+    html = _chat_html(client)
+    row = _block(html, '<div class="composer-row">', '<textarea id="chatInput"')
+    assert 'id="chatPhotoBtn"' in row
+    arrow_at = row.index('id="cameraHintArrow"')
+    btn_at = row.index('id="chatPhotoBtn"')
+    assert btn_at < arrow_at   # 카메라 버튼 바로 뒤(같은 입력줄)에 붙어 있다
+    arrow_tag = row[arrow_at:row.index("</div>", arrow_at)]
+    assert "camera-hint-arrow hidden" in arrow_tag   # 처음에는 숨김
+    assert 'class="camera-hint-pill">사진 첨부<' in arrow_tag
+    assert 'class="camera-hint-tri"' in arrow_tag and "▼" in arrow_tag   # 아래를 향하는 화살표
+    assert 'role="note"' in arrow_tag
+    assert "계좌이체 캡쳐본" in arrow_tag
+
+
+def test_arrow_css_is_orange_above_button_with_bounce(client):
+    html = _chat_html(client)
+    css = _block(html, "/* 📷 계좌이체 캡쳐본 안내 시 카메라 버튼 위 주황색 화살표", ".photo-input { display: none; }")
+    # 입력줄을 기준으로 절대 배치 — 카메라 버튼(왼쪽 42px) 위, 아래를 향한다
+    assert ".composer-row { display: flex; align-items: flex-end; gap: 8px; position: relative; }" in html
+    assert ".camera-hint-arrow {" in css
+    assert "position: absolute;" in css
+    assert "left: 21px;" in css
+    assert "bottom: calc(100% + 6px);" in css
+    assert "transform: translateX(-50%);" in css
+    assert "pointer-events: none;" in css
+    assert "z-index: 80;" in css
+    # 주황색
+    assert "background: #ea580c;" in css
+    assert "color: #f97316;" in css
+    assert "box-shadow: 0 3px 10px rgba(234,88,12,.45);" in css
+    # 위아래로 살랑이는 바운스
+    assert "@keyframes camera-hint-bounce" in css
+    assert "animation: camera-hint-bounce 0.55s ease-in-out infinite alternate;" in css
+    assert "translate(-50%, -7px)" in css
+    # 카메라 버튼 자체에 주황 링 글로우
+    assert ".composer-row .photo-btn.camera-hint-ring {" in css
+    assert "border-color: #f97316;" in css
+    assert "rgba(249,115,22,.55)" in css
+    assert "@keyframes camera-hint-ring-pulse" in css
+    assert "animation: camera-hint-ring-pulse 0.6s ease-in-out infinite alternate;" in css
+    # 움직임 줄이기 설정 존중
+    assert "prefers-reduced-motion: reduce" in css
+    assert ".camera-hint-arrow, .composer-row .photo-btn.camera-hint-ring { animation: none !important; }" in css
+
+
+# ---------------------------------------------------------------------------
+# 2. 표시 시간 정확히 3초
+# ---------------------------------------------------------------------------
+
+def test_camera_hint_duration_is_exactly_3000ms(client):
+    html = _chat_html(client)
+    assert "const CAMERA_HINT_DURATION_MS = 3000;" in html
+    show = _block(html, "function showCameraTransferHint() {", "function hideCameraTransferHint() {")
+    assert "clearTimeout(cameraHintTimer);" in show
+    assert "cameraHintTimer = setTimeout(hideCameraTransferHint, CAMERA_HINT_DURATION_MS);" in show
+    assert "arrow.classList.remove(\"hidden\");" in show
+    assert "btn.classList.add(\"camera-hint-ring\");" in show
+    hide = _block(html, "function hideCameraTransferHint() {", "function maybeShowCameraTransferHint(")
+    assert "clearTimeout(cameraHintTimer);" in hide
+    assert "arrow.classList.add(\"hidden\");" in hide
+    assert "btn.classList.remove(\"camera-hint-ring\");" in hide
+    # 타이머가 어떤 다른 값으로 덮이지 않는다 (show 안에 setTimeout 은 이 하나뿐이고, 숫자 리터럴을 쓰지 않는다)
+    assert show.count("setTimeout(") == 1
+    assert "setTimeout(hideCameraTransferHint, 3000" not in show
+    assert "setTimeout" not in hide
+
+
+# ---------------------------------------------------------------------------
+# 3. 트리거 문구 매칭 (맞춤법 변형 포함)
+# ---------------------------------------------------------------------------
+
+def test_trigger_text_matches_notice_and_spelling_variants(client):
+    html = _chat_html(client)
+    assert 'const CAMERA_HINT_EXACT_TEXT = "계좌이체 선택하셨으므로 이체 후 캡쳐본 보내주세요";' in html
+    fn = _block(html, "function isCameraTransferHintText(text) {", "function cameraHintMessageKey(")
+    assert "if (s.indexOf(CAMERA_HINT_EXACT_TEXT) !== -1) return true;" in fn
+    pattern = _js_regex_from_html(html)
+    positives = [
+        "📦 준비중입니다.\n계좌이체 선택하셨으므로 이체 후 캡쳐본 보내주세요.",
+        "계좌이체 선택하셨으므로 이체 후 캡쳐본 보내주세요",
+        "이체 후 캡쳐본 보내주세요",
+        "이체 후 캡처본 보내주세요.",
+        "이체 후 캡춰본 보내주세요",
+        "이체후 캡쳐본 보내 주세요",
+    ]
+    negatives = [
+        "📦 준비중입니다.",
+        "✅ 주문접수되었습니다. · 주문번호 WR-20261224-001",
+        "배달기사가 도착했습니다.",
+        "현금결제는 배달기사님께 주시면 됩니다.",
+        "입금 후 캡쳐본을 채팅으로 보내 주세요",
+        "",
+        None,
+    ]
+    for text in positives:
+        assert re.search(pattern, str(text or "")) is not None or "계좌이체 선택하셨으므로" in str(text), text
+    for text in negatives:
+        assert re.search(pattern, str(text or "")) is None, text
+    # 서버가 실제로 보내는 문구(orders.py)와 정확히 같은 문장을 포함한다
+    import orders as orders_mod
+    notice = orders_mod.preparing_chat_notice("bank_transfer")
+    assert notice == "📦 준비중입니다.\n계좌이체 선택하셨으므로 이체 후 캡쳐본 보내주세요."
+    assert "계좌이체 선택하셨으므로 이체 후 캡쳐본 보내주세요" in notice
+    # 현금결제 안내('📦 준비중입니다.'만)에는 화살표를 띄우지 않는다
+    assert orders_mod.preparing_chat_notice("cash") == "📦 준비중입니다."
+    assert "이체 후" not in orders_mod.preparing_chat_notice("cash")
+
+
+# ---------------------------------------------------------------------------
+# 4. 트리거 경로 · 중복 방지 · 즉시 숨김 · 미러 모드 비활성
+# ---------------------------------------------------------------------------
+
+def test_polled_assistant_message_triggers_hint_once_per_message_id(client):
+    html = _chat_html(client)
+    fn = _block(html, "function handlePolledMessage(msg) {", "async function pollSessionMessages() {")
+    assistant_branch = fn[fn.index('if (msg.role === "assistant" && (!sending || isArrivalNotice || isArrival5mNotice)) {'):]
+    assert "maybeShowCameraTransferHint(msg.text, msg.id);" in assistant_branch
+    # 말풍선을 그린 뒤에 호출된다
+    assert assistant_branch.index("addMessage(\"assistant\", msg.text") < assistant_branch.index("maybeShowCameraTransferHint(msg.text, msg.id);")
+    maybe = _block(html, "function maybeShowCameraTransferHint(text, msgId) {", "// ---- 사진 첨부")
+    assert "if (!isCameraTransferHintText(text)) return false;" in maybe
+    assert "const key = cameraHintMessageKey(msgId, text);" in maybe
+    assert "if (cameraHintShownIds.has(key)) return false;" in maybe   # 같은 메시지 id 로 다시 띄우지 않는다
+    assert maybe.index("cameraHintShownIds.has(key)") < maybe.index("rememberCameraHintShownId(key);") < maybe.index("showCameraTransferHint();")
+    # 화면에 그린 메시지 id 기준이라 3초 폴링마다 반복되지 않는다
+    assert "if (typeof msgId === \"number\" && isFinite(msgId)) return \"msg-\" + msgId;" in html
+    assert "sessionStorage.setItem(CAMERA_HINT_SEEN_KEY, JSON.stringify(list));" in html
+    assert 'const CAMERA_HINT_SEEN_KEY = "woori_camera_hint_seen_v1";' in html
+
+
+def test_restore_reuses_session_storage_so_reload_does_not_retrigger(client):
+    html = _chat_html(client)
+    restore = _block(html, "async function restoreChatSession(skipAutoReset)", "// ---- chat bubbles ----")
+    assert "maybeShowCameraTransferHint(m.text, m.id);" in restore
+    # 기록을 먼저 읽어 sessionStorage 에 남아 있으면 다시 띄우지 않는다
+    loader = _block(html, "function loadCameraHintShownIds() {", "const cameraHintShownIds = loadCameraHintShownIds();")
+    assert "sessionStorage.getItem(CAMERA_HINT_SEEN_KEY)" in loader
+    assert "const cameraHintShownIds = loadCameraHintShownIds();" in html
+
+
+def test_camera_button_click_hides_hint_immediately(client):
+    html = _chat_html(client)
+    listener = next(line for line in html.splitlines() if '$("chatPhotoBtn").addEventListener("click"' in line)
+    assert "hideCameraTransferHint();" in listener
+    assert listener.index("hideCameraTransferHint();") < listener.index('$("chatPhotoInput").click();')
+    # 새 세션으로 초기화할 때도 숨긴다
+    reset = _block(html, "function resetToFreshSession(opts) {", "// 이 브라우저에 진행 중 주문 추적 정보")
+    assert "hideCameraTransferHint();" in reset
+
+
+def test_mirror_mode_never_shows_camera_hint(client):
+    html = _chat_html(client)
+    show = _block(html, "function showCameraTransferHint() {", "function hideCameraTransferHint() {")
+    assert "if (MIRROR_MODE || mirror.active) return;" in show
+    maybe = _block(html, "function maybeShowCameraTransferHint(text, msgId) {", "// ---- 사진 첨부")
+    assert "if (MIRROR_MODE || mirror.active) return false;" in maybe
+    mirror_guard = maybe.index("if (MIRROR_MODE || mirror.active) return false;")
+    assert mirror_guard < maybe.index("isCameraTransferHintText(text)")
+    # 미러 메시지 복원(rememberMirrorMessage)은 화살표를 띄우지 않는다
+    mirror_msg = _block(html, "function rememberMirrorMessage(m)", "function applyMirrorPayload(data, opts)")
+    assert "maybeShowCameraTransferHint" not in mirror_msg
+    assert "CAMERA_HINT" not in mirror_msg
+    # 미러 모드 판별은 admin_order 쿼리에서 온다
+    assert 'const MIRROR_ORDER_ID = (function () {' in html
+    assert 'get("admin_order")' in html
+    assert "const MIRROR_MODE = !!MIRROR_ORDER_ID;" in html
+
+
+def test_chat_ai_reply_also_checks_camera_hint_text(client):
+    html = _chat_html(client)
+    send = _block(html, "async function sendMessage(text, options) {", "async function pollOrder()")
+    assert "maybeShowCameraTransferHint(reply, data.assistant_message_id);" in send
+
+
+# ---------------------------------------------------------------------------
+# 5. 인라인 JS esprima 문법 검사
+# ---------------------------------------------------------------------------
+
+def test_chat_inline_js_parses_with_esprima_camera_hint(client):
+    esprima = pytest.importorskip("esprima")
+    html = _chat_html(client)
+    scripts = re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", html, re.S | re.I)
+    assert scripts
+    for src in scripts:
+        esprima.parseScript(src)
