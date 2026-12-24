@@ -2441,6 +2441,26 @@ async def shinhan_qr_image(request: Request) -> Response:
     return Response(path.read_bytes(), media_type="image/jpeg", headers={"Cache-Control": "public, max-age=86400"})
 
 
+# 🏥 빠른질문 '병원 안내' — 7군 병원 안내 사진(web/images/*.jpg). 허용 목록에 있는 파일만 제공한다.
+HOSPITAL_GUIDE_IMAGES = (
+    "samsung-sky-clinic.jpg",   # 삼성하늘병원 푸미흥점 (진료시간·진료과목)
+    "seoul-barun-clinic.jpg",   # 서울 바른 병원 (소아청소년과 등·연락처)
+    "cham-sarang-clinic.jpg",   # 참사랑병원 (진료과목·진료시간·연락처)
+)
+
+
+@mcp.custom_route("/images/{filename}", methods=["GET"])
+async def hospital_guide_image(request: Request) -> Response:
+    """🏥 병원 안내 사진 (web/images/samsung-sky-clinic.jpg · seoul-barun-clinic.jpg · cham-sarang-clinic.jpg) — 빠른질문 '병원 안내' 사진 모달용."""
+    filename = str(request.path_params.get("filename", ""))
+    if filename not in HOSPITAL_GUIDE_IMAGES:
+        return JSONResponse({"ok": False, "code": "not_found", "error": "이미지를 찾을 수 없습니다."}, status_code=404)
+    path = WEB_DIR / "images" / filename
+    if not path.is_file():
+        return JSONResponse({"ok": False, "code": "not_found", "error": "이미지를 찾을 수 없습니다."}, status_code=404)
+    return Response(path.read_bytes(), media_type="image/jpeg", headers={"Cache-Control": "public, max-age=86400"})
+
+
 @mcp.custom_route("/manifest.json", methods=["GET"])
 async def manifest_json(request: Request) -> Response:
     """표준 웹 앱 매니페스트 (web/manifest.json) — /chat 홈 화면 추가·앱 이름·테마색."""

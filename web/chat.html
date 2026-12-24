@@ -336,7 +336,7 @@
     position: fixed; inset: 0; z-index: 110; background: rgba(15,23,42,.82);
     display: flex; align-items: center; justify-content: center; padding: 16px;
   }
-  .photo-modal img { max-width: 100%; max-height: 86dvh; border-radius: 14px; background: #fff; }
+  .photo-modal img { max-width: 100%; max-height: 86dvh; border-radius: 14px; background: #fff; touch-action: pinch-zoom; }
   .photo-modal .photo-close {
     position: fixed; top: 14px; right: 14px; width: 38px; height: 38px; border-radius: 50%; border: none;
     background: #fff; color: #0f172a; font-size: 16px; font-weight: 800;
@@ -934,6 +934,16 @@
     color: #1e3a8a; border-radius: 12px; padding: 10px 12px; font-size: 13.5px; font-weight: 800; text-align: center;
   }
   .child-info-btn:active { transform: scale(.98); }
+  /* 🏥 빠른질문 '병원 안내' — 병원 이름 버튼(누르면 안내 사진을 #photoModal 로 크게 연다) */
+  .hospital-guide-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+  .hospital-guide-btn {
+    display: block; width: 100%; border: 1px solid #93c5fd; background: var(--blue-soft);
+    color: #1e3a8a; border-radius: 12px; padding: 10px 12px; font-family: inherit; font-size: 14px; font-weight: 800;
+    text-align: left; cursor: zoom-in;
+  }
+  .hospital-guide-btn:active { transform: scale(.98); }
+  .hospital-guide-name { display: block; }
+  .hospital-guide-sub { display: block; margin-top: 3px; font-size: 11.5px; font-weight: 600; color: #334155; line-height: 1.4; white-space: normal; }
   /* ---- 👶 아이 나이·몸무게 입력 (어린이 조제약) ---- */
   .child-field { margin-bottom: 12px; }
   .child-field label { display: block; font-size: 13px; font-weight: 800; color: #1e293b; margin-bottom: 5px; }
@@ -1832,6 +1842,31 @@
   // 하단 빠른 질문 버튼 기본값 — /api/shop 의 quick_replies 로 덮어쓴다 (로드 실패 시 이 값 사용)
   // 사장님 요청(2026-12-23): '영업 및 배달시간'·'배달받을 장소 배달료 확인' 2개만 기본 버튼으로 둔다.
   const DEFAULT_QUICK_REPLIES = ["영업 및 배달시간", "배달받을 장소 배달료 확인"];
+  // 🏥 사장님 요청(2026-12-24): 빠른질문에 '병원 안내' 버튼 추가 — /api/shop 목록과 상관없이 renderQuickReplies 가 항상 뒤에 붙인다.
+  const HOSPITAL_GUIDE_CHIP = "병원 안내";
+  // 🏥 병원 안내 목록 — 병원을 추가할 때는 아래 배열에 { label, subtitle, image, alt } 한 줄만 넣으면 된다.
+  //    (사진은 web/images/ 에 두고 server.py 의 HOSPITAL_GUIDE_IMAGES 허용 목록에 파일명을 추가)
+  const HOSPITAL_GUIDE_INTRO = "🏥 7군 병원 안내예요. 아래 병원 이름을 누르시면 진료시간·진료과목 안내 사진이 크게 열려요!";
+  const HOSPITAL_GUIDE_ITEMS = [
+    {
+      label: "7군 삼성하늘병원",
+      subtitle: "푸미흥점 · 클릭하시면 진료시간·진료과목 안내 사진이 열려요!",
+      image: "/images/samsung-sky-clinic.jpg",
+      alt: "삼성하늘병원 푸미흥점 진료시간·진료과목 안내"
+    },
+    {
+      label: "7군 서울바른병원",
+      subtitle: "이선희 원장님 · 소아청소년과·내과·피부과·이비인후과·재활의학과",
+      image: "/images/seoul-barun-clinic.jpg",
+      alt: "서울 바른 병원 진료과목·연락처 안내"
+    },
+    {
+      label: "7군 참사랑병원",
+      subtitle: "내과·소아과·피부과·이비인후과·비뇨기과 · 매주 화요일 휴진",
+      image: "/images/cham-sarang-clinic.jpg",
+      alt: "참사랑병원 진료과목·진료시간·연락처 안내"
+    }
+  ];
   const MAX_QUICK_REPLIES = 8;
   // 하단 '배달받을 장소 배달료 확인' 빠른 질문을 누르면 AI 응답을 기다리지 않고 바로 띄우는 주소·지도 입력 안내
   const DELIVERY_FEE_ADDRESS_GUIDE = "배달 받으실 주소나 아파트 이름을 입력하시거나 지도에서 위치를 찍어 주세요!";
@@ -2277,16 +2312,41 @@
     }
   }
 
-  function openPhotoModal(dataUrl) {
+  // 사진 모달에 걸 수 있는 주소 — 첨부 사진(data:image/…) 또는 우리 사이트 안의 안내 사진(/images/…jpg)만 허용한다.
+  function isAllowedPhotoModalUrl(url) {
+    return /^data:image\//i.test(url) || /^\/(?!\/)[A-Za-z0-9_\-\/.]+?\.(jpe?g|png|webp|gif)$/i.test(url);
+  }
+
+  function openPhotoModal(dataUrl, altText) {
     const url = String(dataUrl || "");
-    if (!/^data:image\//i.test(url)) return;
+    if (!isAllowedPhotoModalUrl(url)) return;
     $("photoModalImg").src = url;
+    $("photoModalImg").alt = altText ? String(altText) : "첨부 사진 크게 보기";
     $("photoModal").classList.remove("hidden");
   }
 
   function closePhotoModal() {
     $("photoModal").classList.add("hidden");
     $("photoModalImg").removeAttribute("src");
+    $("photoModalImg").alt = "첨부 사진 크게 보기";
+  }
+
+  // 🏥 병원 안내 말풍선 아래에 병원별 버튼을 붙인다 — 누르면 #photoModal 로 안내 사진을 크게 연다 (AI 호출 없음)
+  function attachHospitalGuideButtons(body) {
+    if (!body || body.querySelector(".hospital-guide-list")) return;
+    const wrap = el("div", "hospital-guide-list");
+    wrap.setAttribute("role", "group");
+    wrap.setAttribute("aria-label", "7군 병원 안내");
+    HOSPITAL_GUIDE_ITEMS.forEach((h) => {
+      const btn = el("button", "hospital-guide-btn");
+      btn.type = "button";
+      btn.setAttribute("aria-label", h.label + " 안내 사진 보기");
+      btn.appendChild(el("span", "hospital-guide-name", "🏥 " + h.label));
+      if (h.subtitle) btn.appendChild(el("span", "hospital-guide-sub", h.subtitle));
+      btn.addEventListener("click", () => { openPhotoModal(h.image, h.alt); });
+      wrap.appendChild(btn);
+    });
+    body.appendChild(wrap);
   }
 
   // 사용자 말풍선 안에 첨부 사진 썸네일 표시
@@ -3086,6 +3146,11 @@
       feeBtn.type = "button";
       feeBtn.addEventListener("click", openPinMap);
       body.appendChild(feeBtn);
+    }
+
+    // 🏥 '병원 안내' 말풍선(세션 복원·폴링 포함)에는 병원별 사진 열기 버튼을 다시 붙인다
+    if (role === "assistant" && String(text || "").indexOf(HOSPITAL_GUIDE_INTRO) >= 0) {
+      attachHospitalGuideButtons(body);
     }
 
     if (role === "assistant" && severeButton) {
@@ -4150,6 +4215,28 @@
     setTimeout(() => { try { $("pinSearchInput").focus(); } catch (e) { /* ignore */ } }, 150);
   }
 
+  // 🏥 '병원 안내' 버튼/입력인지 — 띄어쓰기·대소문자 차이를 무시하고 비교한다.
+  function isHospitalGuideMessage(text) {
+    const compact = String(text || "").replace(/\s+/g, "").toLowerCase();
+    if (!compact) return false;
+    return compact === "병원안내" || compact.includes("병원안내");
+  }
+
+  // 🏥 '병원 안내'를 누르면 Claude API 호출 없이 즉시 7군 병원 목록(사진 열기 버튼)을 띄우고 맨 아래로 스크롤한다.
+  function openHospitalGuidePrompt(message) {
+    $("chatInput").value = "";
+    autoGrow();
+    history.push({ role: "user", content: message });
+    addMessage("user", message);
+    addMessage("assistant", HOSPITAL_GUIDE_INTRO);
+    history.push({ role: "assistant", content: HOSPITAL_GUIDE_INTRO });
+    recordLocalSessionMessages([
+      { role: "user", text: message },
+      { role: "assistant", text: HOSPITAL_GUIDE_INTRO }
+    ]);
+    scrollToBottom(true);
+  }
+
   // '약국 직원상담' 버튼/입력(및 예전 문구 '찾으시는 약이 없는 경우' 직접 입력)인지 — 띄어쓰기 차이를 무시하고 비교한다.
   function isPharmacistConnectMessage(text) {
     const compact = String(text || "").replace(/\s+/g, "").toLowerCase();
@@ -4275,6 +4362,7 @@
     const isQuickReply = !!(options && options.quickReply) && !photo;
     if ((!message && !photo) || sending) return;
     if (isDeliveryFeeCheckMessage(message)) { openDeliveryFeeAddressPrompt(message); return; }
+    if (!photo && isHospitalGuideMessage(message)) { openHospitalGuidePrompt(message); return; }
     if (isPharmacistConnectMessage(message)) { openPharmacistConnectPrompt(message); return; }
     sending = true;
     $("sendBtn").disabled = true;
@@ -4387,7 +4475,9 @@
       .map((s) => String(s == null ? "" : s).trim())
       .filter(Boolean)
       .slice(0, MAX_QUICK_REPLIES);
-    const finalList = items.length ? items : DEFAULT_QUICK_REPLIES.slice();
+    const finalList = items.length ? items.slice() : DEFAULT_QUICK_REPLIES.slice();
+    // 🏥 사장님 요청 — '병원 안내' 버튼은 /api/shop 빠른질문 목록과 상관없이 항상 함께 보여 준다.
+    if (!finalList.includes(HOSPITAL_GUIDE_CHIP)) finalList.push(HOSPITAL_GUIDE_CHIP);
     const box = $("quickChips");
     box.innerHTML = "";
     finalList.forEach((text) => {
