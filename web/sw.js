@@ -10,17 +10,23 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(self.clients.claim());
 });
 
+// 🔔 빈 tag("") 로 여러 알림이 하나로 합쳐져 조용히 대체되는 것을 막는다 — tag 가 없으면 고유값을 만든다.
+function fallbackPushTag() {
+  return "woori-" + Date.now() + "-" + Math.floor(Math.random() * 1000000);
+}
+
 self.addEventListener("message", (event) => {
   const data = event.data || {};
   if (data.type === "show-notification" && self.registration) {
     self.registration.showNotification(data.title || "우리약국", {
       body: data.body || "",
-      tag: data.tag || "",
+      tag: data.tag || fallbackPushTag(),
       icon: data.icon || "/icon-192.png?v=2",
       badge: data.badge || "/icon-192.png?v=2",
       data: { url: data.url || "/chat" },
       vibrate: [200, 100, 200],
-      renotify: true
+      renotify: true,
+      silent: false
     });
   }
 });
@@ -39,10 +45,11 @@ self.addEventListener("push", (event) => {
     body: data.body || "",
     icon: data.icon || "/icon-192.png?v=2",
     badge: data.badge || "/icon-192.png?v=2",
-    tag: data.tag || "",
+    tag: data.tag || fallbackPushTag(),
     renotify: true,
     requireInteraction: true,
     vibrate: [200, 100, 200],
+    silent: false,
     data: { url: url }
   };
   event.waitUntil(self.registration.showNotification(title, options));

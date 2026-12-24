@@ -37,6 +37,9 @@ except Exception:  # noqa: BLE001 - 미설치 환경(로컬·테스트)에서도
 
 DEFAULT_VAPID_SUBJECT = "mailto:admin@wooripharmacy.local"
 EXPIRED_STATUS_CODES = (404, 410)
+# 📲 안드로이드 FCM 즉시 전달 — Urgency: high(잠금화면·Doze 에서도 바로 깨워 알림) + TTL 1시간(오프라인 때도 보관)
+PUSH_TTL_SECONDS = 3600
+PUSH_URGENCY = "high"
 
 
 def _env(key: str, default: str = "") -> str:
@@ -109,6 +112,8 @@ def send_to_subscription(subscription: dict, payload: str, *, timeout: int = 10)
             data=payload,
             vapid_private_key=vapid_private_key(),
             vapid_claims={"sub": vapid_subject()},
+            ttl=PUSH_TTL_SECONDS,
+            headers={"Urgency": PUSH_URGENCY},
             timeout=timeout,
         )
         return True, False, 0

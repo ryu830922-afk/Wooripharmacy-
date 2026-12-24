@@ -2181,6 +2181,35 @@ def _notify_order_tracking_url(order: dict) -> None:
     )
 
 
+def _notify_order_ready_for_pickup(order: dict) -> None:
+    """📦 포장·방문예약 주문이 '포장 완료'(ready_for_pickup)로 바뀌면 손님 기기로 잠금화면 Web Push."""
+    order_id = str((order or {}).get("order_id") or "")
+    if not order_id:
+        return
+    _push_order(
+        order_id,
+        "📦 포장이 완료되었습니다!",
+        f"{order_id} 우리약국(호치민)에서 픽업해 주세요.",
+        url="/chat",
+        tag=_order_push_tag(order_id, "ready_for_pickup"),
+    )
+
+
+def _notify_order_staff_reply(order: dict, reply_text: Any) -> None:
+    """💬 약국 직원이 손님 채팅에 답장하면 그 주문의 손님 기기로 잠금화면 Web Push(본문 미리보기 ≤80자)."""
+    order_id = str((order or {}).get("order_id") or "")
+    if not order_id:
+        return
+    preview = " ".join(str(reply_text or "").split())[:80]
+    _push_order(
+        order_id,
+        "💬 약국 직원의 답변이 도착했습니다.",
+        preview or "채팅에서 답변을 확인해 주세요.",
+        url="/chat",
+        tag=f"order-reply-{order_id}",
+    )
+
+
 async def _send_driver_arrived_notice(order: dict) -> bool:
     """기사 도착 알림('배달기사가 도착했습니다. (도착 HH:MM)')을 주문의 손님 채팅 세션에 딱 1회 저장한다.
 
@@ -4983,6 +5012,9 @@ async def admin_order_status(request: Request) -> Response:
     if changed and order.get("status") == "delivering":
         delivering_notice_sent = await _send_delivering_notice(order)
         _notify_order_delivering(order)
+    # 📦 사장님이 '포장 완료'(ready_for_pickup)로 바꿀 때 손님 기기로 잠금화면 푸시
+    if changed and order.get("status") == "ready_for_pickup":
+        _notify_order_ready_for_pickup(order)
     return JSONResponse(
         {
             "ok": True,
@@ -5591,6 +5623,14 @@ async def admin_chat_reply(request: Request) -> Response:
         out = await run_in_threadpool(chat_session_store.staff_reply, session_id, payload.get("text"))
     except chat_sessions.ChatSessionError as exc:
         return _invalid_chat_session(exc)
+    # 💬 직원 답장 → 이 세션에 연결된 진행 중 주문이 있으면 손님 기기로 잠금화면 푸시
+    try:
+        latest_order = await run_in_threadpool(order_store.latest_order_for_session, session_id)
+    except Exception:  # noqa: BLE001 - 주문 조회 실패로 답장 전송을 막지 않는다
+        latest_order = None
+    if latest_order and str(latest_order.get("status") or "") in orders.ACTIVE_ORDER_STATUSES:
+        reply_text = (out.get("message") or {}).get("text") or payload.get("text")
+        _notify_order_staff_reply(latest_order, reply_text)
     counts = await run_in_threadpool(chat_session_store.counts)
     return JSONResponse({
         "ok": True,

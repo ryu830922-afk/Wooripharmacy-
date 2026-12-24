@@ -609,3 +609,97 @@ def test_chat_html_inline_js_parses_with_esprima_customer_push(client):
     assert scripts
     for src in scripts:
         esprima.parseScript(src)
+
+
+# ---------------------------------------------------------------------------
+# 7. 🔔 소리 알림 · 안드로이드 FCM 즉시 전달(Urgency: high · ttl) · 포장완료 · 직원답변 훅
+# ---------------------------------------------------------------------------
+
+def test_sw_js_sets_silent_false_and_unique_tag_fallback(client):
+    sw = client.get("/sw.js").text
+    msg = sw[sw.index('addEventListener("message"'):sw.index('addEventListener("push"')]
+    push = sw[sw.index('addEventListener("push"'):sw.index('addEventListener("notificationclick"')]
+    # 두 경로 모두 소리 알림 명시(silent: false) + renotify/vibrate 유지
+    assert "silent: false" in msg
+    assert "silent: false" in push
+    assert "silent: true" not in sw
+    assert "renotify: true" in msg and "renotify: true" in push
+    assert "requireInteraction: true" in push
+    assert "vibrate: [200, 100, 200]" in msg and "vibrate: [200, 100, 200]" in push
+    # 빈 tag("")를 그대로 넘기지 않는다 — 비면 고유 태그로 대체
+    assert 'tag: data.tag || ""' not in sw
+    assert "function fallbackPushTag()" in sw
+    assert "data.tag || fallbackPushTag()" in msg and "data.tag || fallbackPushTag()" in push
+
+
+def test_send_order_push_passes_high_urgency_and_ttl(tmp_store, monkeypatch):
+    _enable_keys(monkeypatch)
+    fake = _FakePush()
+    monkeypatch.setattr(web_push, "webpush", fake)
+    tmp_store.save_order_push_subscription("WR-1", END_POINT_A, "p", "a")
+    summary = web_push.send_order_push(tmp_store, "WR-1", "제목", "본문", background=False)
+    assert summary["sent"] == 1
+    call = fake.calls[0]
+    assert call["headers"] == {"Urgency": "high"}
+    assert call["ttl"] == 3600
+
+
+def test_ready_for_pickup_transition_triggers_order_push(client, tmp_store, stub_dk, captured_order_push):
+    created = _create(
+        client,
+        order_type="pickup",
+        address="",
+        address_detail="",
+        visit_time="2026-12-22 15:30",
+    )
+    order_id = created["order_id"]
+    _admin_login(client)
+    assert client.post(f"/api/admin/orders/{order_id}/status", json={"status": "preparing"}).status_code == 200
+    captured_order_push.clear()
+
+    resp = client.post(f"/api/admin/orders/{order_id}/status", json={"status": "ready_for_pickup"})
+    assert resp.status_code == 200, resp.text
+    ready = [c for c in captured_order_push if c["title"] == "📦 포장이 완료되었습니다!"]
+    assert len(ready) == 1
+    assert ready[0]["order_id"] == order_id
+    assert ready[0]["body"] == f"{order_id} 우리약국(호치민)에서 픽업해 주세요."
+    assert ready[0]["url"] == "/chat"
+    assert ready[0]["tag"] == f"order:{order_id}:ready_for_pickup"
+
+    # 같은 상태로 다시 바꾸면 changed=False — 중복 푸시 없음
+    again = client.post(f"/api/admin/orders/{order_id}/status", json={"status": "ready_for_pickup"})
+    assert again.status_code == 200 and again.json()["changed"] is False
+    assert len([c for c in captured_order_push if c["title"] == "📦 포장이 완료되었습니다!"]) == 1
+
+
+def test_staff_reply_on_active_order_triggers_order_push(client, tmp_store, stub_dk, captured_order_push):
+    sid = "push-reply-session-0001"
+    created = _create(client, session_id=sid)
+    order_id = created["order_id"]
+    _admin_login(client)
+    captured_order_push.clear()
+
+    long_text = "내일 아침 9시에 약이 준비됩니다. " * 8
+    reply = client.post(f"/api/admin/chats/{sid}/reply", json={"text": long_text})
+    assert reply.status_code == 200, reply.text
+    replies = [c for c in captured_order_push if c["tag"] == f"order-reply-{order_id}"]
+    assert len(replies) == 1
+    assert replies[0]["order_id"] == order_id
+    assert replies[0]["title"] == "💬 약국 직원의 답변이 도착했습니다."
+    assert replies[0]["url"] == "/chat"
+    assert 0 < len(replies[0]["body"]) <= 80
+    assert replies[0]["body"].startswith("내일 아침 9시에")
+
+    # 완료된 주문의 세션에는 직원 답장 푸시를 보내지 않는다 (진행 중 주문만)
+    assert client.post(f"/api/admin/orders/{order_id}/status", json={"status": "cancelled"}).status_code == 200
+    captured_order_push.clear()
+    assert client.post(f"/api/admin/chats/{sid}/reply", json={"text": "감사합니다."}).status_code == 200
+    assert [c for c in captured_order_push if c["tag"].startswith("order-reply-")] == []
+
+
+def test_staff_reply_without_order_does_not_push(client, tmp_store, stub_dk, captured_order_push):
+    client.post("/api/chat/session/push-reply-no-order-0001/staff-request", json={"text": "문의"})
+    _admin_login(client)
+    captured_order_push.clear()
+    assert client.post("/api/admin/chats/push-reply-no-order-0001/reply", json={"text": "안녕하세요"}).status_code == 200
+    assert [c for c in captured_order_push if c["tag"].startswith("order-reply-")] == []
