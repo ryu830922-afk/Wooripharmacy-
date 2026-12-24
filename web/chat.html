@@ -1025,6 +1025,13 @@
     background: #0f766e; color: #fff; font-size: 17px; font-weight: 900;
   }
   .arrival-popup-close.confirm:active { background: #115e59; }
+  /* 📦 맡겨주세요 배달 완료 — '✅ 확인했습니다'를 누를 때까지 유지되는 팝업 (사진 1~2장 나란히 · 확인 버튼 하나) */
+  #statusPopupModal.leave-completed .arrival-popup-card { border-color: #0f766e; }
+  #statusPopupModal.leave-completed .arrival-popup-title { color: #0f766e; }
+  #statusPopupModal.leave-completed .arrival-popup-desc { white-space: pre-line; font-size: 16px; font-weight: 800; }
+  #statusPopupModal.leave-completed .arrival-popup-ack { font-size: 19px; padding: 18px 12px; box-shadow: 0 6px 18px rgba(15,118,110,.3); }
+  #statusPopupModal.leave-completed .arrival-popup-ack-row { display: block; }
+  .arrival-popup-ack.leave-confirm { background: #0f766e; }
   /* 🎉 배달 완료 1초 뒤 감사 종료 화면 — 채팅창 위를 깔끔하게 덮는 오버레이 (미러 모드 제외) */
   #completedThanksModal { z-index: 100; background: linear-gradient(165deg, #0f766e 0%, #115e59 55%, #0b3d3a 100%); }
   .completed-thanks-card {
@@ -1915,6 +1922,93 @@
     const o = order || tracker.order || null;
     return !!(o && String(o.handoff_type || "") === "leave_at_door");
   }
+  // 📦 맡겨주세요 배달 완료 — 손님이 '✅ 확인했습니다'를 누를 때까지 팝업·사진을 유지하기 위한 저장 키
+  const LEAVE_AT_DOOR_PENDING_KEY = "woori_leave_at_door_pending_v1";
+  const LEAVE_AT_DOOR_CONFIRMED_KEY = "woori_leave_at_door_confirmed_v1";
+  const LEAVE_AT_DOOR_COMPLETED_KIND = "leave_at_door_completed";
+  const LEAVE_AT_DOOR_COMPLETED_TITLE = "📦 배달 완료 · 맡겼습니다";
+  const LEAVE_AT_DOOR_COMPLETED_DESC = "맡겼습니다 빠른 픽업 부탁드립니다\n약품을 수령하신 뒤 아래 확인 버튼을 눌러 주세요.";
+  const LEAVE_AT_DOOR_COMPLETED_ACK_LABEL = "✅ 확인했습니다";
+  // 손님이 '✅ 확인했습니다'를 누른(확인 완료) 주문번호 목록 — 새로고침해도 다시 뜨지 않는다
+  function leaveAtDoorConfirmedIds() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(LEAVE_AT_DOOR_CONFIRMED_KEY) || "[]");
+      return Array.isArray(raw) ? raw.map((v) => String(v || "")).filter(Boolean) : [];
+    } catch (e) { return []; }
+  }
+  function isLeaveAtDoorCompletedConfirmed(orderId) {
+    const id = String(orderId || "").trim();
+    return !!id && leaveAtDoorConfirmedIds().indexOf(id) >= 0;
+  }
+  // 아직 '✅ 확인했습니다'를 누르지 않은 맡겨주세요 배달 완료 기록 { order_id, photos, saved_at } — 사진도 함께 보관
+  function readLeaveAtDoorPending() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(LEAVE_AT_DOOR_PENDING_KEY) || "null");
+      if (!raw || typeof raw !== "object") return null;
+      const orderId = String(raw.order_id || "").trim();
+      if (!orderId) return null;
+      return { order_id: orderId, photos: Array.isArray(raw.photos) ? raw.photos : [], saved_at: Number(raw.saved_at || 0) || 0 };
+    } catch (e) { return null; }
+  }
+  function saveLeaveAtDoorPending(orderId, photos) {
+    const id = String(orderId || "").trim();
+    if (!id) return null;
+    const existing = readLeaveAtDoorPending();
+    const incoming = Array.isArray(photos) ? photos.filter(Boolean) : [];
+    const list = incoming.length ? incoming : (existing && existing.order_id === id ? existing.photos : []);
+    const record = { order_id: id, photos: list.slice(0, 2), saved_at: Date.now() };
+    try {
+      localStorage.setItem(LEAVE_AT_DOOR_PENDING_KEY, JSON.stringify(record));
+    } catch (e) {
+      // 사진이 커서 저장 공간이 부족하면 주문번호만이라도 남겨 둔다 (사진은 주문 조회로 다시 채운다)
+      try { localStorage.setItem(LEAVE_AT_DOOR_PENDING_KEY, JSON.stringify({ order_id: id, photos: [], saved_at: record.saved_at })); } catch (err) { /* ignore */ }
+    }
+    return record;
+  }
+  function clearLeaveAtDoorPending(orderId) {
+    try {
+      const id = String(orderId || "").trim();
+      const existing = readLeaveAtDoorPending();
+      if (!existing) return;
+      if (id && existing.order_id !== id) return;
+      localStorage.removeItem(LEAVE_AT_DOOR_PENDING_KEY);
+    } catch (e) { /* ignore */ }
+  }
+  function markLeaveAtDoorCompletedConfirmed(orderId) {
+    const id = String(orderId || "").trim();
+    if (!id) return;
+    try {
+      const list = leaveAtDoorConfirmedIds().filter((v) => v !== id);
+      list.push(id);
+      localStorage.setItem(LEAVE_AT_DOOR_CONFIRMED_KEY, JSON.stringify(list.slice(-50)));
+    } catch (e) { /* ignore */ }
+    clearLeaveAtDoorPending(id);
+  }
+  function leaveAtDoorPendingPhotos() {
+    const valid = (value) => {
+      const raw = String(value || "").trim();
+      return /^data:image\/(jpeg|png|webp|gif);base64,/i.test(raw) ? raw : "";
+    };
+    const pending = readLeaveAtDoorPending();
+    const list = pending && Array.isArray(pending.photos) ? pending.photos : [];
+    const out = [];
+    list.forEach((item) => { const url = valid(item); if (url) out.push(url); });
+    return out.slice(0, 2);
+  }
+  // 손님이 '✅ 확인했습니다'를 누르지 않은 맡겨주세요 배달 완료 주문인지
+  function isLeaveAtDoorPendingCompletion(order) {
+    const o = order || tracker.order || null;
+    if (!o || String(o.status || "") !== "completed") return false;
+    if (!isLeaveAtDoorOrder(o)) return false;
+    const orderId = String(o.order_id || tracker.orderId || "");
+    return !!orderId && !isLeaveAtDoorCompletedConfirmed(orderId);
+  }
+  function rememberLeaveAtDoorPendingCompletion(order) {
+    const o = order || tracker.order || null;
+    const orderId = String((o && o.order_id) || tracker.orderId || "");
+    if (!orderId || isLeaveAtDoorCompletedConfirmed(orderId)) return null;
+    return saveLeaveAtDoorPending(orderId, arrivalPhotoUrlsOf(o));
+  }
   // 🔒 사장님 전용 상태 버튼 — /api/admin/me 의 authenticated 가 true 일 때만 노출 (일반 손님은 hidden 그대로)
   let adminSession = { isAdmin: false, checked: false, busy: false, driverPlates: [], driverPlatesLoaded: false, driverPlateSaving: "" };
   // 👁 사장님 '손님 화면 보기' 미러 모드 상태 — 손님 화면과 동일한 카드·말풍선을 3초마다 미러링한다 (손님 localStorage 비오염)
@@ -2395,12 +2489,19 @@
   // 🧹 배달 완료·주문 취소(10분 무응답 자동 취소 포함) 순간 — 다음 /chat 접속 때 새 세션(이전 기록·장바구니 없이)으로 시작하도록 플래그를 남긴다.
   function setResetSessionOnLoad() {
     if (mirror.active) return;   // 👁 미러 모드에서는 손님 브라우저의 리셋 플래그(localStorage)를 건드리지 않는다
+    // 📦 맡겨주세요(leave_at_door) 배달 완료 — 손님이 '✅ 확인했습니다'를 누르기 전에는 자동 초기화하지 않는다
+    const o = tracker.order || null;
+    if (o && String(o.status || "") === "completed" && isLeaveAtDoorOrder(o)
+        && !isLeaveAtDoorCompletedConfirmed(String(o.order_id || tracker.orderId || ""))) return;
     try { localStorage.setItem(RESET_SESSION_FLAG_KEY, "1"); } catch (e) { /* ignore */ }
   }
   function takeResetSessionFlag() {
     try {
       const on = localStorage.getItem(RESET_SESSION_FLAG_KEY) === "1";
       if (on) localStorage.removeItem(RESET_SESSION_FLAG_KEY);
+      // 📦 맡겨주세요 배달 완료 미확인 — 새 세션으로 지우지 않고 저장된 사진·확인 팝업을 유지한다
+      const pending = readLeaveAtDoorPending();
+      if (on && pending && pending.order_id && !isLeaveAtDoorCompletedConfirmed(pending.order_id)) return false;
       return on;
     } catch (e) { return false; }
   }
@@ -2465,6 +2566,11 @@
   // 서버가 알려 준 세션 정보·메시지로 ‘/chat 을 새로 열었을 때 새 세션으로 초기화해야 하는지’ 판단한다.
   // 🧹 진행 중인 주문이 없으면 이전 대화(어제 배달료 확인 등)가 남아 있어도 새로 열 때마다 항상 새 세션으로 초기화한다.
   function isFinishedChatSession(data, msgs) {
+    // 📦 맡겨주세요(leave_at_door) 배달 완료 — '✅ 확인했습니다' 확인 전이면 세션을 지우지 않고 사진·확인 팝업을 유지한다
+    const pendingLeave = readLeaveAtDoorPending();
+    const pendingLatestId = String((data && data.latest_order_id) || "");
+    if (pendingLeave && pendingLeave.order_id && pendingLatestId === String(pendingLeave.order_id)
+        && !isLeaveAtDoorCompletedConfirmed(pendingLatestId)) return false;
     if (data && data.session_finished === true) return true;
     // 🧹 완료(completed)뿐 아니라 취소(cancelled · 10분 무응답 자동 취소 포함)된 주문으로 끝난 세션도 새 세션으로 시작한다.
     const latestStatus = String((data && data.latest_order_status) || "");
@@ -6554,6 +6660,61 @@
     if (kind === "completed") return orderId + ":popup:completed";
     return orderId + ":popup:" + kind;
   }
+  // 📦 맡겨주세요(leave_at_door) 배달 완료 — '✅ 확인했습니다'를 누를 때까지 사진·확인 버튼 팝업(#statusPopupModal)을 유지한다
+  //    · 확인 전에는 localStorage(LEAVE_AT_DOOR_PENDING_KEY)에 주문번호·사진을 보관해 새로고침·재접속해도 그대로 다시 띄운다
+  //    · 1초 자동 닫힘·자동 초기화 없음 · [닫기]·Esc 로 닫히지 않는다 (확인 버튼으로만 닫힘)
+  function showLeaveAtDoorCompletedPopup(order) {
+    if (mirror.active) return;   // 👁 미러 모드에서는 팝업·localStorage 를 건드리지 않는다
+    const o = order || tracker.order || null;
+    const pending = readLeaveAtDoorPending();
+    const orderId = String((o && o.order_id) || tracker.orderId || (pending && pending.order_id) || "");
+    if (!orderId || isLeaveAtDoorCompletedConfirmed(orderId)) return;
+    saveLeaveAtDoorPending(orderId, arrivalPhotoUrlsOf(o));
+    const modal = $("statusPopupModal");
+    if (!modal) return;
+    statusPopup.open = true;
+    statusPopup.kind = LEAVE_AT_DOOR_COMPLETED_KIND;
+    statusPopup.ackMode = false;
+    statusPopup.wrongNotice = false;
+    statusPopup.locked = true;
+    statusPopup.orderId = orderId;
+    const title = $("statusPopupTitle");
+    const desc = $("statusPopupDesc");
+    if (title) title.textContent = LEAVE_AT_DOOR_COMPLETED_TITLE;
+    if (desc) { desc.textContent = LEAVE_AT_DOOR_COMPLETED_DESC; desc.classList.remove("wrong-notice"); }
+    const closeBtn = $("statusPopupClose");
+    if (closeBtn) { closeBtn.classList.add("hidden"); closeBtn.classList.remove("confirm"); }
+    const ackBtn = $("statusPopupAck");
+    const wrongBtn = $("statusPopupWrong");
+    if (wrongBtn) wrongBtn.classList.add("hidden");
+    if (ackBtn) {
+      ackBtn.disabled = false;
+      ackBtn.textContent = LEAVE_AT_DOOR_COMPLETED_ACK_LABEL;
+      ackBtn.classList.add("leave-confirm");
+      ackBtn.classList.remove("selected");
+      delete ackBtn.dataset.busy;
+    }
+    const ackRow = $("statusPopupAckRow");
+    if (ackRow) ackRow.classList.remove("has-choice", "hidden");
+    modal.setAttribute("data-kind", LEAVE_AT_DOOR_COMPLETED_KIND);
+    modal.classList.add("leave-completed");
+    modal.classList.remove("hidden");
+    syncStatusPopupAckState();
+    syncStatusPopupPhoto();
+  }
+
+  // 📦 맡겨주세요 배달 완료 미확인 기록이 localStorage 에 있으면 새로고침·재접속 때도 사진·확인 버튼 팝업을 다시 띄운다
+  function restoreLeaveAtDoorCompletedPopup() {
+    if (mirror.active) return;
+    const pending = readLeaveAtDoorPending();
+    if (!pending || !pending.order_id) return;
+    if (isLeaveAtDoorCompletedConfirmed(pending.order_id)) { clearLeaveAtDoorPending(pending.order_id); return; }
+    const snapshot = tracker.order && String(tracker.order.order_id || "") === pending.order_id
+      ? tracker.order
+      : { order_id: pending.order_id, handoff_type: "leave_at_door", status: "completed", driver_arrival_photos: pending.photos || [] };
+    showLeaveAtDoorCompletedPopup(snapshot);
+  }
+
   // 📦 맡겨주세요(leave_at_door) 도착 — 도착 확인 2버튼 팝업(#statusPopupModal) 대신 '맡겼습니다 빠른 픽업 부탁드립니다' 안내만 알림·토스트로 보낸다
   function showLeaveAtDoorArrivalNotice(order, kind) {
     if (mirror.active) return;
@@ -6582,6 +6743,8 @@
     statusPopup.kind = kind;
     statusPopup.ackMode = ackMode;
     statusPopup.wrongNotice = false;
+    statusPopup.locked = false;
+    statusPopup.orderId = "";
     const title = $("statusPopupTitle");
     const desc = $("statusPopupDesc");
     const titleText = preset.title;
@@ -6589,14 +6752,15 @@
     if (title) title.textContent = titleText;
     if (desc) desc.textContent = descText;
     if (desc) desc.classList.remove("wrong-notice");
+    modal.classList.remove("leave-completed");
     const closeBtn = $("statusPopupClose");
-    if (closeBtn) { closeBtn.classList.remove("confirm"); closeBtn.textContent = "닫기"; }
+    if (closeBtn) { closeBtn.classList.remove("hidden"); closeBtn.classList.remove("confirm"); closeBtn.textContent = "닫기"; }
     const ackBtn = $("statusPopupAck");
     const wrongBtn = $("statusPopupWrong");
     if (ackBtn) {
       ackBtn.disabled = false;
       ackBtn.textContent = ackMode ? "주문장소가 맞습니다" : preset.ack;
-      ackBtn.classList.remove("selected");
+      ackBtn.classList.remove("selected", "leave-confirm");
       delete ackBtn.dataset.busy;
     }
     if (wrongBtn) {
@@ -6619,10 +6783,15 @@
     showBrowserNotification(titleText, descText, statusPopupNotificationTag(kind, order));
   }
   function closeStatusPopup() {
+    // 📦 맡겨주세요 배달 완료 — '✅ 확인했습니다'를 누르기 전에는 [닫기]·Esc 로 닫히지 않는다
+    if (statusPopup.kind === LEAVE_AT_DOOR_COMPLETED_KIND && statusPopup.locked) return;
     statusPopup.open = false;
     statusPopup.wrongNotice = false;
+    statusPopup.locked = false;
+    statusPopup.orderId = "";
     const modal = $("statusPopupModal");
     if (modal) modal.classList.add("hidden");
+    if (modal) modal.classList.remove("leave-completed");
     syncStatusPopupPhoto();
     stopUrgentAlarm();   // 🔕 팝업을 닫으면(닫기 버튼·바깥 탭·Esc) 울고 있던 3초 긴급 알람도 즉시 멈춘다
   }
@@ -6692,10 +6861,25 @@
       hideCompletedThanksScreen();
     }, 150);
   }
-  // 팝업 공통 버튼 — 도착 팝업이면 선택한 도착 위치 확인(ack-arrival) 전송 + 카드·말풍선 상태 동기화, 그 외에는 닫기만
+  // 팝업 공통 버튼 — 도착 팝업이면 선택한 도착 위치 확인(ack-arrival) 전송 + 카드·말풍선 상태 동기화,
+  // 맡겨주세요 배달 완료 팝업이면 '✅ 확인했습니다' 확인 처리, 그 외에는 닫기만
   async function confirmStatusPopup() {
+    if (statusPopup.kind === LEAVE_AT_DOOR_COMPLETED_KIND) { handleLeaveAtDoorCompletedConfirm(); return; }
     if (statusPopup.ackMode) { await confirmArrivalAckFromPopup(typeof arguments[0] === "string" ? arguments[0] : "confirmed"); return; }
     closeStatusPopup();
+  }
+  // ✅ 맡겨주세요(leave_at_door) 배달 완료 팝업의 [✅ 확인했습니다] — 확인 기록 후 새 세션으로 정리하고 감사 종료 화면으로 넘어간다
+  function handleLeaveAtDoorCompletedConfirm() {
+    if (mirror.active) { statusPopup.locked = false; closeStatusPopup(); return; }
+    const pending = readLeaveAtDoorPending();
+    const orderId = String(statusPopup.orderId || (pending && pending.order_id) || tracker.orderId || "");
+    if (!orderId) return;
+    // ① 이 주문은 확인 완료로 localStorage 에 기록 (새로고침해도 다시 뜨지 않는다)
+    markLeaveAtDoorCompletedConfirmed(orderId);
+    // ② 팝업 잠금 해제 — showCompletedThanksScreen 이 팝업을 닫고, 채팅 세션·장바구니·주문 토큰을 초기화(resetToFreshSession)한 뒤
+    //    감사 종료 화면을 보여 주고 가능하면 window.close() 를 시도한다
+    statusPopup.locked = false;
+    showCompletedThanksScreen(orderId);
   }
   async function confirmArrivalAckFromPopup() {
     if (mirror.active) { closeStatusPopup(); return; }
@@ -6943,10 +7127,16 @@
       if (!snapshot && !tracker.notifiedKeys.has(completedKey)) {
         tracker.notifiedKeys.add(completedKey);
         playDingSound();
-        // ✅ 배달 완료 — 팝업("🎉 배달이 완료되었습니다! · 우리약국을 이용해주셔서 감사합니다")과 같은 제목·본문으로 브라우저 알림도 showStatusPopup 안에서 함께 띄운다
-        showStatusPopup({ kind: "completed" });
-        // 🎉 완료 표시 3초 뒤 — 화면 꺼짐 방지 해제 + 감사 종료 화면으로 전환 (미러 모드 제외 · 취소(cancelled)에는 적용하지 않는다)
-        scheduleCompletedThanksScreen(orderId);
+        if (isLeaveAtDoorOrder(order) && isLeaveAtDoorPendingCompletion(order)) {
+          // 📦 맡겨주세요 배달 완료 — 1초 자동 종료·자동 초기화 없이 사진·'✅ 확인했습니다' 팝업을 유지한다
+          rememberLeaveAtDoorPendingCompletion(order);
+          showLeaveAtDoorCompletedPopup(order);
+        } else {
+          // ✅ 배달 완료 — 팝업("🎉 배달이 완료되었습니다! · 우리약국을 이용해주셔서 감사합니다")과 같은 제목·본문으로 브라우저 알림도 showStatusPopup 안에서 함께 띄운다
+          showStatusPopup({ kind: "completed" });
+          // 🎉 완료 표시 3초 뒤 — 화면 꺼짐 방지 해제 + 감사 종료 화면으로 전환 (미러 모드 제외 · 취소(cancelled)에는 적용하지 않는다)
+          scheduleCompletedThanksScreen(orderId);
+        }
       }
     } else if (status && status !== "completed") {
       tracker.lastNotifiedStatus = status;
@@ -7087,9 +7277,15 @@
     const kind = String(statusPopup.kind || "");
     const showKinds = ["arrived", "manual", "5m", "7m", "completed"];
     const visible = !!(modal && statusPopup.open && !modal.classList.contains("hidden"));
-    const show = visible && showKinds.indexOf(kind) >= 0;
-    const photoUrl = show ? arrivalPhotoUrlOf(tracker.order) : "";
-    const photoUrl2 = show ? (arrivalPhotoUrlsOf(tracker.order)[1] || "") : "";
+    const show = visible && (showKinds.indexOf(kind) >= 0 || kind === LEAVE_AT_DOOR_COMPLETED_KIND);
+    let photoUrl = show ? arrivalPhotoUrlOf(tracker.order) : "";
+    let photoUrl2 = show ? (arrivalPhotoUrlsOf(tracker.order)[1] || "") : "";
+    // 📦 맡겨주세요 배달 완료 — 주문 조회에 사진이 없어도(재접속·오래된 주문) localStorage 에 보관한 사진을 보여 준다
+    if (show && !photoUrl) {
+      const pendingPhotos = leaveAtDoorPendingPhotos();
+      photoUrl = pendingPhotos[0] || "";
+      photoUrl2 = pendingPhotos[1] || "";
+    }
     if (grid) grid.classList.toggle("two", !!(photoUrl && photoUrl2));
     if (photoUrl) {
       img.onerror = () => {
@@ -7175,6 +7371,19 @@
     const row = $("statusPopupAckRow");
     const btn = $("statusPopupAck");
     const wrongBtn = $("statusPopupWrong");
+    // 📦 맡겨주세요 배달 완료 — 상태 배지·오답 버튼 없이 '✅ 확인했습니다' 버튼 하나만 prominently 유지한다
+    if (statusPopup.kind === LEAVE_AT_DOOR_COMPLETED_KIND) {
+      if (stateBox) stateBox.classList.add("hidden");
+      if (wrongBtn) wrongBtn.classList.add("hidden");
+      if (row) row.classList.remove("hidden", "has-choice");
+      if (btn && !btn.dataset.busy) {
+        btn.disabled = false;
+        btn.textContent = LEAVE_AT_DOOR_COMPLETED_ACK_LABEL;
+        btn.classList.add("leave-confirm");
+        btn.classList.remove("selected");
+      }
+      return;
+    }
     // 📦 맡겨주세요(leave_at_door) — 도착 확인 2버튼·상태 배지를 표시하지 않는다
     const leaveAtDoor = isLeaveAtDoorOrder(tracker.order);
     if (leaveAtDoor) {
@@ -7756,11 +7965,18 @@
     // 🧹 완료(completed)·취소(cancelled · 10분 무응답 자동 취소 arrival_auto_cancelled 포함)된 주문 —
     //    다음에 /chat 에 다시 들어오면 이전 대화 기록·진행 카드·장바구니 없이 새 세션(첫 인사만)으로 깨끗하게 시작하도록 플래그를 남긴다.
     //    (미러 모드에서는 setResetSessionOnLoad 내부에서 건너뛴다 · 카드가 이미 숨겨진 경우에도 반드시 남긴다)
+    //    📦 맡겨주세요(leave_at_door) 배달 완료 미확인 주문은 setResetSessionOnLoad 안에서 건너뛰어 주문 토큰을 유지한다.
     setResetSessionOnLoad();
     destroyTrackerMap();
     stopUrgentAlarm();
     const trBox = $("trTracking");
     if (trBox) trBox.classList.add("hidden");
+    // 📦 맡겨주세요 배달 완료 — 손님이 '✅ 확인했습니다'를 누를 때까지 사진·확인 버튼 팝업을 유지한다
+    const leaveAtDoorPending = isLeaveAtDoorOrder(order) && isLeaveAtDoorPendingCompletion(order);
+    if (leaveAtDoorPending) {
+      rememberLeaveAtDoorPendingCompletion(order);
+      showLeaveAtDoorCompletedPopup(order);
+    }
     if ($("tracker").classList.contains("hidden")) return;
     const text = status === "completed" ? "🎉 배달이 완료되었습니다!" : "주문이 취소되었습니다.";
     // 🚫 취소 사유(무응답 / 재고소진)가 있으면 채팅 말풍선에도 함께 안내한다.
@@ -7770,6 +7986,8 @@
     addMessage("assistant", finishedText);
     history.push({ role: "assistant", content: finishedText });
     toast(finishedText);
+    // 📦 맡겨주세요 배달 완료 미확인 — 여기서 멈춘다 (1초 자동 종료·stopTracker·자동 초기화 없음)
+    if (leaveAtDoorPending) return;
     if (status === "completed") {
       // 완료 상태 모달에 '우리약국을 이용해주셔서 감사합니다' 안내를 잠깐 보여 준 뒤 자동으로 닫는다
       setTimeout(() => {
@@ -9332,6 +9550,8 @@
   //    (플래그가 없어도 restoreChatSession 이 서버 세션을 보고 ‘진행 중 주문 없음’이면 새 세션으로 초기화한다.)
   const resetOnLoad = !orderFromUrl && takeResetSessionFlag();
   if (resetOnLoad) resetToFreshSession({ welcome: false });
+  // 📦 맡겨주세요 배달 완료 미확인 — 저장해 둔 주문번호·사진으로 '✅ 확인했습니다' 팝업을 즉시 다시 띄운다
+  if (!orderFromUrl) restoreLeaveAtDoorCompletedPopup();
   loadStatus();
   // 🔒 /admin 관리자 세션이 있으면(같은 브라우저) /chat 인라인 카드에 사장님 전용 버튼을 보여 준다
   checkAdminSession();
