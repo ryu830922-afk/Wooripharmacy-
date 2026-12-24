@@ -294,3 +294,74 @@ def test_order_created_hint_waits_until_push_prompt_modal_closes(client):
     # 새 세션으로 초기화하면 보관 중인 화살표도 지운다
     reset = _block(html, "function resetToFreshSession(opts) {", "// 이 브라우저에 진행 중 주문 추적 정보")
     assert 'pendingCameraHintOrderId = "";' in reset
+
+
+# ---------------------------------------------------------------------------
+# 8. 📦 '준비 중' 상태 팝업(z-index 90)을 닫은 뒤부터 카메라 화살표 5초 다시 표시
+# ---------------------------------------------------------------------------
+
+def test_hint_is_deferred_while_status_popup_open_and_starts_timer_on_close(client):
+    html = _chat_html(client)
+    # 덮고 있는 팝업 확인 — 알림 받기 팝업(z 95)·상태 팝업(z 90) 둘 다
+    guard = _block(html, "function cameraHintBlockingModal() {", "function flushPendingCameraHint() {")
+    assert '$("orderPushPromptModal")' in guard
+    assert '$("statusPopupModal")' in guard
+    assert 'classList.contains("hidden")' in guard
+    flush = _block(html, "function flushPendingCameraHint() {", "function showCameraTransferHint(opts) {")
+    assert "if (!pendingCameraHintOpts) return false;" in flush
+    assert "if (cameraHintBlockingModal()) return false;" in flush
+    assert "showCameraTransferHint(options);" in flush
+    # 화살표 표시 요청이 팝업에 막히면 타이머를 시작하지 않고 보관만 한다
+    show = _block(html, "function showCameraTransferHint(opts) {", "function hideCameraTransferHint() {")
+    assert "if (cameraHintBlockingModal()) {" in show
+    assert "pendingCameraHintOpts = { scroll: options.scroll };" in show
+    assert "pendingCameraHintOpts = { scroll: options.scroll };" in show
+    blk_at = show.index("if (cameraHintBlockingModal()) {")
+    assert show.index("return;", blk_at) < show.index("cameraHintTimer = setTimeout(hideCameraTransferHint, CAMERA_HINT_DURATION_MS);")
+    assert "let pendingCameraHintOpts = null;" in html
+    # 상태 팝업(z-index 90)이 화살표(z-index 80)·입력창(composer z-index 60)을 덮는 자리에 있다
+    assert "#statusPopupModal { z-index: 90;" in html
+    # closeStatusPopup 이 모달을 숨긴 뒤 보관해 둔 화살표의 5초 타이머를 시작한다
+    close_fn = _block(html, "function closeStatusPopup() {", "// 📍 '주문 장소가 아니에요' 선택")
+    assert 'if (modal) modal.classList.add("hidden");' in close_fn
+    assert "flushPendingCameraHint();" in close_fn
+    assert close_fn.index('modal.classList.add("hidden");') < close_fn.index("flushPendingCameraHint();")
+    # closeOrderPushPrompt 도 보관해 둔 화살표를 띄운다 (팝업이 둘 다 열려 있으면 남은 팝업이 닫힐 때까지 기다린다)
+    close_push = _block(html, "function closeOrderPushPrompt() {", "// 🔔 중앙 팝업 [🔔 알림 받기]")
+    assert "flushPendingCameraHint();" in close_push
+    # 새 세션으로 초기화하면 보관 중인 화살표도 지운다
+    reset = _block(html, "function resetToFreshSession(opts) {", "// 이 브라우저에 진행 중 주문 추적 정보")
+    assert "pendingCameraHintOpts = null;" in reset
+
+
+def test_preparing_transition_triggers_arrow_again_with_separate_dedupe_key(client):
+    html = _chat_html(client)
+    fn = _block(html, "function showPreparingCameraHint(order) {", "// ---- 사진 첨부")
+    assert 'if (String(o.payment_method || "") !== "bank_transfer") return false;' in fn
+    assert 'const key = "preparing:" + id;' in fn
+    assert "if (cameraHintShownIds.has(key)) return false;" in fn
+    assert fn.index("rememberCameraHintShownId(key);") < fn.index("showCameraTransferHint();")
+    # 주문 직후 키("order-created:")와 분리돼 같은 주문에서도 준비 중에 한 번 더 뜬다
+    created = _block(html, "function showOrderCreatedCameraHint(orderId) {", "function showPreparingCameraHint(order) {")
+    assert 'const key = "order-created:" + id;' in created
+    assert '"preparing:"' not in created
+    assert '"order-created:"' not in fn
+    # preparing 상태 전환에서 상태 팝업을 먼저 연 뒤에 호출한다 (팝업이 열려 있으면 deferred → closeStatusPopup 에서 표시)
+    poll = _block(html, 'if (status === "preparing") {', '} else if (status === "delivering") {')
+    assert 'showStatusPopup({ kind: "preparing" });' in poll
+    assert "showPreparingCameraHint(order);" in poll
+    assert poll.index('showStatusPopup({ kind: "preparing" });') < poll.index("showPreparingCameraHint(order);")
+    # 첫 관측(snapshot)이 아닌 실제 상태 전환에서만 뜬다
+    assert "if (status && status !== prevStatus && !snapshot) {" in html
+
+
+def test_preparing_hint_respects_mirror_mode_and_message_path_still_works(client):
+    html = _chat_html(client)
+    fn = _block(html, "function showPreparingCameraHint(order) {", "// ---- 사진 첨부")
+    assert "if (MIRROR_MODE || mirror.active) return false;" in fn
+    assert fn.index("if (MIRROR_MODE || mirror.active) return false;") < fn.index("showCameraTransferHint();")
+    # 상태 전환 없이 메시지가 도착하는 경우에도 메시지 경로(maybeShowCameraTransferHint)가 그대로 뜬다
+    maybe = _block(html, "function maybeShowCameraTransferHint(text, msgId) {", "// 📷 주문 접수 직후")
+    assert "showCameraTransferHint();" in maybe
+    assert "if (MIRROR_MODE || mirror.active) return false;" in maybe
+    assert "maybeShowCameraTransferHint(msg.text, msg.id);" in html   # 폴링 경로 (미러 모드가 아니면 동작)
