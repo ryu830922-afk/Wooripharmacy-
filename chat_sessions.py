@@ -41,7 +41,7 @@ AUTO_CLOSE_IDLE_MINUTES = 30
 # 종료된 것으로 보는 주문 상태 — 이 상태가 아닌 주문이 세션에 연결되어 있으면 자동 종료하지 않는다.
 ORDER_FINAL_STATUSES = ("completed", "cancelled")
 # 👋 손님 [나가기] 버튼 · 30분 무응답 자동 종료 때 남기는 안내
-LEAVE_MESSAGE = "주문 종료되었습니다. 이용해 주셔서 감사합니다! 필요하실 때 언제든 다시 문의해 주세요."
+LEAVE_MESSAGE = "주문 종료되었습니다. 이용해 주셔서 감사합니다! 필요하실 때 영업시간 내 언제든 문의해 주세요."
 
 
 class ChatSessionError(ValueError):

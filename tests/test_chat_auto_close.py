@@ -351,7 +351,7 @@ def test_chat_page_has_leave_button_and_no_order_now_button_and_order_end_notice
     # 나가기 → /leave 호출 · 주문 종료 안내 말풍선
     assert "/leave" in html
     assert 'encodeURIComponent(sessionId) + "/leave"' in html
-    assert "주문 종료되었습니다. 이용해 주셔서 감사합니다! 필요하실 때 언제든 다시 문의해 주세요." in html
+    assert "주문 종료되었습니다. 이용해 주셔서 감사합니다! 필요하실 때 영업시간 내 언제든 문의해 주세요." in html
     assert "주문 종료" in html and "LEAVE_CHAT_MESSAGE" in html
     assert 'addMessage("assistant", message);' in html
     assert "toast(\"👋 주문 종료 — 이용해 주셔서 감사합니다!\")" in html
