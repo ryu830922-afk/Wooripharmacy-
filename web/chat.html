@@ -262,8 +262,10 @@
     display: flex; flex-direction: column; align-items: stretch; gap: 0;
     padding: 8px 12px calc(10px + env(safe-area-inset-bottom, 0px));
     background: var(--card); border-top: 1px solid var(--line);
+    position: relative; z-index: 35; overflow: visible;
   }
   .composer-row { display: flex; align-items: flex-end; gap: 8px; position: relative; }
+  .composer-row { overflow: visible; }
   .composer textarea {
     flex: 1 1 auto; min-width: 0; resize: none; border: 1px solid #cbd5e1; border-radius: 14px; padding: 10px 12px;
     max-height: 120px; line-height: 1.4; outline: none; background: #fff;
@@ -1886,6 +1888,11 @@
     return /^https?:\/\//i.test(url) ? url : "";
   };
   const fmtVnd = (n) => Number(n || 0).toLocaleString("ko-KR") + "동";
+  // 🚚 손님 화면 배달료 표시 — 거리·산정 사유 없이 금액만 간단하게(배달료 80,000동 / 배달료 무료)
+  function formatCustomerDeliveryFeeText(feeVnd) {
+    const fee = Math.max(0, Number(feeVnd || 0));
+    return fee > 0 ? "배달료 " + fmtVnd(fee) : "배달료 무료";
+  }
   const norm = (s) => String(s || "").replace(/\s+/g, "").toLowerCase();
   // 한국 전화번호 감지: 공백·하이픈을 뺀 뒤 010·011·016·017·018·019·+82·8210·0082 로 시작하면 한국 번호
   function isKoreanPhoneNumber(phone) {
@@ -2097,6 +2104,39 @@
     if (typeof msgId === "number" && isFinite(msgId)) return "msg-" + msgId;
     return "txt-" + String(text || "").replace(/\s+/g, "").slice(0, 40);
   }
+  // 📷 카메라 버튼(#chatPhotoBtn)과 위쪽 주황색 화살표(#cameraHintArrow)가 화면에 함께 보이도록
+  //    채팅 목록(#chatList)을 맨 아래로 내리고 입력창(카메라 버튼)을 뷰포트 안으로 스크롤한다.
+  function scrollCameraHintIntoView() {
+    const list = $("chatList");
+    const btn = $("chatPhotoBtn");
+    const composer = btn && typeof btn.closest === "function" ? btn.closest(".composer") : null;
+    const scrollNow = () => {
+      if (list) {
+        const prev = list.style.scrollBehavior;
+        list.style.scrollBehavior = "auto";
+        list.scrollTop = list.scrollHeight;
+        list.style.scrollBehavior = prev;
+      }
+      if (typeof window !== "undefined" && typeof window.scrollTo === "function" && document.scrollingElement) {
+        const doc = document.scrollingElement;
+        if (doc.scrollHeight > doc.clientHeight) window.scrollTo(0, doc.scrollHeight);
+      }
+      const target = btn || composer;
+      if (target && typeof target.scrollIntoView === "function") {
+        try { target.scrollIntoView({ behavior: "smooth", block: "end", inline: "nearest" }); }
+        catch (e) { try { target.scrollIntoView(false); } catch (err) { /* ignore */ } }
+      }
+    };
+    scrollNow();
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => {
+        scrollNow();
+        requestAnimationFrame(scrollNow);
+      });
+    }
+    setTimeout(scrollNow, 120);
+    setTimeout(scrollNow, 320);
+  }
   function showCameraTransferHint() {
     if (MIRROR_MODE || mirror.active) return;   // 👁 미러 모드에서는 띄우지 않는다
     const arrow = $("cameraHintArrow");
@@ -2104,6 +2144,7 @@
     if (!arrow || !btn) return;
     arrow.classList.remove("hidden");
     btn.classList.add("camera-hint-ring");
+    scrollCameraHintIntoView();
     clearTimeout(cameraHintTimer);
     cameraHintTimer = setTimeout(hideCameraTransferHint, CAMERA_HINT_DURATION_MS);
   }
@@ -4644,8 +4685,8 @@
       const visitText = visitDate && visitTime ? " · 방문 예정 " + visitDate + " " + visitTime : "";
       totals.appendChild(el("div", "hint", "🛍️ 포장·방문예약 — 약국에서 직접 수령하며 배달비가 0동이에요. 방문 포장 · 최소주문금액 제한 없음" + visitText));
     } else {
-      if (feeKnown && deliveryQuote && deliveryQuote.reason) {
-        totals.appendChild(el("div", "hint", "🚚 " + deliveryQuote.reason));
+      if (feeKnown && deliveryQuote) {
+        totals.appendChild(el("div", "hint", "🚚 " + formatCustomerDeliveryFeeText(fee)));
       }
       const hintParts = [];
       if (delivery.estimated_time_text) hintParts.push("배달 예상 " + delivery.estimated_time_text);
@@ -4735,7 +4776,7 @@
       const free = Number(data.delivery_fee_vnd || 0) === 0;
       showFeeResult(
         free ? "ok" : "",
-        "🚚 " + (data.reason || ("배달비 " + fmtVnd(data.delivery_fee_vnd))),
+        "🚚 " + formatCustomerDeliveryFeeText(data.delivery_fee_vnd),
         true,
         (mode || "address") === "pin"
       );
@@ -4812,7 +4853,7 @@
           subtotal_vnd: Number(data.subtotal_vnd || 0), rule: data.rule || q.rule, zone_name: data.zone_name || ""
         });
         const free = Number(data.delivery_fee_vnd || 0) === 0;
-        showFeeResult(free ? "ok" : "", "🚚 " + (data.reason || ""), true, q.mode === "pin");
+        showFeeResult(free ? "ok" : "", "🚚 " + formatCustomerDeliveryFeeText(data.delivery_fee_vnd), true, q.mode === "pin");
       }
     } catch (e) { /* 수량 변경 후 재계산 실패는 무시 (제출 시 서버가 다시 계산) */ }
     renderCart();
@@ -4918,9 +4959,8 @@
     const box = $("pinResult");
     box.className = "pin-result" + (free ? " ok" : "");
     box.innerHTML = "";
-    const summaryText = data.summary_message || data.reason || ("배달비 " + fmtVnd(data.delivery_fee_vnd));
+    const summaryText = "🚚 " + formatCustomerDeliveryFeeText(data.delivery_fee_vnd);
     box.appendChild(el("div", "pin-summary", summaryText));
-    if (data.reason) box.appendChild(el("div", "pin-detail", "🚚 " + data.reason));
     $("pinConfirm").disabled = false;
   }
 
@@ -5028,17 +5068,17 @@
     const inFreeRadius = typeof q.in_free_radius === "boolean" ? q.in_free_radius : (q.distance_km != null && Number(q.distance_km) <= freeKm);
     deliveryQuote = Object.assign({}, q, { estimated: true, mode: "pin", source: "coords", address: addr, in_free_radius: inFreeRadius });
     const free = Number(q.delivery_fee_vnd || 0) === 0;
-    showFeeResult(free ? "ok" : "", "📍 " + (q.summary_message || q.reason || ("배달비 " + fmtVnd(q.delivery_fee_vnd))), true, true);
+    showFeeResult(free ? "ok" : "", "🚚 " + formatCustomerDeliveryFeeText(q.delivery_fee_vnd), true, true);
     renderCart();
     closePinMap();
     // 채팅창에는 2.5km 초과(무료 반경 밖)일 때만 배달료 안내 말풍선을 남긴다.
     // 2.5km 이내 기본 무료지역은 안내 문구 없이 주소·배달비(0동)만 조용히 반영한다.
     if (!inFreeRadius && q.summary_message) {
-      const confirmText = "📍 " + q.summary_message;
+      const confirmText = "🚚 " + formatCustomerDeliveryFeeText(q.delivery_fee_vnd);
       addMessage("assistant", confirmText);
       history.push({ role: "assistant", content: confirmText });
     }
-    toast(inFreeRadius ? "📍 배달 위치를 저장했어요" : "📍 배달 위치를 저장했어요 · " + (q.summary_message || q.reason || ""));
+    toast(inFreeRadius ? "📍 배달 위치를 저장했어요" : "📍 배달 위치를 저장했어요 · " + formatCustomerDeliveryFeeText(q.delivery_fee_vnd));
   }
 
   let addressTimer = null;
@@ -8374,7 +8414,7 @@
         if (!addToOrder || addPreviewKey() !== key) return;
         if (data && data.ok && data.estimated) {
           const fee = Math.max(0, Number(data.delivery_fee_vnd || 0));
-          addPreview = { key, loading: false, fee, reason: data.reason || "" };
+          addPreview = { key, loading: false, fee, reason: formatCustomerDeliveryFeeText(fee) };
         } else {
           addPreview = { key, loading: false, fee: Math.max(0, Number(order.delivery_fee_vnd || 0)), reason: "배달비는 접수할 때 서버에서 다시 계산돼요." };
         }
@@ -8541,7 +8581,7 @@
     const feeNum = Number(order.delivery_fee_vnd || 0);
     tfee.appendChild(el("span", null, feeNum > 0 ? fmtVnd(feeNum) : (isPickup ? "0동" : "0동 (무료)")));
     summary.appendChild(tfee);
-    if (order.delivery_fee_reason && !isPickup) summary.appendChild(el("div", "t-opt", "🚚 " + order.delivery_fee_reason));
+    if (!isPickup && (order.delivery_fee_reason || feeNum > 0)) summary.appendChild(el("div", "t-opt", "🚚 " + formatCustomerDeliveryFeeText(feeNum)));
     const trowTotal = el("div", "trow");
     trowTotal.appendChild(el("span", null, "결제 예정 (" + (order.payment_label || "") + ")"));
     trowTotal.appendChild(el("span", null, fmtVnd(order.total_vnd)));

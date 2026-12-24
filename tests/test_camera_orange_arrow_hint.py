@@ -222,7 +222,33 @@ def test_chat_ai_reply_also_checks_camera_hint_text(client):
 
 
 # ---------------------------------------------------------------------------
-# 5. 인라인 JS esprima 문법 검사
+# 5. 카메라 버튼과 화살표가 함께 보이도록 스크롤
+# ---------------------------------------------------------------------------
+
+def test_show_camera_hint_scrolls_camera_and_arrow_into_view(client):
+    html = _chat_html(client)
+    show = _block(html, "function showCameraTransferHint() {", "function hideCameraTransferHint() {")
+    assert "scrollCameraHintIntoView();" in show
+    # 화살표·주황 링을 켠 뒤 스크롤을 건다 (기존 3초 타이머 1개는 그대로)
+    assert show.index('arrow.classList.remove("hidden");') < show.index("scrollCameraHintIntoView();")
+    assert show.index("scrollCameraHintIntoView();") < show.index("cameraHintTimer = setTimeout(hideCameraTransferHint, CAMERA_HINT_DURATION_MS);")
+    helper = _block(html, "function scrollCameraHintIntoView() {", "function showCameraTransferHint() {")
+    # 채팅 목록(#chatList)을 맨 아래로
+    assert 'const list = $("chatList");' in helper
+    assert "list.scrollTop = list.scrollHeight;" in helper
+    # 카메라 버튼(#chatPhotoBtn)을 화면 안으로 (requestAnimationFrame + 120ms 안전 스크롤)
+    assert 'const btn = $("chatPhotoBtn");' in helper
+    assert 'target.scrollIntoView({ behavior: "smooth", block: "end", inline: "nearest" })' in helper
+    assert "requestAnimationFrame" in helper
+    assert "setTimeout(scrollNow, 120);" in helper
+    assert "setTimeout(scrollNow, 320);" in helper
+    # 화살표가 입력창 위로 솟아도 잘리지 않도록 composer 를 위로 올리고 overflow 를 열어 둔다
+    assert "position: relative; z-index: 35; overflow: visible;" in html
+    assert ".composer-row { overflow: visible; }" in html
+
+
+# ---------------------------------------------------------------------------
+# 6. 인라인 JS esprima 문법 검사
 # ---------------------------------------------------------------------------
 
 def test_chat_inline_js_parses_with_esprima_camera_hint(client):

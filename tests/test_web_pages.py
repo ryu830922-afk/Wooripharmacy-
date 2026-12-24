@@ -114,9 +114,9 @@ def test_chat_pin_confirm_shows_delivery_notice_only_over_2_5km(client):
         'const inFreeRadius = typeof q.in_free_radius === "boolean" ? q.in_free_radius '
         ': (q.distance_km != null && Number(q.distance_km) <= freeKm);' in confirm
     )
-    # 2.5km 초과(!inFreeRadius)일 때만 채팅창에 summary_message 말풍선을 보낸다
+    # 2.5km 초과(!inFreeRadius)일 때만 채팅창에 배달료 안내 말풍선을 보낸다 — 금액만(거리·산정 사유 없음)
     assert "if (!inFreeRadius && q.summary_message) {" in confirm
-    assert 'const confirmText = "📍 " + q.summary_message;' in confirm
+    assert 'const confirmText = "🚚 " + formatCustomerDeliveryFeeText(q.delivery_fee_vnd);' in confirm
     assert 'addMessage("assistant", confirmText);' in confirm
     assert 'history.push({ role: "assistant", content: confirmText });' in confirm
     assert confirm.count("addMessage(") == 1
@@ -124,9 +124,10 @@ def test_chat_pin_confirm_shows_delivery_notice_only_over_2_5km(client):
     assert confirm.index("if (!inFreeRadius && q.summary_message) {") < confirm.index('addMessage("assistant", confirmText);')
     # 예전처럼 무조건 summary_message·reason 말풍선을 보내지 않는다
     assert "lines.push" not in confirm
+    assert "도로거리 약" not in confirm
     # 2.5km 이내 무료지역 토스트에는 배달료 안내 문구를 붙이지 않는다
     assert (
-        'toast(inFreeRadius ? "📍 배달 위치를 저장했어요" : "📍 배달 위치를 저장했어요 · " + (q.summary_message || q.reason || ""));'
+        'toast(inFreeRadius ? "📍 배달 위치를 저장했어요" : "📍 배달 위치를 저장했어요 · " + formatCustomerDeliveryFeeText(q.delivery_fee_vnd));'
         in confirm
     )
     # 무료지역이어도 주소·장바구니 배달비(0동)·모달 닫기는 그대로 반영
