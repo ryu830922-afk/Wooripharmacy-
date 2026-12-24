@@ -29,6 +29,8 @@ for _key in (
 ):
     os.environ.pop(_key, None)
 os.environ["DELIVERYK_SHOP_ID"] = "7537"
+# 테스트에서는 서버 시작 프리워밍(환율·배달K 메뉴)이 실제 외부 네트워크로 나가지 않게 끈다.
+os.environ["STARTUP_WARMUP"] = "0"
 
 from starlette.testclient import TestClient  # noqa: E402
 
@@ -2536,7 +2538,8 @@ def _clean_state(client):
     server._PRODUCT_GUIDE_CACHE.clear()
     delivery_fee.clear_geocode_cache()
     delivery_fee.clear_road_distance_cache()
-    exchange_rate.reset_cache()
+    # exchange_rate: 메모리 + SQLite 저장 환율까지 함께 비워 테스트 간 오염을 막는다.
+    exchange_rate.reset_cache(clear_db=True)
     # 📅 임시 휴무일 — 테스트가 남긴 임시 휴무일이 다음 테스트의 영업 상태에 영향을 주지 않게 비운다.
     try:
         for _holiday in server.order_store.list_shop_holidays():
@@ -2558,7 +2561,7 @@ def _clean_state(client):
     server.chat_session_store.reset()
     delivery_fee.clear_geocode_cache()
     delivery_fee.clear_road_distance_cache()
-    exchange_rate.reset_cache()
+    exchange_rate.reset_cache(clear_db=True)
     try:
         for _holiday in server.order_store.list_shop_holidays():
             server.order_store.delete_shop_holiday(_holiday["date"])

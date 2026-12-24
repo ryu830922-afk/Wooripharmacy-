@@ -232,19 +232,34 @@ def test_exchange_rate_uses_cache_for_10_minutes(client, fake_naver, monkeypatch
     assert len(fake_naver["calls"]) == 1  # 네트워크 호출은 한 번만
 
 
-def test_exchange_rate_refetches_after_ttl(client, fake_naver, monkeypatch):
+def test_exchange_rate_after_ttl_returns_cached_immediately_and_refreshes_in_background(client, fake_naver, monkeypatch):
+    """stale-while-revalidate: TTL 만료 후에는 마지막 환율을 즉시 돌려주고 백그라운드에서 갱신한다."""
     now = [1000.0]
     monkeypatch.setattr(exchange_rate, "_now_ts", lambda: now[0])
-    client.get("/api/exchange-rate/vnd-krw")
+    first = client.get("/api/exchange-rate/vnd-krw").json()
+    assert first["cached"] is False
+    assert first["rate_100vnd_krw"] == pytest.approx(5.15)
+
     fake_naver["rate"] = "5.20"
     now[0] += exchange_rate.CACHE_TTL_SECONDS + 1
-    data = client.get("/api/exchange-rate/vnd-krw", params={"vnd": 100000}).json()
-    assert data["cached"] is False
-    assert data["stale"] is False
-    assert data["rate_100vnd_krw"] == pytest.approx(5.20)
-    assert data["raw_krw"] == pytest.approx(5200.0)
-    assert data["rounded_krw"] == 5200
-    assert len(fake_naver["calls"]) == 2  # TTL 만료 후 최신 API 한 번만 다시 부른다 (front-api 폴백 없음)
+    # 만료 직후 첫 요청 — 네트워크 결과(5.20)를 기다리지 않고 마지막 캐시(5.15)를 바로 돌려준다.
+    second = client.get("/api/exchange-rate/vnd-krw", params={"vnd": 100000}).json()
+    assert second["cached"] is True
+    assert second["stale"] is False
+    assert second["rate_100vnd_krw"] == pytest.approx(5.15)
+    assert second["rounded_krw"] == 5200
+
+    assert exchange_rate.wait_for_background_refresh(2.0) is True
+    assert len(fake_naver["calls"]) == 2  # 백그라운드 갱신은 최신 API 한 번만 부른다 (front-api 폴백 없음)
+
+    # 백그라운드 갱신이 끝난 뒤에는 새 환율(5.20)이 캐시에서 바로 나온다.
+    third = client.get("/api/exchange-rate/vnd-krw", params={"vnd": 100000}).json()
+    assert third["cached"] is True
+    assert third["stale"] is False
+    assert third["rate_100vnd_krw"] == pytest.approx(5.20)
+    assert third["raw_krw"] == pytest.approx(5200.0)
+    assert third["rounded_krw"] == 5200
+    assert len(fake_naver["calls"]) == 2
 
 
 def test_exchange_rate_returns_stale_cache_when_naver_fails(client, fake_naver, monkeypatch):
@@ -255,16 +270,28 @@ def test_exchange_rate_returns_stale_cache_when_naver_fails(client, fake_naver, 
 
     fake_naver["fail"] = True
     now[0] += exchange_rate.CACHE_TTL_SECONDS + 1
+    # 만료된 캐시는 즉시 반환 + 백그라운드 갱신 시도(실패).
     resp = client.get("/api/exchange-rate/vnd-krw", params={"vnd": 100000})
     assert resp.status_code == 200
     data = resp.json()
     assert data["ok"] is True
     assert data["source"] == "naver"
     assert data["cached"] is True
-    assert data["stale"] is True
+    assert data["stale"] is False
     assert data["rate_100vnd_krw"] == pytest.approx(5.15)
     assert data["rounded_krw"] == 5200
+    assert exchange_rate.wait_for_background_refresh(2.0) is True
     # latest 실패 → front-api 재시도까지 실패 (첫 성공 1번 + 실패 시도 2번)
+    assert len(fake_naver["calls"]) == 3
+
+    # 갱신이 실패한 뒤부터는 stale: true 로 표시하고, 재시도 간격(30초) 안에는 다시 부르지 않는다.
+    again = client.get("/api/exchange-rate/vnd-krw", params={"vnd": 100000})
+    assert again.status_code == 200
+    stale = again.json()
+    assert stale["ok"] is True
+    assert stale["cached"] is True
+    assert stale["stale"] is True
+    assert stale["rate_100vnd_krw"] == pytest.approx(5.15)
     assert len(fake_naver["calls"]) == 3
 
 
@@ -303,7 +330,109 @@ def test_exchange_rate_falls_back_to_mobile_api(client, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# 4. /chat 화면 — 한국계좌 입금(원화 계산) 버튼 + 네이버 환율 API 호출
+# 4. SQLite 저장(재시작 후에도 유지) + 백그라운드 프리워밍
+# ---------------------------------------------------------------------------
+
+def test_exchange_rate_persists_to_sqlite_across_reset_cache(client, fake_naver, monkeypatch):
+    """메모리 캐시(reset_cache)만 비워도 SQLite에서 마지막 성공 환율을 다시 읽어 온다."""
+    now = [1000.0]
+    monkeypatch.setattr(exchange_rate, "_now_ts", lambda: now[0])
+    first = client.get("/api/exchange-rate/vnd-krw").json()
+    assert first["cached"] is False
+    assert len(fake_naver["calls"]) == 1
+
+    # 메모리만 비운다 (DB 행은 유지) — 서버 재시작과 같은 상황
+    exchange_rate.reset_cache()
+    assert exchange_rate._CACHE == {}
+
+    second = client.get("/api/exchange-rate/vnd-krw", params={"vnd": 100000})
+    assert second.status_code == 200
+    data = second.json()
+    assert data["ok"] is True
+    assert data["cached"] is True
+    assert data["stale"] is False
+    assert data["rate_100vnd_krw"] == pytest.approx(5.15)
+    assert data["rounded_krw"] == 5200
+    assert data["fetched_at"] == first["fetched_at"]
+    assert data["announced_at"] == first["announced_at"]
+    assert data["date"] == first["date"]
+    assert data["provider"] == "하나은행"
+    assert len(fake_naver["calls"]) == 1  # 네트워크 호출 없이 SQLite 캐시로 응답
+
+
+def test_exchange_rate_expired_sqlite_cache_returns_immediately_and_refreshes(client, fake_naver, monkeypatch):
+    """재시작 후 SQLite 캐시가 10분을 넘겼어도 즉시 돌려주고 백그라운드 갱신한다."""
+    now = [1000.0]
+    monkeypatch.setattr(exchange_rate, "_now_ts", lambda: now[0])
+    client.get("/api/exchange-rate/vnd-krw")
+    assert len(fake_naver["calls"]) == 1
+
+    exchange_rate.reset_cache()  # 메모리만 비움 → SQLite에서 로드
+    fake_naver["rate"] = "5.30"
+    now[0] += exchange_rate.CACHE_TTL_SECONDS + 60
+
+    resp = client.get("/api/exchange-rate/vnd-krw", params={"vnd": 100000})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["cached"] is True
+    assert data["stale"] is False
+    assert data["rate_100vnd_krw"] == pytest.approx(5.15)  # 마지막 성공 환율을 즉시
+    assert exchange_rate.wait_for_background_refresh(2.0) is True
+    assert len(fake_naver["calls"]) == 2
+
+    after = client.get("/api/exchange-rate/vnd-krw").json()
+    assert after["rate_100vnd_krw"] == pytest.approx(5.30)
+
+
+def test_exchange_rate_reset_cache_clear_db_removes_persisted_row(client, fake_naver, monkeypatch):
+    monkeypatch.setattr(exchange_rate, "_now_ts", lambda: 1000.0)
+    client.get("/api/exchange-rate/vnd-krw")
+    assert len(fake_naver["calls"]) == 1
+
+    exchange_rate.reset_cache(clear_db=True)
+    fake_naver["calls"].clear()
+    again = client.get("/api/exchange-rate/vnd-krw").json()
+    assert again["cached"] is False
+    assert len(fake_naver["calls"]) == 1  # DB 행이 지워졌으니 새로 조회한다
+
+
+def test_warm_cache_async_prefetches_when_empty(client, fake_naver, monkeypatch):
+    monkeypatch.setattr(exchange_rate, "_now_ts", lambda: 1000.0)
+    assert exchange_rate.warm_cache_async() is True
+    assert exchange_rate.wait_for_background_refresh(2.0) is True
+    assert len(fake_naver["calls"]) == 1
+
+    # 프리워밍이 채운 캐시로 첫 요청이 네트워크 없이 즉시 응답한다.
+    data = client.get("/api/exchange-rate/vnd-krw", params={"vnd": 100000}).json()
+    assert data["cached"] is True
+    assert data["stale"] is False
+    assert data["rate_100vnd_krw"] == pytest.approx(5.15)
+    assert len(fake_naver["calls"]) == 1
+
+
+def test_warm_cache_async_swallows_network_errors(client, fake_naver, monkeypatch):
+    """네이버가 죽어 있어도 warm_cache_async 는 예외 없이 끝난다."""
+    fake_naver["fail"] = True
+    assert exchange_rate.warm_cache_async() is True
+    assert exchange_rate.wait_for_background_refresh(2.0) is True
+    assert exchange_rate._CACHE.get("data") is None
+    # 캐시가 없고 네이버도 실패하면 기존 계약대로 503 (가짜 환율 없음)
+    resp = client.get("/api/exchange-rate/vnd-krw")
+    assert resp.status_code == 503
+    assert resp.json()["code"] == "exchange_rate_unavailable"
+
+
+def test_warm_cache_async_is_noop_when_cache_is_fresh(client, fake_naver, monkeypatch):
+    monkeypatch.setattr(exchange_rate, "_now_ts", lambda: 1000.0)
+    client.get("/api/exchange-rate/vnd-krw")
+    assert len(fake_naver["calls"]) == 1
+    assert exchange_rate.warm_cache_async() is True
+    exchange_rate.wait_for_background_refresh(2.0)
+    assert len(fake_naver["calls"]) == 1
+
+
+# ---------------------------------------------------------------------------
+# 5. /chat 화면 — 한국계좌 입금(원화 계산) 버튼 + 네이버 환율 API 호출
 # ---------------------------------------------------------------------------
 
 def test_chat_html_has_korean_account_krw_button_and_api_call(client):
@@ -324,3 +453,27 @@ def test_chat_html_has_korean_account_krw_button_and_api_call(client):
     assert "/shinhan-qr.jpg" in html
     assert "700-027-731495" in html and "Ryu yeon wook" in html
     assert 'id="orderSubmit"' in html and "주문 접수하기" in html
+    # 클라이언트 타임아웃 — 환율 조회가 오래 걸려도 무한 로딩에 머물지 않는다 (AbortController 7초)
+    assert "AbortController" in html
+    assert "const KRW_CALC_TIMEOUT_MS = 7000;" in html
+    assert "controller.abort()" in html
+    assert "{ signal: controller.signal }" in html
+    assert "환율 조회가 지연되고 있어요. 잠시 후 다시 시도해 주세요." in html
+    assert 'err.name === "AbortError"' in html
+    assert "🔄 다시 시도" in html
+
+
+def _inline_scripts(html: str) -> list[str]:
+    import re
+
+    return [m.group(1) for m in re.finditer(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", html, re.S)]
+
+
+def test_chat_inline_js_parses_with_esprima(client):
+    esprima = pytest.importorskip("esprima")
+    html = client.get("/chat").text
+    scripts = _inline_scripts(html)
+    assert scripts
+    for src in scripts:
+        if src.strip():
+            esprima.parseScript(src)

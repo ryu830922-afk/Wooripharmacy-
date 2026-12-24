@@ -22,6 +22,8 @@ import json
 import logging
 import os
 import re
+import sys
+import threading
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -5546,8 +5548,98 @@ class BearerAuthMiddleware:
         await self.app(scope, receive, send)
 
 
+# ---------------------------------------------------------------------------
+# 서버 시작 프리워밍 — 환율 · 배달K 메뉴/매장 캐시를 백그라운드에서 미리 데운다
+# ---------------------------------------------------------------------------
+
+def _startup_warmup_enabled() -> bool:
+    """STARTUP_WARMUP 환경변수로 시작 프리워밍을 켜고 끈다.
+
+    - 기본값: 운영(uvicorn)에서는 켜짐, pytest 로 import 된 경우에는 꺼짐(실제 외부 네트워크 금지).
+    - "1" 이면 pytest 중에도 강제로 켜고, "0" 이면 항상 끈다.
+    """
+    raw = (os.getenv("STARTUP_WARMUP") or "").strip().lower()
+    if raw in ("0", "false", "no", "off"):
+        return False
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    return "pytest" not in sys.modules and "PYTEST_CURRENT_TEST" not in os.environ
+
+
+def _deliveryk_prewarm_worker() -> None:
+    """배달K 매장 정보·카테고리·전체 메뉴 스냅샷·메뉴 설명 인덱스를 미리 받아 캐시를 채운다.
+
+    각 단계는 따로 try/except — 하나가 실패해도 나머지 프리워밍은 계속한다.
+    """
+    for name, call in (
+        ("get_shop_info", lambda: client.get_shop_info()),
+        ("get_categories", lambda: client.get_categories()),
+        (
+            "get_all_products",
+            lambda: client.get_all_products() if callable(getattr(client, "get_all_products", None)) else None,
+        ),
+    ):
+        try:
+            call()
+        except Exception as exc:  # noqa: BLE001 - 프리워밍 실패는 첫 요청에서 다시 시도된다
+            log.warning("배달K 프리워밍(%s) 실패: %s", name, exc)
+    try:
+        medicine_lookup.warm_menu_description_index(client, background=False)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("배달K 메뉴 설명 인덱스 프리워밍 실패: %s", exc)
+
+
+def warm_startup_caches(*, block: bool = False) -> bool:
+    """서버 시작 직후 환율·배달K 메뉴 캐시를 미리 데운다 (데몬 스레드 · 실패해도 조용히 로그만).
+
+    - exchange_rate.warm_cache_async(): 환율 캐시가 없거나 만료됐을 때 백그라운드로 미리 조회
+    - 배달K get_shop_info/get_categories/get_all_products + 메뉴 설명 인덱스 프리워밍
+    - block=True 는 단위 테스트에서 워커 완료를 기다릴 때만 쓴다.
+    """
+    if not _startup_warmup_enabled():
+        return False
+    try:
+        exchange_rate.warm_cache_async()
+    except Exception as exc:  # noqa: BLE001 - 환율 워밍 실패가 서버 시작을 막지 않는다
+        log.warning("환율 캐시 프리워밍 시작 실패(무시): %s", exc)
+    thread = threading.Thread(
+        target=_deliveryk_prewarm_worker,
+        name="woori-deliveryk-prewarm",
+        daemon=True,
+    )
+    thread.start()
+    if block:
+        thread.join(timeout=15.0)
+    return True
+
+
+class StartupWarmupMiddleware:
+    """ASGI lifespan 시작(lifespan.startup) 시 warm_startup_caches() 를 한 번만 호출한다."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+        self._warmed = False
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope.get("type") != "lifespan":
+            await self.app(scope, receive, send)
+            return
+
+        async def _receive():
+            message = await receive()
+            if message.get("type") == "lifespan.startup" and not self._warmed:
+                self._warmed = True
+                try:
+                    warm_startup_caches()
+                except Exception as exc:  # noqa: BLE001 - 프리워밍 때문에 서버 시작이 막히면 안 된다
+                    log.warning("시작 프리워밍 시작 실패(무시): %s", exc)
+            return message
+
+        await self.app(scope, _receive, send)
+
+
 _base_app = mcp.streamable_http_app()
-app = BearerAuthMiddleware(_base_app, AUTH_TOKEN)
+app = BearerAuthMiddleware(StartupWarmupMiddleware(_base_app), AUTH_TOKEN)
 
 
 if __name__ == "__main__":

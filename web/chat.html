@@ -1894,6 +1894,8 @@
   // 장바구니 품목·수량·배달비가 바뀌면 표시 중인 금액을 자동으로 다시 계산한다.
   let krwCalc = { active: false, seq: 0, lastVnd: null, lastRounded: null, timer: null, status: "idle" };
   const KRW_CALC_RATE_PATH = "/api/exchange-rate/vnd-krw";
+  const KRW_CALC_TIMEOUT_MS = 7000;  // 환율 조회가 이 시간을 넘기면 멈추지 않고 지연 안내 + 다시 시도 버튼을 띄운다
+  const KRW_CALC_TIMEOUT_MESSAGE = "환율 조회가 지연되고 있어요. 잠시 후 다시 시도해 주세요.";
   const KRW_ACCOUNT_NUMBER = "574401-01-310736";
 
   // ---- toast ----
@@ -5271,9 +5273,13 @@
     krwCalc.status = "loading";
     krwCalc.lastVnd = totalVnd;
     renderKrwCalcLoading();
-    fetch(KRW_CALC_RATE_PATH + "?vnd=" + encodeURIComponent(String(totalVnd)))
+    const controller = (typeof AbortController !== "undefined") ? new AbortController() : null;
+    const timeoutId = controller ? setTimeout(() => controller.abort(), KRW_CALC_TIMEOUT_MS) : null;
+    const fetchOptions = controller ? { signal: controller.signal } : undefined;
+    fetch(KRW_CALC_RATE_PATH + "?vnd=" + encodeURIComponent(String(totalVnd)), fetchOptions)
       .then((resp) => resp.json().catch(() => null).then((data) => ({ resp: resp, data: data })))
       .then((out) => {
+        if (timeoutId) clearTimeout(timeoutId);
         if (seq !== krwCalc.seq || !krwCalc.active) return;
         const data = out.data;
         if (out.resp.ok && data && data.ok && data.rounded_krw !== null && data.rounded_krw !== undefined) {
@@ -5285,10 +5291,15 @@
           renderKrwCalcError((data && data.error) ? data.error : "지금 네이버 환율을 불러오지 못했어요. 잠시 후 다시 눌러 주세요.");
         }
       })
-      .catch(() => {
+      .catch((err) => {
+        if (timeoutId) clearTimeout(timeoutId);
         if (seq !== krwCalc.seq || !krwCalc.active) return;
         krwCalc.status = "error";
-        renderKrwCalcError("지금 네이버 환율을 불러오지 못했어요. 잠시 후 다시 눌러 주세요.");
+        if (err && err.name === "AbortError") {
+          renderKrwCalcError(KRW_CALC_TIMEOUT_MESSAGE);
+        } else {
+          renderKrwCalcError("지금 네이버 환율을 불러오지 못했어요. 잠시 후 다시 눌러 주세요.");
+        }
       });
   }
   function scheduleKrwCalcRefresh(delayMs) {
