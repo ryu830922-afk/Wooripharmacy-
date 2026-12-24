@@ -22,7 +22,7 @@ import orders as orders_mod
 VN_TZ = orders_mod.VN_TZ
 
 CONFIRMED_MSG = "✅ 주문 장소가 맞습니다. (기사님께 사진 장소에서 기다려 달라고 안내했습니다.)"
-WRONG_MSG = "⚠️ 주문 장소가 아니라고 알려 주셨습니다. (기사님께 주소를 다시 확인해 달라고 안내했습니다.)"
+WRONG_MSG = "잠시만요 기사한테 확인해보겠습니다. (기사님께 주소를 다시 확인해 달라고 안내했습니다.)"
 
 
 def order_payload(**overrides):

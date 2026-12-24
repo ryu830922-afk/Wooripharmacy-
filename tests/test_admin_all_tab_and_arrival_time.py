@@ -319,10 +319,23 @@ def test_chat_popup_and_inline_card_show_ack_pending_and_done_states(client):
     assert "syncStatusPopupAckState();" in show
     render = html[html.index("function renderTracker() {"):html.index("function updateOrderStatusBar(order) {")]
     assert "syncStatusPopupAckState();" in render
-    # 팝업 [주문장소가 맞습니다/주문 장소가 아니에요] — 성공하면 팝업을 닫지 않고 선택 상태를 표시
+    # 팝업 [주문장소가 맞습니다] → 성공하면 팝업 자동 닫기 · [주문 장소가 아니에요] → '잠시만요 기사한테 확인해보겠습니다' 안내
     ack = html[html.index("async function confirmArrivalAckFromPopup() {"):html.index("// 🔔 '소리·알림 켜기' 버튼")]
     assert "if (sentAck || alreadySame) {" in ack
     assert "syncStatusPopupAckState();" in ack
+    assert 'if (pick === "wrong") {' in ack
+    assert "showArrivalWrongNoticeInPopup();" in ack
+    assert "closeStatusPopup();" in ack
+    # 📍 '주문 장소가 아니에요' — 팝업 본문을 정확한 문구로 바꾸고 [확인] 버튼만 남긴다
+    assert 'const ARRIVAL_WRONG_NOTICE_TEXT = "잠시만요 기사한테 확인해보겠습니다";' in html
+    assert "function showArrivalWrongNoticeInPopup() {" in html
+    notice_start = html.index("function showArrivalWrongNoticeInPopup() {")
+    notice = html[notice_start:html.index("// 🎉 배달 완료", notice_start)]
+    assert 'desc.textContent = ARRIVAL_WRONG_NOTICE_TEXT;' in notice
+    assert 'desc.classList.add("wrong-notice");' in notice
+    assert 'ackRow.classList.add("hidden");' in notice
+    assert 'closeBtn.textContent = "확인";' in notice
+    assert 'closeBtn.classList.add("confirm");' in notice
     # 인라인 카드 — 확인 전/완료 토글
     arrival_fn = html[html.index("function updateTrackerArrival(order) {"):html.index("// ---- 🔒 사장님 전용 상태 버튼")]
     assert 'if (pendingBadge) pendingBadge.classList.toggle("hidden", ackInfo.acked);' in arrival_fn

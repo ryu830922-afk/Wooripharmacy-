@@ -109,7 +109,7 @@ def test_chat_status_popup_has_arrival_photo_element_and_css(client):
     photo_modal_css = html[html.index(".photo-modal {"):html.index(".photo-modal img")]
     assert "z-index: 110;" in photo_modal_css
     # 도착 팝업 본문 바로 아래(버튼 위)에 사진이 들어간다
-    popup = _block(html, '<div id="statusPopupModal"', "<!-- 🎉 배달 완료 3초 뒤 감사 종료 화면")
+    popup = _block(html, '<div id="statusPopupModal"', "<!-- 🎉 배달 완료 1초 뒤 감사 종료 화면")
     assert popup.index('id="statusPopupDesc"') < popup.index('id="statusPopupPhoto"') < popup.index('id="statusPopupAck"')
 
 
@@ -129,7 +129,7 @@ def test_chat_sync_status_popup_photo_shows_photo_for_arrival_popups(client):
     render = _block(html, "function renderTracker() {", "// 채팅창 위 얇은 고정 상태 바")
     assert "syncStatusPopupPhoto();" in render
     # 닫을 때는 사진을 숨긴다
-    close = _block(html, "function closeStatusPopup() {", "// 🎉 배달 완료 3초 뒤 감사 종료 화면")
+    close = _block(html, "function closeStatusPopup() {", "// 🎉 배달 완료 1초 뒤 감사 종료 화면")
     assert "syncStatusPopupPhoto();" in close
 
 

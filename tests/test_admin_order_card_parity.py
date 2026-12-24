@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""/admin 주문 카드 — 손님 /chat 인라인 카드와 동일한 4단계 진행 타임라인 + 🔒 사장님 전용 4버튼 상태 바.
+"""/admin 주문 카드 — 손님 /chat 인라인 카드와 동일한 5단계 진행 타임라인 + 🔒 사장님 전용 4버튼 상태 바.
 
-- 4단계 타임라인: 접수 대기 → 준비 중 → 배달 출발 → 배달 완료 (각 단계 시각 표시)
+- 5단계 타임라인: 접수 대기 → 준비 중 → 배달 출발 → 배달 도착 → 배달 완료 (각 단계 시각 표시)
 - 4개 상태 버튼: 준비 중 · 배달 출발(deliverEtaModal) · 배달 도착(mark-arrived) · 배달 완료
 - /chat 🔒 사장님 전용 4버튼과 완전히 동일한 활성/비활성·현재 단계 강조 규칙
 - 기존 /admin 전용 기능(기사 오토바이 번호 클릭·기사 위치링크·그랩 추적 링크·도착 알림·손님 채팅·
@@ -15,28 +15,39 @@ def _admin_html(client):
     return client.get("/admin").text
 
 
-def test_admin_html_has_four_step_timeline_with_times(client):
+def test_admin_html_has_five_step_timeline_with_times(client):
     html = _admin_html(client)
-    assert 'const STEP_FLOW = ["pending", "preparing", "delivering", "completed"];' in html
+    assert 'const STEP_FLOW = ["pending", "preparing", "delivering", "arrived", "completed"];' in html
     assert 'const PICKUP_STEP_FLOW = ["pending", "preparing", "ready_for_pickup", "completed"];' in html
+    assert 'arrived: "배달 도착"' in html
     assert "function buildOrderSteps(order)" in html
     # 카드(buildOrderCard)에 타임라인이 붙는다
     assert "card.appendChild(buildOrderSteps(order));" in html
     steps = html[html.index("function buildOrderSteps(order)"):html.index("function buildAdminStatusBar(order)")]
-    # 4단계: 현재 단계까지 done·current 강조, 지난 단계는 ✓
+    # 5단계: 현재 단계까지 done·current 강조, 지난 단계는 ✓
     assert 'const step = el("div", "step" + (idx <= currentIndex ? " done" : "") + (idx === currentIndex ? " current" : ""));' in steps
     assert 'step.appendChild(el("div", "sdot", idx <= currentIndex ? "✓" : ""));' in steps
     assert "txt.appendChild(el(\"div\", \"slabel\", orderStatusLabel(order, code)));" in steps
-    # 각 단계 시각 표시 — history 의 해당 상태 시각(YYYY-MM-DD HH:MM)
-    assert 'if (times[code]) txt.appendChild(el("div", "stime", String(times[code]).replace("T", " ").slice(0, 16)));' in steps
+    # 각 단계 시각 표시 — 단계 시각은 'MM-DD HH:MM' 으로 줄여 5단계가 모바일에서도 한 줄에 들어가게
+    assert 'const rawTime = code === "arrived" ? arrivedRaw : times[code];' in steps
+    assert 'if (rawTime) txt.appendChild(el("div", "stime", shortTime(rawTime)));' in steps
+    # 🛵 배달 도착 시각 — driver_arrived_at 우선, 없으면 history 의 '배달기사 도착' 이벤트 시각
+    assert 'const arrivedRaw = String((order && order.driver_arrived_at) || "").trim() || arrivedEventAt;' in steps
+    assert 'if (!arrivedEventAt && String(h.label || "").indexOf("배달기사 도착") >= 0) arrivedEventAt = h.at;' in steps
+    # 🛵 배달 출발 상태에서 도착 기록이 있으면 '배달 도착' 단계를 현재 단계로 강조
+    assert 'let currentIndex = stepFlow.indexOf(status);' in steps
+    assert 'if (!isPickup && status === "delivering" && arrivedRaw) currentIndex = stepFlow.indexOf("arrived");' in steps
     # 취소된 주문은 /chat 과 같이 취소 단계 하나만 (사유·시각 포함)
     assert 'const step = el("div", "step cancelled");' in steps
     assert 'txt.appendChild(el("div", "slabel", "취소" + (cancelReason ? " · " + cancelReason : "")));' in steps
-    # 타임라인 CSS (가로 4단계 · 점·선·현재 단계 강조)
+    # 타임라인 CSS (가로 5단계 · 점·선·현재 단계 강조 + 좁은 화면 반응형)
     assert ".order-steps { display: flex; flex-direction: row; justify-content: space-between;" in html
     assert ".order-steps .step.done .sdot { background: var(--teal); border-color: var(--teal); }" in html
     assert ".order-steps .step.current .sdot { box-shadow: 0 0 0 4px rgba(15,118,110,.18); }" in html
-    assert ".order-steps .step .stime { font-size: 10px; color: var(--muted); }" in html
+    assert ".order-steps .step .stime { font-size: 10px; line-height: 1.2; color: var(--muted); white-space: nowrap;" in html
+    assert "@media (max-width: 430px) {" in html
+    assert ".order-steps .step .slabel { font-size: 10px; letter-spacing: -.3px; }" in html
+    assert ".order-steps .step .stime { font-size: 9px; letter-spacing: -.3px; }" in html
 
 
 def test_admin_html_has_admin_status_bar_with_four_buttons_like_chat(client):

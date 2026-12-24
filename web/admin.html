@@ -427,21 +427,27 @@
   .delivering-plate-title { font-size: 12.5px; font-weight: 800; color: var(--teal-dark); }
   .delivering-plate-chips { margin: 0; }
   .delivering-plate-empty { font-size: 12px; font-weight: 700; color: var(--muted); }
-  /* 📊 주문 진행 4단계 타임라인 — /chat 인라인 카드와 동일 (접수 대기 → 준비 중 → 배달 출발 → 배달 완료) */
+  /* 📊 주문 진행 5단계 타임라인 — /chat 인라인 카드와 동일 (접수 대기 → 준비 중 → 배달 출발 → 배달 도착 → 배달 완료) */
   .order-steps { display: flex; flex-direction: row; justify-content: space-between; gap: 4px; margin: 10px 0 2px; }
   .order-steps .step { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 3px; position: relative; text-align: center; }
   .order-steps .step::before { content: ""; position: absolute; left: auto; right: 50%; top: 9px; width: 100%; height: 2px; background: var(--line); }
   .order-steps .step:last-child::before { display: block; }
   .order-steps .step:first-child::before { display: none; }
   .order-steps .step .sdot { width: 20px; height: 20px; border-radius: 50%; border: 2px solid #cbd5e1; background: #fff; flex: 0 0 auto; display: flex; align-items: center; justify-content: center; font-size: 11px; color: #fff; z-index: 1; }
-  .order-steps .step .slabel { font-size: 11px; line-height: 1.25; word-break: keep-all; color: var(--muted); font-weight: 600; }
-  .order-steps .step .stime { font-size: 10px; color: var(--muted); }
+  .order-steps .step .slabel { font-size: 11px; line-height: 1.25; white-space: nowrap; word-break: keep-all; color: var(--muted); font-weight: 600; }
+  .order-steps .step .stime { font-size: 10px; line-height: 1.2; color: var(--muted); white-space: nowrap; letter-spacing: -.2px; font-variant-numeric: tabular-nums; }
   .order-steps .step.done .sdot { background: var(--teal); border-color: var(--teal); }
   .order-steps .step.done::before { background: var(--teal); }
   .order-steps .step.done .slabel { color: var(--text); }
   .order-steps .step.current .sdot { box-shadow: 0 0 0 4px rgba(15,118,110,.18); }
   .order-steps .step.current .slabel { color: var(--teal-dark); font-weight: 800; }
   .order-steps .step.cancelled .sdot { background: var(--red); border-color: var(--red); }
+  /* 📱 좁은 휴대폰 화면(360~412px) — 5단계 라벨·시각(MM-DD HH:MM)이 카드 밖으로 넘치거나 겹치지 않게 */
+  @media (max-width: 430px) {
+    .order-steps { gap: 2px; }
+    .order-steps .step .slabel { font-size: 10px; letter-spacing: -.3px; }
+    .order-steps .step .stime { font-size: 9px; letter-spacing: -.3px; }
+  }
   /* 🔒 사장님 전용 주문 상태 버튼 4개 — /chat 인라인 카드와 완전히 동일한 규칙·스타일 */
   .tr-admin-controls { margin-top: 10px; padding: 9px 10px 10px; border-radius: 12px; border: 1.5px dashed #d97706; background: #fffbeb; display: flex; flex-direction: column; gap: 7px; }
   .tr-admin-label { font-size: 11.5px; font-weight: 800; color: #92400e; letter-spacing: .2px; }
@@ -898,7 +904,7 @@
   "use strict";
 
   const STATUS_LABELS = {
-    pending: "접수 대기", preparing: "준비 중", delivering: "배달 출발",
+    pending: "접수 대기", preparing: "준비 중", delivering: "배달 출발", arrived: "배달 도착",
     ready_for_pickup: "📦 포장 완료 (픽업 대기)", completed: "배달 완료", cancelled: "취소"
   };
   const ACTIONS = {
@@ -936,8 +942,8 @@
   };
   // 🚫 주문 취소 사유 — 사장님 [주문 취소] 모달에서 둘 중 하나를 고른다.
   const CANCEL_REASONS = ["무응답", "재고소진"];
-  // 📊 주문 진행 4단계 타임라인 / 🔒 사장님 전용 4버튼 — /chat 인라인 카드와 완전히 동일
-  const STEP_FLOW = ["pending", "preparing", "delivering", "completed"];
+  // 📊 주문 진행 5단계 타임라인 / 🔒 사장님 전용 4버튼 — /chat 인라인 카드와 완전히 동일
+  const STEP_FLOW = ["pending", "preparing", "delivering", "arrived", "completed"];
   const PICKUP_STEP_FLOW = ["pending", "preparing", "ready_for_pickup", "completed"];
   const ADMIN_STATUS_LABELS = { preparing: "준비 중", delivering: "배달 출발", completed: "배달 완료", "mark-arrived": "배달 도착" };
   // 🗂️ [전체] 탭 — 현재 진행 중인 주문(접수 대기·준비 중·배달 출발·포장 완료)만 보여 준다.
@@ -3214,7 +3220,7 @@
       card.appendChild(visitBox);
     }
 
-    // 📊 손님 /chat 인라인 카드와 동일한 4단계 진행 타임라인 + 🔒 사장님 전용 4버튼 상태 바
+    // 📊 손님 /chat 인라인 카드와 동일한 5단계 진행 타임라인 + 🔒 사장님 전용 4버튼 상태 바
     card.appendChild(buildOrderSteps(order));
     card.appendChild(buildAdminStatusBar(order));
 
@@ -3765,32 +3771,42 @@
     }
   }
 
-  // ---- 📊 주문 진행 4단계 타임라인 — /chat 인라인 카드와 동일 ----
+  // ---- 📊 주문 진행 5단계 타임라인 — /chat 인라인 카드와 동일 (접수 대기 → 준비 중 → 배달 출발 → 배달 도착 → 배달 완료) ----
   function buildOrderSteps(order) {
     const status = String((order && order.status) || "pending");
     const isPickup = order && order.order_type === "pickup";
     const cancelReason = String((order && order.cancel_reason) || "").trim();
     const times = {};
-    (order.history || []).forEach((h) => { if (h && h.status && !times[h.status]) times[h.status] = h.at; });
+    let arrivedEventAt = "";
+    (order.history || []).forEach((h) => {
+      if (!h || !h.status) return;
+      if (!times[h.status]) times[h.status] = h.at;
+      // 🛵 '배달기사 도착' 이벤트는 status 가 delivering 그대로라 label 로 찾아 도착 시각으로 쓴다
+      if (!arrivedEventAt && String(h.label || "").indexOf("배달기사 도착") >= 0) arrivedEventAt = h.at;
+    });
+    const arrivedRaw = String((order && order.driver_arrived_at) || "").trim() || arrivedEventAt;
     const box = el("div", "steps order-steps");
     if (status === "cancelled") {
       const step = el("div", "step cancelled");
       step.appendChild(el("div", "sdot", "✕"));
       const txt = el("div");
       txt.appendChild(el("div", "slabel", "취소" + (cancelReason ? " · " + cancelReason : "")));
-      if (times.cancelled) txt.appendChild(el("div", "stime", String(times.cancelled).replace("T", " ").slice(0, 16)));
+      if (times.cancelled) txt.appendChild(el("div", "stime", shortTime(times.cancelled)));
       step.appendChild(txt);
       box.appendChild(step);
       return box;
     }
     const stepFlow = isPickup ? PICKUP_STEP_FLOW : STEP_FLOW;
-    const currentIndex = stepFlow.indexOf(status);
+    let currentIndex = stepFlow.indexOf(status);
+    // 🛵 배달 출발 상태라도 기사 도착(driver_arrived_at)이 기록되면 '배달 도착'을 현재 단계로 강조한다
+    if (!isPickup && status === "delivering" && arrivedRaw) currentIndex = stepFlow.indexOf("arrived");
     stepFlow.forEach((code, idx) => {
       const step = el("div", "step" + (idx <= currentIndex ? " done" : "") + (idx === currentIndex ? " current" : ""));
       step.appendChild(el("div", "sdot", idx <= currentIndex ? "✓" : ""));
       const txt = el("div");
       txt.appendChild(el("div", "slabel", orderStatusLabel(order, code)));
-      if (times[code]) txt.appendChild(el("div", "stime", String(times[code]).replace("T", " ").slice(0, 16)));
+      const rawTime = code === "arrived" ? arrivedRaw : times[code];
+      if (rawTime) txt.appendChild(el("div", "stime", shortTime(rawTime)));
       step.appendChild(txt);
       box.appendChild(step);
     });

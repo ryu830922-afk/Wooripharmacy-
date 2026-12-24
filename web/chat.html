@@ -637,7 +637,7 @@
   .inline-tracker-card .order-id { font-size: 12.5px; color: var(--muted); margin: 0; white-space: nowrap; }
   .inline-tracker-card .order-id b { color: var(--teal-dark); font-size: 14px; letter-spacing: .3px; }
   .inline-tracker-card .status-current, .inline-tracker-card .status-cancelled { margin-top: 6px; padding: 8px 11px; font-size: 13.5px; }
-  /* 단계별 진행 타임라인 — 인라인 카드에서는 가로 4단계 진행 바로 표시 */
+  /* 단계별 진행 타임라인 — 인라인 카드에서는 가로 5단계(접수 대기 → 준비 중 → 배달 출발 → 배달 도착 → 배달 완료) 진행 바로 표시 */
   .inline-tracker-card .steps { flex-direction: row; justify-content: space-between; gap: 4px; margin: 10px 0 2px; }
   .inline-tracker-card .step {
     flex: 1 1 0; min-width: 0; flex-direction: column; align-items: center; gap: 3px;
@@ -646,8 +646,14 @@
   .inline-tracker-card .step::before { left: auto; right: 50%; top: 9px; bottom: auto; width: 100%; height: 2px; }
   .inline-tracker-card .step:last-child::before { display: block; }
   .inline-tracker-card .step:first-child::before { display: none; }
-  .inline-tracker-card .step .slabel { font-size: 11px; line-height: 1.25; word-break: keep-all; }
-  .inline-tracker-card .step .stime { font-size: 10px; }
+  .inline-tracker-card .step .slabel { font-size: 11px; line-height: 1.25; white-space: nowrap; word-break: keep-all; }
+  .inline-tracker-card .step .stime { font-size: 10px; line-height: 1.2; white-space: nowrap; letter-spacing: -.2px; font-variant-numeric: tabular-nums; }
+  /* 📱 좁은 휴대폰 화면(360~412px) — 5단계 라벨·시각(MM-DD HH:MM)이 카드 밖으로 넘치거나 겹치지 않게 */
+  @media (max-width: 430px) {
+    .inline-tracker-card .steps { gap: 2px; }
+    .inline-tracker-card .step .slabel { font-size: 10px; letter-spacing: -.3px; }
+    .inline-tracker-card .step .stime { font-size: 9px; letter-spacing: -.3px; }
+  }
   .inline-tracker-card .tracker-summary { margin-top: 10px; padding-top: 8px; font-size: 12.5px; }
   .inline-tracker-card .tracker-summary .titem { margin: 3px 0 5px; }
   .inline-tracker-card .tracker-meta { margin-top: 6px; }
@@ -957,11 +963,21 @@
   .arrival-popup-ack.selected { box-shadow: 0 0 0 3px rgba(15,23,42,.3); }
   .arrival-popup-ack-row.has-choice .arrival-popup-ack:not(.selected) { opacity: .55; }
   .arrival-popup-state.wrong { border-color: #fca5a5; background: #fee2e2; color: #991b1b; }
+  /* 📍 '주문 장소가 아니에요' 선택 — 팝업 본문을 '잠시만요 기사한테 확인해보겠습니다'로 크게 보여 준다 */
+  .arrival-popup-desc.wrong-notice {
+    font-size: 20px; font-weight: 900; color: #b91c1c; line-height: 1.4;
+    background: #fef2f2; border: 1.5px solid #fca5a5; border-radius: 14px; padding: 16px 12px;
+  }
   .arrival-popup-close {
     margin-top: 8px; width: 100%; border: none; background: transparent; color: #64748b;
     font-size: 12.5px; font-weight: 700; padding: 7px;
   }
-  /* 🎉 배달 완료 3초 뒤 감사 종료 화면 — 채팅창 위를 깔끔하게 덮는 오버레이 (미러 모드 제외) */
+  .arrival-popup-close.confirm {
+    margin-top: 10px; border-radius: 14px; padding: 15px 12px;
+    background: #0f766e; color: #fff; font-size: 17px; font-weight: 900;
+  }
+  .arrival-popup-close.confirm:active { background: #115e59; }
+  /* 🎉 배달 완료 1초 뒤 감사 종료 화면 — 채팅창 위를 깔끔하게 덮는 오버레이 (미러 모드 제외) */
   #completedThanksModal { z-index: 100; background: linear-gradient(165deg, #0f766e 0%, #115e59 55%, #0b3d3a 100%); }
   .completed-thanks-card {
     width: min(360px, 100%); text-align: center; padding: 30px 22px 22px;
@@ -970,11 +986,11 @@
   .completed-thanks-logo { width: 84px; height: 84px; display: block; margin: 0 auto 12px; border-radius: 20px; }
   .completed-thanks-title { font-size: 22px; font-weight: 900; color: #0f766e; line-height: 1.3; margin-bottom: 8px; word-break: keep-all; }
   .completed-thanks-desc { font-size: 16px; font-weight: 800; color: #1e293b; line-height: 1.45; margin-bottom: 22px; word-break: keep-all; }
-  .completed-thanks-btn {
+  .completed-thanks-close {
     width: 100%; border: none; border-radius: 14px; padding: 16px 12px;
     background: #0f766e; color: #fff; font-size: 18px; font-weight: 900;
   }
-  .completed-thanks-btn:active { background: #115e59; }
+  .completed-thanks-close:active { background: #115e59; }
   /* 🔔 주문 접수 완료 직후 — 도착·진행 잠금화면 알림 받기 중앙 안내 팝업 */
   #orderPushPromptModal { z-index: 95; background: rgba(15,23,42,.62); }
   .order-push-prompt-card {
@@ -1527,13 +1543,13 @@
   </div>
 </div>
 
-<!-- 🎉 배달 완료 3초 뒤 감사 종료 화면 — 완료 팝업이 뜨고 3초 뒤 자동으로 전환된다 (미러 모드에서는 자동 전환하지 않는다) -->
+<!-- 🎉 배달 완료 1초 뒤 감사 종료 화면 — 완료 팝업이 뜨고 1초 뒤 자동으로 전환된다 (미러 모드에서는 자동 전환하지 않는다) -->
 <div id="completedThanksModal" class="modal completed-thanks hidden" role="dialog" aria-modal="true" aria-labelledby="completedThanksTitle" aria-describedby="completedThanksDesc">
   <div class="modal-card completed-thanks-card">
     <img class="completed-thanks-logo" src="/icon-192.png?v=2" alt="우리약국 로고" width="84" height="84">
     <div id="completedThanksTitle" class="completed-thanks-title">🎉 배달이 완료되었습니다!</div>
     <div id="completedThanksDesc" class="completed-thanks-desc">우리약국을 이용해주셔서 감사합니다</div>
-    <button id="completedThanksNewOrder" class="completed-thanks-btn" type="button">새 주문하기</button>
+    <button id="completedThanksClose" class="completed-thanks-close" type="button">닫기</button>
   </div>
 </div>
 
@@ -1634,11 +1650,16 @@
     pending: "접수 대기",
     preparing: "준비 중",
     delivering: "배달 출발",
+    arrived: "배달 도착",
     ready_for_pickup: "📦 포장 완료 (픽업 대기)",
     completed: "배달 완료",
     cancelled: "취소"
   };
-  const STEP_FLOW = ["pending", "preparing", "delivering", "completed"];
+  const STEP_FLOW = ["pending", "preparing", "delivering", "arrived", "completed"];
+  // 📊 타임라인 단계별 시각 — 좁은 휴대폰 화면에서도 5단계가 한 줄에 들어가도록 'MM-DD HH:MM' 으로 줄여 표시
+  function orderStepTimeText(raw) {
+    return String(raw || "").replace("T", " ").slice(5, 16);
+  }
   const PICKUP_STEP_FLOW = ["pending", "preparing", "ready_for_pickup", "completed"];
   const PICKUP_COMPLETED_LABEL = "수령 완료";
   const VISIT_OPEN_TIME = "08:00";
@@ -1756,7 +1777,7 @@
   const RESET_SESSION_FLAG_KEY = "woori_reset_session_on_load";
   const COMPLETION_THANKS_TEXT = "우리약국을 이용해주셔서 감사합니다";
   // 🎉 배달 완료('🎉 배달이 완료되었습니다!') 표시 후 감사 종료 화면으로 전환하기까지의 시간(ms)
-  const COMPLETED_THANKS_DELAY_MS = 3000;
+  const COMPLETED_THANKS_DELAY_MS = 1000;
   const STAFF_TAKEOVER_TEXT = "👨‍⚕️ 현재 약국 직원과 직접 상담 중입니다 — 메시지를 보내면 직원분이 확인 후 답변드립니다.";
   const STAFF_MESSAGE_LABEL = "👨‍⚕️ 약국 직원";
   const STAFF_HISTORY_PREFIX = "👨‍⚕️ 약국 직원: ";
@@ -2203,9 +2224,9 @@
   // 🧹 이전 주문(완료·취소)의 채팅·트래커·예약·장바구니 잔재를 브라우저 화면에서만 정리하고 새 세션으로 시작한다 (서버 DB 는 그대로 보관).
   function resetToFreshSession(opts) {
     if (mirror.active) return;   // 👁 미러 모드에서는 세션 회전·localStorage 정리를 하지 않는다
-    clearCompletedScreenTimer();
-    hideCompletedThanksScreen();
     const options = opts || {};
+    clearCompletedScreenTimer();
+    if (!options.keepThanksScreen) hideCompletedThanksScreen();
     if (tracker.timer) clearInterval(tracker.timer);
     tracker.timer = null;
     stopTrackerAddTimer();
@@ -6217,7 +6238,9 @@
   }
   // 🔔 주문 진행 상태 팝업 — 준비 중 · 배달 출발 · 기사 도착 · 수동 도착 알림 · 5분/7분 무응답 · 10분 무응답 취소 · 배달 완료 전환 때
   //    화면 중앙에 크게 띄운다. 미러 모드(mirror.active)·첫 페이지 로드의 첫 관측(snapshot)·이미 확인 완료(customer_arrival_ack_at)된 도착 알림에는 뜨지 않는다.
-  let statusPopup = { open: false, kind: "", ackMode: false };
+  let statusPopup = { open: false, kind: "", ackMode: false, wrongNotice: false };
+  // 📍 '주문 장소가 아니에요' 선택 시 팝업·화면에 보여 주는 안내 문구
+  const ARRIVAL_WRONG_NOTICE_TEXT = "잠시만요 기사한테 확인해보겠습니다";
   const STATUS_POPUP_TEXT = {
     preparing: { title: "📦 준비중입니다.", desc: "약을 준비하고 있어요 · 잠시만 기다려 주세요", ack: "확인" },
     delivering: { title: "🛵 배달이 출발했습니다!", desc: "기사님이 곧 출발해요 · 조금만 기다려 주세요", ack: "확인" },
@@ -6269,12 +6292,16 @@
     statusPopup.open = true;
     statusPopup.kind = kind;
     statusPopup.ackMode = ackMode;
+    statusPopup.wrongNotice = false;
     const title = $("statusPopupTitle");
     const desc = $("statusPopupDesc");
     const titleText = preset.title;
     const descText = statusPopupDescFor(kind, order);
     if (title) title.textContent = titleText;
     if (desc) desc.textContent = descText;
+    if (desc) desc.classList.remove("wrong-notice");
+    const closeBtn = $("statusPopupClose");
+    if (closeBtn) { closeBtn.classList.remove("confirm"); closeBtn.textContent = "닫기"; }
     const ackBtn = $("statusPopupAck");
     const wrongBtn = $("statusPopupWrong");
     if (ackBtn) {
@@ -6291,7 +6318,7 @@
       delete wrongBtn.dataset.busy;
     }
     const ackRow = $("statusPopupAckRow");
-    if (ackRow) ackRow.classList.remove("has-choice");
+    if (ackRow) ackRow.classList.remove("has-choice", "hidden");
     modal.setAttribute("data-kind", kind);
     modal.classList.remove("hidden");
     // 👋 팝업의 도착 확인 상태 배지 — 확인 전(주황) / 확인 완료(초록)
@@ -6304,13 +6331,28 @@
   }
   function closeStatusPopup() {
     statusPopup.open = false;
+    statusPopup.wrongNotice = false;
     const modal = $("statusPopupModal");
     if (modal) modal.classList.add("hidden");
     syncStatusPopupPhoto();
     stopUrgentAlarm();   // 🔕 팝업을 닫으면(닫기 버튼·바깥 탭·Esc) 울고 있던 3초 긴급 알람도 즉시 멈춘다
   }
-  // 🎉 배달 완료 3초 뒤 감사 종료 화면 — 타이머 · 표시 · 숨김 · 새 주문하기
+  // 📍 '주문 장소가 아니에요' 선택 — 팝업 본문을 '잠시만요 기사한테 확인해보겠습니다'로 바꾸고 [확인] 버튼만 남긴다
+  function showArrivalWrongNoticeInPopup() {
+    const modal = $("statusPopupModal");
+    if (!modal || modal.classList.contains("hidden")) return false;
+    statusPopup.wrongNotice = true;
+    const desc = $("statusPopupDesc");
+    if (desc) { desc.textContent = ARRIVAL_WRONG_NOTICE_TEXT; desc.classList.add("wrong-notice"); }
+    const ackRow = $("statusPopupAckRow");
+    if (ackRow) ackRow.classList.add("hidden");
+    const closeBtn = $("statusPopupClose");
+    if (closeBtn) { closeBtn.textContent = "확인"; closeBtn.classList.add("confirm"); }
+    return true;
+  }
+  // 🎉 배달 완료 1초 뒤 감사 종료 화면 — 타이머 · 표시 · 숨김 · 닫기
   let completedScreenTimer = null;
+  let completedCloseTimer = null;
   function clearCompletedScreenTimer() {
     if (completedScreenTimer) {
       clearTimeout(completedScreenTimer);
@@ -6318,6 +6360,10 @@
     }
   }
   function hideCompletedThanksScreen() {
+    if (completedCloseTimer) {
+      clearTimeout(completedCloseTimer);
+      completedCloseTimer = null;
+    }
     const modal = $("completedThanksModal");
     if (modal) modal.classList.add("hidden");
   }
@@ -6336,15 +6382,26 @@
     if (!orderId) return;
     const modal = $("completedThanksModal");
     if (!modal) return;
-    // 완료 팝업이 떠 있으면 감사 종료 화면으로 대체한다
-    if (statusPopup.open && statusPopup.kind === "completed") closeStatusPopup();
+    // 완료 팝업이 떠 있으면 감사 종료 화면으로 대체한다 (팝업이 뒤에 남지 않게 즉시 닫기)
+    if (statusPopup.open) closeStatusPopup();
     releaseWakeLock();   // 🛡️ 화면 꺼짐 방지 즉시 해제
+    // 🧹 완료 팝업 뒤 주문창은 백그라운드에서 새 세션으로 초기화한다 (장바구니·저장된 주문 토큰·채팅 세션 정리 + 첫 인사)
+    resetToFreshSession();
     modal.dataset.orderId = String(orderId);
     modal.classList.remove("hidden");
+    // 🪟 가능하면 주문창(탭)을 스스로 닫는다 — 브라우저가 막으면 위 감사 종료 화면을 그대로 보여 준다
+    try { window.close(); } catch (_) { /* 브라우저가 탭 닫기를 막으면 감사 종료 화면을 유지 */ }
   }
-  function handleCompletedThanksNewOrder() {
+  // 🚪 감사 종료 화면 [닫기] — 주문창을 한 번 더 초기화하고 창을 닫는다. 브라우저가 막으면 150ms 뒤 감사 화면을 닫아 새 /chat 화면을 보여 준다.
+  function handleCompletedThanksClose() {
     if (mirror.active) return;
-    resetToFreshSession();   // 🧹 오버레이 닫기 + 새 세션 · 첫 인사말로 깨끗하게 복귀 (장바구니·이전 대화·주문 정리)
+    resetToFreshSession({ keepThanksScreen: true });   // 🧹 이미 초기화됐어도 안전하게 다시 정리 (멱등)
+    try { window.close(); } catch (_) { /* 브라우저가 탭 닫기를 막으면 아래에서 화면만 닫는다 */ }
+    if (completedCloseTimer) clearTimeout(completedCloseTimer);
+    completedCloseTimer = setTimeout(() => {
+      completedCloseTimer = null;
+      hideCompletedThanksScreen();
+    }, 150);
   }
   // 팝업 공통 버튼 — 도착 팝업이면 선택한 도착 위치 확인(ack-arrival) 전송 + 카드·말풍선 상태 동기화, 그 외에는 닫기만
   async function confirmStatusPopup() {
@@ -6385,9 +6442,15 @@
       renderTracker();          // 인라인 카드 상태 동기화
       syncArrivalAckButtons();  // 말풍선 2버튼도 동기화
       if (sentAck || alreadySame) {
-        // 📍 선택한 상태 — 팝업은 닫지 않고 상태 배지를 '주문장소가 맞습니다' / '주문 장소가 아니에요'로 바꿔 바로 보여 준다 (닫기는 [닫기])
+        // 📍 주문장소가 맞습니다 → 팝업 자동 닫기 · 주문 장소가 아니에요 → 팝업 본문에 '잠시만요 기사한테 확인해보겠습니다' 안내
         syncStatusPopupAckState();
-        toast(pick === "wrong" ? "⚠️ 주소를 다시 확인해 달라고 알렸어요" : "✅ 도착 확인을 알렸어요");
+        if (pick === "wrong") {
+          showArrivalWrongNoticeInPopup();
+          toast("잠시만요 기사한테 확인해보겠습니다");
+        } else {
+          closeStatusPopup();
+          toast("✅ 도착 확인을 알렸어요");
+        }
         return;
       }
       closeStatusPopup();
@@ -6867,7 +6930,13 @@
         renderTracker();
       }
       syncArrivalAckButtons();
-      toast(pick === "wrong" ? "⚠️ 주소를 다시 확인해 달라고 알렸어요" : "도착 확인이 전달되었어요!");
+      if (pick === "wrong") {
+        // 📍 팝업이 열려 있으면 같은 안내를 팝업에, 아니면 토스트로 '잠시만요 기사한테 확인해보겠습니다'를 보여 준다
+        if (!showArrivalWrongNoticeInPopup()) toast("잠시만요 기사한테 확인해보겠습니다");
+      } else {
+        if (statusPopup.open) closeStatusPopup();
+        toast("도착 확인이 전달되었어요!");
+      }
     } catch (e) {
       delete btn.dataset.busy;
       syncArrivalAckButton(btn);
@@ -6910,7 +6979,13 @@
         tracker.order = data.order;
         renderTracker();
       }
-      toast(choice === "wrong" ? "⚠️ 주소를 다시 확인해 달라고 알렸어요" : "✅ 도착 확인을 알렸어요");
+      if (choice === "wrong") {
+        // 📍 인라인 카드에서 '주문 장소가 아니에요' — 열려 있는 팝업에 같은 안내를, 아니면 토스트로 보여 준다
+        if (!showArrivalWrongNoticeInPopup()) toast("잠시만요 기사한테 확인해보겠습니다");
+      } else {
+        if (statusPopup.open) closeStatusPopup();
+        toast("✅ 도착 확인을 알렸어요");
+      }
     } catch (e) {
       toast("네트워크 연결이 원활하지 않아요. 다시 시도해 주세요.");
       resetAckBtn();
@@ -7799,7 +7874,14 @@
     }
 
     const times = {};
-    (order.history || []).forEach((h) => { if (!times[h.status]) times[h.status] = h.at; });
+    let arrivedEventAt = "";
+    (order.history || []).forEach((h) => {
+      if (!h || !h.status) return;
+      if (!times[h.status]) times[h.status] = h.at;
+      // 🛵 '배달기사 도착' 이벤트는 status 가 delivering 그대로라 label 로 찾아 도착 시각으로 쓴다
+      if (!arrivedEventAt && String(h.label || "").indexOf("배달기사 도착") >= 0) arrivedEventAt = h.at;
+    });
+    const arrivedRaw = String(order.driver_arrived_at || "").trim() || arrivedEventAt;
 
     const stepsBox = $("trSteps");
     stepsBox.innerHTML = "";
@@ -7808,18 +7890,21 @@
       step.appendChild(el("div", "sdot", "✕"));
       const txt = el("div");
       txt.appendChild(el("div", "slabel", "취소" + (cancelReason ? " · " + cancelReason : "")));
-      if (times.cancelled) txt.appendChild(el("div", "stime", String(times.cancelled).replace("T", " ").slice(0, 16)));
+      if (times.cancelled) txt.appendChild(el("div", "stime", orderStepTimeText(times.cancelled)));
       step.appendChild(txt);
       stepsBox.appendChild(step);
     } else {
       const stepFlow = isPickup ? PICKUP_STEP_FLOW : STEP_FLOW;
-      const currentIndex = stepFlow.indexOf(status);
+      let currentIndex = stepFlow.indexOf(status);
+      // 🛵 배달 출발 상태라도 기사 도착(driver_arrived_at)이 기록되면 '배달 도착'을 현재 단계로 강조한다
+      if (!isPickup && status === "delivering" && arrivedRaw) currentIndex = stepFlow.indexOf("arrived");
       stepFlow.forEach((code, idx) => {
         const step = el("div", "step" + (idx <= currentIndex ? " done" : "") + (idx === currentIndex ? " current" : ""));
         step.appendChild(el("div", "sdot", idx <= currentIndex ? "✓" : ""));
         const txt = el("div");
         txt.appendChild(el("div", "slabel", orderStatusLabel(code, order)));
-        if (times[code]) txt.appendChild(el("div", "stime", String(times[code]).replace("T", " ").slice(0, 16)));
+        const rawTime = code === "arrived" ? arrivedRaw : times[code];
+        if (rawTime) txt.appendChild(el("div", "stime", orderStepTimeText(rawTime)));
         step.appendChild(txt);
         stepsBox.appendChild(step);
       });
@@ -8477,7 +8562,7 @@
   $("statusPopupAck").addEventListener("click", confirmStatusPopup);
   $("statusPopupWrong").addEventListener("click", () => confirmStatusPopup("wrong"));
   $("statusPopupClose").addEventListener("click", closeStatusPopup);
-  $("completedThanksNewOrder").addEventListener("click", handleCompletedThanksNewOrder);
+  $("completedThanksClose").addEventListener("click", handleCompletedThanksClose);
   $("osbViewBtn").addEventListener("click", () => {
     if (isTrackerCardShown()) scrollToTrackerCard(true);
     else openMyOrder();

@@ -472,7 +472,7 @@ ARRIVAL_LOCATION_CONFIRMED = "confirmed"
 ARRIVAL_LOCATION_WRONG = "wrong"
 ARRIVAL_LOCATION_STATUSES = (ARRIVAL_LOCATION_CONFIRMED, ARRIVAL_LOCATION_WRONG)
 ARRIVAL_LOCATION_CONFIRMED_CHAT_MESSAGE = "✅ 주문 장소가 맞습니다. (기사님께 사진 장소에서 기다려 달라고 안내했습니다.)"
-ARRIVAL_LOCATION_WRONG_CHAT_MESSAGE = "⚠️ 주문 장소가 아니라고 알려 주셨습니다. (기사님께 주소를 다시 확인해 달라고 안내했습니다.)"
+ARRIVAL_LOCATION_WRONG_CHAT_MESSAGE = "잠시만요 기사한테 확인해보겠습니다. (기사님께 주소를 다시 확인해 달라고 안내했습니다.)"
 ARRIVAL_LOCATION_WRONG_EVENT_LABEL = "⚠️ 주문 장소가 아니에요 (손님 응답)"
 
 
