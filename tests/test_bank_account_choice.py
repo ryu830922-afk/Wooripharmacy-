@@ -324,7 +324,12 @@ def test_selecting_kr_opens_krw_preview_and_cash_or_reset_clears_choice(client):
 def test_post_order_vn_transfer_card_has_vietqr_and_copy_button(client):
     html = _chat_html(client)
     vn = _block(html, "function buildVietnamTransferCard(order) {", "// 🇰🇷 한국계좌(국민)")
-    assert '"🏦 베트남계좌 (신한은행) 입금 안내"' in vn
+    # 🏦 이모지는 카드 머리의 아이콘(tg-icon) 하나뿐 — 제목에는 넣지 않는다(🏦🏦 중복 방지)
+    assert '"베트남계좌 (신한은행) 입금 안내"' in vn
+    assert "🏦" not in vn   # 제목에 🏦 를 또 넣지 않는다(아이콘은 tg-icon 하나뿐)
+    base = _block(html, "function buildTransferCardBase(title, order, type) {", "function appendTransferAccountRow(card, label, value) {")
+    assert 'head.appendChild(el("span", "tg-icon", "🏦"));' in base
+    assert "🏦🏦" not in html
     assert 'src="/shinhan-qr.jpg"' in vn   # VietQR 은 장바구니가 아니라 주문 후 채팅창 카드에서만 보인다
     assert "openPhotoModal(VIETQR_IMAGE_PATH, VIETQR_IMAGE_ALT)" in vn   # 누르면 크게 보기
     assert '"SHINHAN BANK " + VN_BANK_ACCOUNT_NUMBER' in vn
@@ -338,7 +343,9 @@ def test_post_order_vn_transfer_card_has_vietqr_and_copy_button(client):
 def test_post_order_kr_transfer_card_uses_naver_rate_without_vietqr(client):
     html = _chat_html(client)
     kr = _block(html, "function buildKoreaTransferCard(order) {", "function renderKoreaTransferRateLoading() {")
-    assert '"🏦 한국계좌 (국민은행) 입금 안내"' in kr
+    # 🏦 이모지는 카드 머리의 아이콘 하나뿐 — 제목에 🏦 를 또 넣지 않는다(🏦🏦 중복 방지)
+    assert '"한국계좌 (국민은행) 입금 안내"' in kr
+    assert "🏦" not in kr
     assert "shinhan-qr" not in kr and "VIETQR" not in kr and "<img" not in kr
     assert '"국민은행 " + KRW_ACCOUNT_NUMBER' in kr
     assert '"류연욱"' in kr
@@ -376,7 +383,9 @@ def test_transfer_card_is_single_and_keyed_by_order_id_and_account_type(client):
     assert "scrollToTransferGuideCard(true);" in sync
 
     mount = _block(html, "function mountTransferGuideCard(card) {", "function scrollToTransferGuideCard(smooth) {")
-    assert "if (trackerCard && trackerCard.parentNode === list) list.insertBefore(card, trackerCard);" in mount
+    # 입금 안내 카드는 채팅 맨 끝(주문접수 안내 말풍선·포장 안내 아래)에 붙인다 — 진행 상태 카드는 안내 말풍선 바로 위
+    assert "list.appendChild(card);" in mount
+    assert "insertBefore(card, trackerCard)" not in mount
 
     # 주문 접수 직후 startTracker(order) → renderTracker → syncTransferGuideCard 로 즉시 붙고,
     # 완료/취소/404/새 세션 정리에서 카드를 정리한다

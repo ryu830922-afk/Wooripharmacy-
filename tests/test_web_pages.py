@@ -414,8 +414,8 @@ def test_chat_tracker_has_no_manual_refresh_button(client):
     assert "trRefresh" not in tracker_html
     assert "지금 확인" not in tracker_html
     assert "새 주문하기" not in tracker_html
-    # 추가 약 구매 버튼: modal-actions 안의 primary-btn 하나가 하단 가로 폭을 채우고, 10분 이내 추가 가능 문구를 달고 있다
-    assert '<button id="trAddBtn" class="primary-btn slim tr-add-btn" type="button" disabled>추가 약 구매 (10분 이내 추가 가능)</button>' in tracker_html
+    # 추가 약 구매 버튼: modal-actions 안의 primary-btn 하나가 하단 가로 폭을 채우고, 문구는 '추가 약 구매시 눌러주세요 (10분 이내 추가 가능)'
+    assert '<button id="trAddBtn" class="primary-btn slim tr-add-btn" type="button" disabled>추가 약 구매시 눌러주세요 (10분 이내 추가 가능)</button>' in tracker_html
     assert 'id="trAddNotice"' in tracker_html
     # 도착 알림 받기 버튼은 손님 화면에서 제거 (사장님 주문판에서 보낸다)
     assert "🔔 도착 알림 받기" not in html and "trNotifyBtn" not in html
@@ -440,10 +440,10 @@ def test_chat_tracker_add_medicine_only_within_10_minutes(client):
     assert "trackerServerOffsetMs = serverMs - Date.now();" in html
     # 1초 타이머로 남은 시간 실시간 갱신
     assert "tracker.addTimer = setInterval(updateTrackerAddWindow, 1000);" in html
-    # 활성: 버튼 안에 '추가 약 구매 (10분 이내 추가 가능 · M:SS)' 카운트다운 + 버튼 활성 / 마감: 버튼 비활성 + 안내 문구
+    # 활성: 버튼 안에 '추가 약 구매시 눌러주세요 (10분 이내 추가 가능 · M:SS)' 카운트다운 + 버튼 활성 / 마감: 버튼 비활성 + 안내 문구
     upd = html[html.index("function updateTrackerAddWindow()"):html.index("// '추가 약 구매' 클릭")]
-    assert '"추가 약 구매 (10분 이내 추가 가능 · " + formatTrackerRemaining(remaining) + ")"' in upd
-    assert '"추가 약 구매 (10분 이내 추가 가능 · 확인 중…)"' in upd
+    assert '"추가 약 구매시 눌러주세요 (10분 이내 추가 가능 · " + formatTrackerRemaining(remaining) + ")"' in upd
+    assert '"추가 약 구매시 눌러주세요 (10분 이내 추가 가능 · 확인 중…)"' in upd
     assert "btn.disabled = false;" in upd
     assert "btn.disabled = true;" in upd
     assert 'btn.textContent = "추가 약 구매";' in upd

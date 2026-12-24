@@ -94,8 +94,10 @@
   .banner code { background: rgba(255,255,255,.7); padding: 1px 5px; border-radius: 5px; font-size: 12px; }
 
   .chat-list {
-    flex: 1 1 auto; overflow-y: auto; padding: 14px 12px 10px;
+    flex: 1 1 auto; overflow-y: auto; padding: 14px 12px 36px;
     display: flex; flex-direction: column; gap: 12px; scroll-behavior: smooth;
+    /* 아래 36px 여백 — 맨 아래 입금 안내 카드의 [📋 계좌 복사]·[📋 금액 복사] 버튼이 하단 주문 tray 에 잘리지 않게 */
+    scroll-padding-top: 8px; scroll-padding-bottom: 36px;
   }
   .msg { display: flex; gap: 8px; max-width: 100%; }
   .msg.user { justify-content: flex-end; }
@@ -859,6 +861,10 @@
   .tr-tracking-link { display: block; text-align: center; text-decoration: none; background: #2563eb; color: #fff; border-radius: 11px; padding: 11px 12px; font-size: 13.5px; font-weight: 800; }
   .tr-tracking-link:active { background: #1d4ed8; }
   .tr-tracking-empty { font-size: 12px; color: #475569; text-align: center; padding: 4px 2px; line-height: 1.45; }
+  /* 🛵 배달 기사님 실시간 위치 — 기사님이 위치 공유를 시작하면 #chatList 맨 아래(마지막 채팅 메시지 밑)에 붙는 전용 카드 */
+  .tr-tracking.tr-tracking-float {
+    flex: 0 0 auto; align-self: stretch; width: 100%; max-width: 100%; margin-top: 0; scroll-margin-top: 8px;
+  }
   .tr-map-fallback { padding: 14px 10px; font-size: 12px; color: #475569; line-height: 1.5; text-align: center; }
   .tr-pin { background: transparent; border: none; }
   .tr-pin span { display: flex; align-items: center; justify-content: center; width: 30px; height: 30px; font-size: 22px; line-height: 1; filter: drop-shadow(0 2px 3px rgba(15,23,42,.35)); }
@@ -1529,7 +1535,7 @@
   <div id="trAddNotice" class="tracker-add-notice" aria-live="polite"></div>
   <div id="trThankYou" class="tr-thank hidden" role="note">우리약국을 이용해주셔서 감사합니다</div>
   <div class="modal-actions">
-    <button id="trAddBtn" class="primary-btn slim tr-add-btn" type="button" disabled>추가 약 구매 (10분 이내 추가 가능)</button>
+    <button id="trAddBtn" class="primary-btn slim tr-add-btn" type="button" disabled>추가 약 구매시 눌러주세요 (10분 이내 추가 가능)</button>
   </div>
 </section>
 
@@ -2255,6 +2261,7 @@
   let sessionId = "";          // 손님 세션 ID (localStorage) — /api/chat · 3초 폴링
   let lastMessageId = 0;       // 마지막으로 받은 세션 메시지 id (after_id)
   const renderedIds = new Set(); // 이미 화면에 그린 메시지 id (중복 방지)
+  let suppressAutoScroll = false; // 🎯 주문 직후 안내 말풍선을 그릴 때는 맨 아래(scrollToBottom)로 내리지 않고 주문접수 안내 위치로 한 번에 맞춘다
   let staffTakeover = false;   // 사장님 직접 답변 모드(AI 일시정지) 상태
   let sessionPollBusy = false;
   let leavingChat = false;     // 👋 다음에 주문할게요(나가기) 요청 진행 중
@@ -2355,14 +2362,16 @@
     setTimeout(scrollNow, 120);
     setTimeout(scrollNow, 320);
   }
-  function showCameraTransferHint() {
+  function showCameraTransferHint(opts) {
     if (MIRROR_MODE || mirror.active) return;   // 👁 미러 모드에서는 띄우지 않는다
     const arrow = $("cameraHintArrow");
     const btn = $("chatPhotoBtn");
     if (!arrow || !btn) return;
+    const options = opts || {};
     arrow.classList.remove("hidden");
     btn.classList.add("camera-hint-ring");
-    scrollCameraHintIntoView();
+    // 🎯 주문 직후에는 scroll:false 로 띄운다 — '주문접수 안내 메시지'가 보이는 스크롤 위치를 덮지 않는다
+    if (options.scroll !== false) scrollCameraHintIntoView();
     clearTimeout(cameraHintTimer);
     cameraHintTimer = setTimeout(hideCameraTransferHint, CAMERA_HINT_DURATION_MS);
   }
@@ -2381,6 +2390,19 @@
     if (cameraHintShownIds.has(key)) return false;   // 같은 메시지로 다시(폴링·새로고침) 띄우지 않는다
     rememberCameraHintShownId(key);
     showCameraTransferHint();
+    return true;
+  }
+  // 📷 주문 접수 직후 — 계좌이체 주문이면 배달·포장(방문예약) 모두 카메라 버튼 위 주황색 화살표를 3초 띄운다.
+  //    스크롤은 건드리지 않는다({ scroll: false }) — 주문접수 안내 메시지가 보이는 스크롤 위치를 유지한다.
+  //    '준비 중' 안내(계좌이체 선택하셨으므로…)는 다른 키("msg-…")라 나중에 그때 한 번 더 뜬다.
+  function showOrderCreatedCameraHint(orderId) {
+    if (MIRROR_MODE || mirror.active) return false;
+    const id = String(orderId || "").trim();
+    if (!id) return false;
+    const key = "order-created:" + id;
+    if (cameraHintShownIds.has(key)) return false;
+    rememberCameraHintShownId(key);
+    showCameraTransferHint({ scroll: false });
     return true;
   }
 
@@ -2861,12 +2883,15 @@
     cart = [];
     scheduledFor = "";
     renderScheduleBadges();
-    // 진행 상태 카드(#tracker) 요소는 남기고 말풍선만 지운다.
+    // 진행 상태 카드(#tracker) 요소는 남기고 말풍선만 지운다. (🛵 실시간 위치 카드도 남겨 두고 진행 상태 카드 안으로 되돌린다)
     const card = $("tracker");
+    const liveCard = $("trTracking");
     const list = $("chatList");
     if (list) {
-      Array.from(list.children).forEach((child) => { if (child !== card) list.removeChild(child); });
+      Array.from(list.children).forEach((child) => { if (child !== card && child !== liveCard) list.removeChild(child); });
     }
+    if (liveCard) { dockDriverLiveCardInTracker(liveCard); liveCard.classList.add("hidden"); }
+    destroyTrackerMap();
     renderedIds.clear();
     lastMessageId = 0;
     history = [];
@@ -3357,6 +3382,12 @@
     } catch (e) { /* ignore */ }
   }
 
+  // 🧾 주문접수 안내 말풍선(✅ 주문접수되었습니다 / 📅 예약주문되었습니다)인지 — 주문 진행 상태 카드 바로 아래에 오도록 정렬한다
+  function isOrderReceivedNoticeText(text) {
+    const s = String(text || "").trim();
+    return /^(?:✅\s*주문접수되었습니다|📅\s*예약주문되었습니다)\.?\s*·\s*주문번호/.test(s);
+  }
+
   // ---- chat bubbles ----
   function addMessage(role, text, products, notice, feeButton, severeButton) {
     const row = el("div", "msg " + role);
@@ -3422,8 +3453,16 @@
       body.appendChild(wrap);
     }
     row.appendChild(body);
+    if (role === "assistant" && isOrderReceivedNoticeText(text)) row.setAttribute("data-order-notice", "1");
     $("chatList").appendChild(row);
-    scrollToBottom();
+    // 🛵 배달 기사님 실시간 위치 카드는 항상 마지막 채팅 메시지 밑에 — 새 메시지가 붙으면 같은 노드를 맨 아래로 다시 옮긴다(지도는 그대로)
+    const liveCard = $("trTracking");
+    if (liveCard && liveCard.parentNode === $("chatList") && !liveCard.classList.contains("hidden")) {
+      $("chatList").appendChild(liveCard);
+      if (trackerMap && trackerMap.map) invalidateMapSoon(trackerMap.map);
+    }
+    if (!suppressAutoScroll) scrollToBottom();
+    return row;
   }
 
   function buildProductCard(p) {
@@ -6095,15 +6134,18 @@
       existing.replaceWith(card);
       return;
     }
-    const trackerCard = $("tracker");
-    if (trackerCard && trackerCard.parentNode === list) list.insertBefore(card, trackerCard);
-    else list.appendChild(card);
+    // 🧾 입금 안내 카드는 주문접수 안내·포장 안내 말풍선 아래(채팅 맨 끝)에 붙인다.
+    //    주문 진행 상태 카드는 그 위(주문접수 안내 말풍선 바로 위)에 있다.
+    list.appendChild(card);
   }
 
   function scrollToTransferGuideCard(smooth) {
     const card = $("transferGuideCard");
     const list = $("chatList");
     if (!card || !list) return;
+    // 🎯 주문 직후·복원 때는 입금 안내 카드(맨 아래)가 아니라 그 위의 '주문접수 안내 메시지'가
+    //    주문 진행 상태 바로 아래에서 보이도록 위로 맞춘다 — 안내 메시지를 놓치지 않게.
+    if (scrollToOrderNotice()) return;
     const go = () => {
       try {
         if (smooth && typeof card.scrollIntoView === "function") card.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -6148,7 +6190,7 @@
 
   // 🇻🇳 베트남계좌(신한) — VietQR 이미지(누르면 #photoModal 로 크게 보기) + 계좌번호·예금주·총 동 금액·계좌번호 복사
   function buildVietnamTransferCard(order) {
-    const card = buildTransferCardBase("🏦 베트남계좌 (신한은행) 입금 안내", order, BANK_ACCOUNT_VN);
+    const card = buildTransferCardBase("베트남계좌 (신한은행) 입금 안내", order, BANK_ACCOUNT_VN);
     const qrWrap = el("div", "tg-qr-wrap");
     qrWrap.innerHTML = '<img class="tg-qr" src="/shinhan-qr.jpg" alt="' + VIETQR_IMAGE_ALT + '" role="button" tabindex="0" aria-label="신한베트남은행 VietQR 크게 보기">';
     const qr = qrWrap.firstChild;
@@ -6171,7 +6213,7 @@
 
   // 🇰🇷 한국계좌(국민) — VietQR 없이 계좌번호·예금주 + 네이버 환율 원화 입금액(실시간 조회)·계좌번호/금액 복사
   function buildKoreaTransferCard(order) {
-    const card = buildTransferCardBase("🏦 한국계좌 (국민은행) 입금 안내", order, BANK_ACCOUNT_KR);
+    const card = buildTransferCardBase("한국계좌 (국민은행) 입금 안내", order, BANK_ACCOUNT_KR);
     appendTransferAccountRow(card, "계좌", "국민은행 " + KRW_ACCOUNT_NUMBER);
     appendTransferAccountRow(card, "예금주", "류연욱");
     const amountBox = el("div", "tg-kr-amount");
@@ -6217,6 +6259,8 @@
     transferGuide.fxRounded = rounded;
     const copyBtn = $("transferCopyAmountBtn");
     if (copyBtn) copyBtn.disabled = false;
+    // 🎯 환율 상자가 커져도 주문접수 안내 메시지 위치를 유지한다(맨 아래로 끌어내리지 않는다 · 손님이 직접 스크롤했으면 그대로)
+    preserveOrderNoticeScroll();
   }
   function renderKoreaTransferRateError(order) {
     const box = $("transferKrAmount");
@@ -6236,6 +6280,7 @@
     transferGuide.fxRounded = null;
     const copyBtn = $("transferCopyAmountBtn");
     if (copyBtn) copyBtn.disabled = true;
+    preserveOrderNoticeScroll();
   }
   function loadKoreaTransferRate(order, seq) {
     const box = $("transferKrAmount");
@@ -6271,6 +6316,7 @@
     const key = transferGuideKey(order);
     if (!key) { removeTransferGuideCard(); return; }
     if (transferGuide.key === key && $("transferGuideCard")) return;   // 같은 주문·계좌·금액 — 폴링마다 다시 그리지 않는다
+    const hadCard = !!$("transferGuideCard");
     transferGuide.key = key;
     transferGuide.fxSeq += 1;
     transferGuide.fxStatus = "idle";
@@ -6279,7 +6325,8 @@
     const card = type === BANK_ACCOUNT_VN ? buildVietnamTransferCard(order) : buildKoreaTransferCard(order);
     mountTransferGuideCard(card);
     if (type === BANK_ACCOUNT_KR) loadKoreaTransferRate(order, transferGuide.fxSeq);
-    scrollToTransferGuideCard(true);
+    // 이미 카드가 있던 주문의 금액 갱신(추가 약 구매 등)으로 다시 끼울 때는 스크롤을 건드리지 않는다
+    if (!hadCard) scrollToTransferGuideCard(true);
   }
 
   // ---- ⏱️ 주문 후 3초 주문 취소 유예 ----
@@ -6559,27 +6606,39 @@
         : (data.order && data.order.scheduled_for
             ? "📅 예약주문되었습니다. · 주문번호 " + data.order_id + "\n예약 일시: " + formatVisitTime(data.order.scheduled_for)
             : "✅ 주문접수되었습니다. · 주문번호 " + data.order_id);
-      if (!(data.chat_notice && typeof data.chat_notice.id === "number" && renderedIds.has(data.chat_notice.id))) {
-        addMessage("assistant", receivedText);
-        history.push({ role: "assistant", content: receivedText });
-      }
-      if (data.chat_notice) rememberServerMessage(data.chat_notice);
-      if (koreanPhone) {
-        addMessage("assistant", KOREAN_PHONE_NOTICE_TEXT);
-        history.push({ role: "assistant", content: KOREAN_PHONE_NOTICE_TEXT });
-      }
-      if (pickup) {
-        const savedVisit = (data.order && data.order.visit_time) || (visitDate + " " + visitTime);
-        const pickupText = "🛍️ 포장·방문예약 주문이 접수되었어요 · " + data.order_id +
-          "\n방문 예정: " + formatVisitTime(savedVisit) +
-          "\n약국에서 포장을 완료하면 📦 포장 완료(픽업 대기)로 알려드려요.";
-        addMessage("assistant", pickupText);
-        history.push({ role: "assistant", content: pickupText });
-        $("fVisitTime").value = "";
+      // 🎯 주문 직후에는 말풍선을 그릴 때마다 맨 아래로 내리지 않는다 — 아래에서 '주문접수 안내 메시지'
+      //    위치(주문 진행 상태 바로 아래)로 한 번에 맞춘다. 계좌이체·포장 모두 동일.
+      suppressAutoScroll = true;
+      try {
+        if (!(data.chat_notice && typeof data.chat_notice.id === "number" && renderedIds.has(data.chat_notice.id))) {
+          addMessage("assistant", receivedText);
+          history.push({ role: "assistant", content: receivedText });
+        }
+        if (data.chat_notice) rememberServerMessage(data.chat_notice);
+        if (koreanPhone) {
+          addMessage("assistant", KOREAN_PHONE_NOTICE_TEXT);
+          history.push({ role: "assistant", content: KOREAN_PHONE_NOTICE_TEXT });
+        }
+        if (pickup) {
+          const savedVisit = (data.order && data.order.visit_time) || (visitDate + " " + visitTime);
+          const pickupText = "🛍️ 포장·방문예약 주문이 접수되었어요 · " + data.order_id +
+            "\n방문 예정: " + formatVisitTime(savedVisit) +
+            "\n약국에서 포장을 완료하면 📦 포장 완료(픽업 대기)로 알려드려요.";
+          addMessage("assistant", pickupText);
+          history.push({ role: "assistant", content: pickupText });
+          $("fVisitTime").value = "";
+        }
+      } finally {
+        suppressAutoScroll = false;
       }
       startTracker(data.order_id, data.order_token, data.order);
       // 🔔 주문 접수 완료 직후 — 도착·진행 잠금화면 알림 받기 중앙 팝업 (미러 모드·이미 켠 주문 제외, 같은 주문 1회만)
       showOrderPushPrompt(data.order_id);
+      // 🎯 주문 진행 상태(카드·고정 바) 바로 아래에서 '주문접수 안내 메시지'부터 보이도록 스크롤을 위로 맞춘다
+      scrollToOrderNotice();
+      // 📷 계좌이체 주문이면 배달·포장(방문예약) 모두 주문 직후 카메라 버튼 위 주황색 화살표 3초 (스크롤은 건드리지 않는다)
+      const isBankTransferOrder = payment === "bank_transfer" || payment === "transfer" || bankAccountType === BANK_ACCOUNT_VN || bankAccountType === BANK_ACCOUNT_KR;
+      if (isBankTransferOrder) showOrderCreatedCameraHint(data.order_id);
     } catch (err) {
       showFormError("네트워크 연결이 원활하지 않아요. 다시 시도해 주세요.");
     } finally {
@@ -7299,11 +7358,17 @@
     "5m": { title: "🛵 배달기사가 도착했습니다!", desc: "기사님이 도착한 지 5분이 지났어요 — 10분 이상 지연 시 배달주문 취소됩니다", ack: "주문장소가 맞습니다" },
     "7m": { title: "🛵 배달기사가 도착했습니다!", desc: "기사님이 도착한 지 7분이 지났어요 — 10분째 무응답 시 배달주문이 취소됩니다", ack: "주문장소가 맞습니다" },
     "10m": { title: "🚨 무응답으로 주문 취소합니다.", desc: "재주문 시 배달료 청구됩니다.", ack: "확인" },
-    completed: { title: "🎉 배달이 완료되었습니다!", desc: "우리약국을 이용해주셔서 감사합니다", ack: "확인" }
+    completed: { title: "🎉 배달이 완료되었습니다!", desc: "우리약국을 이용해주셔서 감사합니다", ack: "확인" },
+    // 📦 포장·방문예약 — 포장 완료(픽업 대기) 전환 시 화면 중앙 팝업
+    ready_for_pickup: { title: "📦 포장이 완료되었습니다!", desc: "우리약국(호치민)에서 픽업해 주세요.", ack: "확인" }
   };
   function statusPopupDescFor(kind, order) {
     const o = order || tracker.order || {};
     const preset = STATUS_POPUP_TEXT[kind] || STATUS_POPUP_TEXT.arrived;
+    if (kind === "ready_for_pickup") {
+      const visit = formatVisitTime(o.visit_time || "");
+      return visit ? preset.desc + " · 방문 예정 " + visit : preset.desc;
+    }
     if (kind === "delivering") {
       const parts = [];
       const plate = String(o.driver_plate || "").trim();
@@ -7788,6 +7853,11 @@
         tracker.notifiedKeys.add(orderId + ":status:delivering");
         playDingSound();
         showStatusPopup({ kind: "delivering" });
+      } else if (status === "ready_for_pickup") {
+        // 📦 포장·방문예약 — 포장 완료(픽업 대기) 전환 팝업 (폴링마다 다시 뜨지 않게 상태 변경 기준으로만)
+        tracker.notifiedKeys.add(orderId + ":status:ready_for_pickup");
+        playDingSound();
+        showStatusPopup({ kind: "ready_for_pickup" });
       }
     }
     if (status === "completed" && tracker.lastNotifiedStatus !== "completed") {
@@ -8327,7 +8397,7 @@
     } catch (e) { /* ignore */ }
   }
 
-  // 인라인 진행 상태 카드 — 채팅창(#chatList) 안 맨 아래에 말풍선처럼 붙인다.
+  // 인라인 진행 상태 카드 — 채팅창(#chatList) 안, '주문접수 안내 말풍선' 바로 위에 붙인다.
   // 이미 보이고 있으면 다시 붙이지 않는다(폴링 때마다 카드가 새로 생기거나 스크롤이 튀지 않음)
   function mountTrackerCard(opts) {
     const card = $("tracker");
@@ -8337,7 +8407,69 @@
     const wasShown = isTrackerCardShown();
     if (!wasShown) list.appendChild(card);
     card.classList.remove("hidden");
+    placeTrackerAboveOrderNotice();
     if (!wasShown && !options.silentScroll) scrollToTrackerCard(false);
+  }
+  // 🧾 채팅창에서 가장 최근 '주문접수 안내' 말풍선 — 주문 진행 상태 카드가 바로 위에 오도록 정렬하는 기준
+  function findLastOrderNoticeRow() {
+    const list = $("chatList");
+    if (!list) return null;
+    const rows = list.querySelectorAll('.msg[data-order-notice="1"]');
+    return rows.length ? rows[rows.length - 1] : null;
+  }
+  // 📦 주문 진행 상태 카드를 '주문접수 안내 말풍선' 바로 위로 옮긴다 — 주문접수 안내 메시지부터 진행 상태 밑으로 보이게
+  function placeTrackerAboveOrderNotice() {
+    const card = $("tracker");
+    const list = $("chatList");
+    if (!card || !list || card.parentNode !== list) return;
+    const notice = findLastOrderNoticeRow();
+    if (!notice || notice.parentNode !== list) return;
+    if (card.nextElementSibling === notice) return;
+    list.insertBefore(card, notice);
+  }
+  // 🎯 주문 직후 스크롤 — 맨 아래(scrollHeight)가 아니라 '주문접수 안내 메시지'가 주문 진행 상태 바로 아래에서
+  //    시작하도록 맞춘다. 진행 상태 바·환율 상자 높이가 바뀌어도 잠시 다시 맞추고, 손님이 직접 스크롤하면 건드리지 않는다.
+  const ORDER_NOTICE_SCROLL_OFFSET = 8;
+  const orderNoticeScroll = { pinnedTop: null, timers: [] };
+  function clearOrderNoticeScrollTimers() {
+    orderNoticeScroll.timers.forEach((t) => clearTimeout(t));
+    orderNoticeScroll.timers = [];
+  }
+  function pinOrderNoticeScroll() {
+    const list = $("chatList");
+    if (!list) return false;
+    const notice = findLastOrderNoticeRow();
+    if (!notice || notice.parentNode !== list) return false;
+    const listRect = list.getBoundingClientRect();
+    const noticeRect = notice.getBoundingClientRect();
+    const top = Math.max(0, list.scrollTop + (noticeRect.top - listRect.top) - ORDER_NOTICE_SCROLL_OFFSET);
+    const prev = list.style.scrollBehavior;
+    list.style.scrollBehavior = "auto";
+    list.scrollTop = top;
+    list.style.scrollBehavior = prev;
+    orderNoticeScroll.pinnedTop = list.scrollTop;
+    return true;
+  }
+  function scrollToOrderNotice(settle) {
+    clearOrderNoticeScrollTimers();
+    if (!pinOrderNoticeScroll()) return false;
+    if (settle === false) return true;
+    const repin = () => {
+      const list = $("chatList");
+      if (!list || orderNoticeScroll.pinnedTop == null) return;
+      if (Math.abs(list.scrollTop - orderNoticeScroll.pinnedTop) > 60) return;   // 손님이 직접 스크롤함 → 그대로 둔다
+      pinOrderNoticeScroll();
+    };
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => { repin(); requestAnimationFrame(repin); });
+    [120, 320, 640].forEach((ms) => orderNoticeScroll.timers.push(setTimeout(repin, ms)));
+    return true;
+  }
+  // 🏦 환율 상자가 뒤늦게 커질 때 — 손님이 아직 안내 메시지 위치를 보고 있으면 그 자리를 유지한다(맨 아래로 끌어내리지 않는다)
+  function preserveOrderNoticeScroll() {
+    const list = $("chatList");
+    if (!list || orderNoticeScroll.pinnedTop == null) return;
+    if (Math.abs(list.scrollTop - orderNoticeScroll.pinnedTop) > 8) return;   // 손님이 직접 스크롤했으면 건드리지 않는다
+    pinOrderNoticeScroll();
   }
   function scrollToTrackerCard(smooth) {
     const card = $("tracker");
@@ -8346,7 +8478,7 @@
     try {
       if (smooth && typeof card.scrollIntoView === "function") {
         card.scrollIntoView({ behavior: "smooth", block: "nearest" });
-      } else {
+      } else if (!scrollToOrderNotice()) {
         requestAnimationFrame(() => { list.scrollTop = list.scrollHeight; });
       }
     } catch (e) { list.scrollTop = list.scrollHeight; }
@@ -8398,7 +8530,7 @@
     destroyTrackerMap();
     stopUrgentAlarm();
     const trBox = $("trTracking");
-    if (trBox) trBox.classList.add("hidden");
+    if (trBox) { dockDriverLiveCardInTracker(trBox); trBox.classList.add("hidden"); }
     hideTrackerCard();
     removeTransferGuideCard();
     updateOrderStatusBar(null);
@@ -8507,7 +8639,7 @@
   }
 
   // ---- 🛵 배달 기사 실시간 위치 (Leaflet 미니 지도 + 그랩 추적 링크) ----
-  const trackerMap = { map: null, driverMarker: null, destMarker: null, lastKey: "" };
+  const trackerMap = { map: null, driverMarker: null, destMarker: null, lastKey: "", liveShown: false };
 
   function destroyTrackerMap() {
     if (trackerMap.map) {
@@ -8517,6 +8649,7 @@
     trackerMap.driverMarker = null;
     trackerMap.destMarker = null;
     trackerMap.lastKey = "";
+    trackerMap.liveShown = false;
   }
 
   function trackerPinIcon(emoji, cls) {
@@ -8528,11 +8661,43 @@
     });
   }
 
+  // 🛵 실시간 위치 카드(#trTracking)를 채팅창 맨 아래(마지막 채팅 메시지 밑)로 옮겨 띄운다.
+  //    같은 DOM 노드를 옮기므로 Leaflet 지도 인스턴스는 그대로 살아 있다(invalidateSize 로 크기만 다시 맞춘다).
+  function mountDriverLiveCard(box) {
+    const list = $("chatList");
+    if (!box || !list) return;
+    box.classList.add("tr-tracking-float");
+    box.classList.remove("hidden");
+    if (box.parentNode !== list || box !== list.lastElementChild) list.appendChild(box);
+  }
+  // 🛵 기사 위치 공유가 없을 때(또는 종료·취소·포장 주문) — 띄운 카드를 진행 상태 카드 안으로 되돌린다
+  function dockDriverLiveCardInTracker(box) {
+    const card = $("tracker");
+    if (!box) return;
+    box.classList.remove("tr-tracking-float");
+    if (card && box.parentNode !== card) card.appendChild(box);
+  }
+  // 🎯 기사 위치 공유가 처음 시작된 순간에만 — 마지막 채팅 메시지 밑 실시간 위치 카드가 잘 보이도록 부드럽게 내린다.
+  //    이후 5초 폴링에서 위치만 갱신될 때는 스크롤을 건드리지 않는다.
+  function scrollDriverLiveCardIntoView() {
+    const box = $("trTracking");
+    const list = $("chatList");
+    if (!box || !list || box.parentNode !== list) return;
+    const go = () => {
+      try { list.scrollTop = list.scrollHeight; } catch (e) { /* ignore */ }
+      if (trackerMap.map) invalidateMapSoon(trackerMap.map);
+    };
+    go();
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(go);
+    setTimeout(go, 200);
+  }
+
   function updateTrackerTracking(order) {
     const box = $("trTracking");
     if (!box) return;
     if (order.order_type === "pickup") {
       // 포장·방문예약 주문은 기사 위치 공유가 없다.
+      dockDriverLiveCardInTracker(box);
       box.classList.add("hidden");
       destroyTrackerMap();
       return;
@@ -8547,11 +8712,16 @@
     // 🔗 그랩 추적 링크가 있으면 준비 중·배달 출발 어느 활성 상태에서도 바로 보여 준다.
     const showBox = active && (status === "delivering" || !!trackingUrl || (status === "preparing" && hasDriverPos));
     if (!showBox) {
+      dockDriverLiveCardInTracker(box);
       box.classList.add("hidden");
       destroyTrackerMap();
       return;
     }
     box.classList.remove("hidden");
+    // 🛵 기사님이 위치 공유를 시작하면(기사 GPS 있음) '🛵 배달 기사님 실시간 위치' 카드를
+    //    채팅창 맨 아래(마지막 채팅 메시지 밑)로 옮긴다. 위치 공유가 없을 때는 기존처럼 진행 상태 카드 안에 그랩 링크·안내만 둔다.
+    if (hasDriverPos) mountDriverLiveCard(box);
+    else dockDriverLiveCardInTracker(box);
     const mapBox = $("trDriverMap");
     const updatedBox = $("trDriverUpdated");
     const linkBox = $("trTrackingLink");
@@ -8609,6 +8779,11 @@
       const upd = String(order.driver_updated_at || "").replace("T", " ");
       updatedBox.textContent = upd ? ("마지막 업데이트 " + upd.slice(11, 19)) : "";
       updatedBox.classList.toggle("hidden", !upd);
+      // 🎯 위치 공유가 처음 시작된 순간에만 부드럽게 내려 카드를 보여 준다 — 이후 GPS 갱신은 마커·시각만 제자리 업데이트
+      if (!trackerMap.liveShown) {
+        trackerMap.liveShown = true;
+        scrollDriverLiveCardIntoView();
+      }
     } else {
       mapBox.classList.add("hidden");
       destroyTrackerMap();
@@ -8641,7 +8816,7 @@
     destroyTrackerMap();
     stopUrgentAlarm();
     const trBox = $("trTracking");
-    if (trBox) trBox.classList.add("hidden");
+    if (trBox) { dockDriverLiveCardInTracker(trBox); trBox.classList.add("hidden"); }
     // 📦 맡겨주세요 배달 완료 — 손님이 '✅ 확인했습니다'를 누를 때까지 사진·확인 버튼 팝업을 유지한다
     const leaveAtDoorPending = isLeaveAtDoorOrder(order) && isLeaveAtDoorPendingCompletion(order);
     if (leaveAtDoorPending) {
@@ -8743,7 +8918,7 @@
     const order = tracker.order;
     if (!order) {
       btn.disabled = true;
-      btn.textContent = "추가 약 구매 (10분 이내 추가 가능 · 확인 중…)";
+      btn.textContent = "추가 약 구매시 눌러주세요 (10분 이내 추가 가능 · 확인 중…)";
       notice.textContent = "";
       notice.classList.remove("closed");
       return;
@@ -8778,14 +8953,14 @@
     const remaining = trackerAddRemainingMs();
     if (remaining == null) {
       btn.disabled = true;
-      btn.textContent = "추가 약 구매 (10분 이내 추가 가능 · 확인 중…)";
+      btn.textContent = "추가 약 구매시 눌러주세요 (10분 이내 추가 가능 · 확인 중…)";
       notice.textContent = "";
       notice.classList.remove("closed");
       return;
     }
     if (remaining > 0) {
       btn.disabled = false;
-      btn.textContent = "추가 약 구매 (10분 이내 추가 가능 · " + formatTrackerRemaining(remaining) + ")";
+      btn.textContent = "추가 약 구매시 눌러주세요 (10분 이내 추가 가능 · " + formatTrackerRemaining(remaining) + ")";
       notice.textContent = "";
       notice.classList.remove("closed");
       return;
@@ -9931,6 +10106,10 @@
     if (!catLink) return;
     ev.preventDefault();
     openMenuCategoryByName(catLink.getAttribute("data-cat") || "");
+  });
+  // 🎯 주문 직후 안내 메시지 위치 고정이 끝나기 전에 손님이 직접 스크롤하면 그 위치를 다시 잡지 않는다
+  ["touchstart", "wheel", "pointerdown"].forEach((evName) => {
+    $("chatList").addEventListener(evName, () => { clearOrderNoticeScrollTimers(); }, { passive: true });
   });
   // 📅 예약주문 · 👋 다음에 주문할게요 버튼
   $("scheduleOrderBtn").addEventListener("click", openScheduleModal);

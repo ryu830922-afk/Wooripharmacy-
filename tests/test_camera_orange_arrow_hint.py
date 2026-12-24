@@ -99,7 +99,7 @@ def test_arrow_css_is_orange_above_button_with_bounce(client):
 def test_camera_hint_duration_is_exactly_3000ms(client):
     html = _chat_html(client)
     assert "const CAMERA_HINT_DURATION_MS = 3000;" in html
-    show = _block(html, "function showCameraTransferHint() {", "function hideCameraTransferHint() {")
+    show = _block(html, "function showCameraTransferHint(opts) {", "function hideCameraTransferHint() {")
     assert "clearTimeout(cameraHintTimer);" in show
     assert "cameraHintTimer = setTimeout(hideCameraTransferHint, CAMERA_HINT_DURATION_MS);" in show
     assert "arrow.classList.remove(\"hidden\");" in show
@@ -199,7 +199,7 @@ def test_camera_button_click_hides_hint_immediately(client):
 
 def test_mirror_mode_never_shows_camera_hint(client):
     html = _chat_html(client)
-    show = _block(html, "function showCameraTransferHint() {", "function hideCameraTransferHint() {")
+    show = _block(html, "function showCameraTransferHint(opts) {", "function hideCameraTransferHint() {")
     assert "if (MIRROR_MODE || mirror.active) return;" in show
     maybe = _block(html, "function maybeShowCameraTransferHint(text, msgId) {", "// ---- 사진 첨부")
     assert "if (MIRROR_MODE || mirror.active) return false;" in maybe
@@ -227,12 +227,12 @@ def test_chat_ai_reply_also_checks_camera_hint_text(client):
 
 def test_show_camera_hint_scrolls_camera_and_arrow_into_view(client):
     html = _chat_html(client)
-    show = _block(html, "function showCameraTransferHint() {", "function hideCameraTransferHint() {")
-    assert "scrollCameraHintIntoView();" in show
-    # 화살표·주황 링을 켠 뒤 스크롤을 건다 (기존 3초 타이머 1개는 그대로)
+    show = _block(html, "function showCameraTransferHint(opts) {", "function hideCameraTransferHint() {")
+    # 기본은 화살표·주황 링을 켠 뒤 카메라 버튼이 보이게 스크롤 — 주문 직후에는 { scroll: false } 로 스크롤을 건드리지 않는다
+    assert "if (options.scroll !== false) scrollCameraHintIntoView();" in show
     assert show.index('arrow.classList.remove("hidden");') < show.index("scrollCameraHintIntoView();")
     assert show.index("scrollCameraHintIntoView();") < show.index("cameraHintTimer = setTimeout(hideCameraTransferHint, CAMERA_HINT_DURATION_MS);")
-    helper = _block(html, "function scrollCameraHintIntoView() {", "function showCameraTransferHint() {")
+    helper = _block(html, "function scrollCameraHintIntoView() {", "function showCameraTransferHint(opts) {")
     # 채팅 목록(#chatList)을 맨 아래로
     assert 'const list = $("chatList");' in helper
     assert "list.scrollTop = list.scrollHeight;" in helper
