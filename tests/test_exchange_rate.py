@@ -437,7 +437,7 @@ def test_warm_cache_async_is_noop_when_cache_is_fresh(client, fake_naver, monkey
 
 def test_chat_html_has_korean_account_krw_button_and_api_call(client):
     html = client.get("/chat").text
-    assert "한국계좌 입금 (원화 계산)" in html
+    assert "원화 금액 확인" in html
     assert 'id="krwCalcBtn"' in html and 'id="krwCalcBox"' in html
     assert "/api/exchange-rate/vnd-krw" in html
     assert "KRW_CALC_RATE_PATH" in html

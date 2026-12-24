@@ -691,11 +691,6 @@
   .pay-info .krw-calc-box .krw-amount { font-size: 22px; font-weight: 900; color: #1d4ed8; letter-spacing: -.3px; line-height: 1.25; }
   .pay-info .krw-calc-box .krw-detail { margin-top: 3px; font-size: 11.5px; color: #475569; line-height: 1.45; }
   .pay-info .krw-calc-box .krw-warn { margin-top: 4px; font-size: 11.5px; font-weight: 700; color: #b45309; line-height: 1.45; }
-  .pay-info .krw-calc-box .krw-account { margin-top: 7px; padding-top: 7px; border-top: 1px dashed #93c5fd; font-size: 12.5px; font-weight: 800; color: #0f172a; }
-  .pay-info .krw-calc-box .krw-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
-  .pay-info .krw-calc-box .krw-copy-btn { border: 1px solid #93c5fd; background: #eff6ff; color: #1e40af; border-radius: 8px; padding: 5px 10px; font-size: 12px; font-weight: 800; }
-  .pay-info .krw-calc-box .krw-copy-btn:active { transform: scale(.97); }
-  .pay-info .krw-calc-box .krw-foot { margin-top: 7px; font-size: 11.5px; font-weight: 700; color: #1d4ed8; }
   .pay-info .krw-calc-box .krw-loading { font-size: 12.5px; font-weight: 700; color: #1e40af; }
   .pay-info .krw-calc-box .krw-error { font-size: 12.5px; font-weight: 700; color: #b91c1c; line-height: 1.45; }
   .pay-info .krw-calc-box .krw-retry-btn { margin-top: 6px; border: 1px solid #fca5a5; background: #fef2f2; color: #b91c1c; border-radius: 8px; padding: 5px 10px; font-size: 12px; font-weight: 800; }
@@ -1432,7 +1427,7 @@
                 <button type="button" class="account-select-btn" data-account-type="kr" role="radio" aria-checked="false" aria-pressed="false">선택</button>
               </div>
               <div class="account-sub">네이버 환율로 입금해 주세요</div>
-              <button type="button" id="krwCalcBtn" class="krw-calc-btn" aria-expanded="false" aria-controls="krwCalcBox">🇰🇷 한국계좌 입금 (원화 계산)</button>
+              <button type="button" id="krwCalcBtn" class="krw-calc-btn" aria-expanded="false" aria-controls="krwCalcBox">🇰🇷 원화 금액 확인</button>
               <div id="krwCalcBox" class="krw-calc-box hidden" role="status" aria-live="polite"></div>
             </div>
           </div>
@@ -5919,10 +5914,8 @@
     const box = $("bankAccountChoices");
     if (box) box.classList.remove("needs-choice");
     if (selected) clearBankAccountError();
-    // 🇰🇷 한국계좌를 선택하면 원화 계산 미리보기를 자동으로 펼쳐 네이버 환율 금액을 보여 준다.
-    if (selected === BANK_ACCOUNT_KR) {
-      if (!krwCalc.active && cart.length) toggleKrwCalc();
-    } else if (krwCalc.active) {
+    // 🇰🇷 한국계좌를 선택해도 원화 금액 상자는 접힌 채로 둔다 — [🇰🇷 원화 금액 확인] 버튼을 눌러야 펼쳐진다.
+    if (selected !== BANK_ACCOUNT_KR && krwCalc.active) {
       hideKrwCalc();
     }
   }
@@ -6020,21 +6013,7 @@
       "총 " + vnd.toLocaleString("ko-KR") + "동 · 네이버 환율 100동 = " + rate100.toFixed(2) + "원 (50원 단위 반올림)"));
     if (data.stale) box.appendChild(el("div", "krw-warn", "⚠️ 네이버 환율을 새로 불러오지 못해 마지막으로 확인한 환율로 계산했어요."));
     if (!isPickupOrder() && !feeIsKnown()) box.appendChild(el("div", "krw-warn", "🚚 배달비는 주소·지도로 계산되면 자동으로 반영돼요."));
-    box.appendChild(el("div", "krw-account", "국민은행 " + KRW_ACCOUNT_NUMBER + " 류연욱"));
-    const actions = el("div", "krw-actions");
-    const copyAcc = el("button", "krw-copy-btn", "계좌 복사");
-    copyAcc.type = "button";
-    copyAcc.addEventListener("click", () => {
-      copyAndToast(KRW_ACCOUNT_NUMBER, "계좌번호를 복사했어요 · " + KRW_ACCOUNT_NUMBER, "복사에 실패했어요. 계좌번호를 길게 눌러 선택해 주세요.");
-    });
-    const copyAmt = el("button", "krw-copy-btn", "금액 복사");
-    copyAmt.type = "button";
-    copyAmt.addEventListener("click", () => {
-      copyAndToast(String(rounded), "입금 금액을 복사했어요 · " + rounded.toLocaleString("ko-KR") + "원");
-    });
-    actions.appendChild(copyAcc); actions.appendChild(copyAmt);
-    box.appendChild(actions);
-    box.appendChild(el("div", "krw-foot", "입금 후 캡쳐본을 채팅으로 보내 주세요"));
+    // 계좌번호·복사 버튼·입금 안내 문구는 장바구니 상자에 두지 않는다 (계좌는 바로 위 카드에, 복사 버튼은 주문 후 채팅창 카드에).
   }
   function refreshKrwCalc() {
     if (!krwCalc.active) return;
@@ -6221,7 +6200,7 @@
     amountBox.appendChild(el("div", "tg-amount-loading", "네이버 환율을 불러오는 중…"));
     card.appendChild(amountBox);
     const actions = el("div", "tg-actions");
-    actions.appendChild(makeTransferCopyButton("📋 계좌번호 복사", KRW_ACCOUNT_NUMBER));
+    actions.appendChild(makeTransferCopyButton("📋 계좌 복사", KRW_ACCOUNT_NUMBER));
     const copyAmount = el("button", "tg-copy-btn", "📋 금액 복사");
     copyAmount.type = "button";
     copyAmount.id = "transferCopyAmountBtn";
@@ -6250,7 +6229,7 @@
     const vnd = Math.max(0, Number(data.vnd || (order && order.total_vnd) || 0));
     const rate100 = Number(data.rate_100vnd_krw || 0);
     box.innerHTML = "";
-    box.appendChild(el("div", "tg-amount", "네이버 환율 적용: " + rounded.toLocaleString("ko-KR") + "원 입금하시면 됩니다."));
+    box.appendChild(el("div", "tg-amount", "입금 금액: " + rounded.toLocaleString("ko-KR") + "원"));
     box.appendChild(el("div", "tg-detail", "총 " + fmtVnd(vnd) + " · 네이버 환율 100동 = " + rate100.toFixed(2) + "원 (50원 단위 반올림)"));
     if (data.stale) box.appendChild(el("div", "tg-warn", "⚠️ 네이버 환율을 새로 불러오지 못해 마지막으로 확인한 환율로 계산했어요."));
     transferGuide.fxStatus = "ok";

@@ -304,9 +304,10 @@ def test_bank_account_error_is_red_outlined_scrolled_and_cleared_on_select(clien
 def test_selecting_kr_opens_krw_preview_and_cash_or_reset_clears_choice(client):
     html = _chat_html(client)
     setter = _block(html, "function setBankAccountType(value) {", "function resetBankAccountChoice() {")
-    assert 'if (selected === BANK_ACCOUNT_KR) {' in setter
-    assert "if (!krwCalc.active && cart.length) toggleKrwCalc();" in setter
-    assert "else if (krwCalc.active) {\n      hideKrwCalc();\n    }" in setter
+    # 한국계좌를 선택해도 원화 금액 상자는 저절로 펼쳐지지 않는다 — [🇰🇷 원화 금액 확인] 버튼을 눌러야 열린다.
+    assert "toggleKrwCalc()" not in setter
+    assert 'if (selected !== BANK_ACCOUNT_KR && krwCalc.active) {' in setter
+    assert "hideKrwCalc();" in setter
     # 현금결제로 바꾸거나 장바구니를 비우거나 새 세션으로 초기화하면 선택을 비운다
     pay = _block(html, "function setPaymentMethod(value) {", "document.querySelectorAll(\".copy-btn\")")
     assert "if (isCash) resetBankAccountChoice();" in pay
@@ -341,10 +342,10 @@ def test_post_order_kr_transfer_card_uses_naver_rate_without_vietqr(client):
     assert "shinhan-qr" not in kr and "VIETQR" not in kr and "<img" not in kr
     assert '"국민은행 " + KRW_ACCOUNT_NUMBER' in kr
     assert '"류연욱"' in kr
-    assert '"📋 계좌번호 복사"' in kr and '"📋 금액 복사"' in kr
+    assert '"📋 계좌 복사"' in kr and '"📋 금액 복사"' in kr
 
     result = _block(html, "function renderKoreaTransferRateResult(order, data) {", "function renderKoreaTransferRateError(order) {")
-    assert '"네이버 환율 적용: " + rounded.toLocaleString("ko-KR") + "원 입금하시면 됩니다."' in result
+    assert '"입금 금액: " + rounded.toLocaleString("ko-KR") + "원"' in result
     assert '"원 (50원 단위 반올림)"' in result
     assert '" · 네이버 환율 100동 = "' in result
     assert "copyBtn.disabled = false;" in result
@@ -387,6 +388,72 @@ def test_transfer_card_is_single_and_keyed_by_order_id_and_account_type(client):
     assert "removeTransferGuideCard();" in stop
     not_found = _block(html, "function handleOrderNotFound(orderId) {", "async function pollOrder() {")
     assert "removeTransferGuideCard();" in not_found
+
+
+# ---------------------------------------------------------------------------
+# 6-b. 장바구니 원화 금액 확인 단순화 · 복사 버튼은 채팅창 카드에만
+# ---------------------------------------------------------------------------
+
+def test_cart_krw_box_starts_collapsed_and_toggles_with_krw_check_button(client):
+    html = _chat_html(client)
+    bank = _drawer_bank_block(html)
+    # 버튼 문구는 "🇰🇷 원화 금액 확인", 상자는 처음에 접혀 있다(hidden, aria-expanded=false)
+    assert '>🇰🇷 원화 금액 확인</button>' in bank
+    assert "한국계좌 입금 (원화 계산)" not in bank
+    assert 'id="krwCalcBtn" class="krw-calc-btn" aria-expanded="false" aria-controls="krwCalcBox"' in bank
+    assert 'id="krwCalcBox" class="krw-calc-box hidden"' in bank
+
+    toggle = _block(html, "function toggleKrwCalc() {", "const krwCalcBtnEl = $")
+    assert 'if (krwCalc.active) { hideKrwCalc(); return; }' in toggle
+    assert "refreshKrwCalc();" in toggle
+    assert 'if (krwCalcBtnEl) krwCalcBtnEl.addEventListener("click", toggleKrwCalc);' in html
+
+
+def test_cart_krw_panel_has_amount_only_and_no_copy_buttons(client):
+    html = _chat_html(client)
+    bank = _drawer_bank_block(html)
+    # 장바구니 안에는 계좌 복사·금액 복사 버튼이 없다
+    assert "계좌 복사" not in bank
+    assert "금액 복사" not in bank
+    assert "krw-copy-btn" not in bank
+    # 장바구니 입금 안내 문구는 아래 한 줄만 남는다 (박스 안 중복 문구 제거)
+    assert bank.count("입금 후 캡처본을 채팅으로 보내 주세요") == 1
+
+    result = _block(html, "function renderKrwCalcResult(data) {", "function refreshKrwCalc() {")
+    assert '"입금 금액: " + rounded.toLocaleString("ko-KR") + "원"' in result
+    assert '"총 " + vnd.toLocaleString("ko-KR") + "동 · 네이버 환율 100동 = " + rate100.toFixed(2) + "원 (50원 단위 반올림)"' in result
+    assert "stale" in result and "feeIsKnown" in result
+    # 박스 안에 계좌번호·복사 버튼·캡쳐본 문구를 다시 넣지 않는다
+    assert "KRW_ACCOUNT_NUMBER" not in result
+    assert "krw-account" not in result
+    assert "krw-actions" not in result
+    assert "계좌 복사" not in result and "금액 복사" not in result
+    assert "입금 후 캡쳐본을 채팅으로 보내 주세요" not in result
+    assert "krw-foot" not in result
+
+
+def test_chat_kr_payment_card_keeps_both_copy_buttons_on_render_and_restore(client):
+    html = _chat_html(client)
+    kr = _block(html, "function buildKoreaTransferCard(order) {", "function renderKoreaTransferRateLoading() {")
+    # 계좌 복사(계좌번호 KRW_ACCOUNT_NUMBER) · 금액 복사(원화 숫자) 둘 다 카드 안에 있다
+    assert 'makeTransferCopyButton("📋 계좌 복사", KRW_ACCOUNT_NUMBER)' in kr
+    assert 'el("button", "tg-copy-btn", "📋 금액 복사")' in kr
+    assert 'copyAndToast(amount, "입금 금액이 복사되었어요! · " + Number(amount).toLocaleString("ko-KR") + "원"' in kr
+    assert 'card.appendChild(el("div", "tg-foot", "입금 후 캡쳐본을 채팅으로 보내 주세요"));' in kr
+    # 환율 로딩 전에는 금액 복사 비활성화, 로딩 성공 시 활성화 — 복원(새 카드 생성) 뒤에도 같은 흐름으로 되살아난다
+    assert "copyAmount.disabled = true;" in kr
+    result = _block(html, "function renderKoreaTransferRateResult(order, data) {", "function renderKoreaTransferRateError(order) {")
+    assert 'const copyBtn = $("transferCopyAmountBtn");' in result
+    assert "if (copyBtn) copyBtn.disabled = false;" in result
+    error = _block(html, "function renderKoreaTransferRateError(order) {", "function loadKoreaTransferRate(order, seq) {")
+    assert "if (copyBtn) copyBtn.disabled = true;" in error
+    # 같은 주문·계좌·금액이면 폴링 때 카드를 다시 그리지 않아 버튼·상태가 유지된다
+    sync = _block(html, "function syncTransferGuideCard(order) {", "// ---- ⏱️ 주문 후 3초 주문 취소 유예")
+    assert 'if (transferGuide.key === key && $("transferGuideCard")) return;' in sync
+    assert "if (type === BANK_ACCOUNT_KR) loadKoreaTransferRate(order, transferGuide.fxSeq);" in sync
+    # 세션 초기화·복원 시 카드가 새로 만들어져도 두 복사 버튼이 들어간 buildKoreaTransferCard 를 다시 쓴다
+    reset = _block(html, "function resetToFreshSession(opts) {", "// 이 브라우저에 진행 중 주문 추적 정보")
+    assert "removeTransferGuideCard();" in reset
 
 
 # ---------------------------------------------------------------------------
