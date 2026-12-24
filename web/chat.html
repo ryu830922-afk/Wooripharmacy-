@@ -430,7 +430,7 @@
   @media (prefers-reduced-motion: reduce) {
     .menu-open-btn, .menu-open-btn::after, .menu-hint-badge { animation: none !important; }
   }
-  /* 🛒 지금 주문할게요 · 👋 다음에 주문할게요 — 모바일에서 바로 보이는 두 버튼 */
+  /* 📅 예약주문 · 👋 다음에 주문할게요 — 모바일에서 바로 보이는 두 버튼 */
   .menu-quick-row { display: flex; gap: 8px; }
   .menu-quick-btn {
     flex: 1 1 0; min-width: 0; min-height: 44px; border-radius: 12px; padding: 0 8px;
@@ -438,24 +438,20 @@
     font-size: clamp(13px, 3.8vw, 14.5px); font-weight: 800; letter-spacing: -.3px; white-space: nowrap;
   }
   .menu-quick-btn:active { transform: scale(.985); }
-  /* 🚚 주문 진행 중 — 하단 3버튼(지금 주문·예약주문·다음에) 비활성화(회색) */
+  /* 🚚 주문 진행 중 — 하단 2버튼(예약주문·다음에) 비활성화(회색) */
   .menu-quick-btn:disabled, .menu-quick-btn.locked {
     opacity: .55; background: #f1f5f9 !important; color: #94a3b8 !important;
     border-color: #cbd5e1 !important; box-shadow: none !important; cursor: not-allowed;
     transform: none;
   }
-  .menu-quick-btn.order {
-    border: 1.5px solid #0f766e; background: #ffffff; color: #0f766e;
-    box-shadow: 0 2px 8px rgba(15,118,110,.12);
-  }
   .menu-quick-btn.leave {
     border: 1.5px solid #cbd5e1; background: #f1f5f9; color: #475569;
   }
-  /* 📅 예약주문 — 하단 3버튼(지금·예약주문·다음에)이 360px 폭에서도 한 줄에 들어가게 폰트·여백 조정 */
+  /* 📅 예약주문 — 하단 2버튼(예약주문·다음에)이 360px 폭에서도 한 줄에 같은 폭으로 들어가게 폰트·여백 조정 */
   .menu-quick-row { gap: 6px; }
   .menu-quick-btn { padding: 0 4px; gap: 3px; font-size: clamp(10px, 3.3vw, 14px); letter-spacing: -.4px; min-height: 42px; }
   .menu-quick-btn.schedule {
-    flex: .72 1 0;
+    flex: 1 1 0;
     border: 1.5px solid #8b5cf6; background: #ffffff; color: #6d28d9;
     box-shadow: 0 2px 8px rgba(139,92,246,.14);
   }
@@ -1301,7 +1297,7 @@
 
   <div class="menu-bar">
     <div id="menuHintBadge" class="menu-hint-badge" role="note">여기를 눌러 주문하세요 ↓</div>
-    <button id="openMenuBtn" class="menu-open-btn" type="button" aria-label="전체메뉴보기 — 눌러서 주문하기, 배달K 카테고리별 약 바로 담기">📋 전체메뉴보기 (눌러서 주문하기) ›</button>
+    <button id="openMenuBtn" class="menu-open-btn" type="button" aria-label="전체메뉴보기 — 지금 눌러서 주문하기, 배달K 카테고리별 약 바로 담기">📋 전체메뉴보기 (지금 눌러서 주문하기) ›</button>
     <div id="scheduleBadge" class="schedule-badge hidden" role="status" aria-live="polite">
       <span id="scheduleBadgeText" class="schedule-badge-text">📅 예약주문</span>
       <span class="schedule-badge-actions">
@@ -1310,7 +1306,6 @@
       </span>
     </div>
     <div class="menu-quick-row">
-      <button id="orderNowBtn" class="menu-quick-btn order" type="button" aria-label="지금 주문할게요 — 장바구니에 담긴 약으로 주문서 열기">🛒 지금 주문할게요</button>
       <button id="scheduleOrderBtn" class="menu-quick-btn schedule" type="button" aria-label="예약주문 — 날짜와 시간을 골라 예약주문하기">📅 예약주문</button>
       <button id="leaveChatBtn" class="menu-quick-btn leave" type="button" aria-label="다음에 주문할게요 — 주문 종료">👋 다음에 주문할게요</button>
     </div>
@@ -2062,8 +2057,7 @@
   const STAFF_TAKEOVER_TEXT = "👨‍⚕️ 현재 약국 직원과 직접 상담 중입니다 — 메시지를 보내면 직원분이 확인 후 답변드립니다.";
   const STAFF_MESSAGE_LABEL = "👨‍⚕️ 약국 직원";
   const STAFF_HISTORY_PREFIX = "👨‍⚕️ 약국 직원: ";
-  // 🛒 지금 주문할게요 · 👋 다음에 주문할게요 — 나가기 누르면 '주문 종료' 안내를 남긴다.
-  const EMPTY_CART_ORDER_GUIDE = "먼저 원하시는 약을 장바구니에 담아 주세요!";
+  // 👋 다음에 주문할게요 — 나가기 누르면 '주문 종료' 안내를 남긴다.
   const LEAVE_CHAT_MESSAGE = "주문 종료되었습니다. 이용해 주셔서 감사합니다! 필요하실 때 언제든 다시 문의해 주세요.";
   // 👶 어린이 조제약 — 나이·몸무게 입력 모달 (만 3세 = 36개월 이상부터 조제 가능)
   const CHILD_INFO_BUTTON_LABEL = "👶 아이 나이·몸무게 입력";
@@ -3024,11 +3018,11 @@
       chip.title = closed ? closedTip : "";
     });
   }
-  // 🛒 지금 주문할게요 · 📅 예약주문 · 👋 다음에 주문할게요 — 진행 중이거나 배달시간 외면 3버튼 모두 비활성화, 아니면 재활성화
+  // 📅 예약주문 · 👋 다음에 주문할게요 — 진행 중이거나 배달시간 외면 2버튼 모두 비활성화, 아니면 재활성화
   function syncQuickOrderButtons() {
     const busy = isOrderInProgress();
     const closed = isClosedByDeliveryHours();
-    ["orderNowBtn", "scheduleOrderBtn", "leaveChatBtn"].forEach((id) => {
+    ["scheduleOrderBtn", "leaveChatBtn"].forEach((id) => {
       const btn = $(id);
       if (!btn) return;
       if (id === "leaveChatBtn" && leavingChat) return;   // 나가기 요청 처리 중에는 그대로 둔다
@@ -3036,7 +3030,7 @@
       btn.title = busy ? ORDER_IN_PROGRESS_TIP : "";
       btn.classList.toggle("locked", busy);
       btn.setAttribute("aria-disabled", busy ? "true" : "false");
-      // 🕗 배달 가능 시간(월~토 08:00~21:40) 외·일요일 — 주문 진행 중이 아니어도 3버튼 모두 비활성화(회색)
+      // 🕗 배달 가능 시간(월~토 08:00~21:40) 외·일요일 — 주문 진행 중이 아니어도 2버튼 모두 비활성화(회색)
       if (closed) {
         btn.disabled = true;
         btn.classList.add("locked");
@@ -3084,19 +3078,6 @@
       applyMenuHintState();   // 주문 종료·취소·없음 — 세션에 이미 숨겼으면 그대로 숨김
     }
     if (closed && badge) badge.classList.add("hidden");
-  }
-
-  // 🛒 [지금 주문할게요] — 장바구니에 약이 있으면 바로 주문서(장바구니)를 열고,
-  // 비어 있으면 안내한 뒤 [📋 전체메뉴보기] 모달을 연다. (예약 모드가 켜져 있으면 해제)
-  function handleOrderNow() {
-    if (mirror.active) return;
-    if (isOrderInProgress()) return;
-    if (isClosedByDeliveryHours()) { toast(closedDeliveryHoursToast()); return; }
-    if (scheduledFor) clearSchedule(true);
-    if (cart.length) { openDrawer(); return; }
-    toast(EMPTY_CART_ORDER_GUIDE);
-    addMessage("assistant", EMPTY_CART_ORDER_GUIDE);
-    openMenu();
   }
 
   // 📅 [예약주문] — 예약 날짜·시간 선택 모달을 연다.
@@ -9951,8 +9932,7 @@
     ev.preventDefault();
     openMenuCategoryByName(catLink.getAttribute("data-cat") || "");
   });
-  // 🛒 지금 주문할게요 · 📅 예약주문 · 👋 다음에 주문할게요 버튼
-  $("orderNowBtn").addEventListener("click", handleOrderNow);
+  // 📅 예약주문 · 👋 다음에 주문할게요 버튼
   $("scheduleOrderBtn").addEventListener("click", openScheduleModal);
   $("leaveChatBtn").addEventListener("click", leaveChat);
   // 📅 예약주문 모달 · 배지의 변경 / 예약 해제 버튼

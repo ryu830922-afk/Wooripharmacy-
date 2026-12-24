@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
-"""⏱️ 미주문 채팅 30분 무응답 자동 종료 · 👋 [다음에 주문할게요] · 🛒 [지금 주문할게요]."""
+"""⏱️ 미주문 채팅 30분 무응답 자동 종료 · 👋 [다음에 주문할게요].
+
+2026-12-24: 🛒 [지금 주문할게요] 버튼은 제거됨 (전체메뉴보기 문구가 '지금 눌러서 주문하기'로 대신한다)."""
 
 from __future__ import annotations
 
@@ -333,22 +335,19 @@ def test_leave_endpoint_closes_session_and_returns_notice(client, stub_dk):
 # 프론트엔드 — /chat HTML 버튼 · 안내
 # ---------------------------------------------------------------------------
 
-def test_chat_page_has_order_now_and_leave_buttons_and_order_end_notice(client):
+def test_chat_page_has_leave_button_and_no_order_now_button_and_order_end_notice(client):
     html = client.get("/chat").text
-    assert 'id="orderNowBtn"' in html and "🛒 지금 주문할게요" in html
+    # 2026-12-24 연욱님 요청 — '🛒 지금 주문할게요' 버튼 제거 (예약주문 · 다음에 주문할게요 2버튼만 남음)
+    assert 'id="orderNowBtn"' not in html and "🛒 지금 주문할게요" not in html
+    assert "function handleOrderNow()" not in html and "handleOrderNow" not in html
     assert 'id="leaveChatBtn"' in html and "👋 다음에 주문할게요" in html
-    assert 'aria-label="지금 주문할게요 — 장바구니에 담긴 약으로 주문서 열기"' in html
     assert 'aria-label="다음에 주문할게요 — 주문 종료"' in html
-    assert "menu-quick-row" in html and "menu-quick-btn order" in html and "menu-quick-btn leave" in html
+    assert "menu-quick-row" in html and "menu-quick-btn leave" in html
+    assert "menu-quick-btn order" not in html
     # 버튼 클릭 핸들러
-    assert "function handleOrderNow()" in html and "handleOrderNow" in html
-    assert '$("orderNowBtn").addEventListener("click", handleOrderNow);' in html
     assert "function leaveChat()" in html
     assert '$("leaveChatBtn").addEventListener("click", leaveChat);' in html
-    # 빈 장바구니 안내 → 전체메뉴보기 모달
-    assert "먼저 원하시는 약을 장바구니에 담아 주세요!" in html
     assert "openMenu();" in html
-    assert "if (cart.length) { openDrawer(); return; }" in html
     # 나가기 → /leave 호출 · 주문 종료 안내 말풍선
     assert "/leave" in html
     assert 'encodeURIComponent(sessionId) + "/leave"' in html

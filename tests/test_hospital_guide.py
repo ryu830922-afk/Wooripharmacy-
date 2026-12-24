@@ -411,7 +411,7 @@ def test_sync_quick_reply_chips_only_hospital_enabled_when_closed(client):
     fn = _block(html, "function isHospitalGuideChip(text) {", "function syncQuickReplyChips() {")
     assert 'HOSPITAL_GUIDE_CHIP.replace(/\\s+/g, "")' in fn
 
-    sync = _block(html, "function syncQuickReplyChips() {", "// 🛒 지금 주문할게요 · 📅 예약주문 · 👋 다음에 주문할게요")
+    sync = _block(html, "function syncQuickReplyChips() {", "// 📅 예약주문 · 👋 다음에 주문할게요 — 진행 중이거나")
     assert "const closed = isClosedByDeliveryHours();" in sync
     assert 'box.querySelectorAll(".chip").forEach((chip) => {' in sync
     # '병원 안내' 칩 — 영업시간 외·일요일·임시 휴무일에도 무조건 활성 + 밝은 클래스 유지
@@ -447,8 +447,8 @@ def test_render_quick_replies_marks_hospital_chip_and_syncs_closed_state(client)
 def test_sync_quick_order_buttons_also_syncs_chips_and_keeps_four_buttons_disabled(client):
     html = _chat_html(client)
     quick = _block(html, "function syncQuickOrderButtons() {", "// 🚚 주문 진행 중 — 전체메뉴보기 버튼을 회색으로")
-    # 주문 버튼은 지금 주문할게요·예약주문·다음에 주문할게요 3개 + 전체메뉴보기 1개 모두 그대로 닫힘 시 disabled
-    assert '["orderNowBtn", "scheduleOrderBtn", "leaveChatBtn"].forEach' in quick
+    # 주문 버튼은 예약주문·다음에 주문할게요 2개 + 전체메뉴보기 1개 모두 그대로 닫힘 시 disabled (지금 주문할게요 버튼은 2026-12-24 제거)
+    assert '["scheduleOrderBtn", "leaveChatBtn"].forEach' in quick
     assert "if (closed) {" in quick and "btn.disabled = true;" in quick
     assert "syncMenuOrderButton();" in quick
     # 빠른질문 칩 동기화도 같은 시점에 함께 실행된다 (/api/shop 로드·visibilitychange·주문 상태 변경)
@@ -512,7 +512,7 @@ def test_emergency_guide_chip_added_next_to_hospital_guide_and_always_enabled(cl
     assert "if (isEmergencyGuideChip(text)) btn.classList.add(\"emergency-guide-chip\");" in render
 
     # 영업시간 외에도 두 칩 모두 disabled=false 로 살아 있고, 나머지 칩만 closed 로 비활성화
-    sync = _block(html, "function syncQuickReplyChips() {", "// 🛒 지금 주문할게요 · 📅 예약주문 · 👋 다음에 주문할게요")
+    sync = _block(html, "function syncQuickReplyChips() {", "// 📅 예약주문 · 👋 다음에 주문할게요 — 진행 중이거나")
     em = sync[sync.index("if (isEmergencyGuideChip(chip.textContent)) {"):sync.index("chip.disabled = closed;")]
     assert "chip.disabled = false;" in em
     assert 'chip.classList.remove("chip-closed-disabled");' in em
@@ -633,7 +633,7 @@ def test_emergency_guide_handled_without_calling_chat_api_and_before_closed_guar
 
 def test_emergency_and_hospital_chips_only_ones_enabled_when_closed(client):
     html = _chat_html(client)
-    sync = _block(html, "function syncQuickReplyChips() {", "// 🛒 지금 주문할게요 · 📅 예약주문 · 👋 다음에 주문할게요")
+    sync = _block(html, "function syncQuickReplyChips() {", "// 📅 예약주문 · 👋 다음에 주문할게요 — 진행 중이거나")
     # 병원 안내·응급상황 두 칩만 예외, 나머지 칩은 closed 로 disabled
     assert sync.count("chip.disabled = false;") == 2
     assert "chip.disabled = closed;" in sync
@@ -641,6 +641,6 @@ def test_emergency_and_hospital_chips_only_ones_enabled_when_closed(client):
     assert "if (!isHospitalGuideChip(chip.textContent) && !isEmergencyGuideChip(chip.textContent) && isClosedByDeliveryHours())" in handler
     # 4개 주문 버튼 비활성화 로직은 그대로
     quick = _block(html, "function syncQuickOrderButtons() {", "// 🚚 주문 진행 중 — 전체메뉴보기 버튼을 회색으로")
-    assert '["orderNowBtn", "scheduleOrderBtn", "leaveChatBtn"].forEach' in quick
+    assert '["scheduleOrderBtn", "leaveChatBtn"].forEach' in quick
     assert "const closed = isClosedByDeliveryHours();" in quick
     assert "syncMenuOrderButton();" in quick and "syncQuickReplyChips();" in quick

@@ -33,7 +33,7 @@ def test_chat_html_blocks_full_menu_button_for_every_active_order_status(client)
     assert 'ACTIVE_ORDER_STATUSES = ["pending", "preparing", "delivering", "ready_for_pickup"]' in html
 
     sync = html[html.index("function syncMenuOrderButton()"):]
-    sync = sync[:sync.index("// 🛒 [지금 주문할게요]")]
+    sync = sync[:sync.index("// 📅 [예약주문]")]
     assert 'const btn = $("openMenuBtn");' in sync
     assert "const blocked = isMenuBlockedByOrder();" in sync
     assert "btn.disabled = blocked;" in sync

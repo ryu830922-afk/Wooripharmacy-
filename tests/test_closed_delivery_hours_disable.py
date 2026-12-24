@@ -1,17 +1,18 @@
 # -*- coding: utf-8 -*-
-"""🕗 배달 가능 시간(월~토 08:00~21:40) 외·일요일 — /chat 하단 주문 관련 4개 버튼 전부 비활성화 + 노란 배지 숨김.
+"""🕗 배달 가능 시간(월~토 08:00~21:40) 외·일요일 — /chat 하단 주문 관련 3개 버튼 전부 비활성화 + 노란 배지 숨김.
 
 요청(2026-12-23 21:57 화면): 헤더는 '영업 종료'인데 아래
-`여기를 눌러 주문하세요 ↓` · `📋 전체메뉴보기` · `🛒 지금 주문할게요` · `📅 예약주문` · `👋 다음에 주문할게요`
+`여기를 눌러 주문하세요 ↓` · `📋 전체메뉴보기` · `📅 예약주문` · `👋 다음에 주문할게요`
 가 모두 활성화되어 있었다.
+(2026-12-24 연욱님 요청으로 `🛒 지금 주문할게요` 버튼은 제거됨 — 남은 주문 버튼은 전체메뉴보기·예약주문·다음에 주문할게요 3개)
 
 검증:
 - GET /api/shop 의 is_open·is_delivery_open 이 21:41 / 21:57 / 00:30 / 일요일 → False, 월~토 09:00 → True
 - chat.html: deliveryOpen 상태 · resolveDeliveryOpen · isClosedByDeliveryHours() · isOutsideDeliveryHoursNow()
-- syncQuickOrderButtons(): 지금 주문·예약주문·다음에 3버튼 disabled + aria-disabled=true + 회색 locked
+- syncQuickOrderButtons(): 예약주문·다음에 2버튼 disabled + aria-disabled=true + 회색 locked
 - syncMenuOrderButton(): 전체메뉴보기 disabled + menu-blocked + aria-disabled=true + menuHintBadge 숨김
 - /api/shop 로드 직후(applyShopInfo) 즉시 syncQuickOrderButtons() 반영
-- 클릭 가드: openMenu · openMenuCategoryByName · handleOrderNow · openScheduleModal · leaveChat
+- 클릭 가드: openMenu · openMenuCategoryByName · openScheduleModal · leaveChat
   (addToOrder 모드와 정보 버튼 '영업 및 배달시간'/'배달받을 장소 배달료 확인'은 그대로 유지)
 - 인라인 JS esprima 파싱
 """
@@ -94,7 +95,7 @@ def test_chat_html_has_closed_delivery_hours_helper(client):
     assert 'const SCHEDULE_OPEN_TIME = "08:00";' in html
     assert 'const SCHEDULE_DELIVERY_CLOSE_TIME = "21:40";' in html
 
-    closed = html[html.index("function isClosedByDeliveryHours()"):html.index("// 🛒 지금 주문할게요 · 📅 예약주문 · 👋 다음에 주문할게요")]
+    closed = html[html.index("function isClosedByDeliveryHours()"):html.index("// 📅 예약주문 · 👋 다음에 주문할게요 — 진행 중이거나")]
     # /api/shop 응답 기준: deliveryOpen === false || shopOpen === false → 닫힘
     assert "if (deliveryOpen === false || shopOpen === false) return true;" in closed
     assert "if (deliveryOpen === true && shopOpen === true) return false;" in closed
@@ -109,22 +110,23 @@ def test_chat_html_has_closed_delivery_hours_helper(client):
 
 
 # ---------------------------------------------------------------------------
-# 3. chat.html — 4개 버튼 비활성화 + 노란 배지 숨김
+# 3. chat.html — 3개 버튼 비활성화 + 노란 배지 숨김
 # ---------------------------------------------------------------------------
 
 
 def test_chat_html_quick_order_buttons_disabled_outside_delivery_hours(client):
     html = _chat_html(client)
-    # 대상 4개 버튼이 모두 있다
-    for btn_id in ("openMenuBtn", "orderNowBtn", "scheduleOrderBtn", "leaveChatBtn"):
+    # 대상 3개 버튼이 모두 있다 (지금 주문할게요 버튼은 2026-12-24 제거)
+    for btn_id in ("openMenuBtn", "scheduleOrderBtn", "leaveChatBtn"):
         assert f'id="{btn_id}"' in html
+    assert 'id="orderNowBtn"' not in html
     assert 'id="menuHintBadge"' in html and "여기를 눌러 주문하세요 ↓" in html
 
     quick = html[html.index("function syncQuickOrderButtons()"):html.index("// 🚚 주문 진행 중 — 전체메뉴보기 버튼을 회색으로")]
-    assert '["orderNowBtn", "scheduleOrderBtn", "leaveChatBtn"].forEach' in quick
+    assert '["scheduleOrderBtn", "leaveChatBtn"].forEach' in quick
     assert "const busy = isOrderInProgress();" in quick
     assert "const closed = isClosedByDeliveryHours();" in quick
-    # 진행 중이 아니어도 배달시간 외면 3버튼 모두 disabled + 회색 locked + aria-disabled=true
+    # 진행 중이 아니어도 배달시간 외면 2버튼 모두 disabled + 회색 locked + aria-disabled=true
     block = quick[quick.index("if (closed) {"):]
     assert "btn.disabled = true;" in block
     assert 'btn.classList.add("locked");' in block
@@ -132,7 +134,7 @@ def test_chat_html_quick_order_buttons_disabled_outside_delivery_hours(client):
     assert "if (!busy) btn.title = closedDeliveryHoursToast();" in block
     assert "syncMenuOrderButton();" in quick
 
-    menu = html[html.index("function syncMenuOrderButton()"):html.index("// 🛒 [지금 주문할게요]")]
+    menu = html[html.index("function syncMenuOrderButton()"):html.index("// 📅 [예약주문]")]
     assert "const blocked = isMenuBlockedByOrder();" in menu
     assert "const closed = isClosedByDeliveryHours();" in menu
     assert "btn.disabled = blocked;" in menu
@@ -199,9 +201,8 @@ def test_chat_html_click_guards_block_outside_delivery_hours(client):
     cat_fn = html[html.index("async function openMenuCategoryByName(rawName)"):html.index("function renderMenuCategoryView()")]
     assert "if (!addToOrder && isClosedByDeliveryHours()) {" in cat_fn
 
-    # 🛒 지금 주문할게요 · 📅 예약주문 · 👋 다음에 주문할게요
-    now_fn = html[html.index("function handleOrderNow()"):html.index("function openScheduleModal()")]
-    assert toast_guard in now_fn
+    # 📅 예약주문 · 👋 다음에 주문할게요 (🛒 지금 주문할게요는 2026-12-24 제거)
+    assert "function handleOrderNow" not in html
     sched_fn = html[html.index("function openScheduleModal()"):html.index("function closeScheduleModal()")]
     assert toast_guard in sched_fn
     leave_fn = html[html.index("async function leaveChat()"):html.index("function handlePolledMessage(")]

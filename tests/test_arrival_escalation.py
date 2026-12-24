@@ -516,12 +516,12 @@ def test_admin_page_has_10min_unanswered_badge_and_cancel_button(client):
 
 
 def test_chat_quick_order_buttons_disabled_while_order_in_progress(client):
-    """주문 진행 중에는 하단 3버튼(지금 주문·예약주문·다음에) 비활성화, 종료·없음이면 재활성화."""
+    """주문 진행 중에는 하단 2버튼(예약주문·다음에) + 전체메뉴보기 버튼 비활성화, 종료·없음이면 재활성화."""
     html = client.get("/chat").text
     assert "function isOrderInProgress()" in html
     assert "function syncQuickOrderButtons()" in html
     assert "주문 진행 중에는 이용할 수 없어요" in html
-    assert '["orderNowBtn", "scheduleOrderBtn", "leaveChatBtn"].forEach' in html
+    assert '["scheduleOrderBtn", "leaveChatBtn"].forEach' in html
     assert "btn.disabled = busy;" in html
     assert 'btn.classList.toggle("locked", busy);' in html
     assert ".menu-quick-btn:disabled, .menu-quick-btn.locked" in html
@@ -530,9 +530,8 @@ def test_chat_quick_order_buttons_disabled_while_order_in_progress(client):
     assert "if (!tracker.orderId || !tracker.token) return false;" in fn
     assert "if (!order) return true;" in fn
     assert "return isActiveOrderStatus(order.status);" in fn
-    # 3버튼 클릭 핸들러 내부 가드
-    now_block = html[html.index("function handleOrderNow()"):html.index("function openScheduleModal()")]
-    assert "if (isOrderInProgress()) return;" in now_block
+    # 2버튼 클릭 핸들러 내부 가드 (지금 주문할게요 버튼은 2026-12-24 제거)
+    assert "function handleOrderNow" not in html
     sched_block = html[html.index("function openScheduleModal()"):html.index("function closeScheduleModal()")]
     assert "if (isOrderInProgress()) return;" in sched_block
     leave_block = html[html.index("async function leaveChat()"):html.index("function handlePolledMessage(")]
@@ -546,7 +545,7 @@ def test_chat_quick_order_buttons_disabled_while_order_in_progress(client):
     assert "syncQuickOrderButtons();" in stop_block
     # 자유 채팅 입력·추가 약 구매 버튼은 그대로 유지
     assert 'id="chatInput"' in html and 'id="trAddBtn"' in html
-    assert 'id="orderNowBtn"' in html and 'id="scheduleOrderBtn"' in html and 'id="leaveChatBtn"' in html
+    assert 'id="orderNowBtn"' not in html and 'id="scheduleOrderBtn"' in html and 'id="leaveChatBtn"' in html
 
 
 @pytest.mark.parametrize("name", ["chat.html", "admin.html", "driver.html"])

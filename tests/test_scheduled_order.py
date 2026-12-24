@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
-"""📅 예약주문 — 손님 주문창 3버튼(지금/예약주문/다음에) · 예약 일시 저장·배지 · 사장님 예약주문건 탭.
+"""📅 예약주문 — 손님 주문창 하단 2버튼(예약주문/다음에) · 예약 일시 저장·배지 · 사장님 예약주문건 탭.
+
+2026-12-24 연욱님 요청: '🛒 지금 주문할게요' 버튼을 지우고 전체메뉴보기 버튼 문구를 '지금 눌러서 주문하기'로 바꿈.
 
 검증 범위:
 - orders.clean_scheduled_for / POST /api/orders scheduled_for 검증·저장
@@ -9,7 +11,7 @@
   · 영업시간 내(월~토 08:00~21:40)에는 다음 영업일·미래 시각 예약주문 정상 접수
   · 포장·방문예약은 08:00~22:00
 - orders 스키마·기존 DB 마이그레이션(scheduled_for 열 추가)
-- /chat 3버튼 · #scheduleOrderModal · 예약 배지(변경/예약 해제) · 인라인 주문 상태 카드 배지
+- /chat 2버튼 · #scheduleOrderModal · 예약 배지(변경/예약 해제) · 인라인 주문 상태 카드 배지
 - /admin 📅 예약주문건 탭(건수 배지·예약 일시 빠른 순·미완료/미취소만) · 카드/검색 결과 배지
 - 인라인 JS esprima 파싱
 """
@@ -387,33 +389,36 @@ def test_admin_orders_api_exposes_scheduled_for_and_scheduled_count(client, tmp_
 
 
 # ---------------------------------------------------------------------------
-# 5. /chat 화면 — 3버튼 · 예약 모달 · 배지
+# 5. /chat 화면 — 하단 2버튼 · 예약 모달 · 배지
 # ---------------------------------------------------------------------------
 
 
-def test_chat_has_three_bottom_buttons_in_order(client):
+def test_chat_has_two_bottom_buttons_without_order_now(client):
     html = client.get("/chat").text
-    for text in ("🛒 지금 주문할게요", "📅 예약주문", "👋 다음에 주문할게요"):
+    for text in ("📅 예약주문", "👋 다음에 주문할게요"):
         assert text in html
+    # 2026-12-24 연욱님 요청 — '🛒 지금 주문할게요' 버튼은 제거
+    assert "🛒 지금 주문할게요" not in html
+    assert 'id="orderNowBtn"' not in html
     row_start = html.index('class="menu-quick-row"')
     row_end = html.index("</div>", row_start)
     row = html[row_start:row_end]
-    assert 'id="orderNowBtn"' in row and 'id="scheduleOrderBtn"' in row and 'id="leaveChatBtn"' in row
-    assert row.index("orderNowBtn") < row.index("scheduleOrderBtn") < row.index("leaveChatBtn")
-    # 기존 버튼 aria-label 유지 + 신규 예약주문 버튼
-    assert 'aria-label="지금 주문할게요 — 장바구니에 담긴 약으로 주문서 열기"' in html
+    assert 'id="scheduleOrderBtn"' in row and 'id="leaveChatBtn"' in row
+    assert row.count("<button") == 2
+    assert row.index("scheduleOrderBtn") < row.index("leaveChatBtn")
+    # 버튼 aria-label + 예약주문 버튼
     assert 'aria-label="다음에 주문할게요 — 주문 종료"' in html
     assert 'id="scheduleOrderBtn" class="menu-quick-btn schedule"' in html
-    # 모바일 360px 한 줄 — 예약주문 버튼은 폭을 덜 차지하게 하고 폰트·여백 조정
+    # 모바일 360px 한 줄 — 두 버튼은 같은 폭(flex: 1 1 0)으로 나란히, 폰트·여백 조정 유지
     assert ".menu-quick-btn.schedule {" in html
+    sched_css = html[html.index(".menu-quick-btn.schedule {"):html.index("}", html.index(".menu-quick-btn.schedule {"))]
+    assert "flex: 1 1 0;" in sched_css
     assert "font-size: clamp(10px, 3.3vw, 14px);" in html
     assert '$("scheduleOrderBtn").addEventListener("click", openScheduleModal);' in html
-    # 기존 두 버튼 핸들러 유지 (지금 주문·나가기는 예약 모드 해제)
-    assert '$("orderNowBtn").addEventListener("click", handleOrderNow);' in html
     assert '$("leaveChatBtn").addEventListener("click", leaveChat);' in html
-    handle_start = html.index("function handleOrderNow()")
-    handle_end = html.index("function openScheduleModal()", handle_start)
-    assert "if (scheduledFor) clearSchedule(true);" in html[handle_start:handle_end]
+    # 제거된 '지금 주문할게요' 핸들러·참조도 남아 있지 않다
+    assert "handleOrderNow" not in html
+    assert '$("orderNowBtn")' not in html
 
 
 def test_chat_has_schedule_modal_with_date_time_cancel_and_sunday_block(client):

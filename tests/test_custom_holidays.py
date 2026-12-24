@@ -483,25 +483,26 @@ def test_chat_html_custom_holiday_state_and_badge(client):
 def test_chat_html_custom_holiday_disables_four_buttons_and_shows_reason(client):
     html = client.get("/chat").text
 
-    # isClosedByDeliveryHours() → 오늘 임시 휴무일이면 닫힘 판정 (4개 버튼 비활성화·노란 배지 숨김 그대로 동작)
+    # isClosedByDeliveryHours() → 오늘 임시 휴무일이면 닫힘 판정 (주문 버튼 3개 비활성화·노란 배지 숨김 그대로 동작)
     closed_fn = html[html.index("function isClosedByDeliveryHours()"):html.index("function syncQuickOrderButtons()")]
     assert "if (todayCustomHolidayInfo()) return true;" in closed_fn
     assert "function closedDeliveryHoursToast()" in html
     assert "if (holiday) return customHolidayOrderMessage(holiday);" in html
     assert "return CLOSED_DELIVERY_HOURS_TOAST;" in html
 
-    # 4개 버튼(전체메뉴보기·지금 주문할게요·예약주문·다음에 주문할게요) + 노란 배지 숨김은 기존 closed 로직을 그대로 탄다
+    # 3개 버튼(전체메뉴보기·예약주문·다음에 주문할게요 — 지금 주문할게요는 2026-12-24 제거) + 노란 배지 숨김은 기존 closed 로직을 그대로 탄다
     quick = html[html.index("function syncQuickOrderButtons()"):html.index("// 🚚 주문 진행 중 — 전체메뉴보기 버튼을 회색으로")]
-    assert '["orderNowBtn", "scheduleOrderBtn", "leaveChatBtn"].forEach' in quick
+    assert '["scheduleOrderBtn", "leaveChatBtn"].forEach' in quick
+    assert 'id="orderNowBtn"' not in html
     assert "const closed = isClosedByDeliveryHours();" in quick
-    menu = html[html.index("function syncMenuOrderButton()"):html.index("// 🛒 [지금 주문할게요]")]
+    menu = html[html.index("function syncMenuOrderButton()"):html.index("// 📅 [예약주문]")]
     assert "const closed = isClosedByDeliveryHours();" in menu
     assert 'if (closed && badge) badge.classList.add("hidden");' in menu
 
     # 클릭 가드 토스트에도 임시 휴무 사유 표시
     assert "오늘은 임시 휴무일(" in html
     assert "이라 주문할 수 없어요." in html
-    for fn_name in ("function handleOrderNow()", "function openScheduleModal()", "async function leaveChat()"):
+    for fn_name in ("function openScheduleModal()", "async function leaveChat()"):
         start = html.index(fn_name)
         chunk = html[start:start + 900]
         assert "toast(closedDeliveryHoursToast());" in chunk
