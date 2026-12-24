@@ -445,14 +445,28 @@ DRIVER_ARRIVED_CHAT_MESSAGE = "배달기사가 도착했습니다."
 COMPLETION_THANKS_CHAT_MESSAGE = "우리약국을 이용해주셔서 감사합니다"
 # 🕒 연욱님 요청(2026-12-23): '배달기사가 도착했습니다.' 말풍선 옆에 도착 시각 표시 — '배달기사가 도착했습니다. (도착 HH:MM)'
 DRIVER_ARRIVED_CHAT_MESSAGE_TEMPLATE = "배달기사가 도착했습니다. (도착 {hhmm})"
+# 📦 맡겨주세요(leave_at_door) 도착 안내 — 도착 확인 팝업·2버튼 없이 이 안내멘트만 채팅으로 보낸다
+LEAVE_AT_DOOR_ARRIVED_CHAT_MESSAGE = "맡겼습니다 빠른 픽업 부탁드립니다"
 
 
-def driver_arrived_chat_message(arrived_at: Any = "", now: datetime | None = None) -> str:
+def is_leave_at_door_handoff(value: Any) -> bool:
+    """📦 수령 방법이 맡겨주세요(leave_at_door)인지 — 주문 dict 나 handoff_type 문자열 모두 받는다."""
+    if isinstance(value, dict):
+        value = value.get("handoff_type")
+    return str(value or "").strip() == HANDOFF_TYPE_LEAVE
+
+
+def driver_arrived_chat_message(
+    arrived_at: Any = "", now: datetime | None = None, handoff_type: Any = ""
+) -> str:
     """🛵 기사 도착 채팅 안내 문구 — '배달기사가 도착했습니다. (도착 HH:MM)'.
 
     도착 시각(driver_arrived_at)을 호치민 현지시간(UTC+7) HH:MM 으로 붙인다.
     driver_arrived_at 이 비었거나 해석할 수 없으면 now(기본 현재 호치민 시각)을 쓴다.
+    📦 맡겨주세요(leave_at_door) 주문은 도착 확인 팝업 없이 '맡겼습니다 빠른 픽업 부탁드립니다' 안내만 보낸다.
     """
+    if is_leave_at_door_handoff(handoff_type):
+        return LEAVE_AT_DOOR_ARRIVED_CHAT_MESSAGE
     dt = _parse_iso_dt(arrived_at)
     if dt is None:
         base = now or datetime.now(VN_TZ)
@@ -465,6 +479,11 @@ def driver_arrived_chat_message(arrived_at: Any = "", now: datetime | None = Non
 def is_driver_arrived_chat_message(text: Any) -> bool:
     """'배달기사가 도착했습니다.' 도착 안내인지 — 새 형식 '(도착 HH:MM)' 과 예전 형식 모두."""
     return str(text or "").strip().startswith(DRIVER_ARRIVED_CHAT_MESSAGE)
+
+
+def is_arrival_notice_chat_message(text: Any) -> bool:
+    """🛵 손님 채팅의 기사 도착 안내인지 — 직접 수령('배달기사가 도착했습니다…') 또는 맡겨주세요('맡겼습니다 빠른 픽업 부탁드립니다')."""
+    return is_driver_arrived_chat_message(text) or str(text or "").strip() == LEAVE_AT_DOOR_ARRIVED_CHAT_MESSAGE
 
 
 # 📍 손님 도착 위치 확인 2버튼 — '주문장소가 맞습니다'(confirmed) / '주문 장소가 아니에요'(wrong)
@@ -577,6 +596,7 @@ def arrival_answer_state(
     status: Any,
     *,
     now: datetime | None = None,
+    handoff_type: Any = None,
 ) -> tuple[int | None, bool]:
     """기사 도착 후 경과 초(arrival_elapsed_seconds)와 '5분 미응답'(arrival_unanswered_5m) 여부.
 
@@ -584,6 +604,7 @@ def arrival_answer_state(
     - 완료·취소된 주문은 경과 초만 계산하고 미응답은 False
     - 손님 확인(customer_arrival_ack_at)이 기록돼 있으면 미응답 False
     - 도착 후 ARRIVAL_UNANSWERED_SECONDS(300초) 이상이고 확인이 없으면 True
+    - 📦 맡겨주세요(leave_at_door) 주문은 물건을 문 앞에 두고 가므로 손님 확인이 필요 없다 — 미응답 False
     """
     arrived = _parse_iso_dt(driver_arrived_at)
     if arrived is None:
@@ -593,7 +614,8 @@ def arrival_answer_state(
         current = current.replace(tzinfo=VN_TZ)
     elapsed = max(0, int((current.astimezone(VN_TZ) - arrived).total_seconds()))
     unanswered = (
-        not str(customer_arrival_ack_at or "").strip()
+        not is_leave_at_door_handoff(handoff_type)
+        and not str(customer_arrival_ack_at or "").strip()
         and str(status or "") not in ("completed", "cancelled")
         and elapsed >= ARRIVAL_UNANSWERED_SECONDS
     )
@@ -1916,7 +1938,7 @@ class OrderStore:
         arrived_at = (row["driver_arrived_at"] or "") if "driver_arrived_at" in row.keys() else ""
         ack_at = (row["customer_arrival_ack_at"] or "") if "customer_arrival_ack_at" in row.keys() else ""
         arrival_elapsed_seconds, arrival_unanswered_5m = arrival_answer_state(
-            arrived_at, ack_at, status, now=now
+            arrived_at, ack_at, status, now=now, handoff_type=handoff_type
         )
         arrival_unanswered_10m = bool(
             arrival_unanswered_5m
@@ -2652,12 +2674,14 @@ class OrderStore:
                 SELECT order_id FROM orders
                  WHERE TRIM(COALESCE(driver_arrived_at, '')) <> ''
                    AND TRIM(COALESCE(customer_arrival_ack_at, '')) = ''
+                   AND COALESCE(handoff_type, '') <> ?
                    AND status NOT IN ('completed', 'cancelled')
                    AND (COALESCE(arrival_notice_5m_sent, 0) = 0
                         OR COALESCE(arrival_ping_7m_sent, 0) = 0
                         OR COALESCE(arrival_notice_10m_sent, 0) = 0)
                  ORDER BY seq DESC
-                """
+                """,
+                (HANDOFF_TYPE_LEAVE,),
             ).fetchall()
             return [str(r["order_id"]) for r in rows]
 
@@ -2687,12 +2711,19 @@ class OrderStore:
                 return None
             if (row["customer_arrival_ack_at"] or "").strip():
                 return None
+            keys = set(row.keys())
+            # 📦 맡겨주세요(leave_at_door) — 물건을 문 앞에 두고 갔으므로 5·7·10분 무응답 알림·자동 취소 대상이 아니다
+            if "handoff_type" in keys and is_leave_at_door_handoff(row["handoff_type"]):
+                return None
             elapsed, unanswered_5m = arrival_answer_state(
-                row["driver_arrived_at"], row["customer_arrival_ack_at"], row["status"], now=now
+                row["driver_arrived_at"],
+                row["customer_arrival_ack_at"],
+                row["status"],
+                now=now,
+                handoff_type=row["handoff_type"] if "handoff_type" in keys else "",
             )
             if elapsed is None or not unanswered_5m or elapsed < ARRIVAL_NOTICE_5M_SECONDS:
                 return None
-            keys = set(row.keys())
             sent5 = bool(row["arrival_notice_5m_sent"]) if "arrival_notice_5m_sent" in keys else False
             ping7 = bool(row["arrival_ping_7m_sent"]) if "arrival_ping_7m_sent" in keys else False
             sent10 = bool(row["arrival_notice_10m_sent"]) if "arrival_notice_10m_sent" in keys else False

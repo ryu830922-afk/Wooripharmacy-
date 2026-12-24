@@ -1851,6 +1851,12 @@
   let aiConfigured = true;
   let sending = false;
   let tracker = { orderId: null, token: null, order: null, timer: null, addTimer: null, finishedNotified: new Set(), lastArrivedAt: "", lastNotifiedStatus: "", notifiedKeys: new Set(), lastManualPingCount: null, lastArrivalNotice5m: null, lastArrivalPing7m: null, lastArrivalNotice10m: null, watchStartedAt: 0, watchStartedServerMs: 0, firstSnapshot: false };
+  // 📦 수령 방법 '맡겨주세요'(leave_at_door) — 도착 확인 2버튼 팝업 없이 이 안내멘트만 채팅으로 보낸다
+  const LEAVE_AT_DOOR_ARRIVED_CHAT_MESSAGE = "맡겼습니다 빠른 픽업 부탁드립니다";
+  function isLeaveAtDoorOrder(order) {
+    const o = order || tracker.order || null;
+    return !!(o && String(o.handoff_type || "") === "leave_at_door");
+  }
   // 🔒 사장님 전용 상태 버튼 — /api/admin/me 의 authenticated 가 true 일 때만 노출 (일반 손님은 hidden 그대로)
   let adminSession = { isAdmin: false, checked: false, busy: false, driverPlates: [], driverPlatesLoaded: false, driverPlateSaving: "" };
   // 👁 사장님 '손님 화면 보기' 미러 모드 상태 — 손님 화면과 동일한 카드·말풍선을 3초마다 미러링한다 (손님 localStorage 비오염)
@@ -2145,8 +2151,10 @@
   }
 
   // 🛵 '배달기사가 도착했습니다.' 도착 안내 말풍선인지 — 폴링으로 새로 들어오면 반드시 화면에 보여 준다
+  //    📦 맡겨주세요(leave_at_door)는 '맡겼습니다 빠른 픽업 부탁드립니다' 말풍선도 도착 안내로 본다
   function isArrivalNoticeMessage(msg) {
-    return !!(msg && msg.role === "assistant" && String(msg.text || "").indexOf("배달기사가 도착했습니다") >= 0);
+    return !!(msg && msg.role === "assistant" && (String(msg.text || "").indexOf("배달기사가 도착했습니다") >= 0
+      || String(msg.text || "").indexOf(LEAVE_AT_DOOR_ARRIVED_CHAT_MESSAGE) >= 0));
   }
 
   // 🔔 '배달기사 도착 후 5분이 지났습니다.' 5분 무응답 안내 말풍선인지 — 폴링으로 이 말풍선이 먼저 들어와도
@@ -2739,8 +2747,11 @@
     body.appendChild(bubble);
 
     // 👋 '배달기사가 도착했습니다.' 말풍선 옆 [확인했습니다] 버튼 — 누르면 도착 확인(ack-arrival)을 보낸다
+    //    📦 맡겨주세요(leave_at_door) 주문은 도착 확인 2버튼을 붙이지 않는다
     if (role === "assistant" && String(text || "").indexOf("배달기사가 도착했습니다") >= 0) {
-      body.appendChild(buildArrivalAckButton());
+      if (!isLeaveAtDoorOrder(tracker.order)) {
+        body.appendChild(buildArrivalAckButton());
+      }
     }
 
     if (role === "assistant" && feeButton) {
@@ -6362,6 +6373,15 @@
     if (kind === "completed") return orderId + ":popup:completed";
     return orderId + ":popup:" + kind;
   }
+  // 📦 맡겨주세요(leave_at_door) 도착 — 도착 확인 2버튼 팝업(#statusPopupModal) 대신 '맡겼습니다 빠른 픽업 부탁드립니다' 안내만 알림·토스트로 보낸다
+  function showLeaveAtDoorArrivalNotice(order, kind) {
+    if (mirror.active) return;
+    const o = order || tracker.order || null;
+    const orderId = String((o && o.order_id) || tracker.orderId || "");
+    const noticeBody = orderId ? orderId + " " + LEAVE_AT_DOOR_ARRIVED_CHAT_MESSAGE : LEAVE_AT_DOOR_ARRIVED_CHAT_MESSAGE;
+    showBrowserNotification("📦 맡겼습니다", noticeBody, statusPopupNotificationTag(kind || "arrived", o));
+    toast("📦 " + LEAVE_AT_DOOR_ARRIVED_CHAT_MESSAGE);
+  }
   function showStatusPopup(opts) {
     if (mirror.active) return;   // 👁 미러 모드에서는 팝업을 띄우지 않는다
     if (!customerDingArmed) return;   // 🔕 첫 페이지 로드(초기 복원) 중에는 띄우지 않는다
@@ -6372,6 +6392,11 @@
     const order = tracker.order || null;
     const ackMode = kind === "arrived" || kind === "manual" || kind === "5m" || kind === "7m";
     if (ackMode && order && String(order.customer_arrival_ack_at || "").trim()) return;   // 이미 확인 완료된 주문에는 다시 뜨지 않는다
+    // 📦 맡겨주세요(leave_at_door) — 도착 확인 2버튼 팝업을 띄우지 않고 '맡겼습니다 빠른 픽업 부탁드립니다' 안내만 보낸다
+    if (ackMode && isLeaveAtDoorOrder(order)) {
+      showLeaveAtDoorArrivalNotice(order, kind);
+      return;
+    }
     statusPopup.open = true;
     statusPopup.kind = kind;
     statusPopup.ackMode = ackMode;
@@ -6614,6 +6639,13 @@
     const n = Number(count || 0) || 0;
     if (!n) { box.classList.add("hidden"); box.classList.remove("ringing"); box.textContent = ""; return; }
     const order = tracker.order || null;
+    // 📦 맡겨주세요(leave_at_door) — '지금 확인해 주세요' 대신 같은 안내 문구만 보여 준다
+    if (order && isLeaveAtDoorOrder(order)) {
+      const leaveHhmm = String(pingAt || "").replace("T", " ").slice(11, 16);
+      box.textContent = "📦 " + LEAVE_AT_DOOR_ARRIVED_CHAT_MESSAGE + (leaveHhmm ? " · " + leaveHhmm : "");
+      box.classList.remove("hidden");
+      return;
+    }
     const acked = !!(order && String(order.customer_arrival_ack_at || "").trim());
     if (order && !acked && order.arrival_notice_10m_sent) {
       box.textContent = "🚨 10분째 무응답으로 인한 배달주문 취소 예고 — 재주문 시 배달료 추가 청구됩니다.";
@@ -6870,13 +6902,15 @@
     }
   }
 
-  // 📷 도착 안내 말풍선('배달기사가 도착했습니다')에 도착 위치 사진을 붙인다 — 카드가 화면 밖이어도 채팅 맨 아래에서 바로 보인다
+  // 📷 도착 안내 말풍선('배달기사가 도착했습니다' · 맡겨주세요는 '맡겼습니다 빠른 픽업 부탁드립니다')에 도착 위치 사진을 붙인다 — 카드가 화면 밖이어도 채팅 맨 아래에서 바로 보인다
   function syncArrivalChatPhoto(order) {
     const photoUrl = arrivalPhotoUrlOf(order);
     const bubbles = document.querySelectorAll("#chatList .msg.assistant .bubble");
     let target = null;
     for (let i = bubbles.length - 1; i >= 0; i--) {
-      if (String(bubbles[i].textContent || "").indexOf("배달기사가 도착했습니다") >= 0) { target = bubbles[i]; break; }
+      const bubbleText = String(bubbles[i].textContent || "");
+      if (bubbleText.indexOf("배달기사가 도착했습니다") >= 0
+          || bubbleText.indexOf(LEAVE_AT_DOOR_ARRIVED_CHAT_MESSAGE) >= 0) { target = bubbles[i]; break; }
     }
     if (!target) return;
     let img = target.querySelector("img.chat-arrival-photo");
@@ -6904,6 +6938,13 @@
     const row = $("statusPopupAckRow");
     const btn = $("statusPopupAck");
     const wrongBtn = $("statusPopupWrong");
+    // 📦 맡겨주세요(leave_at_door) — 도착 확인 2버튼·상태 배지를 표시하지 않는다
+    const leaveAtDoor = isLeaveAtDoorOrder(tracker.order);
+    if (leaveAtDoor) {
+      if (stateBox) stateBox.classList.add("hidden");
+      if (row) row.classList.add("hidden");
+      return;
+    }
     if (!statusPopup.ackMode) {
       if (stateBox) stateBox.classList.add("hidden");
       if (wrongBtn) wrongBtn.classList.add("hidden");
@@ -6959,7 +7000,13 @@
   }
 
   function syncArrivalAckButtons() {
-    document.querySelectorAll(".msg-ack-btn").forEach((btn) => { syncArrivalAckButton(btn); });
+    // 📦 맡겨주세요(leave_at_door) 주문은 도착 확인 2버튼 행을 숨긴다
+    const leaveAtDoor = isLeaveAtDoorOrder(tracker.order);
+    document.querySelectorAll(".msg-ack-btn").forEach((btn) => {
+      const row = btn.closest ? btn.closest(".msg-ack-row") : null;
+      if (row) row.classList.toggle("hidden", leaveAtDoor);
+      syncArrivalAckButton(btn);
+    });
   }
 
   function buildArrivalAckButton() {
@@ -8093,6 +8140,7 @@
   function updateTrackerArrival(order) {
     const box = $("trDriverArrival");
     if (!box) return;
+    const leaveAtDoor = isLeaveAtDoorOrder(order);
     const arrivedAt = String((order && order.driver_arrived_at) || "").trim();
     const photoUrl = arrivalPhotoUrlOf(order);
     if (!arrivedAt && !photoUrl) {
@@ -8103,7 +8151,9 @@
     box.classList.remove("hidden");
     const textBox = $("trDriverArrivalText");
     const hhmm = arrivedAt ? arrivedAt.replace("T", " ").slice(11, 16) : "";
-    textBox.textContent = "🛵 배달기사가 도착했습니다." + (hhmm ? " (도착 " + hhmm + ")" : "");
+    textBox.textContent = leaveAtDoor
+      ? "📦 " + LEAVE_AT_DOOR_ARRIVED_CHAT_MESSAGE + (hhmm ? " (도착 " + hhmm + ")" : "")
+      : "🛵 배달기사가 도착했습니다." + (hhmm ? " (도착 " + hhmm + ")" : "");
     const img = $("trDriverArrivalPhoto");
     const photoHint = $("trDriverArrivalPhotoHint");
     if (photoUrl) {
@@ -8124,7 +8174,7 @@
       if (photoHint) photoHint.classList.add("hidden");
     }
     // 👋 도착 확인('확인했어요') · 🚨 기사 도착 후 5분 미응답 빨간 경고
-    const urgent = !!(order && order.arrival_unanswered_5m);
+    const urgent = !!(order && order.arrival_unanswered_5m) && !leaveAtDoor;
     box.classList.toggle("urgent", urgent);
     const urgentBox = $("trArrivalUrgent");
     if (urgentBox) {
@@ -8143,7 +8193,11 @@
     const locInfo = arrivalLocationStateText(order);
     const finished = ["completed", "cancelled"].indexOf(String((order && order.status) || "")) >= 0;
     const canRespond = !!((tracker.orderId || (order && order.order_id)) && tracker.token && arrivedAt && !finished);
-    if (ackRow) ackRow.classList.toggle("has-choice", !!locInfo.responded);
+    if (ackRow) {
+      // 📦 맡겨주세요(leave_at_door) — 도착 확인 2버튼 행은 숨긴다
+      ackRow.classList.toggle("hidden", leaveAtDoor);
+      ackRow.classList.toggle("has-choice", !!locInfo.responded);
+    }
     [[ackBtn, "confirmed"], [wrongBtn, "wrong"]].forEach((pair) => {
       const b = pair[0];
       if (!b) return;
@@ -8159,6 +8213,11 @@
       if (ackInfo.acked) {
         ackBadge.textContent = ackInfo.statusText;
       }
+    }
+    // 📦 맡겨주세요(leave_at_door) — 손님 확인 배지(확인 전 / 확인 완료)는 띄우지 않는다
+    if (leaveAtDoor) {
+      if (pendingBadge) pendingBadge.classList.add("hidden");
+      if (ackBadge) ackBadge.classList.add("hidden");
     }
     if (urgent) {
       const orderId = String((order && order.order_id) || tracker.orderId || "");

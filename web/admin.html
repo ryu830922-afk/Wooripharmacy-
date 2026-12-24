@@ -2714,6 +2714,10 @@
     if (status === "wrong") {
       return { cls: "wrong", text: "⚠️ 주문 장소가 아니에요" + (hhmm ? " (" + hhmm + ")" : "") };
     }
+    // 📦 맡겨주세요(leave_at_door) — 손님 도착 확인 2버튼 없이 '맡겼습니다 빠른 픽업 부탁드립니다' 안내만 가므로 '손님 확인 전' 대신 맡김 표시
+    if (String(o.handoff_type || "") === "leave_at_door") {
+      return { cls: "acked", text: "📦 맡겼습니다 (빠른 픽업 안내)" };
+    }
     const ackRaw = String(o.customer_arrival_ack_at || "").trim();
     if (ackRaw) {
       const ackHhmm = ackRaw.replace("T", " ").slice(11, 16);

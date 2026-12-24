@@ -2013,10 +2013,15 @@ def _notify_order_arrived(order: dict) -> None:
     order_id = str((order or {}).get("order_id") or "")
     if not order_id:
         return
+    # 📦 맡겨주세요(leave_at_door) — 도착 확인을 요구하지 않고 '맡겼습니다 빠른 픽업 부탁드립니다' 안내로 맞춘다
+    if orders.is_leave_at_door_handoff(order):
+        body = f"{order_id} {orders.LEAVE_AT_DOOR_ARRIVED_CHAT_MESSAGE}"
+    else:
+        body = f"{order_id} 확인 후 받아 주세요."
     _push_order(
         order_id,
         "🛵 배달기사가 도착했습니다!",
-        f"{order_id} 확인 후 받아 주세요.",
+        body,
         url="/chat",
         tag=_order_push_tag(order_id, "arrived"),
     )
@@ -2065,8 +2070,10 @@ async def _send_driver_arrived_notice(order: dict) -> bool:
     """기사 도착 알림('배달기사가 도착했습니다. (도착 HH:MM)')을 주문의 손님 채팅 세션에 딱 1회 저장한다.
 
     도착 시각은 driver_arrived_at(호치민 시간 HH:MM)을 붙이고, 없으면 현재 호치민 시각을 쓴다.
-    기사 도착(/api/driver/{id}/arrive) · 사장님 배달 도착(mark-arrived) · 도착 알림(ping-arrival)
-    어느 경로로 먼저 들어와도 orders.arrival_chat_notice_sent 플래그로 원자적으로 1회만 기록한다.
+    기사 도착(/api/driver/{id}/arrive) · 사장님 배달 도착(mark-arrived) · 도착 알림(ping-arrival) ·
+    기사 도착 위치 사진(/api/driver/{id}/photo) 어느 경로로 먼저 들어와도
+    orders.arrival_chat_notice_sent 플래그로 원자적으로 1회만 기록한다.
+    📦 맡겨주세요(leave_at_door) 주문은 도착 확인 팝업·2버튼 없이 '맡겼습니다 빠른 픽업 부탁드립니다'만 저장한다.
     """
     session_id = str(order.get("session_id") or "")
     order_id = str(order.get("order_id") or "")
@@ -2084,7 +2091,9 @@ async def _send_driver_arrived_notice(order: dict) -> bool:
             chat_session_store.append_message,
             session_id,
             "assistant",
-            orders.driver_arrived_chat_message(order.get("driver_arrived_at")),
+            orders.driver_arrived_chat_message(
+                order.get("driver_arrived_at"), handoff_type=order.get("handoff_type")
+            ),
         )
         return True
     except Exception as exc:  # noqa: BLE001 - 채팅 알림 저장 실패로 도착 기록을 막지 않는다
@@ -4281,6 +4290,13 @@ async def api_driver_photo(request: Request) -> Response:
             status_code=exc.status_code,
             headers={"Cache-Control": "no-store"},
         )
+    # 📦 맡겨주세요(leave_at_door) — 도착 처리(기사 도착)보다 위치 사진이 먼저 올라온 경우에도
+    #    '맡겼습니다 빠른 픽업 부탁드립니다' 안내를 1회만 보낸다 (이미 보냈으면 플래그로 중복 없음)
+    chat_notice_sent = False
+    if orders.is_leave_at_door_handoff(order):
+        chat_notice_sent = await _send_driver_arrived_notice(order)
+        if chat_notice_sent:
+            _notify_order_arrived(order)
     return JSONResponse(
         {
             "ok": True,
@@ -4288,6 +4304,7 @@ async def api_driver_photo(request: Request) -> Response:
             "driver_arrived_at": order.get("driver_arrived_at", ""),
             "driver_arrival_photo_at": order.get("driver_arrival_photo_at", ""),
             "driver_arrival_photo_data_url": order.get("driver_arrival_photo_data_url", ""),
+            "chat_notice_sent": chat_notice_sent,
             "order": _driver_order(order),
             "server_time": now_iso(),
         },
@@ -5236,6 +5253,7 @@ async def admin_chat_detail(request: Request) -> Response:
         "arrival_location_status": "",
         "arrival_location_responded_at": "",
         "order_status": "",
+        "handoff_type": "",
     }
     try:
         latest_order = await run_in_threadpool(order_store.latest_order_for_session, session_id)
@@ -5249,6 +5267,7 @@ async def admin_chat_detail(request: Request) -> Response:
                     latest_order.get("arrival_location_responded_at") or ""
                 ),
                 "order_status": str(latest_order.get("status") or ""),
+                "handoff_type": str(latest_order.get("handoff_type") or ""),
             }
     except Exception:  # noqa: BLE001 - 도착 정보 조회 실패로 대화 내역을 막지 않는다
         log.exception("채팅 세션의 주문 도착 확인 상태를 읽지 못했습니다")
