@@ -1293,7 +1293,7 @@
       </div>
       <div class="field">
         <label for="fNote">추가 요청 메모 (선택)</label>
-        <textarea id="fNote" name="note" maxlength="500" placeholder="예: 같은 약으로 부탁드려요 / 조제약 옵션(성인, 알러지 없음) 기재"></textarea>
+        <textarea id="fNote" name="note" maxlength="500" placeholder="예: 잔돈 필요해요 / 도착시 연락주세요"></textarea>
       </div>
       <div class="field">
         <label>📷 사진 첨부 (선택)</label>
@@ -2267,6 +2267,7 @@
     updateAdminControls(null);
     rotateSessionId();
     renderCart();
+    clearStaleFormError();   // 🧹 새 세션으로 초기화할 때 이전 주문서의 빨간 오류 문구도 지운다(영업시간 외 안내는 유지)
     if (options.welcome !== false) addWelcome();
     updateWakeLock();
   }
@@ -4960,6 +4961,62 @@
     node.classList.toggle("hidden", !message);
   }
 
+  // 🧹 필수 입력칸을 채우면 그 칸에 대한 빨간 오류 문구(#formError)를 즉시 지운다.
+  //    (예전에는 "주문자 이름을 입력해 주세요." 오류가 뜬 뒤 이름을 입력해도 그 문구가 계속 남아 있었다)
+  const FORM_ERROR_CLEAR_RULES = [
+    { id: "fName", keywords: ["주문자 이름"] },
+    { id: "fPhone", keywords: ["전화번호"] },
+    { id: "fAddress", keywords: ["배달 주소"] },
+    { id: "fAddressDetail", keywords: ["건물명", "동/호수"] },
+    { id: "fRoomNumber", keywords: ["방·호실"] },
+    { id: "fVisitDate", keywords: ["방문 날짜", "방문 시간", "일요일", "휴무"] },
+    { id: "fVisitTime", keywords: ["방문 날짜", "방문 시간", "일요일", "휴무"] }
+  ];
+  // 주문서 입력칸 값을 안전하게 읽는다 — 화면 값이 비어 있으면 FormData 값으로 한 번 더 확인한다(안드로이드 자동완성 등 대비).
+  function orderFieldValue(id) {
+    const node = $(id);
+    const direct = node && typeof node.value === "string" ? node.value.trim() : "";
+    if (direct) return direct;
+    const form = $("orderForm");
+    if (!form || !node || !node.name || typeof FormData === "undefined") return direct;
+    try {
+      const fallback = new FormData(form).get(node.name);
+      return typeof fallback === "string" ? fallback.trim() : direct;
+    } catch (e) {
+      return direct;
+    }
+  }
+  function clearStaleFormError() {
+    const node = $("formError");
+    if (!node) return;
+    const msg = node.textContent || "";
+    if (!msg) return;
+    if (msg === CLOSED_HOURS_ORDER_MESSAGE) return;   // 영업시간 외·일요일 정기휴무 안내는 입력칸을 채워도 유지
+    showFormError("");
+  }
+  function clearFormErrorForField(id) {
+    let keywords = null;
+    for (let i = 0; i < FORM_ERROR_CLEAR_RULES.length; i++) {
+      if (FORM_ERROR_CLEAR_RULES[i].id === id) { keywords = FORM_ERROR_CLEAR_RULES[i].keywords; break; }
+    }
+    if (!keywords) return;
+    if (!orderFieldValue(id)) return;   // 아직 비어 있으면 오류를 지우지 않는다
+    const node = $("formError");
+    if (!node) return;
+    const msg = node.textContent || "";
+    if (!msg || msg === CLOSED_HOURS_ORDER_MESSAGE) return;
+    for (let i = 0; i < keywords.length; i++) {
+      if (msg.indexOf(keywords[i]) !== -1) { showFormError(""); return; }
+    }
+  }
+  FORM_ERROR_CLEAR_RULES.forEach((rule) => {
+    const node = $(rule.id);
+    if (!node) return;
+    ["input", "change"].forEach((evt) => {
+      node.addEventListener(evt, () => clearFormErrorForField(rule.id));
+    });
+  });
+
   $("fPhone").addEventListener("input", updateKoreanPhoneNotice);
 
   // ---- 수령 방식 버튼 (🚚 배달 주문 ↔ 🛍️ 포장 · 방문예약) ----
@@ -4996,6 +5053,7 @@
       setHandoffType(currentHandoffType());
     }
     if (selected === "pickup") ensureDefaultVisitDate();
+    updateNotePlaceholder(currentHandoffType());
     // 배달 주문에서 뜨던 최소주문금액 부족 안내는 포장·방문예약에서는 적용되지 않으므로 지운다.
     const errNode = $("formError");
     if (selected === "pickup" && errNode && errNode.textContent.indexOf("최소 주문금액") !== -1) showFormError("");
@@ -5016,6 +5074,19 @@
   function currentHandoffType() { return $("fHandoffType") ? $("fHandoffType").value : "direct"; }
   function isLeaveAtDoor() { return currentHandoffType() === "leave_at_door"; }
   function isBankTransferPayment() { return ($("fPayment") ? $("fPayment").value : "bank_transfer") === "bank_transfer"; }
+  // 📝 추가 요청 메모(선택) 입력 예시 — 수령 방법(직접 받을게요 ↔ 맡겨주세요 ↔ 포장·방문예약)에 따라 힌트만 바꾼다.
+  //    입력해 둔 메모(#fNote.value)는 절대 덮어쓰지 않는다.
+  const NOTE_PLACEHOLDERS = {
+    direct: "예: 잔돈 필요해요 / 도착시 연락주세요",
+    leave_at_door: "예: 경비실에 맡겨주세요 / 택배 보관함에 부탁드립니다",
+    pickup: "예: 같은 약으로 부탁드려요 / 조제약 옵션(성인, 알러지 없음) 기재"
+  };
+  function updateNotePlaceholder(handoff) {
+    const noteInput = $("fNote");
+    if (!noteInput) return;
+    const key = isPickupOrder() ? "pickup" : (handoff === "leave_at_door" ? "leave_at_door" : "direct");
+    noteInput.placeholder = NOTE_PLACEHOLDERS[key];
+  }
   function setHandoffType(value) {
     const canLeave = isBankTransferPayment();
     const selected = (value === "leave_at_door" && canLeave) ? "leave_at_door" : "direct";
@@ -5036,6 +5107,7 @@
         : "계좌이체 선택 시 [맡겨주세요]를 이용할 수 있어요.";
       note.classList.toggle("warn", !canLeave);
     }
+    updateNotePlaceholder(selected);
     const errNode = $("formError");
     if (selected !== "leave_at_door" && errNode && errNode.textContent.indexOf("방·호실") !== -1) showFormError("");
   }
@@ -5352,16 +5424,16 @@
       showFormError("최소 주문금액은 " + fmtVnd(minOrder) + " 이상이에요. 지금 " + fmtVnd(subtotal) + "으로 " + fmtVnd(minOrder - subtotal) + " 부족해요.");
       return;
     }
-    const name = $("fName").value.trim();
-    const phone = $("fPhone").value.trim();
-    const address = $("fAddress").value.trim();
-    const addressDetail = $("fAddressDetail") ? $("fAddressDetail").value.trim() : "";
-    const visitDate = $("fVisitDate").value.trim();
-    const visitTime = $("fVisitTime").value.trim();
+    const name = orderFieldValue("fName");
+    const phone = orderFieldValue("fPhone");
+    const address = orderFieldValue("fAddress");
+    const addressDetail = orderFieldValue("fAddressDetail");
+    const visitDate = orderFieldValue("fVisitDate");
+    const visitTime = orderFieldValue("fVisitTime");
     const payment = $("fPayment").value;
     const note = $("fNote").value.trim();
     const handoffType = pickup ? "" : currentHandoffType();
-    const roomNumber = $("fRoomNumber") ? $("fRoomNumber").value.trim() : "";
+    const roomNumber = orderFieldValue("fRoomNumber");
 
     if (!name) { showFormError("주문자 이름을 입력해 주세요."); $("fName").focus(); return; }
     if (!phone || phone.replace(/\D/g, "").length < 8) { showFormError("전화번호를 정확히 입력해 주세요. (예: +84 366 551 106)"); $("fPhone").focus(); return; }
