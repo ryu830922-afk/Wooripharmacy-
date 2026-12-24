@@ -1135,6 +1135,7 @@
   const state = {
     orders: [], counts: {}, scheduledCount: 0, filter: "all", soundOn: true,
     completedTab: null,
+    cancelledTab: null,
     knownIds: new Set(), firstLoad: true, timer: null, updating: new Set(),
     amountEdit: { orderId: "", total: "", reason: "", saving: false },
     trackingFocus: "", trackingSaving: false, trackingDraft: { orderId: "", value: "" },
@@ -3013,6 +3014,7 @@
     state.orders = orders;
     state.counts = counts;
     state.completedTab = res.data.completed_tab || null;
+    state.cancelledTab = res.data.cancelled_tab || null;
     state.scheduledCount = res.data.scheduled_count !== undefined
       ? Number(res.data.scheduled_count || 0)
       : orders.filter((o) => isActiveScheduledOrder(o)).length;
@@ -3114,10 +3116,20 @@
           text = "진행 중인 주문이 없어요. 취소된 주문은 [주문 취소건] 탭에서 볼 수 있어요.";
         } else if (state.completedTab && Number(state.completedTab.hidden || 0) > 0) {
           text = "진행 중인 주문이 없어요. 완료된 주문은 영업 종료 후 탭에서 비워지며 🔍 주문 내역 검색에서 볼 수 있어요.";
+        } else if (state.cancelledTab && Number(state.cancelledTab.hidden || 0) > 0) {
+          text = "진행 중인 주문이 없어요. 취소된 주문은 영업 종료 후 탭에서 비워지며 🔍 주문 내역 검색에서 볼 수 있어요.";
         }
       }
-      if (state.filter === "cancelled" && state.orders.length > 0) {
-        text = "주문 취소건이 없어요. 취소된 주문(10분 무응답 자동 취소 포함)은 여기에 보관돼요.";
+      // 🗂️ [주문 취소건] — [배달 종료건] 과 똑같이 영업 시간(22:00) 후·일요일·임시 휴무일에는 탭에서만 비워진다(DB 보관·검색에서 계속 조회 가능).
+      if (state.filter === "cancelled") {
+        const ct2 = state.cancelledTab;
+        if (ct2 && ct2.show === false) {
+          text = "영업시간이 끝나 주문 취소건 탭이 비워졌어요" + (ct2.reason ? " (" + ct2.reason + ")" : "") + ". 지난 취소 주문은 🔍 주문 내역 검색에서 볼 수 있어요.";
+        } else if (ct2 && Number(ct2.hidden || 0) > 0) {
+          text = "오늘 취소된 주문이 없어요. 어제 이전 취소 주문은 🔍 주문 내역 검색에서 볼 수 있어요.";
+        } else if (state.orders.length > 0) {
+          text = "주문 취소건이 없어요. 취소된 주문(10분 무응답 자동 취소 포함)은 여기에 보관돼요.";
+        }
       }
       if (state.filter === "scheduled") {
         text = "예약주문건이 없어요. 고객이 예약주문하면 여기에 예약 일시 빠른 순으로 표시됩니다.";

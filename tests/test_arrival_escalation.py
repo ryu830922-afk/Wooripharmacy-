@@ -258,6 +258,17 @@ def test_10min_unanswered_sends_cancel_notice_and_auto_cancels(client, tmp_store
 
     # 중복 폴링 — 추가 메시지·이벤트·상태 변화 없음
     _poll(client, order_id, token)
+    # [주문 취소건] 탭은 취소한 날(베트남 날짜)이 오늘인 취소 주문만 보여 준다 —
+    # 자동 취소는 실제 시계(datetime.now)로 기록되므로, 테스트가 고정한 오늘(2026-12-21)에 맞춰 취소 이력 시각을 맞춘다.
+    conn = sqlite3.connect(tmp_store.db_path, timeout=10)
+    try:
+        conn.execute(
+            "UPDATE order_events SET at = ? WHERE order_id = ? AND status = 'cancelled'",
+            ("2026-12-21T09:59:00+07:00", order_id),
+        )
+        conn.commit()
+    finally:
+        conn.close()
     _admin_login(client)
     cards = client.get("/api/admin/orders").json()["orders"]
     card = [o for o in cards if o["order_id"] == order_id][0]

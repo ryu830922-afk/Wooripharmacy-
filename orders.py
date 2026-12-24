@@ -833,6 +833,23 @@ def completed_local_date(order: dict) -> str:
     return dt.date().isoformat() if dt is not None else ""
 
 
+def cancelled_local_date(order: dict) -> str:
+    """🗂️ cancelled 주문이 취소된 베트남 날짜(YYYY-MM-DD) — 취소 이력(at) 우선, 없으면 updated_at 기준.
+
+    /admin [주문 취소건] 탭은 [배달 종료건] 과 같이 영업일(베트남 시간)이 지나면 탭에서만 숨기고 DB 는 보관한다.
+    """
+    if not isinstance(order, dict):
+        return ""
+    raw = ""
+    for h in order.get("history") or []:
+        if isinstance(h, dict) and h.get("status") == "cancelled" and h.get("at"):
+            raw = str(h.get("at"))
+    if not raw:
+        raw = str(order.get("updated_at") or order.get("created_at") or "")
+    dt = _parse_iso_dt(raw)
+    return dt.date().isoformat() if dt is not None else ""
+
+
 def normalize_status(value: Any) -> str:
     key = str(value or "").strip()
     code = STATUS_ALIASES.get(key) or STATUS_ALIASES.get(key.lower())
@@ -3142,6 +3159,16 @@ class OrderStore:
             conn = self._db()
             rows = conn.execute("SELECT * FROM orders WHERE status = 'completed'").fetchall()
             return sum(1 for row in rows if completed_local_date(self._row_to_order(conn, row)) == key)
+
+    def cancelled_count_for_date(self, date_key: str) -> int:
+        """🗂️ [주문 취소건] 탭·건수용 — 베트남 날짜(YYYY-MM-DD)에 취소된 cancelled 주문 수."""
+        key = str(date_key or "").strip()
+        if not key:
+            return 0
+        with self._lock:
+            conn = self._db()
+            rows = conn.execute("SELECT * FROM orders WHERE status = 'cancelled'").fetchall()
+            return sum(1 for row in rows if cancelled_local_date(self._row_to_order(conn, row)) == key)
 
     def active_scheduled_count(self) -> int:
         """📅 예약주문건 — scheduled_for 가 있고 아직 완료·취소되지 않은 주문 수."""

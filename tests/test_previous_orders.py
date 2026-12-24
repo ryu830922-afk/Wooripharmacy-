@@ -3,7 +3,11 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+
 import orders as orders_mod
+
+VN_TZ = timezone(timedelta(hours=7))
 
 
 def order_payload(**overrides):
@@ -253,9 +257,12 @@ def test_admin_orders_search_by_name_phone_and_digits_all_statuses(client, tmp_s
     d = _create(client, customer_name="홍길동", phone="090 999 0000")
 
     _admin_login(client)
-    # b 를 취소 상태로
-    cancel = client.post(f"/api/admin/orders/{b['order_id']}/status", json={"status": "cancelled", "reason": "무응답"})
-    assert cancel.status_code == 200, cancel.text
+    # b 를 취소 상태로 — [주문 취소건] 탭은 오늘(고정 2026-12-21) 취소분만 보여 주므로 취소 시각도 같은 날로 기록한다
+    updated, _ = tmp_store.update_status(
+        b["order_id"], "cancelled", reason="무응답",
+        now=datetime(2026, 12, 21, 11, 0, tzinfo=VN_TZ),
+    )
+    assert updated["status"] == "cancelled"
 
     # 이름 검색 — 같은 이름인 a·b·d 모두, 최신순(d → b → a), 취소 상태(b)도 포함
     resp = client.get("/api/admin/orders/search", params={"q": "홍길동"})

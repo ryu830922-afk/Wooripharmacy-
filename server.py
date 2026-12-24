@@ -4421,11 +4421,38 @@ async def admin_orders(request: Request) -> Response:
             o for o in items
             if o.get("status") != "completed" or o.get("order_id") in visible_ids
         ]
+    # 🗂️ [주문 취소건] 탭·건수 — [배달 종료건] 과 똑같이 영업시간이 끝나면(베트남 시간 22:00 이후 · 일요일 · 임시 휴무일) 탭에서만 비운다.
+    #    DB 주문은 절대 삭제하지 않는다 — /search 에서는 과거 취소 주문 그대로 조회된다.
+    #    월~토 22:00 전에는 오늘(date) 날짜에 취소된 cancelled 주문만 탭·건수에 표시한다.
+    try:
+        cancelled_tab = shop_policy.cancelled_tab_visibility()
+    except Exception:  # noqa: BLE001 - 정책 계산 실패 시 기존처럼 취소 주문을 그대로 보여 준다
+        log.exception("주문 취소건 탭 표시 정책을 계산하지 못했습니다(기본 표시)")
+        cancelled_tab = {"show_cancelled": True, "date": "", "reason": "", "after_close": False, "weekly_holiday": False}
+    cancelled_today_key = str(cancelled_tab.get("date") or "")
+    if cancelled_tab.get("show_cancelled") and cancelled_today_key:
+        visible_cancelled = [
+            o for o in items
+            if o.get("status") == "cancelled" and orders.cancelled_local_date(o) == cancelled_today_key
+        ]
+    else:
+        visible_cancelled = []
+    hidden_cancelled = sum(1 for o in items if o.get("status") == "cancelled") - len(visible_cancelled)
+    if hidden_cancelled:
+        visible_cancelled_ids = {o.get("order_id") for o in visible_cancelled}
+        items = [
+            o for o in items
+            if o.get("status") != "cancelled" or o.get("order_id") in visible_cancelled_ids
+        ]
     try:
         counts = order_store.status_counts()
         counts["completed"] = (
             int(await run_in_threadpool(order_store.completed_count_for_date, today_key))
             if (completed_tab.get("show_completed") and today_key) else 0
+        )
+        counts["cancelled"] = (
+            int(await run_in_threadpool(order_store.cancelled_count_for_date, cancelled_today_key))
+            if (cancelled_tab.get("show_cancelled") and cancelled_today_key) else 0
         )
     except Exception:  # noqa: BLE001 - 통계를 못 구해도 주문 목록은 내려준다
         log.exception("주문 상태 건수를 계산하지 못했습니다")
@@ -4464,6 +4491,12 @@ async def admin_orders(request: Request) -> Response:
             "date": today_key,
             "reason": str(completed_tab.get("reason") or ""),
             "hidden": int(hidden_completed),
+        },
+        "cancelled_tab": {
+            "show": bool(cancelled_tab.get("show_cancelled")),
+            "date": cancelled_today_key,
+            "reason": str(cancelled_tab.get("reason") or ""),
+            "hidden": int(hidden_cancelled),
         },
         "server_time": now_iso(),
     })

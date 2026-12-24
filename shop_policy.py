@@ -314,6 +314,51 @@ def completed_tab_visibility(now: datetime | None = None) -> dict:
     }
 
 
+# 🗂️ /admin [주문 취소건] 탭·건수 — [배달 종료건] 과 똑같이 영업시간이 끝나면 탭에서만 비우고 DB 는 그대로 보관한다.
+CANCELLED_TAB_HIDDEN_AFTER_CLOSE_REASON = COMPLETED_TAB_HIDDEN_AFTER_CLOSE_REASON
+CANCELLED_TAB_HIDDEN_SUNDAY_REASON = COMPLETED_TAB_HIDDEN_SUNDAY_REASON
+CANCELLED_TAB_HIDDEN_HOLIDAY_REASON = "임시 휴무일"
+
+
+def cancelled_tab_visibility(now: datetime | None = None, holidays=None) -> dict:
+    """🗂️ /admin [주문 취소건] 탭·건수 표시 창 — [배달 종료건] 과 같은 규칙으로 영업시간이 끝나면 탭에서만 자동으로 빈다.
+
+    베트남 시간(Asia/Ho_Chi_Minh) 기준 — completed_tab_visibility 와 같은 기준:
+    - 월~토 22:00(영업 종료) 전: 오늘(date) 날짜에 취소된 cancelled 주문만 탭·건수에 표시
+    - 22:00 이후 · 일요일 · 📅 임시 휴무일: cancelled 주문을 탭·건수에서 숨긴다(0건)
+    DB 의 주문 데이터는 절대 삭제하지 않는다(주문 내역 검색에서 과거 취소 주문 그대로 조회).
+    """
+    base = completed_tab_visibility(now)
+    date_key = base["date"]
+    after_close = bool(base["after_close"])
+    sunday = bool(base["weekly_holiday"])
+    items = normalize_holidays(holidays) if holidays is not None else load_custom_holidays()
+    holiday = None
+    for item in items:
+        if item["date"] == date_key:
+            holiday = item
+            break
+    custom_holiday = holiday is not None
+    show = not (after_close or sunday or custom_holiday)
+    reason = ""
+    if after_close:
+        reason = CANCELLED_TAB_HIDDEN_AFTER_CLOSE_REASON
+    elif sunday:
+        reason = CANCELLED_TAB_HIDDEN_SUNDAY_REASON
+    elif custom_holiday:
+        holiday_reason = str((holiday or {}).get("reason") or "").strip()
+        reason = f"{CANCELLED_TAB_HIDDEN_HOLIDAY_REASON}({holiday_reason})" if holiday_reason else CANCELLED_TAB_HIDDEN_HOLIDAY_REASON
+    return {
+        "show_cancelled": show,
+        "date": date_key,
+        "after_close": after_close,
+        "weekly_holiday": sunday,
+        "custom_holiday": custom_holiday,
+        "holiday_reason": str((holiday or {}).get("reason") or "").strip(),
+        "reason": reason,
+    }
+
+
 def business_hours_info(now: datetime | None = None, holidays=None) -> dict:
     """화면·API 용 현재 영업 상태 요약 (임시 휴무일 포함)."""
     local = _to_vn_datetime(now)

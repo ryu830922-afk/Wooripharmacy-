@@ -181,8 +181,14 @@ def test_admin_orders_other_statuses_unaffected_by_completed_tab_filter(client, 
     monkeypatch.setattr(shop_policy, "vn_now", lambda: _vn(2026, 12, 21, 23, 0))
     data = client.get("/api/admin/orders").json()
     ids = [o["order_id"] for o in data["orders"]]
-    assert pending["order_id"] in ids and cancelled["order_id"] in ids
-    assert data["counts"]["cancelled"] == 1 and data["counts"]["pending"] == 1 and data["counts"]["completed"] == 0
+    # 진행 중 주문은 배달 종료건 탭 규칙(영업 종료 후 숨김)과 무관하게 그대로 표시된다
+    assert pending["order_id"] in ids
+    assert data["counts"]["pending"] == 1 and data["counts"]["completed"] == 0
+    # 어제 취소 주문은 [주문 취소건] 자체 규칙(영업 종료 후 숨김)으로 숨김 — DB 보관은 그대로
+    assert cancelled["order_id"] not in ids
+    assert data["counts"]["cancelled"] == 0
+    assert data["cancelled_tab"]["show"] is False
+    assert tmp_store.get_order(cancelled["order_id"])["status"] == "cancelled"
 
 
 # ---------------------------------------------------------------------------
