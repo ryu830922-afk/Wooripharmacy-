@@ -3466,6 +3466,7 @@
 
     // 👋 '배달기사가 도착했습니다.' 말풍선 옆 [확인했습니다] 버튼 — 누르면 도착 확인(ack-arrival)을 보낸다
     //    📦 맡겨주세요(leave_at_door) 주문은 도착 확인 2버튼을 붙이지 않는다
+    //    📷 기사 도착 위치 사진이 없으면 2버튼 행은 숨긴 채로 붙는다 (사진이 폴링으로 올라오면 syncArrivalAckButtons() 가 다시 보여 준다)
     if (role === "assistant" && String(text || "").indexOf("배달기사가 도착했습니다") >= 0) {
       if (!isLeaveAtDoorOrder(tracker.order)) {
         body.appendChild(buildArrivalAckButton());
@@ -8314,15 +8315,25 @@
   function syncArrivalAckButtons() {
     // 📦 맡겨주세요(leave_at_door) 주문은 도착 확인 2버튼 행을 숨긴다
     const leaveAtDoor = isLeaveAtDoorOrder(tracker.order);
+    // 📷 기사 도착 위치 사진이 있을 때만 [주문장소가 맞습니다 / 주문 장소가 아니에요] 2버튼을 보여 준다
+    //    (사장님 주문판 [배달 도착] 버튼만 누른 경우 사진이 올라오기 전에는 2버튼을 숨긴 채 말풍선만 보여 준다)
+    const noPhoto = !hasArrivalLocationPhoto(tracker.order);
     document.querySelectorAll(".msg-ack-btn").forEach((btn) => {
       const row = btn.closest ? btn.closest(".msg-ack-row") : null;
-      if (row) row.classList.toggle("hidden", leaveAtDoor);
+      if (leaveAtDoor) {
+        if (row) row.classList.toggle("hidden", leaveAtDoor);
+        syncArrivalAckButton(btn);
+        return;
+      }
+      if (row) row.classList.toggle("hidden", noPhoto);
       syncArrivalAckButton(btn);
     });
   }
 
   function buildArrivalAckButton() {
     const row = el("div", "msg-ack-row");
+    // 📷 기사 도착 위치 사진이 없으면 2버튼 행은 숨긴 채로 만든다 (사진이 폴링으로 올라오면 syncArrivalAckButtons() 가 보여 준다)
+    if (!hasArrivalLocationPhoto(tracker.order)) row.classList.add("hidden");
     row.setAttribute("role", "group");
     row.setAttribute("aria-label", "주문 장소 확인");
     const okBtn = el("button", "msg-ack-btn", "주문장소가 맞습니다");
@@ -9572,6 +9583,8 @@
     const box = $("trDriverArrival");
     if (!box) return;
     const leaveAtDoor = isLeaveAtDoorOrder(order);
+    // 📷 기사 도착 위치 사진 유무 — 사진이 없으면(사장님 주문판 [배달 도착] 버튼만 누른 경우) 2버튼·⏳ 확인 전 배지를 숨긴다
+    const hasPhoto = hasArrivalLocationPhoto(order);
     const arrivedAt = String((order && order.driver_arrived_at) || "").trim();
     const photoUrl = arrivalPhotoUrlOf(order);
     const photoUrl2 = arrivalPhotoUrlsOf(order)[1] || "";
@@ -9651,6 +9664,8 @@
     if (ackRow) {
       // 📦 맡겨주세요(leave_at_door) — 도착 확인 2버튼 행은 숨긴다
       ackRow.classList.toggle("hidden", leaveAtDoor);
+      // 📷 기사 도착 위치 사진이 없으면 2버튼 행을 숨긴다 (사진이 폴링으로 올라오면 다시 보인다)
+      if (!hasPhoto) ackRow.classList.add("hidden");
       ackRow.classList.toggle("has-choice", !!locInfo.responded);
     }
     [[ackBtn, "confirmed"], [wrongBtn, "wrong"]].forEach((pair) => {
@@ -9674,6 +9689,8 @@
       if (pendingBadge) pendingBadge.classList.add("hidden");
       if (ackBadge) ackBadge.classList.add("hidden");
     }
+    // 📷 기사 도착 위치 사진이 없으면 ⏳ 확인 전 배지를 숨긴다 (사진이 폴링으로 올라오면 다시 보인다 · 손님이 이미 응답한 ackBadge 는 그대로)
+    if (!hasPhoto && pendingBadge) pendingBadge.classList.add("hidden");
     if (urgent) {
       const orderId = String((order && order.order_id) || tracker.orderId || "");
       fireOrderAlert(

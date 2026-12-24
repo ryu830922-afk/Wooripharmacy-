@@ -23,6 +23,8 @@ import re
 
 import pytest
 
+# (테스트는 /chat 응답 HTML 안의 인라인 JS 를 그대로 검사한다)
+
 NO_PHOTO_DESC = "내려가서 받아주세요"
 
 
@@ -155,6 +157,56 @@ def test_leave_at_door_behavior_unchanged(client):
     show = _block(html, "function showStatusPopup(opts) {", "function closeStatusPopup() {")
     assert "if (ackMode && isLeaveAtDoorOrder(order)) {" in show
     assert "showLeaveAtDoorArrivalNotice(order, kind);" in show
+
+
+# ---------------------------------------------------------------------------
+# 6. 말풍선 2버튼(.msg-ack-row) · 인라인 카드 2버튼(#trArrivalAckRow) · ⏳ 확인 전 배지 — 사진 없으면 숨김
+#    연욱님(2026-12-24): "사장 주문판에서 배달도착누르고 사진 안보냈는데 주문장소 맞습니다 이 문구 뜨잖아 빼라고"
+# ---------------------------------------------------------------------------
+
+def test_chat_bubble_ack_row_hidden_without_arrival_location_photo(client):
+    html = _chat(client)
+    # buildArrivalAckButton() 이 사진 없으면 hidden 행으로 만든다 (addMessage 는 그대로 붙인다)
+    build = _block(html, "function buildArrivalAckButton() {", "async function ackDriverArrivalFromBubble(btn) {")
+    assert 'const row = el("div", "msg-ack-row");' in build
+    assert 'if (!hasArrivalLocationPhoto(tracker.order)) row.classList.add("hidden");' in build
+    assert build.index('const row = el("div", "msg-ack-row");') < build.index('if (!hasArrivalLocationPhoto(tracker.order)) row.classList.add("hidden");')
+    # addMessage — 맡겨주세요가 아닐 때 2버튼 행을 붙이되 사진이 없으면 숨김 상태로 붙는다
+    add = _block(html, "function addMessage(role, text, products", "function buildProductCard(p)")
+    assert 'String(text || "").indexOf("배달기사가 도착했습니다") >= 0' in add
+    assert "body.appendChild(buildArrivalAckButton());" in add
+
+
+def test_sync_arrival_ack_buttons_gates_msg_ack_row_on_photo(client):
+    html = _chat(client)
+    sync_btns = _block(html, "function syncArrivalAckButtons() {", "function buildArrivalAckButton() {")
+    assert "const leaveAtDoor = isLeaveAtDoorOrder(tracker.order);" in sync_btns
+    assert "const noPhoto = !hasArrivalLocationPhoto(tracker.order);" in sync_btns
+    assert 'if (row) row.classList.toggle("hidden", noPhoto);' in sync_btns
+    # 맡겨주세요 분기는 기존 그대로
+    assert 'if (row) row.classList.toggle("hidden", leaveAtDoor);' in sync_btns
+    # 폴링(renderTracker)마다 다시 불려 사진이 나중에 올라오면 즉시 드러난다
+    render = _block(html, "function renderTracker() {", "// 채팅창 위 얇은 고정 상태 바")
+    assert "syncArrivalAckButtons();" in render
+
+
+def test_inline_tracker_ack_row_and_pending_badge_hidden_without_photo(client):
+    html = _chat(client)
+    arrival = _block(html, "function updateTrackerArrival(order) {", "// ---- 🔒 사장님 전용 상태 버튼")
+    assert "const hasPhoto = hasArrivalLocationPhoto(order);" in arrival
+    # 2버튼 행: 맡겨주세요 숨김 뒤에 사진 없으면 숨김
+    toggle_at = arrival.index('ackRow.classList.toggle("hidden", leaveAtDoor);')
+    no_photo_at = arrival.index('if (!hasPhoto) ackRow.classList.add("hidden");')
+    assert toggle_at < no_photo_at
+    # ⏳ 확인 전 배지: 사진 없으면 숨김 · 손님이 이미 응답한 ackBadge 는 기존 그대로 보여 준다
+    assert 'if (pendingBadge) pendingBadge.classList.toggle("hidden", ackInfo.acked);' in arrival
+    assert arrival.index('if (!hasPhoto && pendingBadge) pendingBadge.classList.add("hidden");') > arrival.index('if (leaveAtDoor) {')
+    assert 'ackBadge.classList.toggle("hidden", !ackInfo.acked);' in arrival
+    # 사진 유무와 무관하게 문구·요소는 그대로 남아 있다
+    assert 'id="trArrivalAckRow"' in html
+    assert 'id="trArrivalPendingBadge"' in html
+    assert '"msg-ack-btn", "주문장소가 맞습니다"' in html
+    assert '"msg-ack-btn wrong", "주문 장소가 아니에요"' in html
 
 
 def test_inline_js_parses_with_esprima_arrival_photo_gate(client):
