@@ -148,7 +148,10 @@ def test_admin_html_keeps_all_admin_only_features(client):
     assert "🛵 기사 위치링크 복사" in html                         # 기사 위치링크 복사
     assert "🔗 그랩 추적 링크" in html                              # 그랩 추적 링크
     assert "🔔 도착 알림" in html                                  # 도착 알림
-    assert "💬 손님 채팅" in html                                  # 손님 채팅
+    # 💬 손님 채팅 버튼은 제거 → 손님 화면 보기(미러)에서 바로 채팅 + 🔔 대기 문의 종 알람
+    assert "💬 손님 채팅" not in html
+    assert "👁 손님 화면 보기" in html and "/chat?admin_order=" in html
+    assert "order.chat_unread_count" in html and "order.chat_needs_staff" in html
     assert "📤 직원 공유(Zalo)" in html                            # 직원 공유(Zalo)
     assert "function openCancelModal(order, presetReason)" in html  # 주문 취소
     assert "function openBlockModal(order)" in html                # 주문 차단

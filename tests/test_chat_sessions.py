@@ -535,27 +535,39 @@ def test_chat_page_order_payload_sends_session_id(client):
     assert submit.index("session_id: sessionId,") < submit.index('fetch("/api/orders"')
 
 
-def test_admin_order_card_has_inline_chat_modal_controls(client):
+def test_admin_order_card_removes_chat_button_and_mirror_has_bell_alarm(client):
     html = client.get("/admin").text
-    # 주문 카드 [💬 손님 채팅] 버튼 + 주문 카드 위에서 열리는 모달
-    assert "💬 손님 채팅" in html and "act chat-act" in html
-    assert "order.session_id" in html
-    assert "chat_unread_count" in html and "chat_needs_staff" in html
-    assert "openOrderChat" in html and "closeOrderChat" in html
-    assert 'id="orderChatModal"' in html and "chat-modal" in html
-    assert 'id="orderChatTitle"' in html and 'id="orderChatClose"' in html
-    assert 'id="orderChatStatus"' in html and "AI응대중" in html and "직접답변중" in html
-    assert 'id="orderChatMessages"' in html
-    assert 'id="orderChatTakeoverBtn"' in html
-    assert 'id="orderChatReplyForm"' in html and 'id="orderChatReplyInput"' in html and 'id="orderChatReplySend"' in html
-    assert "👨‍⚕️ 직접 답변하기 (AI 일시정지)" in html and "🤖 AI 상담 다시 켜기" in html
-    assert "답장 보내기" in html
-    # 기존 /api/admin/chats 상세·답장·takeover 를 그대로 재사용하고 3초마다 폴링한다
-    assert "loadOrderChatDetail" in html and "toggleOrderChatTakeover" in html and "sendOrderChatReply" in html
-    assert "if (state.orderChat.open) loadOrderChatDetail(true);" in html
-    assert "}, 3000);" in html
-    # 세션이 없는 구 주문은 비활성 안내
-    assert "세션 없음" in html
+    # 주문 카드의 별도 [💬 손님 채팅] 버튼·모달은 제거 — 손님 화면 보기(/chat 미러)에서 바로 채팅한다
+    assert "act chat-act" not in html
+    assert "orderChatModal" not in html
+    assert "openOrderChat" not in html
+    assert "💬 손님 채팅" not in html
+    card = html[html.index("function buildOrderCard(order)"):html.index("function buildOrderSteps(order)")]
+    assert "💬 손님 채팅" not in card
+    assert "chat-act" not in card and "chatBtn" not in card
+    # 👁 손님 화면 보기 버튼에 🔔 종 알람 배지 — 직원 연결 요청(needs_staff)·읽지 않은 손님 메시지(unread)가 있을 때만
+    assert "const chatUnread = Number(order.chat_unread_count || 0);" in card
+    assert "const chatNeedsStaff = !!order.chat_needs_staff;" in card
+    assert "if (chatUnread > 0 || chatNeedsStaff) {" in card
+    assert 'mirrorLink.classList.add("chat-alarm");' in card
+    assert 'const bell = el("span", "mirror-bell", "🔔" + (chatUnread > 0 ? " " + chatUnread : ""));' in card
+    assert "mirrorLink.appendChild(bell);" in card
+    # 배지 생성·부착은 알람 조건 블록 안에서만 일어난다 (둘 다 없으면 종 알람 없음)
+    alarm_idx = card.index("if (chatUnread > 0 || chatNeedsStaff) {")
+    bell_idx = card.index('el("span", "mirror-bell"')
+    append_idx = card.index("mirrorLink.appendChild(bell);")
+    title_idx = card.index("mirrorLink.title =", append_idx)
+    assert alarm_idx < bell_idx < append_idx < title_idx
+    assert card.count('el("span", "mirror-bell"') == 1
+    assert card.count("mirrorLink.appendChild(bell);") == 1
+    # 종 알람 스타일 + 움직임 최소화 설정 존중
+    assert ".act.mirror-act.chat-alarm" in html and ".mirror-bell" in html
+    assert "@keyframes mirror-bell-pulse" in html and "@keyframes mirror-bell-ring" in html
+    assert "@media (prefers-reduced-motion: reduce) {" in html
+    assert ".act.mirror-act.chat-alarm, .mirror-bell { animation: none; }" in html
+    # 손님과의 채팅은 [💬 손님 실시간 채팅] 탭 + [👁 손님 화면 보기] 미러에서 그대로 가능
+    assert "💬 손님 실시간 채팅" in html
+    assert 'id="chatReplyForm"' in html and 'id="chatReplySend"' in html
 
 
 def test_admin_page_has_realtime_chat_tab_and_takeover_controls(client):

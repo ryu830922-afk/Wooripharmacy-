@@ -182,14 +182,17 @@ def test_admin_page_has_close_inquiry_button_and_closed_filter(client):
     html = client.get("/admin").text
     assert "✅ 문의 종료" in html
     assert "종료된 문의 보기" in html
-    assert 'id="chatCloseBtn"' in html and 'id="orderChatCloseBtn"' in html
+    assert 'id="chatCloseBtn"' in html
+    # 주문 카드 [💬 손님 채팅] 모달은 제거 — 문의 종료는 채팅 탭의 [✅ 문의 종료] 하나만 남는다
+    assert 'id="orderChatCloseBtn"' not in html
     assert 'id="chatShowClosedBtn"' in html
     assert "/close" in html
     assert '"/api/admin/chats/" + encodeURIComponent(id) + "/close"' in html
-    assert '"/api/admin/chats/" + encodeURIComponent(sid) + "/close"' in html
+    # 주문 카드 모달 전용이던 closeOrderChatInquiry(sid 로 종료)는 제거됐다
+    assert '"/api/admin/chats/" + encodeURIComponent(sid) + "/close"' not in html
     assert "include_closed=1" in html
     assert "function closeSelectedChat()" in html
-    assert "function closeOrderChatInquiry()" in html
+    assert "function closeOrderChatInquiry()" not in html
     assert "function toggleClosedChatsView()" in html
     assert "종료된 문의 보기" in html and "종료된 문의 숨기기" in html
     assert "종료됨" in html

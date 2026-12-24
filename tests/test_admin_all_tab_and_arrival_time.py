@@ -357,13 +357,10 @@ def test_admin_order_card_and_chat_modal_show_ack_pending_and_done_badge(client)
     assert 'card.appendChild(ackBox);' in card
     # 사장님 전용 상태 바 안내도 도착 위치 확인 상태 반영
     assert 'else if (arrived) hintText = "🛵 배달 도착 기록됨 · " + arrivalLocationBadgeInfo(order).text;' in html
-    # 주문 카드 손님 채팅 모달 — '배달기사가 도착했습니다' 말풍선 옆 배지
-    node = html[html.index("function chatMessageNode(m, arrival) {"):html.index("function arrivalAckBadgeNode(arrival) {")]
-    assert 'if (role === "assistant" && String(m.text || "").indexOf("배달기사가 도착했습니다") >= 0) {' in node
-    assert "meta.appendChild(arrivalAckBadgeNode(arrival));" in node
-    assert "msgs.forEach((m) => box.appendChild(chatMessageNode(m, state.orderChat.arrival || findOrderById(state.orderChat.orderId))));" in html
-    assert "state.orderChat.arrival = res.data.arrival || null;" in html
-    # 채팅 탭(손님 실시간 채팅) 대화 내역에도 같은 배지
+    # 채팅 탭(손님 실시간 채팅) 대화 내역 — '배달기사가 도착했습니다' 말풍선 옆 배지
+    # (주문 카드 [💬 손님 채팅] 모달은 제거 — 손님과의 대화는 채팅 탭·손님 화면 보기 미러에서 한다)
+    assert "function chatMessageNode" not in html
+    assert "state.orderChat" not in html
     assert "meta.appendChild(arrivalAckBadgeNode(state.chatArrival));" in html
     assert "state.chatArrival = res.data.arrival || null;" in html
 

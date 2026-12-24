@@ -164,21 +164,25 @@ def test_mirror_404_for_unknown_order_and_empty_session_order(client, tmp_store,
 # ---------------------------------------------------------------------------
 
 
-def test_admin_html_has_customer_mirror_button_next_to_chat_button(client):
+def test_admin_html_has_customer_mirror_button_with_chat_alarm_bell(client):
     html = client.get("/admin").text
     assert "👁 손님 화면 보기" in html
     assert "/chat?admin_order=" in html
     assert 'mirrorLink.href = "/chat?admin_order=" + encodeURIComponent(order.order_id);' in html
     assert 'mirrorLink.target = "_blank";' in html
     assert 'mirrorLink.rel = "noopener";' in html
-    # 💬 손님 채팅 버튼 바로 옆(다음 줄)에 붙는다
-    chat_idx = html.index("actions.appendChild(chatBtn);")
+    # 💬 손님 채팅 버튼은 제거 — 손님 화면 보기(미러) 하나로 합쳐지고, 대기 문의는 🔔 종 알람으로 보여 준다
+    assert "act chat-act" not in html and "actions.appendChild(chatBtn);" not in html
     mirror_idx = html.index("actions.appendChild(mirrorLink);")
-    assert mirror_idx > chat_idx
-    between = html[chat_idx:mirror_idx]
-    assert "actions.appendChild(" in between and "chatBtn" not in between.split("actions.appendChild(chatBtn);")[1]
+    assert html.index("actions.appendChild(pingBtn);") < mirror_idx
     assert ".act.mirror-act" in html
     assert 'const mirrorLink = el("a", "act mirror-act", "👁 손님 화면 보기");' in html
+    assert "if (chatUnread > 0 || chatNeedsStaff) {" in html
+    assert 'mirrorLink.classList.add("chat-alarm");' in html
+    assert 'el("span", "mirror-bell", "🔔"' in html
+    assert "mirrorLink.appendChild(bell);" in html
+    assert ".act.mirror-act.chat-alarm" in html and ".mirror-bell" in html
+    assert "@media (prefers-reduced-motion: reduce) {" in html
 
 
 # ---------------------------------------------------------------------------
