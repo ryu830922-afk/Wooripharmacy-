@@ -193,7 +193,7 @@ def test_bank_transfer_card_title_shows_single_bank_emoji(client):
 
 
 # ---------------------------------------------------------------------------
-# 3. 📷 주문 직후 계좌이체 — 배달·포장 모두 카메라 화살표 3초 (스크롤은 안 건드림)
+# 3. 📷 주문 직후 계좌이체 — 배달·포장 모두 카메라 화살표 5초 (스크롤은 안 건드림 · 팝업이 뜨면 닫은 뒤부터)
 # ---------------------------------------------------------------------------
 
 def test_camera_hint_shows_after_order_creation_for_bank_transfer_delivery_and_pickup(client):
@@ -214,7 +214,11 @@ def test_camera_hint_shows_after_order_creation_for_bank_transfer_delivery_and_p
     submit = _block(html, "async function submitOrder() {", "// ➕ 약 추가 모드 접수")
     # 계좌이체 판정 — 배달·포장 구분 없이(if (!pickup) 안이 아니다) 결제수단/계좌종류만 본다
     assert 'const isBankTransferOrder = payment === "bank_transfer" || payment === "transfer" || bankAccountType === BANK_ACCOUNT_VN || bankAccountType === BANK_ACCOUNT_KR;' in submit
-    assert "if (isBankTransferOrder) showOrderCreatedCameraHint(data.order_id);" in submit
+    # 알림 받기 팝업이 뜨면(pushPromptOpened) 그 뒤에서 5초가 다 가지 않도록 보관했다가 팝업을 닫은 뒤 띄운다
+    assert "const pushPromptOpened = showOrderPushPrompt(data.order_id);" in submit
+    assert "if (isBankTransferOrder) {" in submit
+    assert "if (pushPromptOpened) pendingCameraHintOrderId = String(data.order_id || \"\");" in submit
+    assert "else showOrderCreatedCameraHint(data.order_id);" in submit
     assert "scrollToOrderNotice();" in submit
     bank_at = submit.index("const isBankTransferOrder =")
     pickup_at = submit.index("if (pickup) {", bank_at) if "if (pickup) {" in submit[bank_at:] else -1

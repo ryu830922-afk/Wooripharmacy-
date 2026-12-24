@@ -177,7 +177,7 @@ def test_order_push_prompt_allow_runs_subscribe_unlock_closes_and_toasts(client)
 def test_order_push_prompt_called_right_after_new_order_success(client):
     html = _chat_html(client)
     submit = _block(html, "async function submitOrder() {", "// ➕ 약 추가 모드 접수")
-    call = "startTracker(data.order_id, data.order_token, data.order);\n      // 🔔 주문 접수 완료 직후 — 도착·진행 잠금화면 알림 받기 중앙 팝업 (미러 모드·이미 켠 주문 제외, 같은 주문 1회만)\n      showOrderPushPrompt(data.order_id);"
+    call = "startTracker(data.order_id, data.order_token, data.order);\n      // 🔔 주문 접수 완료 직후 — 도착·진행 잠금화면 알림 받기 중앙 팝업 (미러 모드·이미 켠 주문 제외, 같은 주문 1회만)\n      const pushPromptOpened = showOrderPushPrompt(data.order_id);"
     assert call in submit
     assert submit.index("startTracker(data.order_id, data.order_token, data.order);") < submit.index("showOrderPushPrompt(data.order_id);")
     # 실패·다른 경로에서는 부르지 않는다 (주문 성공 경로의 startTracker 바로 다음 한 곳뿐)

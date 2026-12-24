@@ -288,14 +288,14 @@
   .emergency-guide-sub { display: block; margin-top: 2px; font-size: 11.5px; font-weight: 600; opacity: .9; }
   .emergency-guide-note { font-size: 11.5px; color: #475569; line-height: 1.45; margin: 2px 2px 4px; }
 
+  /* z-index 60 — 빠른질문 칩(#quickChips)·메뉴바(.menu-bar)·채팅목록(#chatList)보다 위 — 아래에서 솟는 주황색 화살표(#cameraHintArrow)가 칩에 가리지 않는다 */
   .composer {
     display: flex; flex-direction: column; align-items: stretch; gap: 0;
     padding: 8px 12px calc(10px + env(safe-area-inset-bottom, 0px));
     background: var(--card); border-top: 1px solid var(--line);
-    position: relative; z-index: 35; overflow: visible;
+    position: relative; z-index: 60; overflow: visible;
   }
-  .composer-row { display: flex; align-items: flex-end; gap: 8px; position: relative; }
-  .composer-row { overflow: visible; }
+  .composer-row { display: flex; align-items: flex-end; gap: 8px; position: relative; overflow: visible; }
   .composer textarea {
     flex: 1 1 auto; min-width: 0; resize: none; border: 1px solid #cbd5e1; border-radius: 14px; padding: 10px 12px;
     max-height: 120px; line-height: 1.4; outline: none; background: #fff;
@@ -313,13 +313,15 @@
     border: 1px solid #cbd5e1; display: inline-flex; align-items: center; justify-content: center;
   }
   .composer-row .photo-btn:active { background: #e2e8f0; }
-  /* 📷 계좌이체 캡쳐본 안내 시 카메라 버튼 위 주황색 화살표 (3초만 표시) */
+  /* 📷 계좌이체 캡쳐본 안내 시 카메라 버튼 위 주황색 화살표 (5초만 표시) */
   .camera-hint-arrow {
     position: absolute; left: 21px; bottom: calc(100% + 6px);
     transform: translateX(-50%); z-index: 80; pointer-events: none;
     display: flex; flex-direction: column; align-items: center; gap: 0;
     animation: camera-hint-bounce 0.55s ease-in-out infinite alternate;
   }
+  /* .hidden 을 떼면 display:flex 로 보이고, 붙이면 확실히 사라진다 (전역 .hidden !important 와 충돌 없음) */
+  .camera-hint-arrow.hidden { display: none; }
   .camera-hint-pill {
     background: #ea580c; color: #fff; font-size: 12px; font-weight: 800; line-height: 1.3;
     padding: 4px 10px; border-radius: 999px; white-space: nowrap; border: 1.5px solid #fff;
@@ -532,10 +534,10 @@
   .menu-foot .primary-btn:disabled { background: #cbd5e1; }
 
   /* ---- drawer (cart) ---- */
-  .backdrop { position: fixed; inset: 0; background: rgba(15,23,42,.45); z-index: 40; }
+  .backdrop { position: fixed; inset: 0; background: rgba(15,23,42,.45); z-index: 61; }
   .drawer {
     position: fixed; left: 50%; bottom: 0; transform: translateX(-50%);
-    width: min(560px, 100%); max-height: 90dvh; background: var(--card); z-index: 50;
+    width: min(560px, 100%); max-height: 90dvh; background: var(--card); z-index: 62;
     border-radius: 20px 20px 0 0; box-shadow: 0 -10px 40px rgba(15,23,42,.25);
     display: flex; flex-direction: column; overflow: hidden;
   }
@@ -2298,13 +2300,16 @@
     toastTimer = setTimeout(() => node.classList.remove("show"), ms || 2200);
   }
 
-  // ---- 📷 계좌이체 캡쳐본 안내 → 카메라 버튼(📷) 위 주황색 화살표 3초 표시 ----
+  // ---- 📷 계좌이체 캡쳐본 안내 → 카메라 버튼(📷) 위 주황색 화살표 5초 표시 ----
   // 사장님이 '준비 중'으로 바꿔 "계좌이체 선택하셨으므로 이체 후 캡쳐본 보내주세요" 안내가 오면
-  // 하단 입력창 왼쪽 카메라 버튼 위에 주황색 화살표를 3초 동안 띄우고, 3초가 지나거나 카메라 버튼을 누르면 즉시 숨긴다.
-  const CAMERA_HINT_DURATION_MS = 3000;
+  // 하단 입력창 왼쪽 카메라 버튼 위에 주황색 화살표를 5초 동안 띄우고, 5초가 지나거나 카메라 버튼을 누르면 즉시 숨긴다.
+  const CAMERA_HINT_DURATION_MS = 5000;
   const CAMERA_HINT_SEEN_KEY = "woori_camera_hint_seen_v1";
   const CAMERA_HINT_EXACT_TEXT = "계좌이체 선택하셨으므로 이체 후 캡쳐본 보내주세요";
   let cameraHintTimer = null;
+  // 🔔 주문 직후 알림 받기 팝업(#orderPushPromptModal, z-index 95)이 화면을 덮고 있으면 그동안은 화살표가 보이지 않는다.
+  //    → 팝업을 닫는 순간부터 5초를 다시 세기 시작하도록 계좌이체 주문번호를 잠시 보관한다.
+  let pendingCameraHintOrderId = "";
   function loadCameraHintShownIds() {
     try {
       const raw = JSON.parse(sessionStorage.getItem(CAMERA_HINT_SEEN_KEY) || "[]");
@@ -2392,7 +2397,7 @@
     showCameraTransferHint();
     return true;
   }
-  // 📷 주문 접수 직후 — 계좌이체 주문이면 배달·포장(방문예약) 모두 카메라 버튼 위 주황색 화살표를 3초 띄운다.
+  // 📷 주문 접수 직후 — 계좌이체 주문이면 배달·포장(방문예약) 모두 카메라 버튼 위 주황색 화살표 5초 띄운다.
   //    스크롤은 건드리지 않는다({ scroll: false }) — 주문접수 안내 메시지가 보이는 스크롤 위치를 유지한다.
   //    '준비 중' 안내(계좌이체 선택하셨으므로…)는 다른 키("msg-…")라 나중에 그때 한 번 더 뜬다.
   function showOrderCreatedCameraHint(orderId) {
@@ -2895,6 +2900,7 @@
     renderedIds.clear();
     lastMessageId = 0;
     history = [];
+    pendingCameraHintOrderId = "";
     hideCameraTransferHint();
     updateStaffTakeover(false);
     hideTrackerCard();
@@ -3318,7 +3324,7 @@
       addMessage("assistant", msg.text, msg.products || [], null, !!msg.show_delivery_fee_button, !!msg.show_severe_symptom_button);
       if (msg.show_child_info_button) attachChildInfoButton();
       history.push({ role: "assistant", content: msg.text });
-      // 📷 계좌이체 캡쳐본 안내 — 카메라 버튼 위 주황색 화살표 3초 (같은 메시지 id 는 한 번만)
+      // 📷 계좌이체 캡쳐본 안내 — 카메라 버튼 위 주황색 화살표 5초 (같은 메시지 id 는 한 번만)
       maybeShowCameraTransferHint(msg.text, msg.id);
       if (isArrivalNotice) scrollToBottom(true);   // 🛵 도착 말풍선 + [확인했습니다] 버튼을 즉시 화면에 보여 준다
       if (isArrival5mNotice) {
@@ -6633,12 +6639,17 @@
       }
       startTracker(data.order_id, data.order_token, data.order);
       // 🔔 주문 접수 완료 직후 — 도착·진행 잠금화면 알림 받기 중앙 팝업 (미러 모드·이미 켠 주문 제외, 같은 주문 1회만)
-      showOrderPushPrompt(data.order_id);
+      const pushPromptOpened = showOrderPushPrompt(data.order_id);
       // 🎯 주문 진행 상태(카드·고정 바) 바로 아래에서 '주문접수 안내 메시지'부터 보이도록 스크롤을 위로 맞춘다
       scrollToOrderNotice();
-      // 📷 계좌이체 주문이면 배달·포장(방문예약) 모두 주문 직후 카메라 버튼 위 주황색 화살표 3초 (스크롤은 건드리지 않는다)
+      // 📷 계좌이체 주문이면 배달·포장(방문예약) 모두 주문 직후 카메라 버튼 위 주황색 화살표 5초 (스크롤은 건드리지 않는다)
+      //    단, 알림 받기 팝업(z-index 95)이 화면을 덮고 있으면 팝업 뒤에서 5초가 다 지나가 버리므로
+      //    팝업을 닫은 뒤(closeOrderPushPrompt)부터 5초를 세도록 보관해 두었다가 그때 띄운다.
       const isBankTransferOrder = payment === "bank_transfer" || payment === "transfer" || bankAccountType === BANK_ACCOUNT_VN || bankAccountType === BANK_ACCOUNT_KR;
-      if (isBankTransferOrder) showOrderCreatedCameraHint(data.order_id);
+      if (isBankTransferOrder) {
+        if (pushPromptOpened) pendingCameraHintOrderId = String(data.order_id || "");
+        else showOrderCreatedCameraHint(data.order_id);
+      }
     } catch (err) {
       showFormError("네트워크 연결이 원활하지 않아요. 다시 시도해 주세요.");
     } finally {
@@ -7003,6 +7014,10 @@
     orderPushPrompt.open = false;
     const modal = $("orderPushPromptModal");
     if (modal) modal.classList.add("hidden");
+    // 📷 팝업 뒤에서 가려져 있었던 계좌이체 주문 직후 화살표 — 이제 화면을 덮는 것이 없으니 지금부터 5초 보여 준다
+    const pendingOrderId = pendingCameraHintOrderId;
+    pendingCameraHintOrderId = "";
+    if (pendingOrderId) showOrderCreatedCameraHint(pendingOrderId);
   }
   // 🔔 중앙 팝업 [🔔 알림 받기] — 기존 VAPID 구독 플로우(handleOrderPushClick) + 오디오 언락 후 모달 닫기 + 토스트
   async function handleOrderPushPromptAllow() {

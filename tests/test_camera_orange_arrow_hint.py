@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""📷 계좌이체 캡쳐본 안내 시 카메라 버튼(📷) 위 주황색 화살표 3초 표시.
+"""📷 계좌이체 캡쳐본 안내 시 카메라 버튼(📷) 위 주황색 화살표 5초 표시.
 
 연욱님 요청(2026-12-24):
 "계좌이체선택하셨으므로 이체 후 캡쳐본 보내주세요 메세지 안내시 카메라 모양에
@@ -9,7 +9,7 @@
 - 하단 입력창 카메라 버튼(#chatPhotoBtn) 바로 위에 주황색(#ea580c·#f97316) 화살표(#cameraHintArrow)가
   위치하고, 아래로 향하는 ▼ 와 '사진 첨부' 라벨, 위아래 바운스 애니메이션을 가진다.
 - pointer-events: none · 높은 z-index · 카메라 버튼 주황 링 글로우(.camera-hint-ring).
-- 표시 시간은 정확히 3000ms (CAMERA_HINT_DURATION_MS = 3000).
+- 표시 시간은 정확히 5000ms (CAMERA_HINT_DURATION_MS = 5000).
 - 트리거 문구 '계좌이체 선택하셨으므로 이체 후 캡쳐본 보내주세요' 와 맞춤법 변형(캡처본 등)을 잡는다.
 - 폴링(handlePolledMessage)·복원(restoreChatSession)·AI 답변(sendMessage)에서 호출되며
   같은 메시지 id 는 다시 띄우지 않는다(메모리 Set + sessionStorage).
@@ -65,7 +65,7 @@ def test_arrow_css_is_orange_above_button_with_bounce(client):
     html = _chat_html(client)
     css = _block(html, "/* 📷 계좌이체 캡쳐본 안내 시 카메라 버튼 위 주황색 화살표", ".photo-input { display: none; }")
     # 입력줄을 기준으로 절대 배치 — 카메라 버튼(왼쪽 42px) 위, 아래를 향한다
-    assert ".composer-row { display: flex; align-items: flex-end; gap: 8px; position: relative; }" in html
+    assert ".composer-row { display: flex; align-items: flex-end; gap: 8px; position: relative; overflow: visible; }" in html
     assert ".camera-hint-arrow {" in css
     assert "position: absolute;" in css
     assert "left: 21px;" in css
@@ -90,15 +90,18 @@ def test_arrow_css_is_orange_above_button_with_bounce(client):
     # 움직임 줄이기 설정 존중
     assert "prefers-reduced-motion: reduce" in css
     assert ".camera-hint-arrow, .composer-row .photo-btn.camera-hint-ring { animation: none !important; }" in css
+    # hidden 을 떼면 display:flex 로 보이고, 붙이면 확실히 사라진다 (특이도 충돌 없음)
+    assert ".camera-hint-arrow.hidden { display: none; }" in css
 
 
 # ---------------------------------------------------------------------------
-# 2. 표시 시간 정확히 3초
+# 2. 표시 시간 정확히 5초
 # ---------------------------------------------------------------------------
 
-def test_camera_hint_duration_is_exactly_3000ms(client):
+def test_camera_hint_duration_is_exactly_5000ms(client):
     html = _chat_html(client)
-    assert "const CAMERA_HINT_DURATION_MS = 3000;" in html
+    assert "const CAMERA_HINT_DURATION_MS = 5000;" in html
+    assert "const CAMERA_HINT_DURATION_MS = 3000;" not in html
     show = _block(html, "function showCameraTransferHint(opts) {", "function hideCameraTransferHint() {")
     assert "clearTimeout(cameraHintTimer);" in show
     assert "cameraHintTimer = setTimeout(hideCameraTransferHint, CAMERA_HINT_DURATION_MS);" in show
@@ -111,6 +114,7 @@ def test_camera_hint_duration_is_exactly_3000ms(client):
     # 타이머가 어떤 다른 값으로 덮이지 않는다 (show 안에 setTimeout 은 이 하나뿐이고, 숫자 리터럴을 쓰지 않는다)
     assert show.count("setTimeout(") == 1
     assert "setTimeout(hideCameraTransferHint, 3000" not in show
+    assert "setTimeout(hideCameraTransferHint, 5000" not in show
     assert "setTimeout" not in hide
 
 
@@ -243,8 +247,15 @@ def test_show_camera_hint_scrolls_camera_and_arrow_into_view(client):
     assert "setTimeout(scrollNow, 120);" in helper
     assert "setTimeout(scrollNow, 320);" in helper
     # 화살표가 입력창 위로 솟아도 잘리지 않도록 composer 를 위로 올리고 overflow 를 열어 둔다
-    assert "position: relative; z-index: 35; overflow: visible;" in html
-    assert ".composer-row { overflow: visible; }" in html
+    assert "position: relative; z-index: 60; overflow: visible;" in html
+    assert ".composer-row { display: flex; align-items: flex-end; gap: 8px; position: relative; overflow: visible; }" in html
+    # 빠른질문 칩(.chips)·메뉴바(.menu-bar)·채팅목록(#chatList, z-index 없음)보다 composer(60)가 위
+    assert ".chips {" in html and "z-index" not in _block(html, ".chips {", ".chip {")
+    assert ".menu-bar {" in html and "z-index" not in _block(html, ".menu-bar {", ".menu-hint-badge {")
+    # 장바구니 배경(61)·서랍(62)·메뉴 모달(68)·일반 모달(60, DOM 뒤)보다는 아래 또는 동률(DOM 뒤 우선)
+    assert ".backdrop { position: fixed; inset: 0; background: rgba(15,23,42,.45); z-index: 61; }" in html
+    assert "width: min(560px, 100%); max-height: 90dvh; background: var(--card); z-index: 62;" in html
+    assert ".menu-modal { position: fixed; inset: 0; z-index: 68;" in html
 
 
 # ---------------------------------------------------------------------------
@@ -258,3 +269,28 @@ def test_chat_inline_js_parses_with_esprima_camera_hint(client):
     assert scripts
     for src in scripts:
         esprima.parseScript(src)
+
+
+# ---------------------------------------------------------------------------
+# 7. 주문 직후 알림 받기 팝업(z-index 95)이 화살표를 가리지 않는다 — 팝업을 닫은 뒤부터 5초
+# ---------------------------------------------------------------------------
+
+def test_order_created_hint_waits_until_push_prompt_modal_closes(client):
+    html = _chat_html(client)
+    submit = _block(html, "async function submitOrder() {", "// ➕ 약 추가 모드 접수")
+    assert "const pushPromptOpened = showOrderPushPrompt(data.order_id);" in submit
+    assert "if (pushPromptOpened) pendingCameraHintOrderId = String(data.order_id || \"\");" in submit
+    assert "else showOrderCreatedCameraHint(data.order_id);" in submit
+    assert submit.index("const pushPromptOpened = showOrderPushPrompt(data.order_id);") < submit.index("if (pushPromptOpened) pendingCameraHintOrderId")
+    # closeOrderPushPrompt 가 보관한 주문을 꺼내 화살표를 띄운다 (나중에·바깥 탭·Esc·알림 받기 완료 모두 이 함수로 닫힌다)
+    close_fn = _block(html, "function closeOrderPushPrompt() {", "// 🔔 중앙 팝업 [🔔 알림 받기]")
+    assert "const pendingOrderId = pendingCameraHintOrderId;" in close_fn
+    assert "pendingCameraHintOrderId = \"\";" in close_fn
+    assert "if (pendingOrderId) showOrderCreatedCameraHint(pendingOrderId);" in close_fn
+    assert close_fn.index('modal.classList.add("hidden");') < close_fn.index("if (pendingOrderId) showOrderCreatedCameraHint(pendingOrderId);")
+    # 팝업(z-index 95)이 화살표를 덮는 자리에 있고, 그래서 닫힌 뒤에 띄운다
+    assert "#orderPushPromptModal { z-index: 95;" in html
+    assert html.count("pendingCameraHintOrderId") >= 5
+    # 새 세션으로 초기화하면 보관 중인 화살표도 지운다
+    reset = _block(html, "function resetToFreshSession(opts) {", "// 이 브라우저에 진행 중 주문 추적 정보")
+    assert 'pendingCameraHintOrderId = "";' in reset
