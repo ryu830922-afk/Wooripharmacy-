@@ -79,10 +79,45 @@ def test_admin_html_has_admin_status_bar_with_four_buttons_like_chat(client):
     assert ".tr-admin-btn.arrived { border-color: #2563eb; background: #eff6ff; color: #1e40af; }" in html
     # 버튼 동작 — 준비 중·배달 완료는 /status, 배달 출발은 ETA·오토바이 번호 모달, 배달 도착은 mark-arrived
     assert 'if (action === "preparing") updateStatus(order, "preparing", ADMIN_STATUS_LABELS.preparing, btn);' in bar
+    assert 'else if (action === "ready_for_pickup") updateStatus(order, "ready_for_pickup", ADMIN_PICKUP_STATUS_LABELS.ready_for_pickup, btn);' in bar
     assert 'else if (action === "delivering") openDeliverEtaModal(order);' in bar
-    assert 'else if (action === "completed") updateStatus(order, "completed", ADMIN_STATUS_LABELS.completed, btn);' in bar
+    assert 'else if (action === "completed") updateStatus(order, "completed", isPickup ? ADMIN_PICKUP_STATUS_LABELS.completed : ADMIN_STATUS_LABELS.completed, btn);' in bar
     assert 'else if (action === "mark-arrived") markOrderArrived(order, btn);' in bar
     assert 'const ADMIN_STATUS_LABELS = { preparing: "준비 중", delivering: "배달 출발", completed: "배달 완료", "mark-arrived": "배달 도착" };' in html
+    assert 'const ADMIN_PICKUP_STATUS_LABELS = { preparing: "준비 중", ready_for_pickup: "포장 완료", completed: "수령 완료" };' in html
+
+
+def test_admin_pickup_owner_box_has_only_three_pickup_status_buttons(client):
+    """/admin 🛍️ 포장·방문예약 카드 — 🔒 사장님 전용 박스에 [준비 중]·[포장 완료]·[수령 완료] 3버튼만."""
+    html = _admin_html(client)
+    bar = html[html.index("function buildAdminStatusBar(order)"):html.index("async function markOrderArrived(order, btn)")]
+    pickup_branch = bar[bar.index("if (isPickup) {"):bar.index("// /chat 🔒 사장님 전용 4버튼과 완전히 동일한")]
+    assert 'addBtn("preparing", "준비 중", status === "pending", status === "preparing" ? "current" : "");' in pickup_branch
+    assert 'addBtn("ready_for_pickup", "포장 완료", status === "preparing", status === "ready_for_pickup" ? "current" : "");' in pickup_branch
+    assert 'addBtn("completed", "수령 완료", status === "ready_for_pickup", status === "completed" ? "current" : "");' in pickup_branch
+    # 포장·방문예약 박스에는 배달 버튼이 없고, 예전 안내 문구도 지웠다
+    assert '"배달 출발"' not in pickup_branch
+    assert '"배달 도착"' not in pickup_branch
+    assert '"배달 완료"' not in pickup_branch
+    assert "포장 완료는 아래" not in html
+    # 박스는 isPickup 분기에서 row 를 붙이고 바로 반환한다 (배달 4버튼 경로와 분리)
+    assert "box.appendChild(row);" in pickup_branch
+    assert "return box;" in pickup_branch
+    # 완료·취소 안내 문구는 포장·방문예약에서도 그대로
+    assert 'box.appendChild(el("div", "tr-admin-hint", "완료·취소된 주문은 상태를 바꿀 수 없어요."));' in pickup_branch
+
+
+def test_admin_pickup_actions_have_no_duplicate_status_buttons(client):
+    """/admin 🛍️ 포장·방문예약 액션 줄 — 상태 버튼 없이 주문 취소만 남기고, 액션 줄에 중복 [포장 완료]·[수령 완료] 없음."""
+    html = _admin_html(client)
+    pickup_actions = html[html.index("const PICKUP_ACTIONS = {"):html.index("// 🚫 주문 취소 사유")]
+    assert '{ status: "ready_for_pickup", label: "📦 포장 완료", cls: "blue" }' not in pickup_actions
+    assert '{ status: "completed", label: "✅ 수령 완료", cls: "green" }' not in pickup_actions
+    assert pickup_actions.count('status: "cancelled"') == 3
+    # 액션 줄 필터 — completed·ready_for_pickup 상태 버튼은 액션 줄로 올라오지 않는다
+    filter_src = html[html.index("const actionList = actionsFor(order).filter"):html.index("card.appendChild(actions);")]
+    assert 'if (act.status === "cancelled") return true;' in filter_src
+    assert 'if (act.status === "preparing" || act.status === "delivering" || act.status === "completed") return false;' in filter_src
 
 
 def test_admin_mark_arrived_button_calls_mark_arrived_api(client):
@@ -101,7 +136,7 @@ def test_admin_old_status_buttons_removed_from_actions_but_pickup_and_cancel_kep
     html = _admin_html(client)
     assert 'if (act.status === "preparing" || act.status === "delivering" || act.status === "completed") return false;' in html
     assert "if (act.status === \"cancelled\") return true;" in html
-    assert 'return true; // 🛍️ 포장·방문예약 [📦 포장 완료] (ready_for_pickup)' in html
+    assert 'return true; // 그 외 전용 버튼' in html
     # 4단계 바가 없는 '완료' 상태에서만 done-label 표시 (진행 중 주문에 완료 문구가 뜨지 않는다)
     assert 'if (status === "completed" || status === "cancelled") {' in html
 

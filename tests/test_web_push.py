@@ -321,11 +321,58 @@ def test_new_order_triggers_admin_push(client, tmp_store, stub_dk, captured_push
     created = _create(client, customer_name="홍길동")
     assert len(captured_push) == 1
     call = captured_push[0]
-    assert call["title"] == "🆕 새 주문 접수"
+    assert call["title"] == "🆕 새 배달 주문"
     assert call["body"].startswith(created["order_id"] + " · 홍길동 · ")
     assert call["body"].endswith("동")
+    assert "방문 " not in call["body"]
     assert call["url"] == "/admin"
     assert call["tag"] == "order:" + created["order_id"]
+
+
+def test_new_pickup_order_triggers_admin_push_with_pickup_title_and_visit_time(client, tmp_store, stub_dk, captured_push):
+    """🛍️ 포장·방문예약(pickup) 주문도 새 주문 푸시가 가고, 제목·본문이 포장·방문예약으로 구분된다."""
+    created = _create(
+        client,
+        customer_name="김하노이",
+        order_type="pickup",
+        visit_time="2026-12-24 18:30",
+        address="",
+        address_detail="",
+        delivery_lat=None,
+        delivery_lng=None,
+    )
+    assert created["order"]["order_type"] == "pickup"
+    assert created["order"]["visit_time"] == "2026-12-24 18:30"
+    assert created["order"]["status"] == "pending"
+    pushes = [c for c in captured_push if c["tag"] == "order:" + created["order_id"]]
+    assert len(pushes) == 1
+    call = pushes[0]
+    assert call["title"] == "🛍️ 새 포장·방문예약 주문"
+    assert call["body"] == f"{created['order_id']} · 김하노이 · 105,000동 · 방문 2026-12-24 18:30"
+    assert call["url"] == "/admin"
+
+
+def test_notify_admin_new_order_pickup_without_visit_time_omits_visit_suffix(captured_push):
+    server._notify_admin_new_order(
+        {"order_id": "WR-20261224-777", "customer_name": "이푸미흥", "total_vnd": 50000,
+         "order_type": "pickup", "visit_time": ""}
+    )
+    assert captured_push[-1]["title"] == "🛍️ 새 포장·방문예약 주문"
+    assert captured_push[-1]["body"] == "WR-20261224-777 · 이푸미흥 · 50,000동"
+
+
+def test_notify_admin_new_order_logs_no_subscriptions_warning(caplog):
+    """구독이 없으면 발송이 조용히 묵살되지 않고 경고 로그에 남는다 (VAPID 키 없음도 마찬가지)."""
+    import logging
+
+    with caplog.at_level(logging.INFO, logger="woori"):
+        server._notify_admin_new_order(
+            {"order_id": "WR-20261224-888", "customer_name": "박푸미흥", "total_vnd": 120000,
+             "order_type": "pickup", "visit_time": "2026-12-24 19:00"}
+        )
+    text = "\n".join(r.getMessage() for r in caplog.records)
+    assert "새 포장·방문예약 주문" in text
+    assert ("not_configured" in text) or ("no_subscriptions" in text)
 
 
 def test_new_staff_inquiry_triggers_admin_push_once_per_transition(client, tmp_store, stub_dk, captured_push):
@@ -465,3 +512,38 @@ def test_inline_js_parses_with_esprima_web_push(client, path):
 def test_sw_js_parses_with_esprima_web_push(client):
     esprima = pytest.importorskip("esprima")
     esprima.parseScript(client.get("/sw.js").text)
+
+
+# ---------------------------------------------------------------------------
+# 6. /admin 새 주문 브라우저 Notification — freshPending 에서도 호출 · 포장·방문예약 구분
+# ---------------------------------------------------------------------------
+
+def test_admin_html_calls_browser_notification_for_fresh_pending_orders(client):
+    html = client.get("/admin").text
+    load = html[html.index("async function loadOrders(manual)"):html.index("function isActiveScheduledOrder(o)")]
+    # freshPending 블록에서 알림음·토스트와 함께 브라우저 Notification 도 호출한다
+    assert "playChime();" in load
+    assert "notifyNewPendingOrders(freshPending);" in load
+    assert load.index("notifyNewPendingOrders(freshPending);") > load.index("if (freshPending.length) {")
+    # 🛍️ 포장·방문예약 구분 문구·방문 시간·고유 태그
+    notify = html[html.index("function newOrderNotifyGroup(list)"):html.index("function playArrivalUnansweredAlert(")]
+    assert '"🛍️ 새 포장·방문예약 주문"' in notify
+    assert '"🆕 새 배달 주문"' in notify
+    assert "방문 " in notify and "formatVisitTime(o.visit_time)" in notify
+    assert '"new-order:" + list.map((o) => o.order_id).join(",")' in notify
+    assert "showAdminBrowserNotification(info.title, info.body, info.tag);" in notify
+    # 배달·포장 주문을 각각 나눠 알림
+    assert 'const pickups = freshPending.filter((o) => o.order_type === "pickup");' in notify
+    assert 'const deliveries = freshPending.filter((o) => o.order_type !== "pickup");' in notify
+    # 토스트도 포장·방문예약 주문을 구분해서 보여 준다
+    assert '"🛍️ 새 포장·방문예약 주문 " + freshPending.length + "건: " + freshIds' in load
+    # 도착 후 5분 미응답 알림은 그대로 유지
+    assert 'showAdminBrowserNotification("🚨 기사 도착 후 5분 미응답"' in html
+
+
+def test_admin_fresh_pending_notification_helpers_are_global_in_script(client):
+    html = client.get("/admin").text
+    assert "function newOrderNotifyGroup(list) {" in html
+    assert "function notifyNewPendingOrders(freshPending) {" in html
+    assert "showAdminBrowserNotification(title, body, tag)" in html
+

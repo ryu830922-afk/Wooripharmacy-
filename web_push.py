@@ -138,6 +138,7 @@ def send_admin_push(
     """
     summary = {"sent": 0, "failed": 0, "removed": 0, "subscriptions": 0}
     if not is_configured():
+        log.warning("사장님 Web Push 생략(not_configured: VAPID 키 또는 pywebpush 없음) — %s | %s", title, body[:80])
         return summary
     try:
         subscriptions = store.list_push_subscriptions()
@@ -146,6 +147,7 @@ def send_admin_push(
         return summary
     summary["subscriptions"] = len(subscriptions)
     if not subscriptions:
+        log.warning("사장님 Web Push 생략(no_subscriptions: 등록된 사장님 기기 없음) — %s | %s", title, body[:80])
         return summary
     payload = build_payload(title, body, url, tag)
 
@@ -164,6 +166,16 @@ def send_admin_push(
                     log.info("만료된 푸시 구독을 삭제했어요(%s): %s", status, endpoint[:80])
                 except Exception as exc:  # noqa: BLE001
                     log.warning("만료된 푸시 구독 삭제 실패(무시): %s", exc)
+        # 발송 결과 요약 — Render 로그에서 sent/failed/removed/subscriptions 를 바로 확인할 수 있게 남긴다
+        log.info(
+            "사장님 Web Push 결과: sent=%d failed=%d removed=%d subscriptions=%d — %s | %s",
+            summary["sent"], summary["failed"], summary["removed"], summary["subscriptions"], title, body[:80],
+        )
+        if summary["failed"]:
+            log.warning(
+                "사장님 Web Push 실패 있음: sent=%d failed=%d removed=%d subscriptions=%d — %s",
+                summary["sent"], summary["failed"], summary["removed"], summary["subscriptions"], title,
+            )
 
     if background:
         try:

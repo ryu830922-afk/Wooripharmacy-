@@ -1976,16 +1976,34 @@ def _unauthorized() -> JSONResponse:
 # ---------------------------------------------------------------------------
 
 def _push_admin(title: str, body: str, *, url: str = "/admin", tag: str = "") -> dict:
-    """저장된 사장님 기기 구독 전체에 Web Push 발송(백그라운드) — 키가 없으면 안전한 no-op."""
+    """저장된 사장님 기기 구독 전체에 Web Push 발송(백그라운드) — 키가 없으면 안전한 no-op.
+
+    Render 로그에서 발송 누락 원인을 바로 볼 수 있도록 설정·구독 상태와 발송 결과를 남긴다
+    (VAPID 비밀키·구독 endpoint 같은 민감 값은 기록하지 않는다).
+    """
     try:
-        return web_push.send_admin_push(order_store, title, body, url=url, tag=tag)
+        summary = web_push.send_admin_push(order_store, title, body, url=url, tag=tag)
     except Exception as exc:  # noqa: BLE001 - 푸시 실패가 주문·채팅 흐름을 막지 않는다
-        log.warning("사장님 Web Push 발송 실패(무시): %s", exc)
+        log.warning("사장님 Web Push 발송 실패(무시): %s | %s", title, body)
         return {"sent": 0, "failed": 0, "removed": 0, "subscriptions": 0}
+    if not web_push.is_configured():
+        log.warning("사장님 Web Push 발송 생략(not_configured: VAPID 키 미설정) — %s | %s", title, body)
+    elif int(summary.get("subscriptions") or 0) <= 0:
+        log.warning("사장님 Web Push 발송 생략(no_subscriptions: 등록된 사장님 기기 없음) — %s | %s", title, body)
+    else:
+        log.info(
+            "사장님 Web Push 발송 시작: subscriptions=%s — %s | %s",
+            summary.get("subscriptions"), title, body,
+        )
+    return summary
 
 
 def _notify_admin_new_order(order: dict) -> None:
-    """🆕 새 주문 접수 → 사장님 기기로 푸시 ("{order_id} · {name} · {total:,}동")."""
+    """🆕 새 주문 접수 → 사장님 기기로 푸시.
+
+    - 🚚 배달: "🆕 새 배달 주문" · "{order_id} · {name} · {total:,}동"
+    - 🛍️ 포장·방문예약(pickup): "🛍️ 새 포장·방문예약 주문" · "{order_id} · {name} · {total:,}동 · 방문 {visit_time}"
+    """
     order_id = str(order.get("order_id") or "")
     if not order_id:
         return
@@ -1994,7 +2012,16 @@ def _notify_admin_new_order(order: dict) -> None:
         total = int(order.get("total_vnd") or 0)
     except (TypeError, ValueError):
         total = 0
-    _push_admin("🆕 새 주문 접수", f"{order_id} · {name} · {total:,}동", url="/admin", tag=f"order:{order_id}")
+    is_pickup = str(order.get("order_type") or "").strip().lower() == orders.ORDER_TYPE_PICKUP
+    body = f"{order_id} · {name} · {total:,}동"
+    if is_pickup:
+        title = "🛍️ 새 포장·방문예약 주문"
+        visit_time = str(order.get("visit_time") or "").strip()
+        if visit_time:
+            body += f" · 방문 {visit_time}"
+    else:
+        title = "🆕 새 배달 주문"
+    _push_admin(title, body, url="/admin", tag=f"order:{order_id}")
 
 
 def _notify_admin_new_inquiry(session_id: str, text: Any, *, was_waiting: bool = False) -> None:

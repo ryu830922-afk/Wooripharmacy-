@@ -672,8 +672,8 @@ def test_admin_page_has_pickup_badge_visit_time_and_ready_for_pickup_button(clie
     html = client.get("/admin").text
     assert 'ready_for_pickup: "📦 포장 완료 (픽업 대기)"' in html
     assert "const PICKUP_ACTIONS = {" in html
-    assert '{ status: "ready_for_pickup", label: "📦 포장 완료", cls: "blue" }' in html
-    assert '{ status: "completed", label: "✅ 수령 완료", cls: "green" }' in html
+    assert 'addBtn("ready_for_pickup", "포장 완료", status === "preparing", status === "ready_for_pickup" ? "current" : "");' in html
+    assert 'addBtn("completed", "수령 완료", status === "ready_for_pickup", status === "completed" ? "current" : "");' in html
     assert "function actionsFor(order)" in html
     assert "function orderStatusLabel(order, code)" in html
     assert "function formatVisitTime(value)" in html
@@ -735,9 +735,10 @@ def test_chat_page_pickup_has_no_min_order_limit_but_delivery_keeps_100000(clien
 def test_chat_menu_button_emphasis_label_shadow_and_active_effect(client):
     """/chat 하단 [전체메뉴보기] 버튼 — 문구·입체 그림자·눌리는 효과·은은한 반짝임(모션 최소화 존중)."""
     html = client.get("/chat").text
-    # 버튼 문구 — 누르면 주문하는 버튼임을 글이름으로 명시
-    assert "📋 전체메뉴보기 (눌러서 주문하기) ›" in html
-    assert 'aria-label="전체메뉴보기 — 눌러서 주문하기, 배달K 카테고리별 약 바로 담기"' in html
+    # 버튼 문구 — 2026-12-24 연욱님 요청: '전체 메뉴보기 (지금 눌러서 주문하기)'
+    assert "📋 전체메뉴보기 (지금 눌러서 주문하기) ›" in html
+    assert 'aria-label="전체메뉴보기 — 지금 눌러서 주문하기, 배달K 카테고리별 약 바로 담기"' in html
+    assert "눌러서 주문하기) ›" in html and "(지금 눌러서 주문하기)" in html
     # 기존 버튼 연결·기존 문구 접두사 유지
     assert 'id="openMenuBtn"' in html
     assert '$("openMenuBtn").addEventListener("click", openMenu);' in html
@@ -754,9 +755,16 @@ def test_chat_menu_button_emphasis_label_shadow_and_active_effect(client):
     assert ".menu-open-btn::after {" in html
     assert "@media (prefers-reduced-motion: reduce) {" in html
     assert ".menu-open-btn, .menu-open-btn::after, .menu-hint-badge { animation: none !important; }" in html
-    # 기존 두 버튼(지금 주문할게요 · 다음에 주문할게요)은 그대로
-    assert "🛒 지금 주문할게요" in html and "👋 다음에 주문할게요" in html
-    assert '$("orderNowBtn").addEventListener("click", handleOrderNow);' in html
+    # 2026-12-24 연욱님 요청 — '🛒 지금 주문할게요' 버튼은 지우고 예약주문·다음에 주문할게요 2버튼만 남긴다
+    assert "🛒 지금 주문할게요" not in html
+    assert 'id="orderNowBtn"' not in html
+    assert "handleOrderNow" not in html
+    assert "🛒" not in html.split('class="menu-quick-row"')[1].split("</div>")[0]
+    row = html[html.index('class="menu-quick-row"'):html.index("</div>", html.index('class="menu-quick-row"'))]
+    assert 'id="scheduleOrderBtn"' in row and 'id="leaveChatBtn"' in row
+    assert row.count("<button") == 2
+    assert "👋 다음에 주문할게요" in html
+    assert '$("scheduleOrderBtn").addEventListener("click", openScheduleModal);' in html
     assert '$("leaveChatBtn").addEventListener("click", leaveChat);' in html
 
 
