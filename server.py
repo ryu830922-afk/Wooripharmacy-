@@ -4103,6 +4103,53 @@ async def api_order_push_subscribe(request: Request) -> Response:
     )
 
 
+@mcp.custom_route("/api/orders/{order_id}/push/test", methods=["POST"])
+async def api_order_push_test(request: Request) -> Response:
+    """🔔 손님 알림 소리 테스트 — 이 주문에 등록된 손님 Web Push 구독으로 테스트 알림 1건 발송.
+
+    입력: {token} (또는 ?token=...). 주문 생성 시 받은 order_token 이 일치해야만 발송할 수 있다
+    (없거나 틀리면 subscribe 와 동일하게 404, 본문이 JSON 객체가 아니면 400).
+    응답: {ok: true, order_id, sent, failed, removed, subscriptions, server_time}
+    — VAPID 키가 없으면 보낼 수 없으므로 sent=0 으로 조용히 반환한다(프론트는 로컬 알림 폴백 시도).
+    """
+    order_id = request.path_params.get("order_id", "")
+    payload = await _read_json_object(request)
+    if payload is None:
+        return JSONResponse(
+            {"ok": False, "code": "bad_json", "error": "요청 형식이 올바르지 않습니다."}, status_code=400
+        )
+    token = str(payload.get("token") or "").strip() or request.query_params.get("token", "")
+    order = await run_in_threadpool(order_store.get_order, order_id, token=token)
+    if order is None:
+        return JSONResponse(
+            {"ok": False, "code": "not_found", "error": "주문을 찾을 수 없습니다. 주문번호와 토큰을 확인해 주세요."},
+            status_code=404,
+        )
+    summary = await run_in_threadpool(
+        lambda: web_push.send_order_push(
+            order_store,
+            order_id,
+            "🔔 우리약국 알림 테스트",
+            "이 알림이 소리와 함께 보이면 준비 완료입니다!",
+            "/chat",
+            "woori-test-" + order_id,
+            background=False,
+        )
+    )
+    return JSONResponse(
+        {
+            "ok": True,
+            "order_id": order_id,
+            "sent": int(summary.get("sent") or 0),
+            "failed": int(summary.get("failed") or 0),
+            "removed": int(summary.get("removed") or 0),
+            "subscriptions": int(summary.get("subscriptions") or 0),
+            "server_time": now_iso(),
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 @mcp.custom_route("/api/orders/{order_id}/ack-arrival", methods=["POST"])
 async def api_ack_arrival(request: Request) -> Response:
     """📍 손님 도착 위치 확인 — '주문장소가 맞습니다'(confirmed) / '주문 장소가 아니에요'(wrong).

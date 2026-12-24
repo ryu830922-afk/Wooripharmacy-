@@ -4,7 +4,7 @@
 - iOS Safari 는 제스처 안에서 AudioContext.resume() + 1샘플 무음 버퍼 재생 + <audio> 재생을 해야 소리 잠금이 풀린다.
 - playDingSound()는 밝은 2음 차임(E6→A6) + WAV 백업, playArrivalAlert()는 audioCtx.resume() + 3음 차임 + WAV 백업 + 진동.
 - 🔔 소리·알림 켜기 버튼: 오디오 잠금 해제 + Notification.requestPermission() + 테스트 차임 + 상태 토스트.
-- Zalo / KAKAOTALK 인앱 브라우저에서만 얇은 안내 줄을 보여 준다.
+- 네이버·카카오톡·Zalo·페이스북·인스타그램·라인 등 인앱 브라우저에서만 얇은 안내 배너를 보여 준다.
 - 🛵 주문 진행 상태 팝업(#statusPopupModal): 준비 중·배달 출발·기사 도착·수동 도착 알림·5/7분·10분 무응답 취소·배달 완료.
   미러 모드(mirror.active)와 첫 페이지 로드 첫 관측(snapshot)에서는 뜨지 않는다.
 """
@@ -115,7 +115,7 @@ def test_sound_alert_button_unlocks_audio_requests_permission_and_toasts(client)
     tracker = _block(html, '<section id="tracker"', "<!-- 📋 내 주문 찾기")
     assert 'id="soundAlertBtn"' in tracker
     assert '$("soundAlertBtn").addEventListener("click", handleSoundAlertClick);' in html
-    fn = _block(html, "async function handleSoundAlertClick() {", "// 🔕 Zalo·카카오톡 인앱 브라우저에서만 보이는")
+    fn = _block(html, "async function handleSoundAlertClick() {", "// 📱 인앱 브라우저 감지 안내 배너")
     assert "if (mirror.active) return;" in fn
     assert "unlockAudioOnGesture();" in fn          # ① 오디오 잠금 해제 (resume + silent buffer + WAV)
     assert "playDingSound();" in fn                  # ③ 테스트 차임 1회
@@ -140,17 +140,37 @@ def test_sound_alert_button_unlocks_audio_requests_permission_and_toasts(client)
 
 
 # ---------------------------------------------------------------------------
-# 4. Zalo / 카카오톡 인앱 브라우저 안내 배너
+# 4. 📱 인앱 브라우저(네이버·카카오톡·Zalo·페이스북·인스타그램·라인 등) 안내 배너
 # ---------------------------------------------------------------------------
 
-def test_inapp_browser_banner_only_shows_for_zalo_and_kakaotalk(client):
+def test_inapp_browser_banner_detects_inapp_uas_and_excludes_normal_browsers(client):
     html = _chat_html(client)
     assert '<div id="inappBrowserBanner" class="inapp-banner hidden" role="note">' in html
-    assert "🔔 알림음을 잘 받으려면 우측 상단 ⋮ → 브라우저로 열기를 눌러 주세요." in html
-    assert 'id="inappBrowserClose"' in html and "✕" in html
+    assert 'id="inappBrowserText"' in html
+    assert 'id="inappBrowserCopy"' in html and "링크 복사" in html
+    assert 'id="inappBrowserClose"' in html and "닫기" in html
+    assert "📱 주문 유지·도착 알림을 위해 Safari로 열어 주세요." in html
+    assert "📱 주문 유지·도착 알림을 위해 Chrome으로 열어 주세요." in html
+    assert "복사됐어요! Safari/Chrome에 붙여넣어 주세요" in html
+
+    detect = _block(html, "function detectInAppBrowser(uaOverride) {", "function isIosNonStandalone() {")
+    for marker in (
+        "/NAVER/i.test(ua)",
+        "/KAKAOTALK/i.test(ua)",
+        "/Zalo/i.test(ua)",
+        "/Line\\//i.test(ua)",
+        "/FBAN|FBAV/i.test(ua)",
+        "/Instagram/i.test(ua)",
+    ):
+        assert marker in detect, marker
+    assert 'if (isStandaloneMode()) return "";' in detect   # 홈 화면 앱 standalone 제외
+    assert 'return "";' in detect                            # 일반 Chrome·Safari·삼성 인터넷은 감지 안 됨
+
     fn = _block(html, "function setupInAppBrowserBanner() {", "const ARRIVAL_5M_TOAST")
-    assert "/Zalo/i.test(ua) || /KAKAOTALK/i.test(ua)" in fn
+    assert "const inApp = detectInAppBrowser();" in fn
     assert "if (!banner || !inApp) return;" in fn          # 일반 크롬·사파리·QR 손님에겐 아예 보이지 않음
+    assert "if (MIRROR_MODE || mirror.active) return;" in fn
+    assert "sessionStorage.getItem(INAPP_BANNER_CLOSED_KEY)" in fn
     assert 'banner.classList.remove("hidden")' in fn
     assert "setupInAppBrowserBanner();" in html
 
@@ -164,7 +184,7 @@ def test_mirror_mode_never_plays_sound_or_status_popup(client):
     assert "body.mirror-mode #soundAlertBtn { display: none !important; }" in html
     assert "if (mirror.active) return;" in _block(html, "function playDingSound() {", "// 👁 미러 모드·첫 페이지 로드 때는 울리지 않는다")
     assert "if (mirror.active) return;" in _block(html, "function playArrivalAlert() {", "// 🔔 손님 화면 '띵' 알림")
-    assert "if (mirror.active) return;" in _block(html, "async function handleSoundAlertClick() {", "// 🔕 Zalo·카카오톡 인앱 브라우저에서만 보이는")
+    assert "if (mirror.active) return;" in _block(html, "async function handleSoundAlertClick() {", "// 📱 인앱 브라우저 감지 안내 배너")
     popup = _block(html, "function showStatusPopup(opts) {", "function closeStatusPopup() {")
     assert "if (mirror.active) return;" in popup
     assert "if (mirror.active) return false;" in _block(html, "function showBrowserNotification(title, body, tag) {", "function requestNotificationPermissionIfSupported() {")

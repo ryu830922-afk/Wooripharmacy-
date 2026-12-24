@@ -1061,17 +1061,30 @@
   /* 📲 도착·진행 잠금화면 알림 받기 버튼 (VAPID Web Push) */
   .order-push-btn { border-color: #f59e0b; background: #fffbeb; color: #92400e; }
   .order-push-btn.enabled { border-color: #86efac; background: #dcfce7; color: #166534; }
+  /* 🔔 알림 소리 테스트 버튼 — 서버 푸시 1건 발송(실패 시 로컬 알림 폴백) */
+  .order-push-test-btn { border-color: #93c5fd; background: #eff6ff; color: #1d4ed8; }
+  .order-push-test-btn:disabled { opacity: .55; }
   .order-push-ios-hint { margin-top: 6px; font-size: 11.5px; font-weight: 700; color: #475569; line-height: 1.4; }
-  /* 🔕 Zalo·카카오톡 인앱 브라우저에서만 보이는 얇은 안내 줄 */
+  .order-push-ios-guide-inline { margin-top: 4px; font-size: 11.5px; font-weight: 800; color: #1e40af; line-height: 1.4; }
+  /* 🍎 아이폰 일반 Safari 탭 — '홈 화면에 추가' 가이드 (알림 팝업 안) */
+  .order-push-ios-guide {
+    margin: 0 0 12px; padding: 8px 10px; border-radius: 10px;
+    background: #eff6ff; border: 1px solid #bfdbfe; color: #1e40af;
+    font-size: 12.5px; font-weight: 800; line-height: 1.45; text-align: center; word-break: keep-all;
+  }
+  /* 📱 인앱 브라우저(네이버·카카오톡·Zalo·페이스북·인스타그램·라인 등) 안내 배너 */
   .inapp-banner {
-    display: flex; align-items: center; justify-content: space-between; gap: 8px;
-    padding: 6px 10px; background: #fef3c7; border-bottom: 1px solid #fcd34d; color: #78350f;
-    font-size: 11.5px; font-weight: 800; line-height: 1.35;
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 8px;
+    padding: 7px 10px; background: #fef3c7; border-bottom: 1.5px solid #f59e0b; color: #78350f;
+    font-size: 12px; font-weight: 800; line-height: 1.35;
   }
-  .inapp-banner-close {
+  .inapp-banner-text { flex: 1 1 150px; min-width: 0; }
+  .inapp-banner-actions { display: flex; align-items: center; gap: 5px; flex: 0 0 auto; }
+  .inapp-banner-btn {
     flex: 0 0 auto; border: 1px solid #f59e0b; background: #fff; color: #92400e;
-    border-radius: 8px; padding: 2px 7px; font-size: 11px; font-weight: 800;
+    border-radius: 8px; padding: 4px 8px; font-size: 11px; font-weight: 800; white-space: nowrap;
   }
+  .inapp-banner-btn:active { background: #fde68a; }
   /* 🛵 주문 진행 상태 팝업 — 준비 중·배달 출발·기사 도착·5분/7분·10분 무응답 취소·배달 완료 전환 */
   #statusPopupModal { z-index: 90; background: rgba(15,23,42,.62); }
   .arrival-popup-card {
@@ -1164,6 +1177,13 @@
   }
   .order-push-prompt-allow:active { background: #15803d; }
   .order-push-prompt-allow:disabled { background: #94a3b8; }
+  /* 🔔 알림 소리 테스트 — 알림 팝업 안의 작고 깔끔한 보조 버튼 */
+  .order-push-prompt-test {
+    width: 100%; margin-top: 8px; border: 1px solid #93c5fd; border-radius: 12px; padding: 11px 10px;
+    background: #eff6ff; color: #1d4ed8; font-size: 14px; font-weight: 800;
+  }
+  .order-push-prompt-test:active { background: #dbeafe; }
+  .order-push-prompt-test:disabled { opacity: .55; }
   .order-push-prompt-later {
     margin-top: 8px; width: 100%; border: none; background: transparent; color: #64748b;
     font-size: 13px; font-weight: 700; padding: 8px;
@@ -1250,6 +1270,9 @@
   body.mirror-mode #orderPushBtn,
   body.mirror-mode #orderPushIosHint,
   body.mirror-mode #orderPushPromptModal { display: none !important; }
+  body.mirror-mode #orderPushTestBtn,
+  body.mirror-mode #orderPushPromptTest,
+  body.mirror-mode #inappBrowserBanner { display: none !important; }
 
   @media (min-width: 720px) {
     .brand h1 { font-size: 17px; }
@@ -1279,10 +1302,13 @@
     <a id="mirrorBackLink" class="mirror-back" href="/admin">← 주문판</a>
   </div>
 
-  <!-- 🔕 Zalo·카카오톡 인앱 브라우저에서만 보이는 얇은 안내 줄 — 일반 크롬·사파리·QR 손님에게는 아예 보이지 않는다 -->
+  <!-- 📱 인앱 브라우저(네이버·카카오톡·Zalo·페이스북·인스타그램·라인 등)에서만 보이는 얇은 안내 배너 — 일반 Chrome·Safari·홈 화면 앱에는 보이지 않는다 -->
   <div id="inappBrowserBanner" class="inapp-banner hidden" role="note">
-    <span>🔔 알림음을 잘 받으려면 우측 상단 ⋮ → 브라우저로 열기를 눌러 주세요.</span>
-    <button id="inappBrowserClose" class="inapp-banner-close" type="button" aria-label="인앱 브라우저 안내 닫기">✕</button>
+    <span id="inappBrowserText" class="inapp-banner-text">📱 주문 유지·도착 알림을 위해 Safari로 열어 주세요.</span>
+    <span class="inapp-banner-actions">
+      <button id="inappBrowserCopy" class="inapp-banner-btn" type="button">링크 복사</button>
+      <button id="inappBrowserClose" class="inapp-banner-btn" type="button" aria-label="인앱 브라우저 안내 닫기">닫기</button>
+    </span>
   </div>
 
   <div id="apiBanner" class="banner warn hidden" role="status">
@@ -1494,8 +1520,9 @@
   <div class="sound-alert-row">
     <button id="soundAlertBtn" class="sound-test-btn" type="button" aria-label="소리와 알림 켜기 — 알림음 테스트 및 배너 알림 권한 요청">🔔 소리·알림 켜기</button>
     <button id="orderPushBtn" class="sound-test-btn order-push-btn hidden" type="button" aria-label="도착과 진행 잠금화면 알림 받기 — 주문 준비·배달 출발·도착 소식을 잠금화면으로 알려줘요">🔔 도착·진행 알림 받기</button>
+    <button id="orderPushTestBtn" class="sound-test-btn order-push-test-btn hidden" type="button" aria-label="알림 소리 테스트 — 테스트 알림을 보내 잠금화면과 소리를 확인합니다">🔔 알림 소리 테스트</button>
   </div>
-  <div id="orderPushIosHint" class="order-push-ios-hint hidden" role="note">📱 아이폰은 공유 → 홈 화면에 추가하시면 잠금화면 알림을 받으실 수 있어요.</div>
+  <div id="orderPushIosHint" class="order-push-ios-hint hidden" role="note">📱 아이폰은 공유 → 홈 화면에 추가하시면 잠금화면 알림을 받으실 수 있어요.<div class="order-push-ios-guide-inline">아이폰은 하단 ⬆ 공유 → '홈 화면에 추가' 후 열어야 잠금화면 알림이 와요.</div></div>
   <div id="trKoreanPhoneNotice" class="korean-phone-notice hidden" role="note" aria-live="polite"></div>
   <div id="trManualPing" class="tr-manual-ping hidden" role="alert"></div>
   <div id="trSteps" class="steps"></div>
@@ -1728,11 +1755,13 @@
   <div class="modal-card order-push-prompt-card">
     <div id="orderPushPromptTitle" class="order-push-prompt-title">🔔 배달 도착·진행 알림 받기</div>
     <div id="orderPushPromptDesc" class="order-push-prompt-desc">화면이 꺼져 있어도 준비중 · 배달 출발 · 기사 도착 알림을 바로 보내드려요!</div>
+    <div id="orderPushPromptIosGuide" class="order-push-ios-guide hidden" role="note">아이폰은 하단 ⬆ 공유 → '홈 화면에 추가' 후 열어야 잠금화면 알림이 와요.</div>
     <div class="order-push-warn">
       <strong>⚠️ 주문창을 임의로 닫지 마세요!</strong>
       <span>주문창을 닫을 시 주문 진행 상황을 확인 할 수 없습니다.</span>
     </div>
     <button id="orderPushPromptAllow" class="order-push-prompt-allow" type="button">🔔 알림 받기</button>
+    <button id="orderPushPromptTest" class="order-push-prompt-test" type="button">🔔 알림 소리 테스트</button>
     <button id="orderPushPromptLater" class="order-push-prompt-later" type="button">나중에</button>
   </div>
 </div>
@@ -2252,6 +2281,7 @@
   // 📲 손님 주문 진행 잠금화면 알림(VAPID Web Push) — 이 기기에서 켠 주문번호를 기억한다
   const ORDER_PUSH_KEY = "woori_order_push_order_v1";
   let orderPush = { busy: false };
+  let orderPushTest = { busy: false, lastAt: 0, cooldownMs: 3000 };   // 🔔 알림 소리 테스트 연속 탭 방지용 쿨다운
   let pushPromptShownForOrderId = "";   // 🔔 주문 접수 직후 알림 안내 팝업을 이미 띄운 주문번호 (같은 주문 1회만)
   let orderPushPrompt = { open: false, mode: "", orderId: "" };
   let audioCtx = null;
@@ -6917,6 +6947,39 @@
     } catch (e) { /* ignore */ }
     return false;
   }
+  // 📱 인앱 브라우저 감지 — 네이버·카카오톡·Zalo·페이스북(FBAN/FBAV)·인스타그램·라인(Line/) 등
+  //    일반 Chrome·Safari·삼성 인터넷·홈 화면 앱(standalone)은 제외한다. 감지되면 이름, 아니면 "".
+  function detectInAppBrowser(uaOverride) {
+    try {
+      if (isStandaloneMode()) return "";
+      const ua = typeof uaOverride === "string" ? uaOverride : String((typeof navigator !== "undefined" && navigator.userAgent) || "");
+      if (!ua) return "";
+      if (/NAVER/i.test(ua)) return "naver";
+      if (/KAKAOTALK/i.test(ua)) return "kakaotalk";
+      if (/Zalo/i.test(ua)) return "zalo";
+      if (/Line\//i.test(ua)) return "line";
+      if (/FBAN|FBAV/i.test(ua)) return "facebook";
+      if (/Instagram/i.test(ua)) return "instagram";
+      if (/KAKAOSTORY/i.test(ua)) return "kakaostory";
+      if (/DaumApps/i.test(ua)) return "daum";
+      if (/WhatsApp/i.test(ua)) return "whatsapp";
+      if (/MicroMessenger/i.test(ua)) return "wechat";
+      if (/TikTok|musical_ly/i.test(ua)) return "tiktok";
+      if (/Twitter/i.test(ua)) return "twitter";
+      return "";
+    } catch (e) { return ""; }
+  }
+  // 🍎 아이폰(iPhone/iPad/iPod·iPadOS 터치 맥)이고 홈 화면 앱(standalone)이 아닌 일반 Safari 탭인지
+  function isIosNonStandalone() {
+    return isIOSDevice() && !isStandaloneMode();
+  }
+  // 🍎 '홈 화면에 추가' 가이드는 인앱 브라우저가 아닌 아이폰 일반 Safari 탭에서만 보여 준다 (미러 모드·홈 화면 앱 제외)
+  function shouldShowIosHomeScreenGuide() {
+    if (mirror.active) return false;
+    if (!isIosNonStandalone()) return false;
+    if (detectInAppBrowser()) return false;
+    return true;
+  }
   function orderPushEnabledFor(orderId) {
     try {
       return !!orderId && localStorage.getItem(ORDER_PUSH_KEY) === String(orderId);
@@ -6934,17 +6997,23 @@
   function updateOrderPushUi(order) {
     const btn = $("orderPushBtn");
     const hint = $("orderPushIosHint");
+    const testBtn = $("orderPushTestBtn");
     if (!btn || !hint) return;
     const status = order ? String(order.status || "pending") : "";
     const active = !!(order && tracker.orderId && tracker.token && status !== "completed" && status !== "cancelled");
     if (mirror.active || !active) {
       btn.classList.add("hidden");
       hint.classList.add("hidden");
+      if (testBtn) testBtn.classList.add("hidden");
       return;
     }
-    if (isIOSDevice() && !isStandaloneMode()) {
+    if (testBtn) {
+      testBtn.classList.remove("hidden");
+      testBtn.disabled = !!orderPushTest.busy || (Date.now() - orderPushTest.lastAt < orderPushTest.cooldownMs);
+    }
+    if (isIosNonStandalone()) {
       btn.classList.add("hidden");
-      hint.classList.remove("hidden");
+      hint.classList.toggle("hidden", !shouldShowIosHomeScreenGuide());
       return;
     }
     hint.classList.add("hidden");
@@ -7080,6 +7149,11 @@
       if (allow) { allow.textContent = "🔔 알림 받기"; allow.disabled = false; }
       if (later) later.classList.remove("hidden");
     }
+    // 🍎 아이폰 일반 Safari 탭(인앱 브라우저 아님)에서만 '홈 화면에 추가' 가이드를 보여 준다 — 홈 화면 앱·미러 모드에서는 숨김
+    const iosGuide = $("orderPushPromptIosGuide");
+    if (iosGuide) iosGuide.classList.toggle("hidden", !(mode === "ios" && shouldShowIosHomeScreenGuide()));
+    const testBtn = $("orderPushPromptTest");
+    if (testBtn) testBtn.disabled = !!orderPushTest.busy || (Date.now() - orderPushTest.lastAt < orderPushTest.cooldownMs);
     modal.setAttribute("data-mode", mode);
     modal.classList.remove("hidden");
     return true;
@@ -7116,6 +7190,99 @@
       toast("🔔 잠금화면 알림이 켜졌어요!\n주문 준비·배달 출발·도착 소식을 잠금화면으로 보내드려요.", 3600);
     } else if (orderPushEnabledFor(orderId)) {
       toast("🔔 잠금화면 알림이 켜져 있어요!", 2600);
+    }
+  }
+  // 🔔 알림 소리 테스트 버튼 비활성/해제 (팝업·인라인 카드 두 버튼 함께)
+  function setOrderPushTestBusy(busy) {
+    ["orderPushPromptTest", "orderPushTestBtn"].forEach((id) => {
+      const b = $(id);
+      if (b) b.disabled = !!busy;
+    });
+  }
+  // 🔔 서버 푸시가 0건/실패일 때 이 기기에서 보여 주는 로컬 테스트 알림 폴백 — swRegistration.showNotification 우선
+  async function showLocalOrderPushTest(orderId) {
+    const title = "🔔 우리약국 알림 테스트";
+    const body = "이 알림이 소리와 함께 보이면 준비 완료입니다!";
+    const tag = "woori-test-local-" + String(orderId || Date.now());
+    const options = {
+      body: body, tag: tag, icon: "/icon-192.png?v=2", badge: "/icon-192.png?v=2",
+      vibrate: [200, 100, 200], renotify: true, requireInteraction: true, silent: false, data: { url: "/chat" }
+    };
+    try {
+      let reg = swRegistration;
+      if (!reg && typeof navigator !== "undefined" && "serviceWorker" in navigator && navigator.serviceWorker) {
+        try { reg = await navigator.serviceWorker.ready; if (reg) swRegistration = reg; } catch (e) { /* ignore */ }
+      }
+      if (reg && typeof reg.showNotification === "function") {
+        await reg.showNotification(title, options);
+        return true;
+      }
+    } catch (e) { /* 아래 new Notification 폴백 */ }
+    try {
+      if (notificationSupported() && Notification.permission === "granted") {
+        new Notification(title, { body: body, tag: tag, icon: "/icon-192.png?v=2", silent: false, data: { url: "/chat" } });
+        return true;
+      }
+    } catch (e2) { /* ignore */ }
+    return false;
+  }
+  // 🔔 [🔔 알림 소리 테스트] — ① 권한·구독 없으면 enableOrderPush 흐름 ② POST /api/orders/{id}/push/test
+  //    ③ sent>0 안내 ④ 0건/실패면 로컬 알림 폴백 ⑤ 3초 쿨다운으로 연속 중복 탭 방지
+  async function handleOrderPushTestClick() {
+    if (mirror.active) return;
+    const now = Date.now();
+    if (orderPushTest.busy || now - orderPushTest.lastAt < orderPushTest.cooldownMs) return;
+    const orderId = String(tracker.orderId || orderPushPrompt.orderId || "");
+    const token = tracker.token || "";
+    orderPushTest.busy = true;
+    orderPushTest.lastAt = now;
+    setOrderPushTestBusy(true);
+    unlockAudioOnGesture();
+    try {
+      // ① 알림 권한이 없으면 먼저 권한을 묻고, 이 기기 구독이 없으면 '🔔 알림 받기'(enableOrderPush) 흐름을 실행한다
+      if (notificationPermission() === "default") {
+        await requestNotificationPermissionIfSupported();
+      }
+      if (orderId && !orderPushEnabledFor(orderId) && orderPushSupported() && !isIosNonStandalone()) {
+        await handleOrderPushClick({ silent: true });
+      }
+      // ② 진행 중 주문이 있으면 이 주문의 구독으로 서버 테스트 푸시 1건 발송
+      let data = null;
+      if (orderId && token) {
+        try {
+          const resp = await fetch("/api/orders/" + encodeURIComponent(orderId) + "/push/test", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ token: token })
+          });
+          data = await resp.json().catch(() => null);
+        } catch (e) { data = null; }
+      }
+      const sent = Number((data && data.sent) || 0);
+      if (data && data.ok && sent > 0) {
+        toast("테스트 알림을 보냈어요! 잠금화면·소리를 확인해 주세요. (안 울리면 무음·방해 금지 해제)", 3800);
+        return;
+      }
+      // ③ 서버 발송 대상 구독이 0건이거나 실패 → swRegistration.showNotification 로컬 테스트 폴백
+      const localShown = await showLocalOrderPushTest(orderId);
+      if (localShown) {
+        toast("테스트 알림을 보냈어요! 잠금화면·소리를 확인해 주세요. (안 울리면 무음·방해 금지 해제)", 3600);
+        return;
+      }
+      const perm = notificationPermission();
+      if (perm === "denied") toast("알림이 차단돼 있어요 — 브라우저 주소창의 사이트 설정에서 이 사이트 알림을 허용해 주세요.", 3600);
+      else if (perm === "unsupported") toast("이 브라우저는 잠금화면 알림을 지원하지 않아요.");
+      else toast("알림 권한을 허용한 뒤 다시 눌러 주세요.", 3000);
+    } catch (e) {
+      toast("테스트 알림을 보내지 못했어요. 잠시 후 다시 시도해 주세요.");
+    } finally {
+      orderPushTest.busy = false;
+      setOrderPushTestBusy(true);
+      setTimeout(() => {
+        setOrderPushTestBusy(false);
+        updateOrderPushUi(tracker.order);
+      }, orderPushTest.cooldownMs);
     }
   }
   // 🔔 인라인 WAV data URI — 파이썬 wave+struct 로 생성한 짧고 맑은 2음 '띵동' 차임(E6→A6) · 더 강한 3음 도착 알림 · 잠금 해제용 무음
@@ -7800,16 +7967,57 @@
     }
     toast(lines.join("\n"), 3800);
   }
-  // 🔕 Zalo·카카오톡 인앱 브라우저에서만 보이는 얇은 안내 줄 — 일반 크롬·사파리·QR 손님에게는 아예 보이지 않는다
+  // 📱 인앱 브라우저 감지 안내 배너 — 네이버·카카오톡·Zalo·페이스북·인스타그램·라인 등에서만 보이고 일반 Chrome·Safari·홈 화면 앱·미러 모드에는 보이지 않는다
+  const INAPP_BANNER_CLOSED_KEY = "woori_inapp_banner_closed_v1";
+  const INAPP_BANNER_IOS_TEXT = "📱 주문 유지·도착 알림을 위해 Safari로 열어 주세요.";
+  const INAPP_BANNER_ANDROID_TEXT = "📱 주문 유지·도착 알림을 위해 Chrome으로 열어 주세요.";
+  const INAPP_BANNER_COPY_FEEDBACK = "복사됐어요! Safari/Chrome에 붙여넣어 주세요";
+  // 📋 현재 /chat 주소(origin + "/chat")를 클립보드로 복사 — 클립보드 API 실패 시 textarea + execCommand 폴백
+  async function copyChatLinkToClipboard() {
+    const url = window.location.origin + "/chat";
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        await navigator.clipboard.writeText(url);
+        return true;
+      }
+    } catch (e) { /* 아래 textarea 폴백 */ }
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = url;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.top = "-1000px";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try { ta.setSelectionRange(0, url.length); } catch (e1) { /* ignore */ }
+      const ok = typeof document.execCommand === "function" && document.execCommand("copy");
+      document.body.removeChild(ta);
+      return !!ok;
+    } catch (e2) { return false; }
+  }
   function setupInAppBrowserBanner() {
     try {
-      const ua = String((typeof navigator !== "undefined" && navigator.userAgent) || "");
-      const inApp = /Zalo/i.test(ua) || /KAKAOTALK/i.test(ua);
+      if (MIRROR_MODE || mirror.active) return;
       const banner = $("inappBrowserBanner");
+      const inApp = detectInAppBrowser();
       if (!banner || !inApp) return;
-      banner.classList.remove("hidden");
+      try { if (sessionStorage.getItem(INAPP_BANNER_CLOSED_KEY) === "1") return; } catch (e) { /* ignore */ }
+      const text = $("inappBrowserText");
+      if (text) text.textContent = isIOSDevice() ? INAPP_BANNER_IOS_TEXT : INAPP_BANNER_ANDROID_TEXT;
       const closeBtn = $("inappBrowserClose");
-      if (closeBtn) closeBtn.addEventListener("click", () => banner.classList.add("hidden"));
+      if (closeBtn) closeBtn.addEventListener("click", () => {
+        banner.classList.add("hidden");
+        try { sessionStorage.setItem(INAPP_BANNER_CLOSED_KEY, "1"); } catch (e) { /* ignore */ }
+      });
+      const copyBtn = $("inappBrowserCopy");
+      if (copyBtn) copyBtn.addEventListener("click", async () => {
+        const ok = await copyChatLinkToClipboard();
+        const msg = ok ? INAPP_BANNER_COPY_FEEDBACK : "주소창의 주소를 복사해 Safari/Chrome에 붙여넣어 주세요";
+        if (text) text.textContent = msg;
+        toast(msg, 2600);
+      });
+      banner.classList.remove("hidden");
     } catch (e) { /* ignore */ }
   }
   const ARRIVAL_5M_TOAST = "🔔 배달기사 도착 후 5분이 지났습니다. 10분 이상 지연 시 배달주문 취소됩니다.";
@@ -10184,7 +10392,9 @@
   // 🔔 소리·알림 켜기 버튼 · 📲 도착·진행 잠금화면 알림 받기 버튼 · 🛵 주문 진행 상태 팝업 버튼들
   $("soundAlertBtn").addEventListener("click", handleSoundAlertClick);
   $("orderPushBtn").addEventListener("click", handleOrderPushClick);
+  $("orderPushTestBtn").addEventListener("click", handleOrderPushTestClick);
   $("orderPushPromptAllow").addEventListener("click", handleOrderPushPromptAllow);
+  $("orderPushPromptTest").addEventListener("click", handleOrderPushTestClick);
   $("orderPushPromptLater").addEventListener("click", closeOrderPushPrompt);
   $("orderPushPromptModal").addEventListener("click", (ev) => { if (ev.target === $("orderPushPromptModal")) closeOrderPushPrompt(); });
   $("statusPopupAck").addEventListener("click", confirmStatusPopup);
@@ -10563,7 +10773,7 @@
     return;
   }
   setPaymentMethod("bank_transfer");
-  setupInAppBrowserBanner();   // 🔕 Zalo·카카오톡 인앱 브라우저에서만 보이는 안내 줄
+  setupInAppBrowserBanner();   // 📱 인앱 브라우저 감지 안내 배너
   loadCart();
   loadSchedule();
   loadAddressDetail();
