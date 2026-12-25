@@ -3277,6 +3277,46 @@ async def api_chat(request: Request) -> Response:
     )
     free_text_goes_to_staff = (not ai_auto_reply_enabled) and (not is_quick_reply)
 
+    # 🔒 주문 전 문의가 사장님 [닫기](또는 주문 접수)로 닫혔으면 그 세션에 새 손님 메시지 저장을 막는다.
+    #    단, [약국직원연결](action=connect_staff)로 손님이 명시적으로 다시 연결을 요청하면 통과시켜 문의를 다시 연다.
+    #    주문이 연결된 세션(주문접수한 채팅창)은 최신 주문이 있으므로 막지 않는다.
+    connect_staff_requested = (not image_base64) and _is_connect_staff_request(payload, last_user)
+    if session_id and (last_user or image_base64) and not connect_staff_requested:
+        try:
+            locked_pre_order = await _pre_order_inquiry_locked_for_customer(session_id)
+        except Exception as exc:  # noqa: BLE001 - 조회 실패로 정상 채팅을 막지 않는다
+            log.warning("주문 전 문의 종료 상태 조회 실패(무시): %s", exc)
+            locked_pre_order = False
+        if locked_pre_order:
+            locked_session = await run_in_threadpool(chat_session_store.get_session, session_id)
+            return JSONResponse(
+                {
+                    "ok": False,
+                    "code": "pre_order_closed",
+                    "error": "문의가 종료되었습니다.",
+                    "reply": "문의가 종료되었습니다.",
+                    "products": [],
+                    "shop": None,
+                    "tools_used": [],
+                    "configured": chat_service.is_configured(),
+                    "model": chat_service.model,
+                    "staff_takeover": bool(locked_session and locked_session.get("staff_takeover")),
+                    "skip_ai_reply": True,
+                    "ai_auto_reply_enabled": ai_auto_reply_enabled,
+                    "quick_reply": False,
+                    "show_delivery_fee_button": False,
+                    "show_severe_symptom_button": False,
+                    "show_child_info_button": False,
+                    "session_id": session_id,
+                    "user_message_id": None,
+                    "assistant_message_id": None,
+                    "needs_staff": False,
+                    "pre_order_closed": True,
+                    "server_time": now_iso(),
+                },
+                status_code=409,
+            )
+
     # 🔎 오타 유사 약명 제안('혹시 테라플루 말씀하시나요?') 직후의 '네/맞아요' · '아니요' 후속 응답.
     #    직전 assistant 메시지가 did_you_mean 제안일 때만 동작하며, ack_only(무응답) 처리보다 먼저 본다.
     if session_id and (not image_base64) and (not is_quick_reply) and last_user:
@@ -3877,6 +3917,22 @@ def _ack_only_response(
     }
 
 
+async def _pre_order_inquiry_locked_for_customer(session_id: str) -> bool:
+    """🔒 손님 /chat 세션이 닫힌 주문 전 문의인지 — pre_order_closed=1 이고 연결된 주문이 하나도 없을 때만 True.
+
+    주문이 접수된 세션(주문접수한 채팅창)은 pre_order_closed 플래그가 생겨도 새 메시지를 계속 보낼 수 있다.
+    """
+    session = await run_in_threadpool(chat_session_store.get_session, session_id)
+    if not session or not session.get("pre_order_closed"):
+        return False
+    try:
+        latest_order = await run_in_threadpool(order_store.latest_order_for_session, session_id)
+    except Exception:  # noqa: BLE001 - 주문 조회 실패 시 닫힘 여부를 판단할 수 없으니 막지 않는다
+        log.warning("주문 전 문의의 주문 연결 조회 실패(무시)")
+        return False
+    return latest_order is None
+
+
 def _is_connect_staff_request(payload: dict, last_user: str) -> bool:
     """[약국직원연결] 인라인 버튼 클릭 신호인지 — action/connect_staff 필드 또는 정확히 '약국직원연결' 텍스트."""
     action = payload.get("action")
@@ -4024,12 +4080,16 @@ async def api_chat_session_messages(request: Request) -> Response:
     except Exception:  # noqa: BLE001 - 조회 실패로 채팅을 막지 않는다
         latest_order = None
     latest_status = str((latest_order or {}).get("status") or "")
+    # ✅ 주문 전 문의가 사장님 [닫기] 또는 주문 접수로 닫혔는지 — 주문이 연결된 채팅(주문접수한 채팅창)은 열린 상태로 내려준다.
+    pre_order_closed_effective = bool(session and session.get("pre_order_closed")) and latest_order is None
     return JSONResponse({
         "ok": True,
         "session_id": session_id,
         "exists": session is not None,
         "needs_staff": bool(session and session["needs_staff"]),
         "staff_takeover": bool(session and session["staff_takeover"]),
+        "pre_order_closed": pre_order_closed_effective,
+        "pre_order_closed_session": bool(session and session.get("pre_order_closed")),
         "latest_order_id": str((latest_order or {}).get("order_id") or ""),
         "latest_order_status": latest_status,
         "session_finished": bool(latest_order) and latest_status == "completed",
@@ -4359,6 +4419,12 @@ async def api_create_order(request: Request) -> Response:
             await run_in_threadpool(chat_session_store.ensure_session, order_session_id)
         except Exception as exc:  # noqa: BLE001 - 채팅 세션 연결 실패로 주문을 막지 않는다
             log.warning("주문의 채팅 세션 연결 실패(무시): %s", exc)
+        # 🛒 문의 후 주문 접수한 손님 — 주문 전 문의 자동 닫기(needs_staff=0 · unread=0 · pre_order_closed=1).
+        #    기록은 보존되고, 손님은 이제 주문접수한 채팅창(주문 연결 세션)에서 계속 메시지를 보낼 수 있다.
+        try:
+            await run_in_threadpool(chat_session_store.auto_close_pre_order_inquiry, order_session_id)
+        except Exception as exc:  # noqa: BLE001 - 문의 자동 닫기 실패로 주문을 막지 않는다
+            log.warning("주문 접수로 인한 주문 전 문의 자동 닫기 실패(무시): %s", exc)
     # ✅ 주문 접수 안내 말풍선은 주문당 딱 1개 — 세션이 있으면 지금 1회 저장하고 응답의 chat_notice 로 돌려준다.
     #    예약주문(scheduled_for)이면 "📅 예약주문되었습니다. · 주문번호 … / 예약 일시: …",
     #    일반 주문이면 "✅ 주문접수되었습니다. · 주문번호 …".
@@ -6103,6 +6169,94 @@ async def admin_chat_detail(request: Request) -> Response:
     })
 
 
+@mcp.custom_route("/api/admin/chats/{session_id}/mirror", methods=["GET"])
+async def admin_chat_mirror(request: Request) -> Response:
+    """👁 주문 전 문의 '손님 화면 그대로 보기' — session_id 만으로 손님 /chat 세션의 실제 화면 데이터를 돌려준다.
+
+    관리자 세션 필수(무인증 401 · 없는 세션 404).
+    반환: {"ok": true, "session_id": ..., "order": null, "session": {...}, "messages": [...],
+          "staff_takeover": bool, "needs_staff": bool, "unread_by_staff": int,
+          "last_message_id": int, "server_time": ...}
+    messages 는 손님이 실제로 보고 있는 /chat 세션의 대화(user/assistant/staff + 상품 카드·버튼 메타) 그대로이고,
+    ?after_id=N 이면 id > N 인 새 메시지만 돌려준다(3초 폴링용). 이 GET 자체는 읽음/needs_staff 해제를 하지 않는다.
+    """
+    if not _admin_authed(request):
+        return _unauthorized()
+    try:
+        session_id = chat_sessions.normalize_session_id(request.path_params.get("session_id", ""))
+    except chat_sessions.ChatSessionError as exc:
+        return _invalid_chat_session(exc)
+    if not session_id:
+        return JSONResponse({"ok": False, "code": "not_found", "error": "손님 채팅 세션을 찾을 수 없습니다."}, status_code=404)
+    raw_after = request.query_params.get("after_id") or "0"
+    try:
+        after_id = max(0, int(raw_after))
+    except (TypeError, ValueError):
+        return JSONResponse(
+            {"ok": False, "code": "invalid_after_id", "error": "after_id 형식이 올바르지 않습니다."},
+            status_code=400,
+        )
+    session = await run_in_threadpool(chat_session_store.get_session, session_id)
+    if session is None:
+        return JSONResponse(
+            {"ok": False, "code": "not_found", "error": "손님 채팅 세션을 찾을 수 없습니다."},
+            status_code=404,
+        )
+    items = await run_in_threadpool(chat_session_store.messages, session_id, after_id)
+    return JSONResponse(
+        {
+            "ok": True,
+            "session_id": session_id,
+            "order_id": "",
+            "order": None,
+            "session": session,
+            "staff_takeover": bool(session.get("staff_takeover")),
+            "needs_staff": bool(session.get("needs_staff")),
+            "unread_by_staff": int(session.get("unread_by_staff") or 0),
+            "messages": items,
+            "last_message_id": items[-1]["id"] if items else after_id,
+            "server_time": now_iso(),
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@mcp.custom_route("/api/admin/chats/{session_id}/close-inquiry", methods=["POST"])
+async def admin_chat_close_inquiry(request: Request) -> Response:
+    """🔒 주문 전 문의 [닫기] — 사장님이 명시적으로 눌렀을 때만 닫는다.
+
+    - needs_staff=0 · unread_by_staff=0 · pre_order_closed=1 (대화 기록·세션·staff_takeover 는 그대로 보존).
+    - 세션을 삭제하거나 closed=1 로 닫지 않는다 → 손님이 [약국직원연결]로 다시 요청하면 같은 기록 그대로 다시 나타난다.
+    - 닫힌 뒤 손님 /chat 은 이 세션에 새 메시지를 보낼 수 없고(pre_order_closed), 주문을 접수하면 주문 채팅에서 계속 대화한다.
+    """
+    if not _admin_authed(request):
+        return _unauthorized()
+    try:
+        session_id = chat_sessions.normalize_session_id(request.path_params.get("session_id", ""))
+    except chat_sessions.ChatSessionError as exc:
+        return _invalid_chat_session(exc)
+    if not session_id:
+        return JSONResponse({"ok": False, "code": "not_found", "error": "손님 채팅 세션을 찾을 수 없습니다."}, status_code=404)
+    try:
+        session = await run_in_threadpool(chat_session_store.close_pre_order_inquiry, session_id)
+    except chat_sessions.ChatSessionError as exc:
+        return _invalid_chat_session(exc)
+    counts = await run_in_threadpool(chat_session_store.counts)
+    return JSONResponse(
+        {
+            "ok": True,
+            "closed": True,
+            "session_id": session_id,
+            "session": session,
+            "needs_staff": False,
+            "unread_by_staff": 0,
+            "pre_order_closed": True,
+            "counts": counts,
+            "server_time": now_iso(),
+        }
+    )
+
+
 @mcp.custom_route("/api/admin/chats/{session_id}/read", methods=["POST"])
 async def admin_chat_read(request: Request) -> Response:
     """관리자가 손님 세션을 확인함 — 읽지 않은 메시지 수를 0으로."""
@@ -6143,8 +6297,13 @@ async def admin_chat_reply(request: Request) -> Response:
     payload = await _read_json_object(request)
     if payload is None:
         return JSONResponse({"ok": False, "code": "bad_json", "error": "요청 형식이 올바르지 않습니다."}, status_code=400)
+    # 💬 주문 전 문의 미러 답장은 keep_needs_staff=true 로 보내 목록에서 사라지지 않게 한다(닫기는 [닫기] 버튼으로만)
+    keep_flag = payload.get("keep_needs_staff")
+    keep_needs_staff = bool(keep_flag) if isinstance(keep_flag, bool) else str(keep_flag or "").strip().lower() in ("1", "true", "yes")
     try:
-        out = await run_in_threadpool(chat_session_store.staff_reply, session_id, payload.get("text"))
+        out = await run_in_threadpool(
+            chat_session_store.staff_reply, session_id, payload.get("text"), keep_needs_staff=keep_needs_staff
+        )
     except chat_sessions.ChatSessionError as exc:
         return _invalid_chat_session(exc)
     # 💬 직원 답장 → 이 세션에 연결된 진행 중 주문이 있으면 손님 기기로 잠금화면 푸시
@@ -6165,7 +6324,7 @@ async def admin_chat_reply(request: Request) -> Response:
         "message": out["message"],
         "staff_takeover": True,
         "ai_paused": True,
-        "needs_staff": False,
+        "needs_staff": bool(reply_session.get("needs_staff")),
         "counts": counts,
         "server_time": now_iso(),
     })

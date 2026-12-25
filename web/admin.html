@@ -137,6 +137,14 @@
   .poi-reply-form textarea:disabled { background: #f1f5f9; }
   .poi-reply-form button { flex: 0 0 auto; min-width: 92px; border-radius: 12px; padding: 12px 13px; }
   .poi-reply-form button:disabled { opacity: .45; }
+  /* 👁 주문 전 문의 — 손님 화면 그대로 미러 모달 (/chat?admin_session=... iframe) */
+  .poi-mirror-modal { position: fixed; inset: 0; z-index: 97; background: rgba(15, 23, 42, .66); display: flex; align-items: center; justify-content: center; padding: 10px; }
+  .poi-mirror-modal.hidden { display: none; }
+  .poi-mirror-sheet { width: min(100vw - 20px, 470px); height: min(96dvh, 920px); background: #fff; border-radius: 16px; overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 20px 50px rgba(15,23,42,.35); }
+  .poi-mirror-head { display: flex; align-items: center; gap: 8px; padding: 9px 12px; background: #0f172a; color: #fff; font-size: 13px; font-weight: 800; flex: 0 0 auto; }
+  .poi-mirror-head .poi-mirror-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .poi-mirror-head .poi-mirror-hint { margin-left: auto; flex: 0 0 auto; font-size: 11px; font-weight: 700; color: #cbd5e1; }
+  .poi-mirror-frame { flex: 1 1 auto; width: 100%; height: 100%; border: 0; background: #fff; }
 
   /* 👁 손님 화면 보기 — 실제 손님이 보고 있는 /chat 화면 그대로를 새 탭에서 연다 (/chat?admin_order=...) */
   .act.mirror-act { background: #fff7ed; color: #9a3412; border: 1px solid #fdba74; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
@@ -571,17 +579,9 @@
         <h2>💬 주문 전 문의</h2>
         <span id="preOrderInquiriesUpdated" class="settings-updated"></span>
       </div>
-      <p class="settings-desc">아직 주문을 접수하지 않은 손님이 <b>/chat</b> 에서 남긴 문의만 모아 보여요. 항목을 누르면 대화가 열리고 자동으로 읽음 처리되며, 직원 답장을 보내면 AI 자동응대가 멈추고 손님 채팅창에 바로 표시돼요.</p>
+      <p class="settings-desc">아직 주문을 접수하지 않은 손님이 <b>[약국직원연결]</b>로 직원을 찾은 문의만 모아 보여요. 항목을 누르면 손님이 보고 있는 <b>/chat</b> 화면 그대로가 열리고 그 화면에서 바로 답장할 수 있어요. 문의를 열거나 답장해도 목록에서 사라지지 않으며, 손님 화면 위의 <b>[닫기]</b> 버튼을 눌러야만 닫혀요. 손님이 주문을 접수하면 자동으로 닫혀요.</p>
       <div class="poi-layout">
         <div id="preOrderInquiryList" class="poi-list" aria-label="주문 전 문의 목록"></div>
-        <div class="poi-conv">
-          <div id="preOrderInquiryConvHead" class="poi-conv-head">왼쪽에서 문의를 선택해 주세요.</div>
-          <div id="preOrderInquiryMessages" class="poi-conv-messages" aria-live="polite"></div>
-          <form id="preOrderInquiryReplyForm" class="poi-reply-form" autocomplete="off">
-            <textarea id="preOrderInquiryReplyInput" rows="1" maxlength="2000" placeholder="손님에게 보낼 답장을 입력하세요 (Enter 전송 · Shift+Enter 줄바꿈)" aria-label="주문 전 문의 답장" disabled></textarea>
-            <button id="preOrderInquiryReplySend" class="act primary" type="submit" disabled>답장 보내기</button>
-          </form>
-        </div>
       </div>
     </div>
   </div>
@@ -802,6 +802,17 @@
       <button id="blockModalClose" class="act bm-close" type="button">닫기</button>
       <button id="blockModalSubmit" class="act danger" type="button">차단하기</button>
     </div>
+  </div>
+</div>
+
+<!-- 👁 주문 전 문의 — 손님 화면 그대로 미러 모달 (iframe: /chat?admin_session=SESSION_ID) -->
+<div id="preOrderMirrorModal" class="poi-mirror-modal hidden" role="dialog" aria-modal="true" aria-label="주문 전 문의 손님 화면 그대로">
+  <div class="poi-mirror-sheet">
+    <div class="poi-mirror-head">
+      <span class="poi-mirror-title">👁 주문 전 문의 · 손님 화면 그대로</span>
+      <span class="poi-mirror-hint">닫기는 손님 화면 위 [닫기] 버튼</span>
+    </div>
+    <iframe id="preOrderMirrorFrame" class="poi-mirror-frame" title="손님 화면 미러" src="about:blank"></iframe>
   </div>
 </div>
 
@@ -1092,8 +1103,6 @@
     chatReadPending: new Set(),
     // 💬 주문 전 문의 — 아직 주문이 없는 손님 문의 목록 · 대화 보기 · 읽음 요청 잠금
     preOrderInquiries: [], preOrderInquiryCounts: {}, preOrderInquirySelectedId: null,
-    preOrderInquiryDetail: null, preOrderInquiryMessages: [], preOrderInquirySending: false,
-    preOrderInquiryReadPending: new Set(), preOrderInquiryDetailStamp: "",
     // 🔔 도착 알림 — 지금 보내는 중인 주문 키(order_id + ":ping")
     pinging: new Set(),
     // 🚫 주문 취소 사유 모달 · 주문 차단 모달 · 차단 리스트
@@ -1417,10 +1426,6 @@
     if (state.timer) { clearInterval(state.timer); state.timer = null; }
     state.seenArrivalUnanswered = new Set();
     state.preOrderInquirySelectedId = null;
-    state.preOrderInquiryDetail = null;
-    state.preOrderInquiryMessages = [];
-    state.preOrderInquiryDetailStamp = "";
-    state.preOrderInquiryReadPending = new Set();
     state.amountEdit = { orderId: "", total: "", reason: "", saving: false };
     $("boardView").classList.add("hidden");
     $("loginView").classList.remove("hidden");
@@ -1451,10 +1456,6 @@
     state.zonesFit = false;
     state.seenArrivalUnanswered = new Set();
     state.preOrderInquirySelectedId = null;
-    state.preOrderInquiryDetail = null;
-    state.preOrderInquiryMessages = [];
-    state.preOrderInquiryDetailStamp = "";
-    state.preOrderInquiryReadPending = new Set();
     showSettingsFeedback("", "");
     setView("orders");
     syncTabs();
@@ -2126,7 +2127,9 @@
     return el("span", "arrival-ack-badge " + info.cls, info.text);
   }
 
-  // ---- 💬 주문 전 문의 (주문 없는 손님 문의 전용 · 5초 주문 폴링에 맞춰 갱신) ----
+  // ---- 💬 주문 전 문의 (직원 연결 요청 needs_staff=1 · 주문 없는 손님 전용 · 5초 주문 폴링에 맞춰 갱신) ----
+  //    항목을 누르면 주문 카드의 [👁 손님 화면 보기] 와 같은 손님 /chat 화면 그대로를 미러 모달(iframe)로 연다.
+  //    열기·읽기·답장으로는 절대 닫히지 않고, 손님 화면 위의 [닫기] 버튼을 사장님이 눌렀을 때만 닫힌다.
   function preOrderInquiryLabel(s) {
     if (s && s.display_label) return String(s.display_label);
     const sid = String((s && s.session_id) || "");
@@ -2150,13 +2153,6 @@
       return;
     }
     const sessions = Array.isArray(res.data.sessions) ? res.data.sessions : [];
-    // 🔕 읽음 요청이 끝나기 전에 5초 폴링이 종 알람을 잠시 되살리지 않게 잠근다
-    sessions.forEach((s) => {
-      if (s && s.session_id && state.preOrderInquiryReadPending.has(s.session_id)) {
-        s.needs_staff = false;
-        s.unread_count = 0;
-      }
-    });
     state.preOrderInquiries = sessions;
     const waiting = sessions.filter((s) => s.needs_staff || Number(s.unread_count || 0) > 0).length;
     state.preOrderInquiryCounts = Object.assign({}, res.data.pre_order_counts || {}, { attention: waiting });
@@ -2165,22 +2161,6 @@
     if (stampNode) stampNode.textContent = updated ? "마지막 업데이트 " + updated : "";
     renderPreOrderInquiryBadge();
     if (state.filter === "pre_order_inquiries") renderPreOrderInquiryList();
-    // 대화를 열어 둔 상태 → 선택한 문의에 새 메시지가 들어왔으면 대화 내용을 다시 불러온다
-    const selected = state.preOrderInquirySelectedId;
-    if (selected) {
-      const found = sessions.find((s) => s.session_id === selected);
-      if (!found) {
-        // 문의가 종료됐거나 손님이 주문을 접수해 주문 카드로 옮겨간 경우 — 대화 보기 닫기
-        state.preOrderInquirySelectedId = null;
-        state.preOrderInquiryDetail = null;
-        state.preOrderInquiryMessages = [];
-        state.preOrderInquiryDetailStamp = "";
-        renderPreOrderInquiryConversation();
-      } else {
-        const sig = String(found.last_message_at || "") + "|" + String(found.message_count || 0);
-        if (sig !== state.preOrderInquiryDetailStamp) loadPreOrderInquiryDetail(selected);
-      }
-    }
   }
 
   function renderPreOrderInquiryList() {
@@ -2203,143 +2183,55 @@
       btn.dataset.sessionId = sid;
       const top = el("div", "poi-top");
       top.appendChild(el("span", "poi-id", preOrderInquiryLabel(s)));
-      if (s.needs_staff) top.appendChild(el("span", "poi-badge waiting", "🔔 답변 대기"));
+      if (s.needs_staff) top.appendChild(el("span", "poi-badge waiting", "🔔 직원 연결 요청"));
       else if (s.staff_takeover) top.appendChild(el("span", "poi-badge takeover", "👨‍⚕️ 직원 답변 중"));
       if (Number(s.unread_count || 0) > 0) top.appendChild(el("span", "poi-unread", "🔔 " + Number(s.unread_count)));
       btn.appendChild(top);
       btn.appendChild(el("div", "poi-preview", String(s.last_user_message || s.last_message || "(메시지 없음)")));
       const when = String(s.last_user_message_at || s.last_message_at || "").replace("T", " ").slice(0, 16);
-      if (when) btn.appendChild(el("div", "poi-time", when));
+      if (when) btn.appendChild(el("div", "poi-time", when + " · 👁 손님 화면 보기"));
+      else btn.appendChild(el("div", "poi-time", "👁 손님 화면 보기"));
       btn.addEventListener("click", () => openPreOrderInquiry(sid));
       list.appendChild(btn);
     });
   }
 
-  async function openPreOrderInquiry(sessionId) {
+  // 👁 주문 전 문의 — 손님 화면 그대로 미러 모달 열기 (session_id 만으로 /chat?admin_session=...)
+  function openPreOrderInquiry(sessionId) {
     const sid = String(sessionId || "");
     if (!sid) return;
     state.preOrderInquirySelectedId = sid;
-    state.preOrderInquiryDetail = null;
-    state.preOrderInquiryMessages = [];
-    state.preOrderInquiryDetailStamp = "";
-    // 🔕 대화를 열면 자동으로 읽음 처리 — 종 알람(needs_staff·unread_count) 즉시 해제
-    state.preOrderInquiryReadPending.add(sid);
-    const local = (state.preOrderInquiries || []).find((s) => s.session_id === sid);
-    if (local) {
-      local.needs_staff = false;
-      local.unread_count = 0;
-    }
-    state.preOrderInquiryCounts = Object.assign({}, state.preOrderInquiryCounts || {}, {
-      attention: (state.preOrderInquiries || []).filter((s) => s.needs_staff || Number(s.unread_count || 0) > 0).length
-    });
-    renderPreOrderInquiryBadge();
+    const modal = $("preOrderMirrorModal");
+    const frame = $("preOrderMirrorFrame");
+    if (frame) frame.src = "/chat?admin_session=" + encodeURIComponent(sid) + "&mirror_embed=1";
+    if (modal) modal.classList.remove("hidden");
+    document.body.style.overflow = "hidden";
     renderPreOrderInquiryList();
-    renderPreOrderInquiryConversation();
-    const res = await api("/api/admin/chats/" + encodeURIComponent(sid) + "/read", {
-      method: "POST",
-      body: JSON.stringify({ clear_needs_staff: true })
-    });
-    state.preOrderInquiryReadPending.delete(sid);
-    if (res.status === 401) { showLogin("로그인이 필요합니다. 다시 로그인해 주세요."); return; }
-    await loadPreOrderInquiryDetail(sid);
-    try { $("preOrderInquiryReplyInput").focus(); } catch (e) { /* ignore */ }
   }
 
-  async function loadPreOrderInquiryDetail(sessionId) {
-    const sid = String(sessionId || "");
-    if (!sid) return;
-    const res = await api("/api/admin/chats/" + encodeURIComponent(sid));
-    if (state.preOrderInquirySelectedId !== sid) return;
-    if (res.status === 401) { showLogin("로그인이 필요합니다. 다시 로그인해 주세요."); return; }
-    if (res.status !== 200 || !res.data || !res.data.ok) {
-      renderPreOrderInquiryConversation();
-      return;
-    }
-    state.preOrderInquiryDetail = res.data.session || null;
-    state.preOrderInquiryMessages = Array.isArray(res.data.messages) ? res.data.messages : [];
-    const lastAt = String((res.data.session || {}).last_message_at || "");
-    state.preOrderInquiryDetailStamp = lastAt + "|" + String(state.preOrderInquiryMessages.length);
-    // 목록 항목의 대기/직원 답변 상태도 상세 응답으로 맞춘다
-    const local = (state.preOrderInquiries || []).find((s) => s.session_id === sid);
-    if (local && res.data.session) {
-      local.needs_staff = !!res.data.session.needs_staff;
-      local.staff_takeover = !!res.data.session.staff_takeover;
-      local.unread_count = Number(res.data.session.unread_by_staff || 0);
-      renderPreOrderInquiryList();
-    }
-    renderPreOrderInquiryConversation();
-  }
-
-  function renderPreOrderInquiryConversation() {
-    const head = $("preOrderInquiryConvHead");
-    const box = $("preOrderInquiryMessages");
-    const input = $("preOrderInquiryReplyInput");
-    const send = $("preOrderInquiryReplySend");
-    if (!head || !box) return;
-    head.innerHTML = "";
-    box.innerHTML = "";
-    const sid = state.preOrderInquirySelectedId;
-    if (!sid) {
-      head.textContent = "왼쪽에서 문의를 선택해 주세요.";
-      if (input) input.disabled = true;
-      if (send) { send.disabled = true; send.textContent = "답장 보내기"; }
-      return;
-    }
-    const s = state.preOrderInquiryDetail || (state.preOrderInquiries || []).find((x) => x.session_id === sid) || { session_id: sid };
-    head.appendChild(el("span", "poi-head-title", "💬 " + preOrderInquiryLabel(s)));
-    const badges = el("span", "poi-head-badges");
-    if (s.staff_takeover) badges.appendChild(el("span", "poi-badge takeover", "👨‍⚕️ 직원 답변 중 (AI 일시정지)"));
-    else badges.appendChild(el("span", "poi-badge ai", "🤖 AI 자동응대"));
-    if (s.needs_staff) badges.appendChild(el("span", "poi-badge waiting", "🔔 답변 대기"));
-    head.appendChild(badges);
-    const stamp = String(s.last_message_at || "").replace("T", " ").slice(0, 16);
-    if (stamp) head.appendChild(el("span", "settings-updated", "최근 " + stamp));
-    const msgs = state.preOrderInquiryMessages || [];
-    if (!msgs.length) box.appendChild(el("div", "poi-empty", "대화 내용을 불러오는 중…"));
-    msgs.forEach((m) => {
-      const role = String(m.role || "user");
-      const node = el("div", "poi-msg role-" + role);
-      const meta = el("div", "poi-meta");
-      const who = role === "user" ? "손님" : (role === "staff" ? "약국 직원" : "AI 안내");
-      meta.appendChild(el("span", null, who));
-      const t = String(m.created_at || "").replace("T", " ").slice(11, 16);
-      if (t) meta.appendChild(el("span", null, t));
-      node.appendChild(meta);
-      node.appendChild(el("div", "poi-text", String(m.text || "")));
-      box.appendChild(node);
-    });
-    box.scrollTop = box.scrollHeight;
-    if (input) input.disabled = !!state.preOrderInquirySending;
-    if (send) {
-      send.disabled = !!state.preOrderInquirySending;
-      send.textContent = state.preOrderInquirySending ? "전송 중…" : "답장 보내기";
-    }
-  }
-
-  async function submitPreOrderInquiryReply() {
-    const sid = state.preOrderInquirySelectedId;
-    const input = $("preOrderInquiryReplyInput");
-    if (!sid || !input || state.preOrderInquirySending) return;
-    const text = String(input.value || "").trim();
-    if (!text) { toast("답장 내용을 입력해 주세요."); return; }
-    state.preOrderInquirySending = true;
-    renderPreOrderInquiryConversation();
-    const res = await api("/api/admin/chats/" + encodeURIComponent(sid) + "/reply", {
-      method: "POST",
-      body: JSON.stringify({ text: text })
-    });
-    state.preOrderInquirySending = false;
-    if (res.status === 401) { showLogin("로그인이 필요합니다. 다시 로그인해 주세요."); return; }
-    if (res.status !== 200 || !res.data || !res.data.ok) {
-      toast((res.data && res.data.error) || "답장을 보내지 못했어요.");
-      renderPreOrderInquiryConversation();
-      return;
-    }
-    input.value = "";
-    toast("답장을 보냈어요. 손님 채팅창에 표시됩니다.");
-    await loadPreOrderInquiryDetail(sid);
+  // 모달 닫기 — 미러가 [닫기]로 문의를 닫고 postMessage 를 보내면 호출된다 (목록·배지 즉시 갱신)
+  function closePreOrderMirrorModal() {
+    const modal = $("preOrderMirrorModal");
+    const frame = $("preOrderMirrorFrame");
+    if (frame) frame.src = "about:blank";
+    if (modal) modal.classList.add("hidden");
+    document.body.style.overflow = "";
+    state.preOrderInquirySelectedId = null;
+    renderPreOrderInquiryList();
     loadPreOrderInquiries(false);
   }
+
+  // 👁 미러 iframe 안 /chat 이 보내는 메시지 — 문의 닫힘(woori-pre-order-closed) · 로그인 만료
+  window.addEventListener("message", (ev) => {
+    if (!ev || ev.origin !== location.origin || !ev.data) return;
+    if (ev.data.type === "woori-pre-order-closed") {
+      toast("✅ 주문 전 문의를 닫았어요.");
+      closePreOrderMirrorModal();
+    } else if (ev.data.type === "woori-pre-order-auth-expired") {
+      closePreOrderMirrorModal();
+      showLogin("로그인이 필요합니다. 다시 로그인해 주세요.");
+    }
+  });
 
   // ---- orders loading & notifications ----
   async function loadOrders(manual) {
@@ -4141,16 +4033,6 @@
     stat.addEventListener("keydown", (ev) => {
       if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); setFilter(stat.dataset.filter); }
     });
-  });
-  $("preOrderInquiryReplyForm").addEventListener("submit", (ev) => {
-    ev.preventDefault();
-    submitPreOrderInquiryReply();
-  });
-  $("preOrderInquiryReplyInput").addEventListener("keydown", (ev) => {
-    if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
-      ev.preventDefault();
-      submitPreOrderInquiryReply();
-    }
   });
   $("refreshBtn").addEventListener("click", () => loadOrders(true));
   $("soundBtn").addEventListener("click", () => {

@@ -216,7 +216,8 @@ def test_mirror_mode_never_shows_camera_hint(client):
     # 미러 모드 판별은 admin_order 쿼리에서 온다
     assert 'const MIRROR_ORDER_ID = (function () {' in html
     assert 'get("admin_order")' in html
-    assert "const MIRROR_MODE = !!MIRROR_ORDER_ID;" in html
+    # 주문 카드 미러(admin_order) + 주문 전 문의 미러(admin_session) 모두 MIRROR_MODE
+    assert "const MIRROR_MODE = !!MIRROR_ORDER_ID || MIRROR_PRE_ORDER;" in html
 
 
 def test_chat_ai_reply_also_checks_camera_hint_text(client):

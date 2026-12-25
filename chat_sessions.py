@@ -110,7 +110,9 @@ CREATE TABLE IF NOT EXISTS chat_sessions (
     needs_staff_at TEXT NOT NULL DEFAULT '',
     staff_takeover_at TEXT NOT NULL DEFAULT '',
     closed INTEGER NOT NULL DEFAULT 0,
-    closed_at TEXT NOT NULL DEFAULT ''
+    closed_at TEXT NOT NULL DEFAULT '',
+    pre_order_closed INTEGER NOT NULL DEFAULT 0,
+    pre_order_closed_at TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS chat_messages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -173,6 +175,12 @@ class ChatSessionStore:
             conn.execute("ALTER TABLE chat_sessions ADD COLUMN closed INTEGER NOT NULL DEFAULT 0")
         if "closed_at" not in existing:
             conn.execute("ALTER TABLE chat_sessions ADD COLUMN closed_at TEXT NOT NULL DEFAULT ''")
+        # ✅ 주문 전 문의 종료 플래그 — 사장님 [닫기](수동) 또는 주문 접수(자동)로 닫힘.
+        #    needs_staff 를 다시 올리면(손님 [약국직원연결] 재요청) 자동으로 0 으로 풀린다.
+        if "pre_order_closed" not in existing:
+            conn.execute("ALTER TABLE chat_sessions ADD COLUMN pre_order_closed INTEGER NOT NULL DEFAULT 0")
+        if "pre_order_closed_at" not in existing:
+            conn.execute("ALTER TABLE chat_sessions ADD COLUMN pre_order_closed_at TEXT NOT NULL DEFAULT ''")
         message_columns = {str(row["name"]) for row in conn.execute("PRAGMA table_info(chat_messages)").fetchall()}
         if "products_json" not in message_columns:
             conn.execute("ALTER TABLE chat_messages ADD COLUMN products_json TEXT NOT NULL DEFAULT ''")
@@ -222,6 +230,8 @@ class ChatSessionStore:
             "staff_takeover_at": row["staff_takeover_at"] or "",
             "closed": bool(row["closed"]) if "closed" in row.keys() else False,
             "closed_at": (row["closed_at"] or "") if "closed_at" in row.keys() else "",
+            "pre_order_closed": bool(row["pre_order_closed"]) if "pre_order_closed" in row.keys() else False,
+            "pre_order_closed_at": (row["pre_order_closed_at"] or "") if "pre_order_closed_at" in row.keys() else "",
         }
 
     @staticmethod
@@ -433,8 +443,12 @@ class ChatSessionStore:
         *,
         now: Any = None,
     ) -> list[dict[str, Any]]:
-        """💬 주문 전 문의 — 아직 주문이 없는 손님의 채팅 문의 세션만 최신순으로 돌려준다.
+        """💬 주문 전 문의 — 아직 주문이 없고 **지금 직원 연결을 요청 중(needs_staff=1)** 인 손님 세션만 최신순으로 돌려준다.
 
+        - `needs_staff = 1` 인 세션만 — 손님이 [약국직원연결]을 누르거나, 오타 제안에 '아니요'를 답하거나,
+          자유 문의로 직원 답변 대기 상태가 된 세션. 인사만 했거나 약 이름 조회·자동 안내만 받은 세션은 제외.
+        - 사장님이 확인 완료(ack → needs_staff=0)한 세션은 목록에서 사라지고,
+          손님이 다시 직원 연결을 요청하면 needs_staff=1 이 되어 같은 세션이 대화 기록 그대로 다시 나타난다.
         - 실제 손님 메시지(role='user')가 1건 이상 있는 세션만 (빈 세션 제외)
         - 종료(closed=1) 세션 제외 (조회 전 30분 무응답 미주문 문의 자동 종료)
         - 주문이 연결된 세션 제외 — 같은 DB 의 orders 테이블에서 session_id 로 연결된 주문이
@@ -470,6 +484,8 @@ class ChatSessionStore:
                     (SELECT m.created_at FROM chat_messages m WHERE m.session_id = s.session_id AND m.role = 'user' ORDER BY m.id DESC LIMIT 1) AS last_user_message_at
                 FROM chat_sessions s
                 WHERE s.closed = 0
+                  AND s.needs_staff = 1
+                  AND s.pre_order_closed = 0
                   {order_filter}
                   AND EXISTS (SELECT 1 FROM chat_messages m WHERE m.session_id = s.session_id AND m.role = 'user')
                 ORDER BY s.last_message_at DESC, s.rowid DESC
@@ -695,17 +711,19 @@ class ChatSessionStore:
         with self._lock:
             conn = self._db()
             with conn:
-                # 모바일 더블탭 중복 저장 방지 — 3초 이내 같은 (session_id, role, text) 이면
-                # 새로 저장하지 않고 기존 메시지를 그대로 돌려준다(세션 카운터도 건드리지 않는다).
-                dup = self._find_recent_duplicate(conn, session_id, role, clean, at)
-                if dup is not None:
-                    return dup
                 conn.execute(
                     "INSERT OR IGNORE INTO chat_sessions (session_id, created_at, updated_at) VALUES (?, ?, ?)",
                     (session_id, at, at),
                 )
                 srow = conn.execute("SELECT * FROM chat_sessions WHERE session_id = ?", (session_id,)).fetchone()
                 assert srow is not None
+                # 모바일 더블탭 중복 저장 방지 — 3초 이내 같은 (session_id, role, text) 이면
+                # 새로 저장하지 않고 기존 메시지를 그대로 돌려준다(세션 카운터도 건드리지 않는다).
+                # 단, 직원 연결 요청(mark_needs_staff=True)이 닫힘·대기 아님 상태(needs_staff=0)에서 새로 오면
+                # 같은 문구의 이전 클릭(3초 내)이라도 재연결 요청이므로 중복으로 버리지 않는다.
+                dup = self._find_recent_duplicate(conn, session_id, role, clean, at)
+                if dup is not None and not (mark_needs_staff and not bool(srow["needs_staff"])):
+                    return dup
                 takeover_flag = 1 if srow["staff_takeover"] else 0
                 needs_staff_flag = 1 if mark_needs_staff else 0
                 message = self._insert_message(
@@ -729,7 +747,8 @@ class ChatSessionStore:
                     # 손님의 새 메시지가 오면 종료된 문의도 다시 활성으로 되살린다.
                     sql += ", closed = 0, closed_at = ''"
                 if mark_needs_staff:
-                    sql += ", needs_staff = 1, needs_staff_at = ?"
+                    # ✅ 직원 연결을 다시 요청하면(약국직원연결 · 오타 '아니요' · 자유 문의) 닫혔던 주문 전 문의를 다시 연다
+                    sql += ", needs_staff = 1, needs_staff_at = ?, pre_order_closed = 0, pre_order_closed_at = ''"
                     params.append(at)
                 sql += " WHERE session_id = ?"
                 params.append(session_id)
@@ -863,7 +882,8 @@ class ChatSessionStore:
                 self._require_session(conn, session_id)
                 if flag:
                     conn.execute(
-                        "UPDATE chat_sessions SET needs_staff = 1, needs_staff_at = ?, updated_at = ? WHERE session_id = ?",
+                        "UPDATE chat_sessions SET needs_staff = 1, needs_staff_at = ?, "
+                        "pre_order_closed = 0, pre_order_closed_at = '', updated_at = ? WHERE session_id = ?",
                         (at, at, session_id),
                     )
                 else:
@@ -896,6 +916,49 @@ class ChatSessionStore:
                     )
             row = conn.execute("SELECT * FROM chat_sessions WHERE session_id = ?", (session_id,)).fetchone()
         return self._row_to_session(row)
+
+    def close_pre_order_inquiry(self, session_id: str, *, now: Any = None) -> dict[str, Any]:
+        """🔒 주문 전 문의 닫기(사장님 [닫기] 버튼) — needs_staff=0 · unread_by_staff=0 · pre_order_closed=1.
+
+        - 세션을 삭제하거나 closed=1 로 닫지 않는다 → 대화 기록·직원 답변 모드(staff_takeover) 그대로 보존.
+        - updated_at 도 바꾸지 않는다(목록 순서가 튀지 않게).
+        - 손님이 이 세션에서 새 메시지를 보내는 것은 서버가 막고, [약국직원연결]로 다시 요청하면
+          append_message(mark_needs_staff=True) 가 pre_order_closed=0 으로 다시 연다.
+        - 주문이 접수돼 자동으로 닫을 때도 같은 함수(auto_close_pre_order_inquiry)를 쓴다.
+        """
+        return self._mark_pre_order_closed(session_id, now=now, require_exists=True)
+
+    def auto_close_pre_order_inquiry(self, session_id: str, *, now: Any = None) -> dict[str, Any] | None:
+        """🛒 주문 접수로 주문 전 문의 자동 닫기 — 세션이 있으면 needs_staff=0 · unread=0 · pre_order_closed=1.
+
+        세션이 아직 없으면(채팅 없이 바로 주문) None. 기록이 있는 세션은 지우지 않고 플래그만 세운다.
+        """
+        return self._mark_pre_order_closed(session_id, now=now, require_exists=False)
+
+    def _mark_pre_order_closed(
+        self, session_id: str, *, now: Any = None, require_exists: bool = True
+    ) -> dict[str, Any] | None:
+        session_id = normalize_session_id(session_id)
+        if not session_id:
+            raise ChatSessionError("session_id가 필요합니다.", code="invalid_session_id")
+        at = now_vn(now)
+        with self._lock:
+            conn = self._db()
+            row = conn.execute("SELECT * FROM chat_sessions WHERE session_id = ?", (session_id,)).fetchone()
+            if row is None:
+                if require_exists:
+                    raise ChatSessionError(
+                        "손님 채팅 세션을 찾을 수 없습니다.", code="not_found", status_code=404
+                    )
+                return None
+            with conn:
+                conn.execute(
+                    "UPDATE chat_sessions SET needs_staff = 0, unread_by_staff = 0, "
+                    "pre_order_closed = 1, pre_order_closed_at = ? WHERE session_id = ?",
+                    (at, session_id),
+                )
+            updated = conn.execute("SELECT * FROM chat_sessions WHERE session_id = ?", (session_id,)).fetchone()
+        return self._row_to_session(updated)
 
     def close_session(self, session_id: str, *, now: Any = None) -> dict[str, Any]:
         """문의 종료 — closed=1, needs_staff=0, unread_by_staff=0, staff_takeover=0 으로 정리한다.
@@ -971,8 +1034,14 @@ class ChatSessionStore:
             row = conn.execute("SELECT * FROM chat_sessions WHERE session_id = ?", (session_id,)).fetchone()
         return self._row_to_session(row)
 
-    def staff_reply(self, session_id: str, text: Any, *, now: Any = None) -> dict[str, Any]:
-        """사장님이 /admin 에서 답장을 보낸다 — staff 메시지 저장 + staff_takeover=True + needs_staff·unread 해제."""
+    def staff_reply(
+        self, session_id: str, text: Any, *, now: Any = None, keep_needs_staff: bool = False
+    ) -> dict[str, Any]:
+        """사장님이 /admin 에서 답장을 보낸다 — staff 메시지 저장 + staff_takeover=True + needs_staff·unread 해제.
+
+        keep_needs_staff=True(💬 주문 전 문의 미러 답장)면 needs_staff=1 을 그대로 둔다 —
+        답장해도 [주문 전 문의] 목록에서 사라지지 않고, 사장님이 [닫기]를 눌러야만 닫힌다.
+        """
         session_id = normalize_session_id(session_id)
         if not session_id:
             raise ChatSessionError("session_id가 필요합니다.", code="invalid_session_id")
@@ -982,11 +1051,18 @@ class ChatSessionStore:
             conn = self._db()
             with conn:
                 self._require_session(conn, session_id)
-                conn.execute(
-                    "UPDATE chat_sessions SET staff_takeover = 1, staff_takeover_at = ?, needs_staff = 0, "
-                    "unread_by_staff = 0, updated_at = ? WHERE session_id = ?",
-                    (at, at, session_id),
-                )
+                if keep_needs_staff:
+                    conn.execute(
+                        "UPDATE chat_sessions SET staff_takeover = 1, staff_takeover_at = ?, "
+                        "unread_by_staff = 0, updated_at = ? WHERE session_id = ?",
+                        (at, at, session_id),
+                    )
+                else:
+                    conn.execute(
+                        "UPDATE chat_sessions SET staff_takeover = 1, staff_takeover_at = ?, needs_staff = 0, "
+                        "unread_by_staff = 0, updated_at = ? WHERE session_id = ?",
+                        (at, at, session_id),
+                    )
                 message = self._insert_message(
                     conn, session_id, "staff", clean, at, staff_takeover=1, needs_staff=0,
                 )

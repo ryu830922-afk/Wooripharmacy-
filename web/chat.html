@@ -1273,16 +1273,38 @@
   .lookup-field input:focus { border-color: var(--teal); box-shadow: 0 0 0 3px rgba(15,118,110,.12); }
   .lookup-error { color: var(--red); font-size: 12.5px; font-weight: 700; margin-top: 6px; }
 
-  /* 👁 사장님 '손님 화면 보기' 미러 모드 (/chat?admin_order=WR-...) — 손님 화면 그대로 + 상단 배지·주문판 돌아가기 */
+  /* 👁 사장님 '손님 화면 보기' 미러 모드 (/chat?admin_order=WR-... · /chat?admin_session=...) — 손님 화면 그대로 + 상단 배지·주문판 돌아가기 */
   .mirror-bar {
-    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
     padding: 8px 12px; background: #fef3c7; border-bottom: 1.5px solid #f59e0b; color: #92400e;
     font-size: 12.5px; font-weight: 800; line-height: 1.35;
   }
   .mirror-badge { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mirror-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; }
   .mirror-back {
     flex: 0 0 auto; text-decoration: none; color: #92400e; background: #fff;
     border: 1px solid #f59e0b; border-radius: 8px; padding: 5px 9px; font-weight: 800; font-size: 12px; white-space: nowrap;
+  }
+  /* 🔒 주문 전 문의 [닫기] 버튼 — 사장님이 누를 때만 문의를 닫고 needs_staff·unread 해제 + 창(모달) 닫기 */
+  .mirror-close-inquiry {
+    flex: 0 0 auto; border: 1px solid #dc2626; border-radius: 8px; padding: 6px 12px;
+    background: #dc2626; color: #fff; font-weight: 900; font-size: 12.5px; white-space: nowrap; cursor: pointer;
+  }
+  .mirror-close-inquiry:disabled { opacity: .55; cursor: default; }
+  .mirror-done {
+    margin: 18px auto; max-width: 420px; border: 1px solid #86efac; border-radius: 14px; background: #f0fdf4;
+    padding: 18px 16px; text-align: center; color: #166534; font-weight: 800; font-size: 14px; line-height: 1.5;
+  }
+  .mirror-done a { display: inline-block; margin-top: 10px; color: #166534; font-weight: 900; }
+  /* ✅ 주문 전 문의 종료(사장님 닫기) 안내 — 손님 /chat 입력창을 잠그고 보여 준다 */
+  .banner.pre-order-closed {
+    background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-weight: 700;
+  }
+  .banner.pre-order-closed.hidden { display: none; }
+  .pre-order-reconnect-btn {
+    border: 1px solid #0f766e; border-radius: 8px; background: #0f766e; color: #fff;
+    font-weight: 800; font-size: 12.5px; padding: 5px 10px; cursor: pointer;
   }
   /* 미러 모드에서는 손님 전용 주문 UI(전체메뉴·빠른질문·장바구니·사진첨부)를 숨긴다 — 하단 입력창은 사장님 직원 답장용 */
   body.mirror-mode .menu-bar,
@@ -1319,10 +1341,13 @@
     </div>
   </header>
 
-  <!-- 👁 사장님 '손님 화면 보기' 미러 배지 — /chat?admin_order=WR-... 로 열었을 때만 보인다 -->
+  <!-- 👁 사장님 '손님 화면 보기' 미러 배지 — /chat?admin_order=WR-... · /chat?admin_session=... 로 열었을 때만 보인다 -->
   <div id="mirrorBar" class="mirror-bar hidden" role="status" aria-live="polite">
-    <span class="mirror-badge">👁 사장님 미러 보기 · <b id="mirrorOrderId">-</b> (손님 화면과 동일)</span>
-    <a id="mirrorBackLink" class="mirror-back" href="/admin">← 주문판</a>
+    <span class="mirror-badge"><span id="mirrorBadgeLabel">👁 사장님 미러 보기 · <b id="mirrorOrderId">-</b> (손님 화면과 동일)</span></span>
+    <span class="mirror-actions">
+      <button id="mirrorCloseInquiryBtn" class="mirror-close-inquiry hidden" type="button">닫기</button>
+      <a id="mirrorBackLink" class="mirror-back" href="/admin">← 주문판</a>
+    </span>
   </div>
 
   <!-- 📱 인앱 브라우저(네이버·카카오톡·Zalo·페이스북·인스타그램·라인 등)에서만 보이는 얇은 안내 배너 — 일반 Chrome·Safari·홈 화면 앱에는 보이지 않는다 -->
@@ -1339,6 +1364,12 @@
   </div>
   <div id="staffBanner" class="banner staff hidden" role="status">
     👨‍⚕️ 현재 약국 직원과 직접 상담 중입니다 — 메시지를 보내면 직원분이 확인 후 답변드립니다.
+  </div>
+
+  <!-- ✅ 주문 전 문의 종료 안내 — 사장님이 [닫기]로 문의를 닫았거나 주문을 접수해 주문 채팅으로 옮겨간 상태 -->
+  <div id="preOrderClosedNotice" class="banner pre-order-closed hidden" role="status">
+    <span>✅ 문의가 종료되었습니다. 새 문의는 <b>[약국직원연결]</b>을 누르거나 <b>📋 전체메뉴보기</b>에서 주문해 주세요.</span>
+    <button id="preOrderReconnectBtn" class="pre-order-reconnect-btn" type="button">약국직원연결</button>
   </div>
 
   <!-- 진행 중인 주문이 있을 때만 보이는 얇은 고정 상태 바 — 누르면 채팅창 안 인라인 카드로 스크롤 -->
@@ -1862,11 +1893,19 @@
 (function () {
   "use strict";
 
-  // 👁 사장님 '손님 화면 보기' 미러 모드 — /chat?admin_order=WR-... (관리자 세션 쿠키로만 허용 · 무인증은 일반 /chat 으로)
+  // 👁 사장님 '손님 화면 보기' 미러 모드
+  //    - 주문 카드: /chat?admin_order=WR-...
+  //    - 💬 주문 전 문의(주문 없음): /chat?admin_session=SESSION_ID — session_id 만으로 같은 손님 화면을 미러링한다
+  //    (둘 다 관리자 세션 쿠키로만 허용 · 무인증은 일반 /chat 으로)
   const MIRROR_ORDER_ID = (function () {
     try { return String(new URLSearchParams(location.search || "").get("admin_order") || "").trim(); } catch (e) { return ""; }
   })();
-  const MIRROR_MODE = !!MIRROR_ORDER_ID;
+  const MIRROR_SESSION_ID = (function () {
+    try { return String(new URLSearchParams(location.search || "").get("admin_session") || "").trim(); } catch (e) { return ""; }
+  })();
+  const MIRROR_PRE_ORDER = !MIRROR_ORDER_ID && !!MIRROR_SESSION_ID;
+  const MIRROR_MODE = !!MIRROR_ORDER_ID || MIRROR_PRE_ORDER; // 주문 미러 + 주문 전 문의 미러 모두 손님 화면 그대로
+  const MIRROR_EMBEDDED = (function () { try { return window.parent && window.parent !== window; } catch (e) { return false; } })();
 
   const STATUS_LABELS = {
     pending: "접수 대기",
@@ -2293,7 +2332,9 @@
   // 🔒 사장님 전용 상태 버튼 — /api/admin/me 의 authenticated 가 true 일 때만 노출 (일반 손님은 hidden 그대로)
   let adminSession = { isAdmin: false, checked: false, busy: false, driverPlates: [], driverPlatesLoaded: false, driverPlateSaving: "" };
   // 👁 사장님 '손님 화면 보기' 미러 모드 상태 — 손님 화면과 동일한 카드·말풍선을 3초마다 미러링한다 (손님 localStorage 비오염)
-  let mirror = { active: false, orderId: "", sessionId: "", pollBusy: false, sending: false, timer: null, readBusy: false, readKey: "" };
+  let mirror = { active: false, preOrder: false, orderId: "", sessionId: "", pollBusy: false, sending: false, timer: null, readBusy: false, readKey: "", closing: false };
+  // ✅ 주문 전 문의가 사장님에게 닫혀(=pre_order_closed) 이 세션에서는 손님이 새 메시지를 보낼 수 없다 (주문 세션은 제외)
+  let preOrderInquiryClosed = false;
   // 🕒 '추가 약 구매' 버튼을 누른 순간 서버 유예(5분)를 요청하는 중인지
   let addStartBusy = false;
   // 🛵 배달 출발 — 도착 예정 시간(분) 확인 모달 상태 (사장님 전용)
@@ -3119,6 +3160,7 @@
     hideTrackerCard();
     updateOrderStatusBar(null);
     updateAdminControls(null);
+    applyPreOrderClosedState(false);
     rotateSessionId();
     renderCart();
     clearStaleFormError();   // 🧹 새 세션으로 초기화할 때 이전 주문서의 빨간 오류 문구도 지운다(영업시간 외 안내는 유지)
@@ -3141,6 +3183,9 @@
     if (pendingLeave && pendingLeave.order_id && pendingLatestId === String(pendingLeave.order_id)
         && !isLeaveAtDoorCompletedConfirmed(pendingLatestId)) return false;
     if (data && data.session_finished === true) return true;
+    // ✅ 사장님이 [닫기]로 닫은 주문 전 문의(pre_order_closed)나 주문으로 옮겨간 세션은 새 세션으로 지우지 않고
+    //    “문의가 종료되었습니다.” 안내와 잠긴 입력창을 그대로 보여 준다(기록도 유지).
+    if (data && data.pre_order_closed === true) return false;
     // 🧹 완료(completed)뿐 아니라 취소(cancelled · 10분 무응답 자동 취소 포함)된 주문으로 끝난 세션도 새 세션으로 시작한다.
     const latestStatus = String((data && data.latest_order_status) || "");
     if (latestStatus === "completed" || latestStatus === "cancelled") return true;
@@ -3160,6 +3205,26 @@
     if (banner) {
       if (staffTakeover) banner.textContent = STAFF_TAKEOVER_TEXT;
       banner.classList.toggle("hidden", !staffTakeover);
+    }
+  }
+
+  // ✅ 주문 전 문의 종료(사장님 [닫기] · 주문 접수로 자동 종료) — 손님은 이 문의에 더 이상 메시지를 보낼 수 없다.
+  //    입력창을 잠그고 종료 안내와 [약국직원연결] 다시 연결 버튼을 보여 준다(새 주문은 📋 전체메뉴보기로 가능).
+  //    주문이 연결된 채팅(주문접수한 채팅창)은 서버가 pre_order_closed=false 로 내려 입력이 열려 있다.
+  function applyPreOrderClosedState(closed) {
+    const now = !!closed;
+    preOrderInquiryClosed = now;
+    const notice = $("preOrderClosedNotice");
+    if (notice) notice.classList.toggle("hidden", !now);
+    const input = $("chatInput");
+    const send = $("sendBtn");
+    if (now) {
+      if (input) { input.disabled = true; input.value = ""; input.placeholder = "문의가 종료되었습니다."; }
+      if (send) send.disabled = true;
+      try { $("typing").classList.add("hidden"); } catch (e) { /* ignore */ }
+    } else if (!MIRROR_MODE && !mirror.active && !sending) {
+      if (input) { input.disabled = false; input.placeholder = "필요한 약 및 증상 입력해주세요"; }
+      if (send) send.disabled = false;
     }
   }
 
@@ -3558,6 +3623,7 @@
       const resp = await fetch("/api/chat/session/" + encodeURIComponent(sessionId) + "/messages?after_id=" + encodeURIComponent(String(lastMessageId)));
       const data = await resp.json().catch(() => null);
       if (data && data.ok) {
+        applyPreOrderClosedState(!!data.pre_order_closed);
         updateStaffTakeover(!!data.staff_takeover);
         (Array.isArray(data.messages) ? data.messages : []).forEach(handlePolledMessage);
       }
@@ -3572,6 +3638,7 @@
       const resp = await fetch("/api/chat/session/" + encodeURIComponent(sessionId) + "/messages?after_id=0");
       const data = await resp.json().catch(() => null);
       if (!data || !data.ok) return;
+      applyPreOrderClosedState(!!data.pre_order_closed);
       // 🧹 진행 중 주문이 없으면(완료·취소된 주문, 또는 주문 없는 이전 대화만 남은 세션) 플래그가 없어도 이전 기록을 다시 그리지 않고 새 세션으로 시작한다.
       //    ?order=...&token=... 링크(skipAutoReset) · 미러 모드(early return) · 진행 중 주문은 그대로 복원한다.
       if (!skipAutoReset && isFinishedChatSession(data, data.messages || [])) {
@@ -4988,6 +5055,12 @@
     const photo = chatPhoto;
     const isQuickReply = !!(options && options.quickReply) && !photo;
     const action = options && options.action ? String(options.action) : "";
+    // ✅ 종료된 주문 전 문의(pre_order_closed) — [약국직원연결](action=connect_staff)로 다시 연결하는 것 말고는 메시지를 보낼 수 없다
+    if (preOrderInquiryClosed && action !== ACTION_BUTTON_CONNECT_STAFF_ACTION) {
+      toast("문의가 종료되었습니다. 다시 문의하려면 [약국직원연결]을 눌러 주세요.");
+      applyPreOrderClosedState(true);
+      return;
+    }
     if ((!message && !photo) || sending) return;
     // 🏥 '병원 안내'는 영업시간 외·일요일·임시 휴무일에도 24시간 가장 먼저 처리한다 (AI 호출 없음 · 영업시간 가드보다 앞)
     if (!photo && isHospitalGuideMessage(message)) { openHospitalGuidePrompt(message); return; }
@@ -5032,8 +5105,19 @@
       if (!data) {
         throw new Error("서버 응답을 읽지 못했어요");
       }
+      // ✅ 사장님이 방금 문의를 닫은 뒤 보낸 메시지 — 서버가 거절(pre_order_closed)하면 낙관적으로 그린 말풍선을 되돌리고 입력창을 잠근다
+      if (data && data.code === "pre_order_closed") {
+        history.pop();
+        const userBubbles = $("chatList").querySelectorAll(".msg.user");
+        if (userBubbles.length) userBubbles[userBubbles.length - 1].remove();
+        applyPreOrderClosedState(true);
+        toast("문의가 종료되었습니다.");
+        return;
+      }
       // 👋 기사 도착 후 보낸 채팅 메시지는 도착 확인으로 기록된다 — 버튼·타이머를 즉시 동기화
       if (data.ok) syncArrivalAckAfterCustomerMessage();
+      // 👋 [약국직원연결]로 다시 연결되면 종료 안내를 내리고 입력창을 다시 연다
+      if (data && data.code === "staff_connect_requested") applyPreOrderClosedState(false);
       updateStaffTakeover(!!data.staff_takeover);
       if (typeof data.user_message_id === "number") rememberServerMessage({ id: data.user_message_id });
       // 🤫 무응답 처리(순수 확인·감사 메시지 등) — AI 답변도 안내 말풍선도 없이 조용히 넘어간다.
@@ -5092,10 +5176,10 @@
       addMessage("assistant", "연결이 조금 불안정해요. 네트워크를 확인하고 다시 보내 주세요. 🙏");
     } finally {
       sending = false;
-      $("sendBtn").disabled = false;
+      $("sendBtn").disabled = !!preOrderInquiryClosed;
       $("typing").classList.add("hidden");
       scrollToBottom();
-      $("chatInput").focus();
+      if (!preOrderInquiryClosed) $("chatInput").focus();
     }
   }
 
@@ -10566,6 +10650,13 @@
       }
     }
   });
+  // ✅ 주문 전 문의 종료 안내의 [약국직원연결] — 명시적으로 다시 직원 연결을 요청해 새 문의를 연다
+  $("preOrderReconnectBtn").addEventListener("click", () => {
+    if (mirror.active) return;
+    sendMessage(ACTION_BUTTON_CONNECT_STAFF_TEXT, { action: ACTION_BUTTON_CONNECT_STAFF_ACTION });
+  });
+  // 🔒 미러 상단 [닫기] — 사장님이 누를 때만 주문 전 문의를 닫고 창(모달)을 닫는다
+  $("mirrorCloseInquiryBtn").addEventListener("click", () => { closePreOrderInquiry(); });
   $("orderPhotoBtn").addEventListener("click", () => { $("fPhotoInput").click(); });
   $("fPhotoInput").addEventListener("change", async (ev) => {
     const file = ev.target.files && ev.target.files[0];
@@ -10798,16 +10889,41 @@
     else if (!$("menuModal").classList.contains("hidden")) closeMenu();
   });
 
-  // ---- 👁 사장님 '손님 화면 보기' 미러 모드 (/chat?admin_order=WR-...) ----
+  // ---- 👁 사장님 '손님 화면 보기' 미러 모드 (/chat?admin_order=WR-... · /chat?admin_session=...) ----
   // 관리자 세션 쿠키(GET /api/admin/me)로 확인된 사장님만 볼 수 있다. 미인증이면 주문·채팅을 전혀 불러오지 않고
   // 즉시 일반 /chat 으로 보낸다. 손님 브라우저 상태(localStorage session_id·장바구니·주문 추적·리셋 플래그)는 건드리지 않는다.
+  // 💬 주문 전 문의(admin_session=)는 주문 카드 미러와 같은 손님 화면 그대로를 보여 주고,
+  //    사장님이 미러 위의 [닫기] 버튼을 누를 때만 문의를 닫는다(열기·읽기·답장으로는 닫히지 않는다).
   function showMirrorBar(orderId) {
     const bar = $("mirrorBar");
     if (bar) bar.classList.remove("hidden");
     const idNode = $("mirrorOrderId");
-    if (idNode) idNode.textContent = orderId || "-";
+    const label = $("mirrorBadgeLabel");
+    const closeBtn = $("mirrorCloseInquiryBtn");
+    const back = $("mirrorBackLink");
+    if (mirror.preOrder) {
+      if (label) {
+        label.textContent = "💬 주문 전 문의 · ";
+        const b = document.createElement("b");
+        b.textContent = shortSessionLabel(mirror.sessionId);
+        label.appendChild(b);
+        label.appendChild(document.createTextNode(" (손님 화면 그대로)"));
+      }
+      if (closeBtn) closeBtn.classList.remove("hidden");
+      if (back) back.style.display = MIRROR_EMBEDDED ? "none" : "";
+    } else {
+      if (idNode) idNode.textContent = orderId || "-";
+      if (closeBtn) closeBtn.classList.add("hidden");
+      if (back) back.style.display = MIRROR_EMBEDDED ? "none" : "";
+    }
     document.body.classList.add("mirror-mode");
     applyMirrorComposer(false);
+  }
+
+  function shortSessionLabel(sid) {
+    const s = String(sid || "");
+    if (!s) return "손님";
+    return s.length <= 8 ? "손님 " + s : "손님 " + s.slice(0, 4) + "…" + s.slice(-4);
   }
 
   function applyMirrorComposer(noSession) {
@@ -10865,7 +10981,9 @@
   }
 
   async function loadMirrorOnce(initial) {
-    const url = "/api/admin/orders/" + encodeURIComponent(mirror.orderId) + "/mirror?after_id=" + encodeURIComponent(String(initial ? 0 : lastMessageId));
+    const url = mirror.preOrder
+      ? "/api/admin/chats/" + encodeURIComponent(MIRROR_SESSION_ID) + "/mirror?after_id=" + encodeURIComponent(String(initial ? 0 : lastMessageId))
+      : "/api/admin/orders/" + encodeURIComponent(mirror.orderId) + "/mirror?after_id=" + encodeURIComponent(String(initial ? 0 : lastMessageId));
     let resp;
     try {
       resp = await fetch(url, { credentials: "same-origin", cache: "no-store" });
@@ -10874,11 +10992,19 @@
       // 세션이 만료됐으면 더 이상 내용을 보여 주지 않고 일반 /chat 으로 보낸다
       mirror.active = false;
       if (mirror.timer) { clearInterval(mirror.timer); mirror.timer = null; }
+      if (MIRROR_EMBEDDED) {
+        try { window.parent.postMessage({ type: "woori-pre-order-auth-expired" }, "*"); } catch (e) { /* ignore */ }
+        return;
+      }
       try { location.replace("/chat"); } catch (e) { location.href = "/chat"; }
       return;
     }
     if (resp.status === 404) {
       if (mirror.timer) { clearInterval(mirror.timer); mirror.timer = null; }
+      if (mirror.preOrder) {
+        toast("문의를 찾을 수 없어요.");
+        return;
+      }
       const statusBox = $("trStatus");
       if (statusBox) { statusBox.className = "status-cancelled"; statusBox.textContent = "주문을 찾을 수 없습니다."; }
       return;
@@ -10888,6 +11014,7 @@
     applyMirrorPayload(data, { initial: !!initial });
     // 🔕 미러 화면을 보고 있으면 손님 문의를 확인한 것 — 서버에도 읽음 처리(직원 연결 요청까지 해제)를 보내
     //    /admin 주문 카드의 🔔 종 알람이 꺼지게 한다.
+    //    💬 주문 전 문의 미러에서는 자동 처리하지 않는다 — 사장님이 [닫기]를 누를 때만 닫힌다.
     markMirrorRead(data);
     if (initial) startTrackerAddTimer();
   }
@@ -10895,7 +11022,9 @@
   // 🔕 미러 모드 읽음 처리 — 화면이 보일 때만, 같은 상태는 한 번만 POST /api/admin/chats/{sid}/read { clear_needs_staff: true }
   //    (북마크·알림으로 /chat?admin_order=... 를 바로 열거나 새로고침해도 종 알람이 꺼진다. 탭이 숨겨져 있거나 닫혀 있을 때
   //     새 손님 메시지가 오면 unread_by_staff·needs_staff 가 다시 올라가 /admin 에서 🔔 가 다시 울린다)
+  //    💬 주문 전 문의(admin_session=)는 제외 — 열기·읽기·답장으로 needs_staff 가 바뀌지 않고, [닫기] 버튼으로만 닫힌다.
   async function markMirrorRead(data) {
+    if (mirror.preOrder) return;
     if (!mirror.active || !mirror.sessionId || mirror.readBusy) return;
     if (document.visibilityState === "hidden") return;
     const unread = Number((data && data.unread_by_staff) || 0);
@@ -10923,7 +11052,9 @@
 
   async function startMirrorMode() {
     mirror.active = true;
+    mirror.preOrder = MIRROR_PRE_ORDER;
     mirror.orderId = MIRROR_ORDER_ID;
+    mirror.sessionId = MIRROR_SESSION_ID;
     // 1) 관리자 인증 확인 — 미인증(일반 손님)이 URL 을 추측해 열어도 어떤 주문·채팅 내용도 불러오지 않는다
     let authed = false;
     try {
@@ -10962,11 +11093,16 @@
     if (btn) btn.disabled = true;
     try {
       // staff 메시지로 저장 + staff_takeover=True(AI 일시정지) — 손님 화면에는 '약' 말풍선(약국 직원)으로 도착한다
+      // 💬 주문 전 문의 답장은 keep_needs_staff=true — 답장해도 [주문 전 문의] 목록에서 사라지지 않고,
+      //    사장님이 미러 위의 [닫기] 버튼을 눌러야만 닫힌다.
+      const replyBodyText = mirror.preOrder
+        ? JSON.stringify({ text: text, keep_needs_staff: true })
+        : JSON.stringify({ text: text });
       const resp = await fetch("/api/admin/chats/" + encodeURIComponent(mirror.sessionId) + "/reply", {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: text })
+        body: replyBodyText
       });
       const data = await resp.json().catch(() => null);
       if (resp.status === 401) {
@@ -10989,6 +11125,56 @@
     } finally {
       mirror.sending = false;
       if (btn) btn.disabled = false;
+    }
+  }
+
+  // 🔒 주문 전 문의 [닫기] — 사장님이 명시적으로 눌렀을 때만 문의를 닫는다.
+  //    POST /api/admin/chats/{sid}/close-inquiry → needs_staff=0 · unread=0 · pre_order_closed=1 (대화 기록·세션은 보존)
+  //    성공하면 임베드(관리자 모달)에는 woori-pre-order-closed 메시지를 보내 창을 닫게 하고,
+  //    직접 연 탭이면 창을 닫으려 시도한 뒤 안내 화면을 보여 준다.
+  async function closePreOrderInquiry() {
+    if (!mirror.active || !mirror.preOrder || !mirror.sessionId || mirror.closing) return;
+    if (!window.confirm("이 주문 전 문의를 닫을까요?\n손님은 더 이상 이 문의에 메시지를 보낼 수 없어요.")) return;
+    const sid = mirror.sessionId;
+    mirror.closing = true;
+    const btn = $("mirrorCloseInquiryBtn");
+    if (btn) { btn.disabled = true; btn.textContent = "닫는 중…"; }
+    try {
+      const resp = await fetch("/api/admin/chats/" + encodeURIComponent(sid) + "/close-inquiry", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({})
+      });
+      const data = await resp.json().catch(() => null);
+      if (resp.status === 401) {
+        adminSession.isAdmin = false;
+        toast("🔒 사장님 로그인이 필요합니다.");
+        return;
+      }
+      if (!resp.ok || !data || !data.ok) {
+        toast((data && (data.error || data.message)) || "문의를 닫지 못했어요.");
+        return;
+      }
+      mirror.active = false;
+      if (mirror.timer) { clearInterval(mirror.timer); mirror.timer = null; }
+      if (MIRROR_EMBEDDED) {
+        try { window.parent.postMessage({ type: "woori-pre-order-closed", session_id: sid }, "*"); } catch (e) { /* ignore */ }
+        return;
+      }
+      try { window.close(); } catch (e) { /* ignore */ }
+      setTimeout(() => {
+        if (window.closed) return;
+        const app = $("app");
+        if (app) {
+          app.innerHTML = "<div class='mirror-done'>✅ 문의를 닫았어요. 손님은 이 문의에 더 이상 메시지를 보낼 수 없어요.<br><a href='/admin'>← 주문판으로 돌아가기</a></div>";
+        }
+      }, 200);
+    } catch (e) {
+      toast("네트워크 연결이 원활하지 않아요. 다시 시도해 주세요.");
+    } finally {
+      mirror.closing = false;
+      if (btn) { btn.disabled = false; btn.textContent = "닫기"; }
     }
   }
 

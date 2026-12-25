@@ -208,7 +208,9 @@ def test_chat_html_mirror_badge_bar_and_back_link(client):
 def test_chat_html_mirror_mode_parses_admin_order_and_gates_with_admin_me(client):
     html = _chat_html(client)
     assert 'get("admin_order")' in html
-    assert "const MIRROR_MODE = !!MIRROR_ORDER_ID;" in html
+    assert 'get("admin_session")' in html
+    assert "const MIRROR_PRE_ORDER = !MIRROR_ORDER_ID && !!MIRROR_SESSION_ID;" in html
+    assert "const MIRROR_MODE = !!MIRROR_ORDER_ID || MIRROR_PRE_ORDER;" in html
     start = html.index("async function startMirrorMode()")
     end = html.index("async function sendMirrorReply()")
     fn = html[start:end]
@@ -258,10 +260,15 @@ def test_chat_html_mirror_mode_skips_customer_state_and_protects_local_storage(c
 
 def test_chat_html_mirror_reply_is_sent_as_staff_message(client):
     html = _chat_html(client)
-    fn = html[html.index("async function sendMirrorReply()"):html.index("// ---- init ----\n  // 🔔 경량 Service Worker")]
+    fn = html[html.index("async function sendMirrorReply()"):html.index("function closePreOrderInquiry()")]
     assert '"/api/admin/chats/" + encodeURIComponent(mirror.sessionId) + "/reply"' in fn
-    assert 'body: JSON.stringify({ text: text })' in fn
+    # 주문 미러 답장은 기존 그대로 { text }, 주문 전 문의 미러 답장은 keep_needs_staff: true 로 목록 유지
+    assert 'JSON.stringify({ text: text })' in fn
+    assert 'JSON.stringify({ text: text, keep_needs_staff: true })' in fn
+    assert 'body: replyBodyText' in fn
     assert 'rememberMirrorMessage(Object.assign({ role: "staff" }, data.message))' in fn
+    # closePreOrderInquiry() 분리 — 기존 미러 테스트 범위는 sendMirrorReply 까지
+    assert 'async function closePreOrderInquiry()' in html
     # 하단 입력창 submit / Enter → 미러 모드에서는 sendMessage 대신 sendMirrorReply
     assert 'if (mirror.active) { sendMirrorReply(); return; }' in html
     assert html.count('if (mirror.active) { sendMirrorReply(); return; }') >= 2
