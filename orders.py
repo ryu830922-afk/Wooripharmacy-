@@ -3441,6 +3441,19 @@ class OrderStore:
             ).fetchone()
             return self._row_to_order(conn, row) if row is not None else None
 
+    def has_active_order_for_session(self, session_id: str) -> bool:
+        """👋 인사 문구 분기용 — 채팅 세션(session_id)에 완료·취소되지 않은(진행 중) 주문이 있는지."""
+        sid = str(session_id or "").strip()
+        if not sid:
+            return False
+        with self._lock:
+            conn = self._db()
+            row = conn.execute(
+                "SELECT 1 FROM orders WHERE session_id = ? AND status NOT IN ('completed', 'cancelled') LIMIT 1",
+                (sid,),
+            ).fetchone()
+            return row is not None
+
     # -- 상태 변경 ----------------------------------------------------------
 
     def update_status(

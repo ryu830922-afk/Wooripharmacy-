@@ -4858,6 +4858,7 @@
       const body = { messages: outgoing, cart: cartSummaryForApi(), session_id: sessionId };
       if (isQuickReply) body.source = "quick_reply";
       if (action) body.action = action;   // 👋 [약국직원연결] 인라인 버튼 클릭 신호
+      body.has_active_order = hasActiveTrackedOrder();   // 👋 인사 문구 분기 — 진행 중 주문(접수 후)이면 주문 접수 후 인사로
       if (photo) {
         // 이번 턴의 마지막 사용자 메시지 본문은 실제 입력 텍스트로 보내고, 사진은 별도 필드로 전달
         outgoing[outgoing.length - 1].content = message || "첨부한 사진을 확인해 주세요.";

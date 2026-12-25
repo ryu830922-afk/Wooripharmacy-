@@ -251,6 +251,10 @@ GREETING_GUIDE_MESSAGE = (
     "안녕하세요! 필요하신 약이 있으시면 전체메뉴보기 누르시고 구매하시면 되구요, "
     "약국 직원 연결을 원하시면 아래 '약국직원연결' 버튼을 눌러주세요."
 )
+# 👋 주문 접수 후(진행 중 주문이 있는 세션) 순수 인사에 돌려주는 고정 안내 — 전체메뉴보기 안내는 뺀다
+GREETING_ACTIVE_ORDER_MESSAGE = (
+    "안녕하세요! 직원연결이 필요하신 경우 직원연결 버튼을 눌러서 말씀해주세요."
+)
 CONNECT_STAFF_BUTTON_ID = "connect_staff"
 CONNECT_STAFF_BUTTON_LABEL = "약국직원연결"
 CONNECT_STAFF_ACTION = "connect_staff"

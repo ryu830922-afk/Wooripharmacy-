@@ -3285,6 +3285,21 @@ async def api_chat(request: Request) -> Response:
     )
     if greeting_only:
         greeting_buttons = [dict(btn) for btn in ai_chat.CONNECT_STAFF_ACTION_BUTTONS]
+        # 👋 주문 접수 전 vs 주문 접수 후 문구 분기 — 요청 body 의 has_active_order 또는
+        #    session_id 에 연결된 진행 중(미완료·미취소) 주문이 있으면 주문 접수 후 문구를 보낸다.
+        greeting_has_active_order = _payload_has_active_order(payload)
+        if (not greeting_has_active_order) and session_id:
+            try:
+                greeting_has_active_order = bool(
+                    await run_in_threadpool(order_store.has_active_order_for_session, session_id)
+                )
+            except Exception as exc:  # noqa: BLE001 - 조회 실패로 인사 응답을 막지 않는다(주문 접수 전 문구로 응답)
+                log.warning("진행 중 주문 확인 실패(무시): %s", exc)
+        greeting_message = (
+            ai_chat.GREETING_ACTIVE_ORDER_MESSAGE
+            if greeting_has_active_order
+            else ai_chat.GREETING_GUIDE_MESSAGE
+        )
         if session_id:
             try:
                 greeting_session = await run_in_threadpool(chat_session_store.ensure_session, session_id)
@@ -3302,7 +3317,7 @@ async def api_chat(request: Request) -> Response:
                     chat_session_store.append_message,
                     session_id,
                     "assistant",
-                    ai_chat.GREETING_GUIDE_MESSAGE,
+                    greeting_message,
                     action_buttons=greeting_buttons,
                 )
             except chat_sessions.ChatSessionError as exc:
@@ -3315,6 +3330,7 @@ async def api_chat(request: Request) -> Response:
                 staff_takeover=bool(greeting_session.get("staff_takeover")),
                 ai_auto_reply_enabled=ai_auto_reply_enabled,
                 action_buttons=greeting_buttons,
+                message=greeting_message,
             ))
         return JSONResponse(_greeting_response(
             session_id=None,
@@ -3324,6 +3340,7 @@ async def api_chat(request: Request) -> Response:
             staff_takeover=False,
             ai_auto_reply_enabled=ai_auto_reply_enabled,
             action_buttons=greeting_buttons,
+            message=greeting_message,
         ))
 
     # 👋 [약국직원연결] 버튼 클릭(또는 '약국직원연결' 텍스트) — AI 호출 0원으로 직원 연결을 켠다:
@@ -3723,6 +3740,18 @@ def _is_connect_staff_request(payload: dict, last_user: str) -> bool:
     return compact == ai_chat.CONNECT_STAFF_BUTTON_LABEL.lower()
 
 
+def _payload_has_active_order(payload: dict) -> bool:
+    """요청 body 의 has_active_order(진행 중 주문 여부)가 truthy 인지 — bool·문자열('true'/'1') 모두 허용."""
+    flag = payload.get("has_active_order")
+    if flag is True:
+        return True
+    if isinstance(flag, (int, float)) and not isinstance(flag, bool):
+        return flag != 0
+    if isinstance(flag, str):
+        return flag.strip().lower() in ("1", "true", "yes")
+    return False
+
+
 def _greeting_response(
     *,
     session_id: str | None,
@@ -3732,13 +3761,14 @@ def _greeting_response(
     staff_takeover: bool,
     ai_auto_reply_enabled: bool,
     action_buttons: list[dict] | None = None,
+    message: str | None = None,
 ) -> dict:
     """👋 순수 인사 응답 — AI 미호출 · 직원 연결 알람 없음 · 안내 문구 + [약국직원연결] 버튼."""
     buttons = action_buttons if action_buttons is not None else [dict(b) for b in ai_chat.CONNECT_STAFF_ACTION_BUTTONS]
     return {
         "ok": True,
         "code": "greeting",
-        "reply": ai_chat.GREETING_GUIDE_MESSAGE,
+        "reply": message if message else ai_chat.GREETING_GUIDE_MESSAGE,
         "products": [],
         "shop": None,
         "tools_used": [],

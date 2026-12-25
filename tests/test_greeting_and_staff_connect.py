@@ -132,6 +132,9 @@ EXACT_GREETING_MESSAGE = (
     "안녕하세요! 필요하신 약이 있으시면 전체메뉴보기 누르시고 구매하시면 되구요, "
     "약국 직원 연결을 원하시면 아래 '약국직원연결' 버튼을 눌러주세요."
 )
+EXACT_GREETING_ACTIVE_ORDER_MESSAGE = (
+    "안녕하세요! 직원연결이 필요하신 경우 직원연결 버튼을 눌러서 말씀해주세요."
+)
 EXACT_CONNECT_REPLY = "잠시만 기다려주세요. 직원을 연결해 드릴게요."
 EXACT_GREETING_BUTTONS = [{"id": "connect_staff", "label": "약국직원연결"}]
 EXACT_GENERAL_MESSAGE = "잠시만 기다려주세요. 약국 직원이 답변드리겠습니다."
@@ -235,6 +238,7 @@ def test_greeting_helper_handles_non_string_input():
 
 def test_greeting_message_and_button_constants_exact():
     assert ai_chat.GREETING_GUIDE_MESSAGE == EXACT_GREETING_MESSAGE
+    assert ai_chat.GREETING_ACTIVE_ORDER_MESSAGE == EXACT_GREETING_ACTIVE_ORDER_MESSAGE
     assert ai_chat.STAFF_CONNECT_REQUESTED_MESSAGE == EXACT_CONNECT_REPLY
     assert [dict(b) for b in ai_chat.CONNECT_STAFF_ACTION_BUTTONS] == EXACT_GREETING_BUTTONS
 
@@ -365,7 +369,7 @@ def test_greeting_after_staff_reply_does_not_ring_bell_or_call_ai(
 
     greet = _post(client, "안녕하세요", sid)
     assert greet["code"] == "greeting"
-    assert greet["reply"] == EXACT_GREETING_MESSAGE
+    assert greet["reply"] == EXACT_GREETING_ACTIVE_ORDER_MESSAGE   # 진행 중 주문이 있는 세션 → 주문 접수 후 문구
     assert greet["action_buttons"] == EXACT_GREETING_BUTTONS
     assert greet["staff_takeover"] is True   # AI 일시정지 상태 유지
     assert greet["needs_staff"] is False
@@ -434,6 +438,162 @@ def test_compound_greeting_message_still_calls_ai_when_ai_auto_reply_on(client, 
     assert data["reply"] == "네, 안내드릴게요."
     assert "action_buttons" not in data
     assert len(fake.messages.calls) == 1
+
+
+# ---------------------------------------------------------------------------
+# ③-2 주문 접수 전 vs 주문 접수 후 인사 문구 분기
+# ---------------------------------------------------------------------------
+
+def test_greeting_with_active_order_flag_uses_active_order_message(
+    client, ai_off_default, install_fake, stub_dk, admin_pushes
+):
+    """요청 body has_active_order=true → 주문 접수 후 인사 문구 · AI 0회 · 직원 연결 알람 없음."""
+    fake = install_fake([])
+    sid = "greet-active-flag-0001"
+    data = _post(client, "안녕하세요", sid, has_active_order=True)
+
+    assert data["ok"] is True
+    assert data["code"] == "greeting"
+    assert data["reply"] == EXACT_GREETING_ACTIVE_ORDER_MESSAGE
+    assert data["action_buttons"] == EXACT_GREETING_BUTTONS
+    assert data["needs_staff"] is False
+    assert fake.messages.calls == []
+    assert stub_dk.calls == []
+    assert admin_pushes == []
+
+    msgs = client.get(f"/api/chat/session/{sid}/messages", params={"after_id": 0}).json()["messages"]
+    assert [(m["role"], m["text"]) for m in msgs] == [
+        ("user", "안녕하세요"),
+        ("assistant", EXACT_GREETING_ACTIVE_ORDER_MESSAGE),
+    ]
+    assert msgs[1]["action_buttons"] == EXACT_GREETING_BUTTONS
+    session = server.chat_session_store.get_session(sid)
+    assert session["needs_staff"] is False
+    assert int(session["unread_by_staff"] or 0) == 0
+
+
+def test_greeting_with_active_order_flag_string_true_also_uses_active_order_message(
+    client, ai_off_default, install_fake, stub_dk
+):
+    fake = install_fake([])
+    data = client.post("/api/chat", json=_user_msg("안녕하세요", has_active_order="true")).json()
+    assert data["code"] == "greeting"
+    assert data["reply"] == EXACT_GREETING_ACTIVE_ORDER_MESSAGE
+    assert data["action_buttons"] == EXACT_GREETING_BUTTONS
+    assert fake.messages.calls == []
+
+
+def test_greeting_with_active_order_flag_false_uses_pre_order_message(
+    client, ai_off_default, install_fake, stub_dk
+):
+    fake = install_fake([])
+    sid = "greet-inactive-flag-0001"
+    data = _post(client, "안녕하세요", sid, has_active_order=False)
+    assert data["code"] == "greeting"
+    assert data["reply"] == EXACT_GREETING_MESSAGE
+    assert data["action_buttons"] == EXACT_GREETING_BUTTONS
+
+
+@pytest.mark.parametrize("status", ["pending", "preparing", "delivering"])
+def test_greeting_detects_active_order_by_session_id_without_flag(
+    client, tmp_store, ai_off_default, install_fake, stub_dk, admin_pushes, status
+):
+    """프론트가 플래그를 안 보내도 session_id 로 연결된 진행 중 주문이 있으면 주문 접수 후 문구."""
+    fake = install_fake([])
+    sid = f"greet-active-session-{status}"
+    created = _create_order(client, session_id=sid)
+    oid = created["order_id"]
+    if status != "pending":
+        if status == "preparing":
+            tmp_store.update_status(oid, "preparing")
+        elif status == "delivering":
+            tmp_store.update_status(oid, "preparing")
+            tmp_store.update_status(oid, "delivering")
+    pushes_before = len(admin_pushes)   # 주문 생성 푸시는 제외 — 인사가 새 푸시를 보내지 않는지만 본다
+
+    data = _post(client, "안녕하세요", sid)
+    assert data["code"] == "greeting"
+    assert data["reply"] == EXACT_GREETING_ACTIVE_ORDER_MESSAGE
+    assert data["action_buttons"] == EXACT_GREETING_BUTTONS
+    assert data["needs_staff"] is False
+    assert fake.messages.calls == []
+    assert stub_dk.calls == []
+    assert len(admin_pushes) == pushes_before
+    session = server.chat_session_store.get_session(sid)
+    assert session["needs_staff"] is False
+    assert int(session["unread_by_staff"] or 0) == 0
+
+
+def test_greeting_uses_pre_order_message_after_order_completed(
+    client, tmp_store, ai_off_default, install_fake, stub_dk
+):
+    fake = install_fake([])
+    sid = "greet-order-completed-0001"
+    oid = _create_order(client, session_id=sid)["order_id"]
+    tmp_store.update_status(oid, "preparing")
+    tmp_store.update_status(oid, "delivering")
+    tmp_store.update_status(oid, "completed")
+
+    data = _post(client, "안녕하세요", sid)
+    assert data["code"] == "greeting"
+    assert data["reply"] == EXACT_GREETING_MESSAGE
+    assert data["action_buttons"] == EXACT_GREETING_BUTTONS
+
+
+def test_greeting_uses_pre_order_message_after_order_cancelled(
+    client, tmp_store, ai_off_default, install_fake, stub_dk
+):
+    fake = install_fake([])
+    sid = "greet-order-cancelled-0001"
+    oid = _create_order(client, session_id=sid)["order_id"]
+    tmp_store.update_status(oid, "cancelled", reason="무응답")
+
+    data = _post(client, "안녕하세요", sid)
+    assert data["code"] == "greeting"
+    assert data["reply"] == EXACT_GREETING_MESSAGE
+    assert data["action_buttons"] == EXACT_GREETING_BUTTONS
+
+
+def test_greeting_active_order_flag_wins_even_if_session_has_no_order(
+    client, ai_off_default, install_fake, stub_dk
+):
+    """활성 주문이 서버에 없어도 요청의 has_active_order 가 truthy 면 주문 접수 후 문구."""
+    fake = install_fake([])
+    sid = "greet-flag-only-0001"
+    assert server.order_store.has_active_order_for_session(sid) is False
+    data = _post(client, "안녕하세요", sid, has_active_order=1)
+    assert data["reply"] == EXACT_GREETING_ACTIVE_ORDER_MESSAGE
+
+
+def test_active_greeting_connect_staff_button_still_connects_staff(
+    client, tmp_store, ai_off_default, install_fake, stub_dk, admin_pushes
+):
+    """주문 접수 후 인사에서도 [약국직원연결] 버튼은 기존과 동일하게 동작한다."""
+    fake = install_fake([])
+    sid = "greet-active-connect-0001"
+    _create_order(client, session_id=sid)
+    pushes_before = len(admin_pushes)   # 주문 생성 푸시는 제외
+
+    greet = _post(client, "안녕하세요", sid)
+    assert greet["code"] == "greeting"
+    assert greet["reply"] == EXACT_GREETING_ACTIVE_ORDER_MESSAGE
+    assert greet["action_buttons"] == EXACT_GREETING_BUTTONS
+    assert len(admin_pushes) == pushes_before
+
+    clicked = _post(client, "약국직원연결", sid, action="connect_staff")
+    assert clicked["code"] == "staff_connect_requested"
+    assert clicked["reply"] == EXACT_CONNECT_REPLY
+    assert clicked["needs_staff"] is True
+    assert fake.messages.calls == []
+    assert len(admin_pushes) == pushes_before + 1
+    session = server.chat_session_store.get_session(sid)
+    assert session["needs_staff"] is True
+    assert int(session["unread_by_staff"] or 0) == 1
+
+
+def test_has_active_order_for_session_helper(tmp_store):
+    assert tmp_store.has_active_order_for_session("") is False
+    assert tmp_store.has_active_order_for_session("no-such-session") is False
 
 
 # ---------------------------------------------------------------------------
@@ -608,7 +768,7 @@ def test_poll_and_mirror_return_greeting_action_buttons(client, tmp_store, stub_
 
     polled = client.get(f"/api/chat/session/{sid}/messages", params={"after_id": 0}).json()
     assistant = [m for m in polled["messages"] if m["role"] == "assistant"][-1]
-    assert assistant["text"] == EXACT_GREETING_MESSAGE
+    assert assistant["text"] == EXACT_GREETING_ACTIVE_ORDER_MESSAGE
     assert assistant["action_buttons"] == EXACT_GREETING_BUTTONS
 
     # after_id 폴링에서도 같은 필드가 실려 온다
@@ -621,7 +781,7 @@ def test_poll_and_mirror_return_greeting_action_buttons(client, tmp_store, stub_
     login(client)
     mirror = client.get(f"/api/admin/orders/{oid}/mirror").json()
     mirror_assistant = [m for m in mirror["messages"] if m["role"] == "assistant"][-1]
-    assert mirror_assistant["text"] == EXACT_GREETING_MESSAGE
+    assert mirror_assistant["text"] == EXACT_GREETING_ACTIVE_ORDER_MESSAGE
     assert mirror_assistant["action_buttons"] == EXACT_GREETING_BUTTONS
 
 
@@ -665,6 +825,8 @@ def test_chat_html_has_action_button_rendering_and_styles(client):
     assert 'const ACTION_BUTTON_CONNECT_STAFF_TEXT = "약국직원연결";' in html
     assert 'const ACTION_BUTTON_CONNECT_STAFF_ACTION = "connect_staff";' in html
     assert "if (action) body.action = action;" in html
+    # 👋 인사 문구 분기 — /api/chat 요청 body 에 진행 중 주문 여부를 함께 보낸다
+    assert "body.has_active_order = hasActiveTrackedOrder();" in html
 
     # addMessage — 7번째 인자 actionButtons · 인라인 버튼 부착
     assert "function addMessage(role, text, products, notice, feeButton, severeButton, actionButtons) {" in html
