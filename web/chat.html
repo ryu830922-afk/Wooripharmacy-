@@ -94,10 +94,12 @@
   .banner code { background: rgba(255,255,255,.7); padding: 1px 5px; border-radius: 5px; font-size: 12px; }
 
   .chat-list {
-    flex: 1 1 auto; overflow-y: auto; padding: 14px 12px 36px;
+    flex: 1 1 auto; overflow-y: auto; padding: 14px 12px 64px;
     display: flex; flex-direction: column; gap: 12px; scroll-behavior: smooth;
-    /* 아래 36px 여백 — 맨 아래 입금 안내 카드의 [📋 계좌 복사]·[📋 금액 복사] 버튼이 하단 주문 tray 에 잘리지 않게 */
-    scroll-padding-top: 8px; scroll-padding-bottom: 36px;
+    /* 아래 64px 여백 — 하단 주문 tray(전체메뉴보기 버튼·위로 튀어오르는 '여기를 눌러 주문하세요 ↓' 배지)에
+       맨 아래 입금 안내 카드의 [📋 계좌 복사]·[📋 금액 복사] 버튼과 인사 말풍선의 [약국직원연결] 버튼이
+       반쯤 잘리지 않게 (기존 36px + 배지 높이·튐 여유분) */
+    scroll-padding-top: 8px; scroll-padding-bottom: 64px;
   }
   .msg { display: flex; gap: 8px; max-width: 100%; }
   .msg.user { justify-content: flex-end; }
@@ -2837,6 +2839,17 @@
     return html || "<p></p>";
   }
 
+  // 👋 채팅 목록을 스무스 스크롤 없이 즉시 맨 아래로 고정한다 (스무스 스크롤은 중간에 끊기면 마지막 버튼이 잘린다)
+  function pinChatListBottom(list) {
+    const prev = list.style.scrollBehavior;
+    list.style.scrollBehavior = "auto";
+    list.scrollTop = list.scrollHeight;
+    list.style.scrollBehavior = prev;
+  }
+  // 👋 일반 메시지도 레이아웃이 늦게 바뀌면(키보드·빠른질문 칩·배지·배너) 마지막 말풍선의 [약국직원연결] 버튼이
+  //    하단 주문 tray / '여기를 눌러 주문하세요 ↓' 배지에 반쯤 가리지 않고 온전히 보이도록 맨 아래로 다시 맞춘다.
+  const CHAT_LIST_PIN_SETTLE_MS = [200, 460];
+  const CHAT_LIST_MANUAL_SCROLL_GUARD_PX = 120;   // 맨 아래에서 이만큼 넘게 위로 올려 놓았으면 손님이 직접 스크롤한 것 → 건드리지 않는다
   function scrollToBottom(force) {
     const list = $("chatList");
     if (!list) return;
@@ -2855,7 +2868,14 @@
       setTimeout(pin, 420);
       return;
     }
-    requestAnimationFrame(() => { list.scrollTop = list.scrollHeight; });
+    const pin = (fromAutoScroll) => {
+      const max = Math.max(0, list.scrollHeight - list.clientHeight);
+      // 새 메시지 뒤 자동 스크롤일 때만: 손님이 그사이 위로 올려 읽고 있으면 그대로 둔다
+      if (!fromAutoScroll && max - list.scrollTop > CHAT_LIST_MANUAL_SCROLL_GUARD_PX) return;
+      pinChatListBottom(list);
+    };
+    requestAnimationFrame(() => { pin(true); requestAnimationFrame(() => pin(true)); });
+    CHAT_LIST_PIN_SETTLE_MS.forEach((ms) => setTimeout(() => pin(false), ms));
   }
 
   // 🛵 '배달기사가 도착했습니다.' 도착 안내 말풍선인지 — 폴링으로 새로 들어오면 반드시 화면에 보여 준다
@@ -3579,6 +3599,24 @@
     return row;
   }
 
+  // 👋 인라인 동작 버튼([약국직원연결])이 하단 주문 tray·'여기를 눌러 주문하세요 ↓' 배지 위로 온전히 보이도록
+  //    버튼 행이 붙은 뒤(말풍선이 #chatList 에 추가된 다음 프레임) 채팅 목록을 맨 아래로 맞춘다.
+  //    .chat-list 아래 64px 여백 위에 버튼이 놓여 반쯤 잘리지 않고, 손님이 위로 올려 읽고 있으면 건드리지 않는다.
+  function revealActionButtons(wrap) {
+    const list = $("chatList");
+    if (!list || !wrap) return;
+    const reveal = () => {
+      if (!wrap.isConnected) return;
+      const max = Math.max(0, list.scrollHeight - list.clientHeight);
+      if (max - list.scrollTop > CHAT_LIST_MANUAL_SCROLL_GUARD_PX) return;
+      pinChatListBottom(list);
+    };
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => { reveal(); requestAnimationFrame(reveal); });
+    }
+    setTimeout(reveal, 160);
+  }
+
   // 👋 말풍선 아래 인라인 동작 버튼 — action_buttons([{id, label}]) 배열을 둥근 버튼으로 그린다.
   //    id "connect_staff" 를 누르면 '약국직원연결' 메시지와 action:"connect_staff" 신호를 /api/chat 으로 보낸다(AI 호출 없음).
   //    👁 미러 모드(사장님 손님 화면 보기)에서는 손님 세션에 쓰기가 생기지 않도록 누를 수 없게 비활성화한다.
@@ -3602,6 +3640,7 @@
       wrap.appendChild(btn);
     });
     body.appendChild(wrap);
+    revealActionButtons(wrap);   // 👋 [약국직원연결] 버튼이 하단 트레이·배지에 잘리지 않게 맨 아래로 고정
     return wrap;
   }
 

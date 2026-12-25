@@ -18,7 +18,8 @@
    - 말풍선을 그릴 때는 suppressAutoScroll 로 scrollToBottom 을 막는다.
    - 환율 상자가 뒤늦게 커질 때(renderKoreaTransferRateResult/Error)는 preserveOrderNoticeScroll 로
      안내 메시지 위치를 유지하고 맨 아래로 끌어내리지 않는다(손님이 직접 스크롤했으면 건드리지 않음).
-   - #chatList 아래 36px 여백으로 입금 안내 카드의 [📋 계좌 복사]·[📋 금액 복사] 버튼이 잘리지 않는다.
+   - #chatList 아래 64px 여백(2026-12-25: 36px + 하단 '여기를 눌러 주문하세요 ↓' 배지 높이·툼 여유분)으로
+     입금 안내 카드의 [📋 계좌 복사]·[📋 금액 복사] 버튼과 인사 말풍선의 [약국직원연결] 버튼이 잘리지 않는다.
 3. 입금 안내 카드 제목의 🏦 는 tg-icon 하나뿐 — 🏦🏦 없음.
 4. 계좌이체 주문이면 배달·포장(방문예약) 모두 주문 직후 카메라 위 주황색 화살표 3초 —
    scroll:false 로 띄워 주문접수 안내 스크롤을 덮지 않는다. 현금결제는 띄우지 않는다.
@@ -175,9 +176,10 @@ def test_scroll_to_order_notice_pins_top_and_preserves_anchor_on_rate_update(cli
 def test_chat_list_has_bottom_clearance_for_bank_card_copy_buttons(client):
     html = _chat_html(client)
     css = _block(html, ".chat-list {", "  .msg { display: flex;")
-    # 아래 36px 여백 — 입금 안내 카드의 [📋 계좌 복사]·[📋 금액 복사] 버튼이 하단 주문 tray 에 잘리지 않는다
-    assert "padding: 14px 12px 36px;" in css
-    assert "scroll-padding-bottom: 36px;" in css
+    # 아래 64px 여백 — 입금 안내 카드의 [📋 계좌 복사]·[📋 금액 복사] 버튼과 인사 말풍선의 [약국직원연결] 버튼이
+    # 하단 주문 tray(전체메뉴보기 버튼·위로 튀어오르는 '여기를 눌러 주문하세요 ↓' 배지)에 잘리지 않는다
+    assert "padding: 14px 12px 64px;" in css
+    assert "scroll-padding-bottom: 64px;" in css
     # 계좌 복사·금액 복사 버튼은 입금 안내 카드 안에 있다
     kr = _block(html, "function buildKoreaTransferCard(order) {", "function renderKoreaTransferRateLoading() {")
     assert 'makeTransferCopyButton("📋 계좌 복사", KRW_ACCOUNT_NUMBER)' in kr

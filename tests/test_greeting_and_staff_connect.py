@@ -129,8 +129,7 @@ def _create_order(client, **overrides) -> dict:
 
 
 EXACT_GREETING_MESSAGE = (
-    "안녕하세요! 필요하신 약이 있으시면 전체메뉴보기 누르시고 구매하시면 되구요, "
-    "약국 직원 연결을 원하시면 아래 '약국직원연결' 버튼을 눌러주세요."
+    "안녕하세요! 우리약국입니다. 약국 직원연결을 원하시면 약국직원연결 버튼을 눌러주세요."
 )
 EXACT_GREETING_ACTIVE_ORDER_MESSAGE = (
     "안녕하세요! 직원연결이 필요하신 경우 직원연결 버튼을 눌러서 말씀해주세요."
@@ -853,6 +852,41 @@ def test_chat_html_has_action_button_rendering_and_styles(client):
     assert 'addMessage("assistant", reply, data.products || [], null, !!data.show_delivery_fee_button, !!data.show_severe_symptom_button, data.action_buttons || []);' in html
     assert 'addMessage("assistant", m.text, m.products || [], null, !!m.show_delivery_fee_button, !!m.show_severe_symptom_button, m.action_buttons || []);' in html
     assert 'addMessage("assistant", msg.text, msg.products || [], null, !!msg.show_delivery_fee_button, !!msg.show_severe_symptom_button, msg.action_buttons || []);' in html
+
+
+def test_chat_html_action_button_clears_bottom_tray_and_badge(client):
+    """연욱님 사진(2026-12-25) — '안녕하세요' 답변 말풍선 바로 아래 [약국직원연결] 버튼이
+    하단 '여기를 눌러 주문하세요 ↓' 배지/트레이에 반쯤 가려져 잘리던 문제 수정."""
+    html = client.get("/chat").text
+    css = html[html.index(".chat-list {"):html.index("  .msg { display: flex;")]
+    # 하단 주문 tray(전체메뉴보기 버튼·위로 튀어오르는 '여기를 눌러 주문하세요 ↓' 배지)에
+    # [약국직원연결] 버튼이 반쯤 잘리지 않도록 .chat-list 아래 여백을 64px 로 늘렸다 (기존 36px + 배지 높이·툼 여유분)
+    assert "padding: 14px 12px 64px;" in css
+    assert "scroll-padding-bottom: 64px;" in css
+    # .menu-bar 는 채팅 목록과 형제(flow)라 배지가 내용을 덮지 않지만, 위로 튀어오르는 배지·그림자가
+    # 목록 맨 위에 걸리지 않을 만큼 여유를 둔 것이다
+    tray_css = html[html.index(".menu-bar {"):html.index(".menu-hint-badge {")]
+    assert "flex: 0 0 auto;" in tray_css
+
+    # attachActionButtons — 버튼 행을 말풍선에 붙인 직후 맨 아래로 고정한다
+    attach_fn = html[html.index("function attachActionButtons(body, buttons) {"):html.index("function handleActionButtonClick(btn, wrap, actionId) {")]
+    assert "body.appendChild(wrap);" in attach_fn
+    assert "revealActionButtons(wrap);" in attach_fn
+    assert attach_fn.index("body.appendChild(wrap);") < attach_fn.index("revealActionButtons(wrap);")
+
+    reveal = html[html.index("function revealActionButtons(wrap) {"):html.index("function attachActionButtons(body, buttons) {")]
+    assert "pinChatListBottom(list);" in reveal
+    assert "requestAnimationFrame(() => { reveal(); requestAnimationFrame(reveal); });" in reveal
+    assert "setTimeout(reveal, 160);" in reveal
+
+    # scrollToBottom — 스무스 스크롤(scroll-behavior: smooth)에 맡기지 않고 즉시 맨 아래로 고정하고,
+    # 레이아웃이 늦게 바뀌어도(키보드·빠른질문·배지) 한 번 더 고정한다. 손님이 위로 스크롤해 읽고 있으면 건드리지 않는다
+    scroll_fn = html[html.index("function pinChatListBottom(list) {"):html.index("// 🛵 '배달기사가 도착했습니다.' 도착 안내 말풍선인지")]
+    assert 'list.style.scrollBehavior = "auto";' in scroll_fn
+    assert "list.scrollTop = list.scrollHeight;" in scroll_fn
+    assert "requestAnimationFrame(() => { pin(true); requestAnimationFrame(() => pin(true)); });" in scroll_fn
+    assert "CHAT_LIST_PIN_SETTLE_MS.forEach((ms) => setTimeout(() => pin(false), ms));" in scroll_fn
+    assert "CHAT_LIST_MANUAL_SCROLL_GUARD_PX" in scroll_fn
 
 
 def test_chat_html_inline_js_parses_with_esprima(client):
