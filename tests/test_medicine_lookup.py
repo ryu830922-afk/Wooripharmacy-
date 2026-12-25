@@ -198,6 +198,45 @@ def test_off_tylenol_variants_all_find_same_category(client, ai_off_default, ins
     assert fake.messages.calls == []
 
 
+def test_off_greeting_prefixed_tylenol_question_guides_category(client, ai_off_default, install_fake, stub_dk):
+    """'안녕하세요 타이레놀 있나요?'처럼 앞에 인사말이 붙어도 약 이름 질문으로 인식해 카테고리 안내."""
+    fake = install_fake([])
+    sid = "med-lookup-greet-0001"
+    data = _post(client, "안녕하세요 타이레놀 있나요?", sid)
+
+    assert data["ok"] is True
+    assert data["code"] == "medicine_lookup_found"
+    assert data["reply"] == TYLENOL_REPLY
+    assert data["categories"] == ["진통해열/소염제"]
+    assert data["medicine_lookup"] is True and data["medicine_lookup_found"] is True
+    assert data["needs_staff"] is False
+    assert fake.messages.calls == []
+    search_calls = [c for c in stub_dk.calls if c[0] == "search_products"]
+    assert search_calls and search_calls[0][1][0] == "타이레놀"
+    assert server.chat_session_store.get_session(sid)["needs_staff"] is False
+
+
+@pytest.mark.parametrize(
+    "text, expected_category",
+    [
+        ("안녕하세요, 탁센 있나요?", "진통해열/소염제"),
+        ("혹시 게보린 있어요?", "진통해열/소염제"),
+        ("저기요 타이레놀 500mg 파나요?", "진통해열/소염제"),
+        ("사장님 타이레놀 있어요?", "진통해열/소염제"),
+        ("약사님 타이레놀 있나요", "진통해열/소염제"),
+    ],
+)
+def test_off_greeting_prefixed_variants_find_category(
+    client, ai_off_default, install_fake, stub_dk, text, expected_category
+):
+    fake = install_fake([])
+    data = _post(client, text, "med-lookup-greet-var")
+    assert data["code"] == "medicine_lookup_found"
+    assert expected_category in data["categories"]
+    assert data["needs_staff"] is False
+    assert fake.messages.calls == []
+
+
 class _MultiCategoryDeliveryK:
     """실제 배달K 처럼 '타이레놀' 이 여러 카테고리에 걸쳐 있는 검색 결과를 돌려주는 스텁."""
 
@@ -341,6 +380,10 @@ GENERAL_INQUIRIES = [
     "주문 취소해주세요",
     "주소 바꿀게요",
     "배달비 얼마예요",
+    # 인사말이 앞에 붙은 일반 문의도 약 이름으로 오인하지 않고 기존 직원 대기로 간다
+    "안녕하세요 배송 언제 와요?",
+    "안녕하세요 영업시간 언제예요?",
+    "안녕하세요 주문 취소할래요",
     # '감사합니다' 같은 순수 짧은 확인·감사 메시지는 2026-12-25부터 무응답(ack_only) 처리한다
     # (tests/test_ack_only_no_reply.py 참고)
     "카드 되나요?",
@@ -514,6 +557,27 @@ def test_off_deliveryk_error_falls_back_to_staff_reply(client, ai_off_default, i
         ("혹시 저희 약국에 타이레놀이 있나요?", "타이레놀"),
         ("타이레놀 우먼스", "타이레놀 우먼스"),
         ("타이레놀 500mg", "타이레놀 500mg"),
+        # 앞에 붙은 인사말·호출어는 떼고 약 이름만 남긴다
+        ("안녕하세요 타이레놀 있나요?", "타이레놀"),
+        ("안녕하세요, 탁센 있나요?", "탁센"),
+        ("혹시 게보린 있어요?", "게보린"),
+        ("저기요 타이레놀 500mg 파나요?", "타이레놀 500mg"),
+        ("안녕하세여 타이레놀 있나요?", "타이레놀"),
+        ("안녕하십니까 타이레놀 있나요?", "타이레놀"),
+        ("안녕 타이레놀 있어요", "타이레놀"),
+        ("하이 타이레놀 있나요?", "타이레놀"),
+        ("헬로 타이레놀 있나요?", "타이레놀"),
+        ("hi 타이레놀 있나요?", "타이레놀"),
+        ("hello 타이레놀 있나요?", "타이레놀"),
+        ("네 타이레놀 있나요?", "타이레놀"),
+        ("죄송하지만 타이레놀 있나요?", "타이레놀"),
+        ("실례지만 탁센 있나요?", "탁센"),
+        ("실례합니다 타이레놀 있나요", "타이레놀"),
+        ("사장님 타이레놀 있어요?", "타이레놀"),
+        ("약사님 타이레놀 있나요", "타이레놀"),
+        ("선생님 타이레놀 있어요", "타이레놀"),
+        ("문의드립니다 타이레놀 있나요?", "타이레놀"),
+        ("안녕하세요, 혹시 타이레놀 있나요?", "타이레놀"),
     ],
 )
 def test_parse_medicine_query_cleans_question_words(text, expected):
@@ -536,6 +600,20 @@ def test_parse_medicine_query_cleans_question_words(text, expected):
         "조제약 원해요",
         "네",
         "",
+        # 인사말이 앞에 붙어도 일반 문의·순수 인사는 약 이름으로 오인하지 않는다
+        "안녕하세요 배송 언제 와요?",
+        "안녕하세요 영업시간 언제예요?",
+        "안녕하세요 주문 취소할래요",
+        "혹시 배달비 얼마예요?",
+        "안녕하세요",
+        "안녕하세요!",
+        "안녕하세여",
+        "안녕하세요 사장님",
+        "안녕하세요 약사님",
+        # 인사말 뒤에 약 이름이 아닌 증상·일반 명사가 오면 여전히 제외
+        "안녕하세요 두통이 심해요",
+        "안녕하세요 기침나요",
+        "안녕하세요 감기약 있나요?",
     ],
 )
 def test_parse_medicine_query_excludes_general_inquiries(text):

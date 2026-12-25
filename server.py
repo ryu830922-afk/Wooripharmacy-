@@ -3277,6 +3277,77 @@ async def api_chat(request: Request) -> Response:
     )
     free_text_goes_to_staff = (not ai_auto_reply_enabled) and (not is_quick_reply)
 
+    # 🔎 오타 유사 약명 제안('혹시 테라플루 말씀하시나요?') 직후의 '네/맞아요' · '아니요' 후속 응답.
+    #    직전 assistant 메시지가 did_you_mean 제안일 때만 동작하며, ack_only(무응답) 처리보다 먼저 본다.
+    if session_id and (not image_base64) and (not is_quick_reply) and last_user:
+        try:
+            followup_session = await run_in_threadpool(chat_session_store.get_session, session_id)
+        except chat_sessions.ChatSessionError as exc:
+            return JSONResponse({"ok": False, "code": exc.code, "reply": exc.message}, status_code=exc.status_code)
+        if followup_session and not followup_session.get("staff_takeover"):
+            try:
+                last_stored = await run_in_threadpool(chat_session_store.last_message, session_id)
+            except chat_sessions.ChatSessionError:
+                last_stored = None
+            suggestion = (
+                last_stored.get("suggestion")
+                if last_stored and last_stored.get("role") == "assistant" and isinstance(last_stored.get("suggestion"), dict)
+                else {}
+            )
+            if suggestion.get("product_name"):
+                if ai_chat.is_suggestion_confirm_message(last_user):
+                    confirmed_reply = medicine_lookup.build_typo_confirmed_reply(suggestion)
+                    try:
+                        saved_user = await run_in_threadpool(
+                            chat_session_store.append_message,
+                            session_id, "user", user_text,
+                            mark_needs_staff=False, increment_unread=False,
+                        )
+                        saved_reply = await run_in_threadpool(
+                            chat_session_store.append_message,
+                            session_id, "assistant", confirmed_reply,
+                        )
+                    except chat_sessions.ChatSessionError as exc:
+                        return JSONResponse({"ok": False, "code": exc.code, "reply": exc.message}, status_code=exc.status_code)
+                    category = str(suggestion.get("category_name") or "").strip()
+                    return JSONResponse(_typo_followup_response(
+                        code=medicine_lookup.CODE_TYPO_CONFIRMED,
+                        reply=confirmed_reply,
+                        session_id=session_id,
+                        user_message_id=saved_user["id"],
+                        assistant_message_id=saved_reply["id"],
+                        needs_staff=False,
+                        staff_takeover=False,
+                        ai_auto_reply_enabled=ai_auto_reply_enabled,
+                        categories=[category] if category else [],
+                    ))
+                if ai_chat.is_suggestion_reject_message(last_user):
+                    already_waiting = bool(followup_session.get("needs_staff"))
+                    try:
+                        saved_user = await run_in_threadpool(
+                            chat_session_store.append_message,
+                            session_id, "user", user_text,
+                            mark_needs_staff=True, increment_unread=True,
+                        )
+                        saved_reply = await run_in_threadpool(
+                            chat_session_store.append_message,
+                            session_id, "assistant", medicine_lookup.TYPO_REJECTED_MESSAGE,
+                        )
+                    except chat_sessions.ChatSessionError as exc:
+                        return JSONResponse({"ok": False, "code": exc.code, "reply": exc.message}, status_code=exc.status_code)
+                    if not already_waiting:
+                        _notify_admin_new_inquiry(session_id, user_text)
+                    return JSONResponse(_typo_followup_response(
+                        code=medicine_lookup.CODE_TYPO_REJECTED,
+                        reply=medicine_lookup.TYPO_REJECTED_MESSAGE,
+                        session_id=session_id,
+                        user_message_id=saved_user["id"],
+                        assistant_message_id=saved_reply["id"],
+                        needs_staff=True,
+                        staff_takeover=False,
+                        ai_auto_reply_enabled=ai_auto_reply_enabled,
+                    ))
+
     # 🤫 손님의 순수 짧은 확인·감사 메시지(네, 네네, 감사합니다, 알겠습니다 등)
     #    — AI 호출·"잠시만 기다려주세요" 자동 답변·직원 연결 알람(needs_staff) 없이
     #    대화 기록에만 저장하고 조용히 넘어간다. (사장님 미러 화면에서는 손님 메시지를 그대로 읽는다)
@@ -3483,6 +3554,7 @@ async def api_chat(request: Request) -> Response:
                             session_id,
                             "assistant",
                             lookup["reply"],
+                            suggestion=lookup.get("suggestion"),
                         )
                         return JSONResponse(
                             _medicine_lookup_response(
@@ -3697,7 +3769,7 @@ def _medicine_lookup_response(
     assistant_message_id: int | None = None,
 ) -> dict:
     """약 이름 조회 응답 — Claude AI 미호출 · 직원 답변 대기 아님(needs_staff=False)."""
-    return {
+    response = {
         "ok": True,
         "code": lookup["code"],
         "reply": lookup["reply"],
@@ -3720,6 +3792,49 @@ def _medicine_lookup_response(
         "medicine_lookup": True,
         "medicine_lookup_found": bool(lookup["found"]),
         "categories": lookup.get("categories") or [],
+        "server_time": now_iso(),
+    }
+    if lookup.get("suggestions"):
+        response["suggestions"] = lookup["suggestions"]
+    if lookup.get("suggestion"):
+        response["suggestion"] = lookup["suggestion"]
+    return response
+
+
+def _typo_followup_response(
+    *,
+    code: str,
+    reply: str,
+    session_id: str | None,
+    user_message_id: int | None,
+    assistant_message_id: int | None,
+    needs_staff: bool,
+    staff_takeover: bool,
+    ai_auto_reply_enabled: bool,
+    categories: list | None = None,
+) -> dict:
+    """🔎 오타 유사 약명 제안 후속 응답 — AI 미호출. '네'는 카테고리 안내 · '아니요'는 직원 연결."""
+    return {
+        "ok": True,
+        "code": code,
+        "reply": reply,
+        "products": [],
+        "shop": None,
+        "tools_used": [],
+        "configured": chat_service.is_configured(),
+        "model": chat_service.model,
+        "staff_takeover": staff_takeover,
+        "skip_ai_reply": False,
+        "ai_auto_reply_enabled": ai_auto_reply_enabled,
+        "quick_reply": False,
+        "show_delivery_fee_button": False,
+        "show_severe_symptom_button": False,
+        "show_child_info_button": False,
+        "session_id": session_id,
+        "user_message_id": user_message_id,
+        "assistant_message_id": assistant_message_id,
+        "needs_staff": needs_staff,
+        "categories": categories or [],
         "server_time": now_iso(),
     }
 

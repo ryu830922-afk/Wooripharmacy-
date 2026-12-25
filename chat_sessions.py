@@ -124,7 +124,8 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     show_delivery_fee_button INTEGER NOT NULL DEFAULT 0,
     show_severe_symptom_button INTEGER NOT NULL DEFAULT 0,
     show_child_info_button INTEGER NOT NULL DEFAULT 0,
-    action_buttons_json TEXT NOT NULL DEFAULT ''
+    action_buttons_json TEXT NOT NULL DEFAULT '',
+    suggestion_json TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_chat_messages_session ON chat_messages(session_id, id);
 CREATE INDEX IF NOT EXISTS idx_chat_sessions_updated ON chat_sessions(updated_at);
@@ -183,6 +184,8 @@ class ChatSessionStore:
             conn.execute("ALTER TABLE chat_messages ADD COLUMN show_child_info_button INTEGER NOT NULL DEFAULT 0")
         if "action_buttons_json" not in message_columns:
             conn.execute("ALTER TABLE chat_messages ADD COLUMN action_buttons_json TEXT NOT NULL DEFAULT ''")
+        if "suggestion_json" not in message_columns:
+            conn.execute("ALTER TABLE chat_messages ADD COLUMN suggestion_json TEXT NOT NULL DEFAULT ''")
 
     def close(self) -> None:
         with self._lock:
@@ -295,6 +298,40 @@ class ChatSessionStore:
             return ""
 
     @staticmethod
+    def _parse_suggestion(raw: Any) -> dict[str, Any]:
+        """저장된 suggestion_json(오타 유사 약명 제안 메타)을 dict 로 되돌린다. 없거나 잘못된 값이면 빈 dict."""
+        if not raw:
+            return {}
+        try:
+            data = json.loads(str(raw))
+        except (TypeError, ValueError):
+            return {}
+        if not isinstance(data, dict):
+            return {}
+        product_name = str(data.get("product_name") or "").strip()
+        category_name = str(data.get("category_name") or "").strip()
+        if not product_name:
+            return {}
+        return {"product_name": product_name[:200], "category_name": category_name[:200]}
+
+    @staticmethod
+    def _serialize_suggestion(suggestion: Any) -> str:
+        """assistant 메시지의 오타 유사 약명 제안 메타({product_name, category_name})를 JSON 으로 저장한다."""
+        if not isinstance(suggestion, dict):
+            return ""
+        product_name = str(suggestion.get("product_name") or "").strip()
+        category_name = str(suggestion.get("category_name") or "").strip()
+        if not product_name:
+            return ""
+        try:
+            return json.dumps(
+                {"product_name": product_name[:200], "category_name": category_name[:200]},
+                ensure_ascii=False,
+            )
+        except (TypeError, ValueError):
+            return ""
+
+    @staticmethod
     def _row_to_message(row: sqlite3.Row) -> dict[str, Any]:
         keys = row.keys()
         return {
@@ -310,6 +347,7 @@ class ChatSessionStore:
             "show_severe_symptom_button": bool(row["show_severe_symptom_button"]) if "show_severe_symptom_button" in keys else False,
             "show_child_info_button": bool(row["show_child_info_button"]) if "show_child_info_button" in keys else False,
             "action_buttons": ChatSessionStore._parse_action_buttons(row["action_buttons_json"]) if "action_buttons_json" in keys else [],
+            "suggestion": ChatSessionStore._parse_suggestion(row["suggestion_json"]) if "suggestion_json" in keys else {},
         }
 
     @staticmethod
@@ -522,20 +560,21 @@ class ChatSessionStore:
         show_severe_symptom_button: int = 0,
         show_child_info_button: int = 0,
         action_buttons_json: str = "",
+        suggestion_json: str = "",
     ) -> dict[str, Any]:
         cur = conn.execute(
             """
             INSERT INTO chat_messages (
                 session_id, role, text, created_at, staff_takeover, needs_staff,
                 products_json, show_delivery_fee_button, show_severe_symptom_button, show_child_info_button,
-                action_buttons_json
+                action_buttons_json, suggestion_json
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 session_id, role, text, at, staff_takeover, needs_staff,
                 products_json, show_delivery_fee_button, show_severe_symptom_button, show_child_info_button,
-                action_buttons_json,
+                action_buttons_json, suggestion_json,
             ),
         )
         row = conn.execute("SELECT * FROM chat_messages WHERE id = ?", (cur.lastrowid,)).fetchone()
@@ -555,6 +594,7 @@ class ChatSessionStore:
         show_severe_symptom_button: bool = False,
         show_child_info_button: bool = False,
         action_buttons: Any = None,
+        suggestion: Any = None,
     ) -> dict[str, Any]:
         """메시지 1개를 저장하고 세션의 마지막 메시지·읽지 않은 수·needs_staff 를 갱신한다.
 
@@ -585,6 +625,7 @@ class ChatSessionStore:
         severe_flag = 1 if (is_assistant and show_severe_symptom_button) else 0
         child_flag = 1 if (is_assistant and show_child_info_button) else 0
         action_buttons_json = self._serialize_action_buttons(action_buttons) if is_assistant else ""
+        suggestion_json = self._serialize_suggestion(suggestion) if is_assistant else ""
         with self._lock:
             conn = self._db()
             with conn:
@@ -610,6 +651,7 @@ class ChatSessionStore:
                     show_severe_symptom_button=severe_flag,
                     show_child_info_button=child_flag,
                     action_buttons_json=action_buttons_json,
+                    suggestion_json=suggestion_json,
                 )
                 unread = int(srow["unread_by_staff"] or 0) + (1 if increment_unread else 0)
                 sql = (
@@ -694,6 +736,7 @@ class ChatSessionStore:
                     show_severe_symptom_button=bool(entry.get("show_severe_symptom_button")),
                     show_child_info_button=bool(entry.get("show_child_info_button")),
                     action_buttons=entry.get("action_buttons"),
+                    suggestion=entry.get("suggestion"),
                 )
             )
         return {"messages": saved, "session": self.get_session(session_id)}
@@ -717,6 +760,23 @@ class ChatSessionStore:
                 (session_id, after_id, limit),
             ).fetchall()
             return [self._row_to_message(row) for row in rows]
+
+    def last_message(self, session_id: str) -> dict[str, Any] | None:
+        """세션의 가장 최근 메시지 1개를 돌려준다 (없으면 None).
+
+        오타 유사 약명 제안('혹시 ... 말씀하시나요?') 직후의 '네'·'아니요' 후속 응답을
+        판단할 때 쓴다 — 직전 assistant 메시지의 suggestion 메타를 확인한다.
+        """
+        session_id = normalize_session_id(session_id)
+        if not session_id:
+            return None
+        with self._lock:
+            conn = self._db()
+            row = conn.execute(
+                "SELECT * FROM chat_messages WHERE session_id = ? ORDER BY id DESC LIMIT 1",
+                (session_id,),
+            ).fetchone()
+            return self._row_to_message(row) if row is not None else None
 
     # -- 상태 변경 ----------------------------------------------------------
 

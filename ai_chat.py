@@ -457,6 +457,78 @@ def is_ack_only_message(text: Any) -> bool:
 
 
 # ---------------------------------------------------------------------------
+# 🔎 오타 유사 약명 제안('혹시 테라플루 말씀하시나요?') 후속 — 순수 긍정 / 순수 부정 판별
+#   직전 assistant 메시지가 did_you_mean 제안일 때만 server.py 가 사용한다.
+#   문장부호·이모지를 걷어낸 뒤 남는 말이 모두 긍정 표현 또는 모두 부정 표현일 때만 True.
+# ---------------------------------------------------------------------------
+_SUGGESTION_REPLY_MAX_CHARS = 30
+_SUGGESTION_REPLY_MAX_TOKENS = 4
+_SUGGESTION_CONFIRM_REPEAT_RE = re.compile(
+    r"^(?:네{1,4}|넵{1,3}|넹{1,3}|예{1,3}|응{1,3}|ㅇㅇ{1,3}|ㅇㅋ{1,3}|ok+|okay+|oki+|yes+|yeah+|yep+|yup+)$"
+)
+_SUGGESTION_CONFIRM_WORDS = frozenset(
+    {
+        "네", "네네", "넵", "예", "응", "ㅇㅇ", "ㅇㅋ", "오케이", "오키",
+        # 맞아요 / 맞습니다
+        "맞아", "맞아요", "맞아용", "맞아여", "맞습니다", "맞습니당", "맞습니꽈", "맞음", "맞네요", "맞네여",
+        "맞죠", "맞지요", "맞다", "맞고요",
+        # 그거예요 / 그게 맞아요
+        "그거", "그거요", "그거예요", "그거에요", "그거여", "그거용", "그거야", "그거임", "그거입니다", "그겁니다",
+        "그게요", "그게", "그게맞아요", "그게맞습니다", "그거맞아요", "그거맞아", "그거맞습니다",
+        "네맞아요", "네맞아", "네맞습니다", "예맞아요", "네네맞아요", "네그거요", "네그거예요", "네그거에요",
+        # 그렇죠 / 당연
+        "그렇죠", "그렇습니다", "그래요", "그래", "당연", "당연하죠", "당연합니다",
+    }
+)
+_SUGGESTION_REJECT_WORDS = frozenset(
+    {
+        "아니", "아니요", "아니오", "아뇨", "아뇨요", "아니여", "아니용", "아니에용", "아니예요", "아니에요",
+        "아닙니다", "아닙니당", "아닙니꽈", "아닌데", "아닌데요", "아닌가요", "아니라", "아니고", "아니고요",
+        "아닙니다만", "아니야", "아니지", "아녜요", "아녜여",
+        # 그거 아니에요
+        "그거아니에요", "그거아니요", "그거아닙니다", "그건아니요", "그건아니에요",
+        # 다른 약 / 다른 거
+        "다른", "다른거", "다른거요", "다른거예요", "다른거에요", "다른약", "다른약이요", "다른약이에요",
+        "다른약이예요", "다른걸", "다른걸로", "다른걸요",
+        # 틀려요 / no
+        "틀려", "틀려요", "틀린데요", "틀립니다", "no", "nope", "n", "노", "노노",
+    }
+)
+
+
+def _suggestion_reply_tokens(text: Any) -> list[str] | None:
+    raw = str(text or "").strip()
+    if not raw:
+        return None
+    norm = _ack_only_normalize(raw)
+    if not norm or len(norm) > _SUGGESTION_REPLY_MAX_CHARS:
+        return None
+    tokens = norm.split(" ")
+    if not tokens or len(tokens) > _SUGGESTION_REPLY_MAX_TOKENS:
+        return None
+    return tokens
+
+
+def is_suggestion_confirm_message(text: Any) -> bool:
+    """오타 유사 약명 제안 직후의 순수 긍정 답변인지 ('네', '네네', '맞아요', '네 맞아요', '그거예요', 'ㅇㅇ', 'ok', 'yes' 등)."""
+    tokens = _suggestion_reply_tokens(text)
+    if not tokens:
+        return False
+    return all(
+        tok in _SUGGESTION_CONFIRM_WORDS or bool(_SUGGESTION_CONFIRM_REPEAT_RE.match(tok))
+        for tok in tokens
+    )
+
+
+def is_suggestion_reject_message(text: Any) -> bool:
+    """오타 유사 약명 제안 직후의 순수 부정 답변인지 ('아니요', '아뇨', '아니', '다른약', 'no' 등)."""
+    tokens = _suggestion_reply_tokens(text)
+    if not tokens:
+        return False
+    return all(tok in _SUGGESTION_REJECT_WORDS for tok in tokens)
+
+
+# ---------------------------------------------------------------------------
 # 👋 순수 인사 메시지("안녕하세요" 등) 판별
 #   앞뒤 공백·문장부호(. ! ~ ? …)·이모지·기호를 걷어낸 뒤 인사·안부 표현만으로 이뤄진
 #   메시지면 True. 약 이름·증상·질문·요청·숫자 등 실질 내용이 섞이면 절대 False.

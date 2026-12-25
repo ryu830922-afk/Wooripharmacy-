@@ -59,6 +59,7 @@ None 을 돌려주고, `/api/chat` 의 기존 직원 답변 대기(`staff_reply_
 
 from __future__ import annotations
 
+import difflib
 import logging
 import re
 import threading
@@ -127,6 +128,27 @@ _THROAT_ONLY_KEYWORDS = ("목아픔", "목아파", "목통증", "목통", "인�
 
 CODE_FOUND = "medicine_lookup_found"
 CODE_NOT_FOUND = "medicine_lookup_not_found"
+# 오타 유사 약명 제안 — '테라프루 있나요?' → "혹시 테라플루 말씀하시나요?"
+CODE_DID_YOU_MEAN = "medicine_lookup_did_you_mean"
+# 오타 제안 후속 응답 — '네' 확인 / '아니요' 거절 (server.py · /api/chat)
+CODE_TYPO_CONFIRMED = "medicine_typo_confirmed"
+CODE_TYPO_REJECTED = "medicine_typo_rejected"
+
+# 한글 자모 분해(초성·중성·종성) — 오타 유사도 비교용 (예: 테라프루 ↔ 테라플루 ≈ 0.94)
+_HANGUL_JAMO_BASE = 0xAC00
+_HANGUL_JAMO_LAST = 0xD7A3
+_HANGUL_CHOSEONG = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ"
+_HANGUL_JUNGSEONG = "ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ"
+_HANGUL_JONGSEONG = (
+    "", "ㄱ", "ㄲ", "ㄳ", "ㄴ", "ㄵ", "ㄶ", "ㄷ", "ㄹ", "ㄺ", "ㄻ", "ㄼ", "ㄽ", "ㄾ", "ㄿ", "ㅀ",
+    "ㅁ", "ㅂ", "ㅄ", "ㅅ", "ㅆ", "ㅇ", "ㅈ", "ㅊ", "ㅋ", "ㅌ", "ㅍ", "ㅎ",
+)
+# 오타 유사도 임계값 — 2글자는 조금 더 엄격하게, 3글자 이상은 0.72 이상
+SUGGESTION_MIN_LENGTH = 2
+SUGGESTION_THRESHOLD_SHORT = 0.75   # 2글자
+SUGGESTION_THRESHOLD_DEFAULT = 0.72  # 3글자 이상
+SUGGESTION_MAX_CANDIDATES = 2
+SUGGESTION_SCORE_GAP = 0.05          # 1순위와 차이가 이 이내인 후보만 함께 보여준다
 
 # 배달K 상품 검색은 토큰 퍼지 매칭이라 관련 없는 상품도 섞여 온다.
 # 넉넉히 받아서 상품명에 검색어가 실제로 들어간 것만 골라 쓴다. (최대 30, search_products 상한)
@@ -161,6 +183,26 @@ _SOFT_SUFFIXES = (
     "은요", "는요", "일까요", "일까",
 )
 _SOFT_SUFFIXES_SORTED = tuple(sorted(set(_SOFT_SUFFIXES), key=len, reverse=True))
+
+# 앞머리에 붙는 인사말·호출어 — '안녕하세요 타이레놀 있나요?'처럼 인사 뒤에 약 이름이 오면
+# 인사말을 떼고 약 이름만으로 조회한다. (맨 앞에서만 반복 제거 · 문장 중간 단어는 건드리지 않는다)
+# ※ 인사말은 '인사 뒤에 약 이름이 있는지'만 보는 용도이므로, 인사말만 남으면 토큰이 비어 None 이 된다.
+_LEADING_GREETING_PREFIXES = (
+    "안녕",          # 안녕 · 안녕하세요 · 안녕하세여 · 안녕하십니까
+    "헬로",          # 헬로 · 헬로우
+    "죄송",          # 죄송하지만 · 죄송합니다 · 죄송해요
+    "실례",          # 실례지만 · 실례합니다 · 실례하겠습니다
+    "혹시",          # 혹시 · 혹시나 · 혹시요
+    "저기",          # 저기 · 저기요 · 저기여
+    "사장님", "약사님", "선생님", "원장님",
+    "문의",          # 문의드립니다 · 문의드려요 · 문의좀
+    "여보세요",
+    "반갑",          # 반갑습니다 · 반가워요
+)
+_LEADING_GREETING_WORDS = frozenset({
+    "하이", "hi", "hello", "hey", "네", "네네", "넵", "예", "응",
+})
+
 
 # 검색어 앞뒤에 붙는 군더더기 (토큰 단위로만 제거한다 — 제품명 가운데 글자는 건드리지 않는다)
 _FILLER_WORDS = (
@@ -367,14 +409,25 @@ def _normalize_name(name: Any) -> str:
     return re.sub(r"[^0-9a-z가-힣]+", "", str(name or "").lower())
 
 
+def _is_leading_greeting(token: str) -> bool:
+    """맨 앞에 붙은 인사말·호출어 토큰인지 ('안녕하세요'·'사장님'·'혹시'·'hi' 등)."""
+    if not token:
+        return False
+    return token in _LEADING_GREETING_WORDS or token.startswith(_LEADING_GREETING_PREFIXES)
+
+
 def _clean_tokens(raw: str) -> tuple[list[str], bool]:
     """메시지에서 약 이름 토큰과 '상품 문의 표현이 있었는지'를 뽑는다."""
     spaced = re.sub(r"[^0-9a-z가-힣]+", " ", raw.lower())
     tokens: list[str] = []
     has_marker = False
+    leading = True  # 맨 앞의 인사말·호출어는 반복해서 떼어 낸다 ('안녕하세요, 혹시 타이레놀 있나요?')
     for token in spaced.split():
         if token in _FILLER_WORDS:
             continue
+        if leading and _is_leading_greeting(token):
+            continue
+        leading = False
         tok = token
         changed = True
         while tok and changed:
@@ -2055,6 +2108,213 @@ def _lookup_menu_description(parsed: dict, dk_client: Any) -> dict | None:
     return None
 
 
+# ---------------------------------------------------------------------------
+# 🔎 오타 유사 약명 제안 ('테라프루 있나요?' → "혹시 테라플루 말씀하시나요?")
+#   정확한 검색·카테고리 매칭으로 못 찾아 '해당 약은 저희 약국에 없습니다.'로 가기 전에
+#   판매 중인 배달K 메뉴 상품명(과 브랜드 토큰)을 한글 자모 분해 후 difflib.SequenceMatcher
+#   비율로 비교해 아주 비슷한 약 이름이 있으면 그 이름을 제안한다.
+# ---------------------------------------------------------------------------
+
+def _decompose_hangul_jamo(text: Any) -> str:
+    """한글을 초성·중성·종성 자모로 분해한 문자열 — 영문·숫자는 소문자 그대로 남긴다."""
+    out: list[str] = []
+    for ch in str(text or "").lower():
+        code = ord(ch)
+        if _HANGUL_JAMO_BASE <= code <= _HANGUL_JAMO_LAST:
+            index = code - _HANGUL_JAMO_BASE
+            cho = index // 588
+            jung = (index % 588) // 28
+            jong = index % 28
+            out.append(_HANGUL_CHOSEONG[cho])
+            out.append(_HANGUL_JUNGSEONG[jung])
+            if jong:
+                out.append(_HANGUL_JONGSEONG[jong])
+        elif ch.isalnum():
+            out.append(ch)
+    return "".join(out)
+
+
+def _jamo_similarity(query: str, candidate: str) -> float:
+    """두 문자열을 한글 자모로 분해해 비교한 유사도(0.0~1.0)."""
+    q = _decompose_hangul_jamo(query)
+    c = _decompose_hangul_jamo(candidate)
+    if not q or not c:
+        return 0.0
+    return difflib.SequenceMatcher(None, q, c).ratio()
+
+
+def _is_suggestion_on_sale(product: dict) -> bool:
+    """오타 제안 후보로 삼을 '판매 중' 상품인지 (판매중지·품절 상품은 제외)."""
+    if product.get("is_display") is False:
+        return False
+    status = str(product.get("status") or "").strip()
+    if status:
+        return status == "판매중"
+    if product.get("in_stock") is False or product.get("is_sold_out") is True:
+        return False
+    if product.get("is_stock") and product.get("stock") is not None:
+        try:
+            return int(product.get("stock") or 0) > 0
+        except (TypeError, ValueError):
+            return True
+    return True
+
+
+def _suggestion_variants(display: str) -> list[tuple[str, bool]]:
+    """상품 표시명에서 비교할 이름 후보(전체 표시명 · 첫 브랜드 토큰 · 제형 접미사 뗀 토큰)를 만든다."""
+    variants: list[tuple[str, bool]] = [(display, False)]
+    tokens = [str(t) for t in str(display or "").split() if str(t).strip()]
+    if not tokens:
+        return variants
+    first = tokens[0]
+    first_norm = _normalize_name(first)
+    if len(first_norm) >= SUGGESTION_MIN_LENGTH:
+        variants.append((first, True))
+    base_tokens, suffix = _split_dosage_suffix([first])
+    if suffix and base_tokens:
+        base = "".join(base_tokens)
+        if len(_normalize_name(base)) >= SUGGESTION_MIN_LENGTH and _normalize_name(base) != first_norm:
+            variants.append((base, True))
+    return variants
+
+
+def _menu_suggestion_candidates(dk_client: Any) -> list[dict]:
+    """오타 제안 후보 — 판매 중인 배달K 메뉴 상품명과 브랜드 토큰."""
+    categories = _visible_categories(dk_client)
+    category_names = [category["name"] for category in categories]
+    name_by_id = {category["id"]: category["name"] for category in categories if category.get("id")}
+    products = _collect_menu_products(dk_client, category_names)
+    candidates: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+    for index, product in enumerate(products):
+        if not isinstance(product, dict) or not _is_suggestion_on_sale(product):
+            continue
+        raw_name = str(product.get("name") or "").strip()
+        if not raw_name:
+            continue
+        display = _clean_display_name(raw_name) or raw_name
+        if len(_normalize_name(display)) < SUGGESTION_MIN_LENGTH:
+            continue
+        category = str(product.get("category_name") or "").strip()
+        if not category:
+            category = name_by_id.get(str(product.get("category_id") or ""), "")
+        for variant, is_brand in _suggestion_variants(display):
+            variant_norm = _normalize_name(variant)
+            if len(variant_norm) < SUGGESTION_MIN_LENGTH:
+                continue
+            if ai_chat.is_generic_medicine_noun(variant_norm):
+                continue  # '감기'·'약' 같은 일반 명사는 약 이름 제안에서 뺀다
+            key = (variant_norm, _normalize_name(category))
+            if key in seen:
+                continue
+            seen.add(key)
+            candidates.append({
+                "label": variant,
+                "norm": variant_norm,
+                "jamo": _decompose_hangul_jamo(variant_norm),
+                "category": category,
+                "is_brand": is_brand,
+                "order": index,
+            })
+    return candidates
+
+
+def _find_typo_suggestions(parsed: dict, dk_client: Any) -> list[dict]:
+    """손님 검색어와 자모 유사도가 높은 판매 중 메뉴 이름 1~2개를 돌려준다. 없으면 빈 목록."""
+    query_norm = _normalize_name(parsed.get("compact") or parsed.get("query") or "")
+    if len(query_norm) < SUGGESTION_MIN_LENGTH:
+        return []
+    query_jamo = _decompose_hangul_jamo(query_norm)
+    if not query_jamo:
+        return []
+    threshold = SUGGESTION_THRESHOLD_SHORT if len(query_norm) <= 2 else SUGGESTION_THRESHOLD_DEFAULT
+    scored: list[dict] = []
+    for candidate in _menu_suggestion_candidates(dk_client):
+        if candidate["norm"] == query_norm:
+            continue  # 정확히 같은 이름은 검색에서 이미 찾았어야 한다
+        score = difflib.SequenceMatcher(None, query_jamo, candidate["jamo"]).ratio()
+        if score >= threshold:
+            scored.append({**candidate, "score": round(score, 4)})
+    if not scored:
+        return []
+    scored.sort(key=lambda c: (-c["score"], len(c["norm"]), c["order"]))
+    best = scored[0]
+    selected = [best]
+    for candidate in scored[1:]:
+        if len(selected) >= SUGGESTION_MAX_CANDIDATES:
+            break
+        if best["score"] - candidate["score"] > SUGGESTION_SCORE_GAP:
+            break
+        if any(candidate["label"] == chosen["label"] for chosen in selected):
+            continue
+        selected.append(candidate)
+    return [
+        {
+            "product_name": chosen["label"],
+            "category_name": chosen["category"],
+            "score": chosen["score"],
+        }
+        for chosen in selected
+    ]
+
+
+def build_did_you_mean_reply(suggestions: list[dict]) -> str:
+    """'혹시 {약명} 말씀하시나요?' — 후보가 2개면 이름을 함께 보여준다."""
+    names = [str(item.get("product_name") or "").strip() for item in suggestions]
+    names = [name for name in names if name]
+    if not names:
+        return ""
+    return f"혹시 {', '.join(names)} 말씀하시나요?"
+
+
+# 오타 제안 후속 응답 문구 — '네' 확인 / '아니요' 거절
+TYPO_CONFIRMED_CATEGORY_TEMPLATE = "네! {product}은(는) 전체메뉴보기 → {category} 카테고리에서 확인하실 수 있어요."
+TYPO_CONFIRMED_NO_CATEGORY_TEMPLATE = "네! 전체메뉴보기에서 {product}을(를) 확인하실 수 있어요."
+TYPO_REJECTED_MESSAGE = "잠시만 기다려주세요. 직원을 연결하겠습니다."
+
+
+def _korean_particle(word: str, *, with_final: str, without_final: str) -> str:
+    """약 이름 끝 글자의 받침 유무에 따라 은/는 · 을/를 조사를 고른다."""
+    for ch in reversed(str(word or "").strip()):
+        code = ord(ch)
+        if _HANGUL_JAMO_BASE <= code <= _HANGUL_JAMO_LAST:
+            return with_final if (code - _HANGUL_JAMO_BASE) % 28 else without_final
+        if ch.isalnum():
+            return without_final
+    return without_final
+
+
+def build_typo_confirmed_reply(suggestion: dict) -> str:
+    """오타 제안을 '네'로 확인했을 때의 카테고리 안내 문구."""
+    product = str((suggestion or {}).get("product_name") or "").strip()
+    category = str((suggestion or {}).get("category_name") or "").strip()
+    if not product:
+        return ""
+    if category:
+        particle = _korean_particle(product, with_final="은", without_final="는")
+        return f"네! {product}{particle} 전체메뉴보기 → {category} 카테고리에서 확인하실 수 있어요."
+    particle = _korean_particle(product, with_final="을", without_final="를")
+    return f"네! 전체메뉴보기에서 {product}{particle} 확인하실 수 있어요."
+
+
+def _lookup_did_you_mean(parsed: dict, dk_client: Any) -> dict | None:
+    """정확히 못 찾은 약 이름이 오타였을 수 있으면 유사 약명 제안 결과를 돌려준다."""
+    suggestions = _find_typo_suggestions(parsed, dk_client)
+    if not suggestions:
+        return None
+    return {
+        "found": False,
+        "code": CODE_DID_YOU_MEAN,
+        "reply": build_did_you_mean_reply(suggestions),
+        "categories": [],
+        "category_products": [],
+        "matched_products": [],
+        "query": parsed["query"],
+        "suggestions": suggestions,
+        "suggestion": suggestions[0],
+    }
+
+
 def lookup_medicine_message(text: Any, dk_client: Any) -> dict | None:
     """약 이름 조회 — 배달K 실시간 메뉴 기준 카테고리 안내 또는 미보유 안내.
 
@@ -2165,6 +2425,10 @@ def lookup_medicine_message(text: Any, dk_client: Any) -> dict | None:
     compact = parsed["compact"]
     known_unavailable = any(name in compact for name in _KNOWN_UNAVAILABLE_NAMES)
     if parsed["has_marker"] or parsed["dosage_suffix"] or known_unavailable:
+        # '테라프루 있나요?'처럼 오타일 수 있으면 '해당 약은 없습니다' 전에 비슷한 약명을 제안한다.
+        did_you_mean = _lookup_did_you_mean(parsed, dk_client)
+        if did_you_mean is not None:
+            return did_you_mean
         return {
             "found": False,
             "code": CODE_NOT_FOUND,

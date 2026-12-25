@@ -399,7 +399,9 @@ def test_greeting_via_quick_reply_source_still_goes_to_ai(client, install_fake, 
 # ③ 복합 문장은 인사 무알림 분기를 타지 않고 기존처럼 정상 응대
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize("text", ["안녕하세요 타이레놀 있나요?", "안녕하세요 배송 언제 와요?"])
+# '안녕하세요 타이레놀 있나요?'는 2026-12-25부터 인사말을 떼고 약 이름 조회(카테고리 안내 · needs_staff=False)로 처리한다.
+# (tests/test_medicine_lookup.py::test_off_greeting_prefixed_tylenol_question_guides_category 참고)
+@pytest.mark.parametrize("text", ["안녕하세요 배송 언제 와요?", "안녕하세요 주문 취소할래요"])
 def test_compound_greeting_message_does_not_use_greeting_branch_when_ai_off(
     client, ai_off_default, install_fake, stub_dk, admin_pushes, text
 ):
