@@ -556,18 +556,46 @@ def arrival_location_chat_message(choice: Any) -> str:
 # 👋 기사 도착 후 손님 응답(확인) · 5분 미응답 경고
 CUSTOMER_ARRIVAL_ACK_EVENT_LABEL = "✅ 도착 확인"
 ARRIVAL_UNANSWERED_SECONDS = 300  # 기사 도착 후 5분 동안 손님 확인·메시지가 없으면 빨간 경고
-# 🔔 기사 도착 후 무응답 자동 에스컬레이션 — 5분(알림음+안내) → 7분(알림음만) → 10분(취소 예고 안내+배지)
+# 🔔 기사 도착 후 무응답 자동 에스컬레이션 — 5분(알림음+안내+푸시) → 7분(알림음+안내+푸시) → 10분(취소 예고 안내+자동 취소)
 ARRIVAL_NOTICE_5M_SECONDS = ARRIVAL_UNANSWERED_SECONDS  # 300초
-ARRIVAL_PING_7M_SECONDS = 420  # 도착 후 총 7분 (추가 2분 뒤) — 알림음만
+ARRIVAL_PING_7M_SECONDS = 420  # 도착 후 총 7분 (추가 2분 뒤) — 알림음+안내+푸시
 ARRIVAL_NOTICE_10M_SECONDS = 600  # 도착 후 총 10분 무응답 — 취소 예고 안내 + /admin 빨간 배지
 ARRIVAL_UNANSWERED_10M_SECONDS = ARRIVAL_NOTICE_10M_SECONDS
 ARRIVAL_5M_CHAT_MESSAGE = "🔔 배달기사 도착 후 5분이 지났습니다. 10분 이상 지연 시 배달주문 취소됩니다."
+ARRIVAL_7M_CHAT_MESSAGE = "🔔 배달기사 도착 후 7분이 지났습니다. 10분째 무응답 시 배달주문이 취소됩니다."
 ARRIVAL_10M_CHAT_MESSAGE = "🚨 10분째 무응답으로 인해 배달 주문 취소하겠습니다. 재주문 시 배달료 추가 청구됩니다."
 ARRIVAL_5M_NOTICE_EVENT_LABEL = "🔔 도착 후 5분 무응답 자동 안내"
-ARRIVAL_7M_PING_EVENT_LABEL = "🔔 도착 후 7분 무응답 자동 알림음"
+ARRIVAL_7M_PING_EVENT_LABEL = "🔔 도착 후 7분 무응답 자동 안내"
 ARRIVAL_10M_NOTICE_EVENT_LABEL = "🚨 도착 후 10분 무응답 취소 예고 안내"
 ARRIVAL_AUTO_CANCEL_EVENT_LABEL = "자동 취소 (10분 무응답)"
 ARRIVAL_AUTO_CANCEL_REASON = "무응답"
+
+# 🔄 10분 무응답 자동 취소 후 [재주문] — 이전 배달료의 2배(예: 80,000동 → 160,000동)
+AUTO_CANCEL_REORDER_FEE_MULTIPLIER = 2
+# 👋 10분 무응답 자동 취소 후 [다음에 주문할게요] — '개인사정으로 인한 주문취소' 자동 주문 차단
+AUTO_CANCEL_DECLINE_BLOCK_MESSAGE = "개인사정으로 인한 주문취소시 더이상 우리약국에서 주문할수 없습니다"
+AUTO_CANCEL_DECLINE_BLOCK_REASON = "개인사정으로 인한 주문취소 (10분 무응답 자동취소)"
+
+
+def auto_cancel_reorder_chat_message(
+    previous_delivery_fee_vnd: Any, multiplier: int = AUTO_CANCEL_REORDER_FEE_MULTIPLIER
+) -> str:
+    """🔄 자동 취소된 주문의 [재주문] 안내 문구 — 이전 배달료의 2배(예: 80,000동 → 160,000동)를 명시한다."""
+    try:
+        base = max(0, int(previous_delivery_fee_vnd or 0))
+    except (TypeError, ValueError):
+        base = 0
+    try:
+        mult = max(1, int(multiplier or AUTO_CANCEL_REORDER_FEE_MULTIPLIER))
+    except (TypeError, ValueError):
+        mult = AUTO_CANCEL_REORDER_FEE_MULTIPLIER
+    if base > 0:
+        doubled = base * mult
+        return (
+            f"🔄 재주문 안내 — 지난 주문의 배달료 {base:,}동의 {mult}배인 {doubled:,}동으로 재주문됩니다. "
+            "아래 [📋 전체메뉴보기]에서 다시 주문해 주세요."
+        )
+    return "🔄 재주문 안내 — 지난 주문은 배달료가 무료였어요. 아래 [📋 전체메뉴보기]에서 다시 주문해 주세요."
 
 # 🔔 사장님 주문판 '도착 알림' — 누르면 손님 /chat 카드에서 알림음·진동이 울린다.
 MANUAL_ARRIVAL_PING_EVENT_LABEL = "🔔 도착 알림 발송"
@@ -2918,7 +2946,7 @@ class OrderStore:
                 return self._fetch(conn, row["order_id"], now=now)
         return None
 
-    # -- 🔔 기사 도착 후 무응답 자동 에스컬레이션 (5분 안내 → 7분 취소 예고) ---------
+    # -- 🔔 기사 도착 후 무응답 자동 에스컬레이션 (5분 안내 → 7분 안내 → 10분 취소 예고) ---------
 
     def pending_arrival_escalation_order_ids(self) -> list[str]:
         """자동 에스컬레이션 확인 대상 — 기사 도착 기록이 있고 손님 확인 전이며 5분/7분/10분 단계가 아직 안 끝난 진행 중 주문."""
@@ -2941,10 +2969,10 @@ class OrderStore:
             return [str(r["order_id"]) for r in rows]
 
     def claim_arrival_escalation(self, order_id: str, *, now: datetime | None = None) -> dict | None:
-        """기사 도착 후 무응답 3단계(5분 → 7분 소리만 → 10분 취소 예고+자동 취소)를 원자적으로 1회씩 선점한다.
+        """기사 도착 후 무응답 3단계(5분 → 7분 → 10분 취소 예고+자동 취소)를 원자적으로 1회씩 선점한다.
 
-        - 5분(>=300초): 알림음 트리거(+1) + 손님 채팅 안내 1회
-        - 7분(>=420초): 알림음 트리거(+1)만 — 채팅 안내 없음
+        - 5분(>=300초): 알림음 트리거(+1) + 손님 채팅 안내 1회 + Web Push
+        - 7분(>=420초): 알림음 트리거(+1) + 손님 채팅 안내 1회 + Web Push
         - 10분(>=600초): 손님 채팅 취소 예고 안내 1회 + 주문을 cancelled(사유: 무응답)로 자동 전환
           (order_events 에 '자동 취소 (10분 무응답)' 기록). 기존 '배달 출발 후 수동 취소 불가' 정책은 그대로 두고
           이 자동 취소만 예외로 한다.
@@ -2988,7 +3016,7 @@ class OrderStore:
                 stages.append({"stage": "5m", "message": ARRIVAL_5M_CHAT_MESSAGE, "ping": True})
             if elapsed >= ARRIVAL_PING_7M_SECONDS and not ping7:
                 ping7 = True
-                stages.append({"stage": "7m", "message": "", "ping": True})
+                stages.append({"stage": "7m", "message": ARRIVAL_7M_CHAT_MESSAGE, "ping": True})
             auto_cancel = False
             if elapsed >= ARRIVAL_NOTICE_10M_SECONDS and not sent10:
                 sent10 = True
@@ -3499,6 +3527,19 @@ class OrderStore:
                 "SELECT DISTINCT session_id FROM orders WHERE session_id IS NOT NULL AND session_id != ''"
             ).fetchall()
         return {str(row["session_id"]) for row in rows}
+
+    def session_ids_for_phone(self, phone: Any) -> list[str]:
+        """전화번호(정규화 비교)로 연결된 주문들의 session_id 목록 — 관리자 차단 해제 시 세션 차단 플래그를 풀 때 쓴다."""
+        key = normalize_phone_key(phone)
+        if not key:
+            return []
+        with self._lock:
+            conn = self._db()
+            rows = conn.execute(
+                "SELECT DISTINCT session_id, phone FROM orders "
+                "WHERE session_id IS NOT NULL AND session_id != ''"
+            ).fetchall()
+        return [str(row["session_id"]) for row in rows if normalize_phone_key(row["phone"]) == key]
 
     def active_session_ids_with_orders(self) -> set[str]:
         """💬 주문 전 문의 필터용 — 완료·취소되지 않은 **진행 중** 주문이 연결된 세션 id 집합.

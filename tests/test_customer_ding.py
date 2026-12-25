@@ -59,7 +59,7 @@ def test_polled_staff_and_assistant_messages_ding_except_arrival_notice(client):
     assert "if (isArrivalNotice) scrollToBottom(true);" in fn
     assert "} else if (!isArrivalNotice) {" in fn
     assert "notifyCustomerDing();" in fn
-    assert fn.index("} else if (!isArrivalNotice) {") > fn.index('if (msg.role === "assistant" && (!sending || isArrivalNotice || isArrival5mNotice)) {')
+    assert fn.index("} else if (!isArrivalNotice) {") > fn.index('if (msg.role === "assistant" && (!sending || isArrivalNotice || isArrival5mNotice || isArrival7mNotice || isArrival10mNotice)) {')
     # 미러 모드의 메시지 복원(rememberMirrorMessage)은 띵을 울리지 않는다
     mirror_msg = html[html.index("function rememberMirrorMessage(m)"):html.index("function applyMirrorPayload(data, opts)")]
     assert "playDingSound" not in mirror_msg and "notifyCustomerDing" not in mirror_msg

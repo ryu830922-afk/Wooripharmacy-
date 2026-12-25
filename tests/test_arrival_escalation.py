@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""🔔 기사 도착 후 무응답 자동 에스컬레이션 — 5분(알림음+안내) · 7분(알림음만) · 10분(취소 예고+자동 취소).
+"""🔔 기사 도착 후 무응답 자동 에스컬레이션 — 5분(알림음+안내+푸시) · 7분(알림음+안내+푸시) · 10분(취소 예고+자동 취소).
 
-- 5분(>=300초) 무응답: 알림음 트리거(+1) + 손님 채팅 안내 1회
-- 7분(>=420초, 추가 2분 뒤): 알림음 트리거(+1)만 — 채팅 메시지 없음
+- 5분(>=300초) 무응답: 알림음 트리거(+1) + 손님 채팅 안내 1회 + Web Push
+- 7분(>=420초, 추가 2분 뒤): 알림음 트리거(+1) + 손님 채팅 안내 1회 + Web Push
 - 10분(>=600초): 손님 채팅 취소 예고 안내 1회 + 주문 자동 취소(status=cancelled · cancel_reason=무응답)
   + order_events '자동 취소 (10분 무응답)' + /admin 빨간 배지
 - 응답 인정(확인했습니다 클릭 · 채팅 메시지 · 배달 완료 · 취소) 하나라도 있으면 이후 단계 전부 즉시 중단.
@@ -21,6 +21,7 @@ import orders as orders_mod
 
 VN_TZ = orders_mod.VN_TZ
 MSG_5M = "🔔 배달기사 도착 후 5분이 지났습니다. 10분 이상 지연 시 배달주문 취소됩니다."
+MSG_7M = "🔔 배달기사 도착 후 7분이 지났습니다. 10분째 무응답 시 배달주문이 취소됩니다."
 MSG_10M = "🚨 10분째 무응답으로 인해 배달 주문 취소하겠습니다. 재주문 시 배달료 추가 청구됩니다."
 
 
@@ -82,6 +83,12 @@ def _session_messages(client, session_id, after_id=0):
 
 def _assistant_texts(messages):
     return [m["text"] for m in messages if m.get("role") == "assistant"]
+
+
+def _session_payload(client, session_id):
+    resp = client.get(f"/api/chat/session/{session_id}/messages", params={"after_id": 0})
+    assert resp.status_code == 200, resp.text
+    return resp.json()
 
 
 def _poll(client, order_id, token):
@@ -166,11 +173,10 @@ def test_5min_unanswered_sends_notice_once_and_rings(client, tmp_store, stub_dk)
 
 
 # ---------------------------------------------------------------------------
-# 3. 7분(추가 2분) 경과 무응답 — 알림음 1회만 · 채팅 메시지 없음
+# 3. 7분(추가 2분) 경과 무응답 — 알림음 1회 + 7분 안내 1회 · 중복 폴링 재발송 없음
 # ---------------------------------------------------------------------------
 
-
-def test_7min_unanswered_rings_only_without_chat_message(client, tmp_store, stub_dk):
+def test_7min_unanswered_sends_notice_once_and_rings(client, tmp_store, stub_dk):
     sid = "arr-esc-0003"
     created = _create(client, session_id=sid)
     order_id, token = created["order_id"], created["order_token"]
@@ -182,8 +188,9 @@ def test_7min_unanswered_rings_only_without_chat_message(client, tmp_store, stub
     assert order["manual_arrival_ping_count"] == 1
     before = _assistant_texts(_session_messages(client, sid))
     assert before.count(MSG_5M) == 1
+    assert MSG_7M not in before
 
-    # 추가 2분 뒤(총 7분) — 알림음만 울리고 채팅 메시지는 보내지 않는다
+    # 추가 2분 뒤(총 7분) — 알림음 + 7분 안내 채팅 메시지가 1회 저장된다
     _backdate_driver_arrived(tmp_store, order_id, 421)
     order = _poll(client, order_id, token)
     assert order["status"] == "delivering"
@@ -192,7 +199,9 @@ def test_7min_unanswered_rings_only_without_chat_message(client, tmp_store, stub
     assert order["arrival_notice_10m_sent"] is False
     assert order["manual_arrival_ping_count"] == 2
     after = _assistant_texts(_session_messages(client, sid))
-    assert after == before  # 새 채팅 메시지 없음
+    assert after.count(MSG_5M) == 1
+    assert after.count(MSG_7M) == 1
+    assert after.index(MSG_5M) < after.index(MSG_7M)
 
     # 중복 폴링에도 알림음 카운트·메시지 변화 없음
     _poll(client, order_id, token)
@@ -200,12 +209,36 @@ def test_7min_unanswered_rings_only_without_chat_message(client, tmp_store, stub
     stored = tmp_store.get_order(order_id)
     assert stored["manual_arrival_ping_count"] == 2
     assert stored["status"] == "delivering"
-    assert _assistant_texts(_session_messages(client, sid)) == before
+    assert _assistant_texts(_session_messages(client, sid)).count(MSG_7M) == 1
     assert len([h for h in stored["history"] if h.get("label") == orders_mod.ARRIVAL_7M_PING_EVENT_LABEL]) == 1
 
 
+def test_claim_arrival_escalation_7m_stage_has_message_and_ping(client, tmp_store, stub_dk):
+    """420초 경과(5분 이미 발송) — claim_arrival_escalation 이 7분 단계를 message=ARRIVAL_7M_CHAT_MESSAGE · ping=True 로 돌려준다."""
+    sid = "arr-esc-0003c"
+    created = _create(client, session_id=sid)
+    order_id = created["order_id"]
+    _to_delivering(client, order_id)
+    _arrive(client, tmp_store, order_id)
+    _backdate_driver_arrived(tmp_store, order_id, 301)
+    first = tmp_store.claim_arrival_escalation(order_id)
+    assert first is not None
+    assert [s["stage"] for s in first["stages"]] == ["5m"]
+    assert first["stages"][0]["message"] == orders_mod.ARRIVAL_5M_CHAT_MESSAGE
+
+    _backdate_driver_arrived(tmp_store, order_id, 421)
+    claimed = tmp_store.claim_arrival_escalation(order_id)
+    assert claimed is not None
+    assert [s["stage"] for s in claimed["stages"]] == ["7m"]
+    stage = claimed["stages"][0]
+    assert stage["message"] == orders_mod.ARRIVAL_7M_CHAT_MESSAGE == MSG_7M
+    assert stage["ping"] is True
+    assert claimed["ping_count"] == 2
+    assert claimed["auto_cancelled"] is False
+
+
 def test_7min_jump_from_zero_sends_5m_notice_and_rings_twice_once(client, tmp_store, stub_dk):
-    """5분 폴링이 없었어도 7분 시점 첫 폴링이면 5분 안내 1회 + 알림음 2회(5분·7분)가 1회씩만 처리된다."""
+    """5분 폴링이 없었어도 7분 시점 첫 폴링이면 5분·7분 안내 1회씩 + 알림음 2회(5분·7분)가 1회씩만 처리된다."""
     sid = "arr-esc-0003b"
     created = _create(client, session_id=sid)
     order_id, token = created["order_id"], created["order_token"]
@@ -220,9 +253,12 @@ def test_7min_jump_from_zero_sends_5m_notice_and_rings_twice_once(client, tmp_st
     assert order["manual_arrival_ping_count"] == 2
     texts = _assistant_texts(_session_messages(client, sid))
     assert texts.count(MSG_5M) == 1
+    assert texts.count(MSG_7M) == 1
+    assert texts.index(MSG_5M) < texts.index(MSG_7M)
     assert MSG_10M not in texts
     _poll(client, order_id, token)
     assert tmp_store.get_order(order_id)["manual_arrival_ping_count"] == 2
+    assert _assistant_texts(_session_messages(client, sid)).count(MSG_7M) == 1
 
 
 # ---------------------------------------------------------------------------
@@ -293,6 +329,72 @@ def test_delivering_manual_cancel_is_still_blocked(client, tmp_store, stub_dk):
     )
     assert resp.status_code == 409
     assert resp.json()["code"] == "invalid_transition"
+
+
+def test_10min_auto_cancel_chat_message_has_connect_staff_button(client, tmp_store, stub_dk):
+    """10분 무응답 자동 취소 안내 말풍선에는 [약국직원연결] 버튼만 붙는다 (action_buttons: connect_staff)."""
+    import server as server_mod
+
+    sid = "arr-esc-0004c"
+    created = _create(client, session_id=sid)
+    order_id, token = created["order_id"], created["order_token"]
+    _to_delivering(client, order_id)
+    _arrive(client, tmp_store, order_id)
+    _backdate_driver_arrived(tmp_store, order_id, 601)
+
+    order = _poll(client, order_id, token)
+    assert order["status"] == "cancelled"
+    assert order["arrival_auto_cancelled"] is True
+
+    msgs = _session_messages(client, sid)
+    ten = [m for m in msgs if m.get("role") == "assistant" and m.get("text") == MSG_10M]
+    assert len(ten) == 1
+    buttons = ten[0].get("action_buttons") or []
+    assert buttons == [{"id": "connect_staff", "label": "약국직원연결"}]
+    assert buttons[0]["id"] == "connect_staff"
+    assert buttons[0]["label"] == "약국직원연결"
+    # 5분·7분 안내 말풍선에는 버튼이 붙지 않는다
+    for m in msgs:
+        if m.get("role") == "assistant" and m.get("text") in (MSG_5M, MSG_7M):
+            assert (m.get("action_buttons") or []) == []
+
+    # [약국직원연결] 버튼 클릭(action:"connect_staff") → 직원 연결(needs_staff · unread +1)이 그대로 동작한다
+    server_mod.chat_session_store.set_staff_takeover(sid, False)
+    resp = client.post(
+        "/api/chat",
+        json={"session_id": sid, "messages": [{"role": "user", "content": "약국직원연결"}], "action": "connect_staff"},
+    )
+    assert resp.status_code == 200, resp.text
+    sess = server_mod.chat_session_store.get_session(sid)
+    assert sess["needs_staff"] is True
+    assert sess["unread_by_staff"] >= 1
+
+
+def test_session_messages_reports_arrival_auto_cancelled_flag(client, tmp_store, stub_dk):
+    """GET /api/chat/session/{sid}/messages — 자동 취소만 arrival_auto_cancelled=True (진행 중·수동 취소는 False)."""
+    sid_active = "arr-esc-0004d"
+    created = _create(client, session_id=sid_active)
+    _to_delivering(client, created["order_id"])
+    _arrive(client, tmp_store, created["order_id"])
+    assert _session_payload(client, sid_active)["arrival_auto_cancelled"] is False
+
+    _backdate_driver_arrived(tmp_store, created["order_id"], 601)
+    _poll(client, created["order_id"], created["order_token"])
+    data = _session_payload(client, sid_active)
+    assert data["latest_order_status"] == "cancelled"
+    assert data["arrival_auto_cancelled"] is True
+
+    # 일반 수동 취소(재고소진)는 arrival_auto_cancelled=False — 기존처럼 재주문 가능
+    sid_manual = "arr-esc-0004e"
+    created2 = _create(client, session_id=sid_manual)
+    _admin_login(client)
+    resp = client.post(
+        f"/api/admin/orders/{created2['order_id']}/status", json={"status": "cancelled", "reason": "재고소진"}
+    )
+    assert resp.status_code == 200, resp.text
+    manual = _session_payload(client, sid_manual)
+    assert manual["latest_order_status"] == "cancelled"
+    assert manual["arrival_auto_cancelled"] is False
 
 
 # ---------------------------------------------------------------------------
@@ -496,14 +598,104 @@ def test_chat_page_has_arrival_escalation_alert(client):
     html = client.get("/chat").text
     assert MSG_5M in html
     assert MSG_10M in html
+    assert "도착 후 7분이 지났습니다" in html
+    assert "function isArrival7mNoticeMessage(msg)" in html
+    assert "function fireArrival7mAlertFromChatMessage()" in html
     assert "function playArrivalAlert()" in html
     assert "arrival_notice_5m_sent" in html
     assert "arrival_ping_7m_sent" in html
     assert "arrival_notice_10m_sent" in html
     assert "arrival_unanswered_10m" in html
-    # 7분 단계는 알림음만 — 채팅 메시지 없음 안내
-    assert "7분 단계는 알림음만 — 채팅 메시지는 보내지 않는다" in html
+    # 7분 단계도 알림음+안내+푸시 — 주문 폴링과 같은 키로 중복 울림 방지
+    assert 'fireArrivalAutoAlert(orderId, "7m");' in html
     assert "syncArrivalAckAfterCustomerMessage" in html
+
+
+def test_chat_page_detects_7m_arrival_notice_message(client):
+    html = client.get("/chat").text
+    start = html.index("function isArrival7mNoticeMessage(msg) {")
+    end = html.index("}", start)
+    helper = html[start:end]
+    assert 'msg.role === "assistant"' in helper
+    assert 'indexOf("도착 후 7분이 지났습니다") >= 0' in helper
+    # 서버가 저장하는 7분 안내 문구가 감지 부분문자열을 포함한다
+    assert "도착 후 7분이 지났습니다" in orders_mod.ARRIVAL_7M_CHAT_MESSAGE
+    assert orders_mod.ARRIVAL_7M_CHAT_MESSAGE == MSG_7M
+    # 7분 채팅 안내 수신 시 3초 긴급 알람 + 7분 팝업 (주문 폴링과 같은 키로 중복 방지)
+    fn_start = html.index("function fireArrival7mAlertFromChatMessage() {")
+    fn_end = html.index("// 👋 기사 도착 후 손님이 채팅 메시지를 보내면", fn_start)
+    fn = html[fn_start:fn_end]
+    assert "if (mirror.active) return;" in fn
+    assert "customer_arrival_ack_at" in fn
+    assert 'status === "completed" || status === "cancelled"' in fn
+    assert 'fireArrivalAutoAlert(orderId, "7m");' in fn
+
+
+def test_chat_page_locks_menu_and_schedule_when_arrival_auto_cancelled(client):
+    """🚨 10분 무응답 자동 취소 — 전체메뉴보기·예약주문·주문서를 잠그고 '여기를 눌러 주문하세요 ↓' 배지를 숨긴다."""
+    html = client.get("/chat").text
+    assert "let arrivalAutoCancelLocked = false;" in html
+    assert "function isArrivalAutoCancelLocked()" in html
+    assert "function applyArrivalAutoCancelState(flag, orderId)" in html
+    assert "function isArrival10mNoticeMessage(msg)" in html
+    assert "ARRIVAL_AUTO_CANCEL_LOCK_TIP" in html
+
+    # 📋 전체메뉴보기 — 자동 취소 잠금이면 차단 + '여기를 눌러 주문하세요 ↓' 배지 숨김
+    menu_blocked = html[html.index("function isMenuBlockedByOrder()"):html.index("function syncMenuOrderButton()")]
+    assert "if (isArrivalAutoCancelLocked()) return true;" in menu_blocked
+    menu_sync = html[html.index("function syncMenuOrderButton()"):html.index("// 📅 [예약주문]")]
+    assert 'const badge = $("menuHintBadge");' in menu_sync
+    assert 'if (badge) badge.classList.add("hidden");' in menu_sync
+
+    # 📅 예약주문 · 👋 다음에 주문할게요 — 자동 취소 잠금이면 disabled + 회색 locked + aria-disabled
+    quick = html[html.index("function syncQuickOrderButtons()"):html.index("// 🚚 주문 진행 중 — 전체메뉴보기 버튼을 회색으로")]
+    assert "const autoCancelLocked = isArrivalAutoCancelLocked();" in quick
+    lock_block = quick[quick.index("if (autoCancelLocked) {"):quick.index("// 🕗 배달 가능 시간")]
+    assert "btn.disabled = true;" in lock_block
+    assert 'btn.classList.add("locked");' in lock_block
+    assert 'btn.setAttribute("aria-disabled", "true");' in lock_block
+
+    # 클릭 가드 — 예약주문 · 나가기 · 주문서 · 주문 접수
+    sched = html[html.index("function openScheduleModal()"):html.index("function closeScheduleModal()")]
+    assert "if (isArrivalAutoCancelLocked()) { toast(ARRIVAL_AUTO_CANCEL_LOCK_TIP); return; }" in sched
+    leave = html[html.index("async function leaveChat()"):html.index("function handlePolledMessage(msg)")]
+    assert "if (isArrivalAutoCancelLocked()) { toast(ARRIVAL_AUTO_CANCEL_LOCK_TIP); return; }" in leave
+    drawer = html[html.index("function openDrawer()"):html.index("function closeDrawer()")]
+    assert "if (isArrivalAutoCancelLocked()) { toast(ARRIVAL_AUTO_CANCEL_LOCK_TIP); return; }" in drawer
+    submit = html[html.index("async function submitOrder()"):html.index("// ➕ 약 추가 모드 접수")]
+    assert "if (isArrivalAutoCancelLocked()) { showFormError(ARRIVAL_AUTO_CANCEL_LOCK_TIP); return; }" in submit
+
+    # 세션 폴링·복원 응답의 arrival_auto_cancelled 로도 잠금 · 새 세션 초기화 시 해제
+    poll = html[html.index("async function pollSessionMessages()"):html.index("async function restoreChatSession(")]
+    assert "applyArrivalAutoCancelState(data.arrival_auto_cancelled === true, data.latest_order_id);" in poll
+    restore = html[html.index("async function restoreChatSession("):html.index("// 🧾 주문접수 안내 말풍선")]
+    assert "applyArrivalAutoCancelState(data.arrival_auto_cancelled === true, data.latest_order_id);" in restore
+    reset = html[html.index("function resetToFreshSession(opts) {"):html.index("// 서버가 알려 준 세션 정보")]
+    assert "arrivalAutoCancelLocked = false;" in reset
+
+    # 페이지를 다시 열어도 자동 취소된 세션은 새 세션으로 지우지 않는다 (일반 수동 취소는 그대로 초기화)
+    finished = html[html.index("function isFinishedChatSession(data, msgs) {"):html.index("function updateStaffTakeover(flag)")]
+    assert "if (data && data.arrival_auto_cancelled === true) return false;" in finished
+    assert finished.index("if (data && data.arrival_auto_cancelled === true) return false;") < finished.index(
+        'if (latestStatus === "completed" || latestStatus === "cancelled") return true;'
+    )
+    set_reset = html[html.index("function setResetSessionOnLoad() {"):html.index("function takeResetSessionFlag() {")]
+    assert "if (isArrivalAutoCancelLocked()) return;" in set_reset
+
+    # 10분 자동 취소 안내 말풍선을 받으면 즉시 잠금 · [약국직원연결] 버튼은 그대로 누를 수 있다
+    fn = html[html.index("function handlePolledMessage(msg) {"):html.index("async function pollSessionMessages()")]
+    assert "const isArrival10mNotice = isArrival10mNoticeMessage(msg);" in fn
+    ten_block = fn[fn.index("} else if (isArrival10mNotice) {"):fn.index("} else if (!isArrivalNotice) {")]
+    assert "scrollToBottom(true);" in ten_block
+    assert "applyArrivalAutoCancelState(true);" in ten_block
+    assert 'if (actionId === ACTION_BUTTON_CONNECT_STAFF_ACTION) {' in html
+    assert "sendMessage(ACTION_BUTTON_CONNECT_STAFF_TEXT, { action: ACTION_BUTTON_CONNECT_STAFF_ACTION });" in html
+    # 자동 취소된 주문 추적에서도 잠금 상태 유지 (handleTrackerFinished · pollOrder)
+    handle = html[html.index("function handleTrackerFinished(order) {"):html.index("let trackerCheckedAt")]
+    assert "if (status === \"cancelled\" && order && order.arrival_auto_cancelled === true) {" in handle
+    assert "arrivalAutoCancelLocked = true;" in handle
+    poll_order = html[html.index("async function pollOrder() {"):html.index("// ---- 🛵 배달 기사 실시간 위치")]
+    assert "if (data.order && data.order.arrival_auto_cancelled === true) applyArrivalAutoCancelState(true, data.order.order_id);" in poll_order
 
 
 def test_admin_page_has_10min_unanswered_badge_and_cancel_button(client):

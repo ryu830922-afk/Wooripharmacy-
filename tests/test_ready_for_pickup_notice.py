@@ -261,7 +261,7 @@ def test_chat_html_polling_and_restore_display_saved_ready_notice(client):
     poll_start = html.index("function handlePolledMessage(msg) {")
     poll_end = html.index("async function pollSessionMessages() {", poll_start)
     poll_fn = html[poll_start:poll_end]
-    assert 'if (msg.role === "assistant" && (!sending || isArrivalNotice || isArrival5mNotice)) {' in poll_fn
+    assert 'if (msg.role === "assistant" && (!sending || isArrivalNotice || isArrival5mNotice || isArrival7mNotice || isArrival10mNotice)) {' in poll_fn
     assert 'addMessage("assistant", msg.text, msg.products || []' in poll_fn
     assert "포장이 완료되었습니다" not in poll_fn  # 별도 필터로 숨기거나 다른 문구로 바꾸지 않는다
 

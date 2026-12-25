@@ -1302,6 +1302,44 @@
     display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-weight: 700;
   }
   .banner.pre-order-closed.hidden { display: none; }
+  /* 🚫 '개인사정으로 인한 주문취소' 자동 주문 차단 — 안내 배너 + 모든 버튼·입력 비활성화 */
+  .banner.customer-blocked-notice {
+    background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; font-weight: 800; text-align: center;
+  }
+  .banner.customer-blocked-notice.hidden { display: none; }
+  body.customer-blocked button,
+  body.customer-blocked input,
+  body.customer-blocked textarea,
+  body.customer-blocked select {
+    pointer-events: none !important; opacity: .5 !important; filter: grayscale(.6);
+  }
+  body.customer-blocked .menu-bar,
+  body.customer-blocked #autoCancelActions { opacity: .55; }
+  /* 🚨 10분 무응답 자동 취소 — [재주문] · [다음에 주문할게요] */
+  .auto-cancel-actions {
+    flex: 0 0 auto; padding: 8px 12px 0; background: #f8fafc;
+    display: flex; gap: 8px;
+  }
+  .auto-cancel-actions.hidden { display: none; }
+  .auto-cancel-btn {
+    flex: 1 1 0; min-width: 0; min-height: 46px; border-radius: 12px; padding: 0 8px;
+    display: flex; align-items: center; justify-content: center; gap: 4px;
+    font-size: clamp(12.5px, 3.6vw, 14.5px); font-weight: 800; letter-spacing: -.3px; white-space: nowrap;
+    cursor: pointer;
+  }
+  .auto-cancel-btn.reorder {
+    border: none; background: linear-gradient(135deg, #f59e0b, #d97706); color: #fff;
+    box-shadow: 0 3px 10px rgba(217,119,6,.3);
+  }
+  .auto-cancel-btn.decline { border: 1.5px solid #cbd5e1; background: #fff; color: #475569; }
+  .auto-cancel-btn:disabled { opacity: .55; cursor: default; }
+  .auto-cancel-btn:active { transform: scale(.985); }
+  /* 🔄 재주문 배달료 안내 (장바구니) */
+  .reorder-fee-notice {
+    margin-bottom: 10px; padding: 9px 11px; border-radius: 10px; font-size: 12.5px; font-weight: 800;
+    background: #fef3c7; color: #92400e; border: 1px solid #f59e0b; line-height: 1.4;
+  }
+  .reorder-fee-notice.hidden { display: none; }
   .pre-order-reconnect-btn {
     border: 1px solid #0f766e; border-radius: 8px; background: #0f766e; color: #fff;
     font-weight: 800; font-size: 12.5px; padding: 5px 10px; cursor: pointer;
@@ -1372,6 +1410,9 @@
     <button id="preOrderReconnectBtn" class="pre-order-reconnect-btn" type="button">약국직원연결</button>
   </div>
 
+  <!-- 🚫 '개인사정으로 인한 주문취소' 자동 주문 차단 손님 — 다시 열어도 모든 버튼 비활성화 -->
+  <div id="customerBlockedNotice" class="banner customer-blocked-notice hidden" role="alert">개인사정으로 인한 주문취소시 더이상 우리약국에서 주문할수 없습니다</div>
+
   <!-- 진행 중인 주문이 있을 때만 보이는 얇은 고정 상태 바 — 누르면 채팅창 안 인라인 카드로 스크롤 -->
   <div id="orderStatusBar" class="order-status-bar hidden" role="status" aria-live="polite">
     <span class="osb-text"><b id="osbOrderId">-</b> · <span id="osbStatus">주문 상태 확인 중…</span></span>
@@ -1384,6 +1425,12 @@
     <span class="avatar" aria-hidden="true">약</span>
     <span>답변을 준비하고 있어요</span>
     <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+  </div>
+
+  <!-- 🚨 10분 무응답 자동 취소 — [재주문] · [다음에 주문할게요] 버튼 (자동 취소된 주문에서만 보임) -->
+  <div id="autoCancelActions" class="auto-cancel-actions hidden" role="group" aria-label="10분 무응답 자동 취소 — 재주문 또는 다음에 주문할게요">
+    <button id="reorderBtn" class="auto-cancel-btn reorder" type="button">🔄 재주문</button>
+    <button id="autoCancelDeclineBtn" class="auto-cancel-btn decline" type="button">👋 다음에 주문할게요</button>
   </div>
 
   <div class="menu-bar">
@@ -1427,6 +1474,7 @@
     <button id="drawerClose" class="icon-btn" type="button" aria-label="닫기">✕</button>
   </div>
   <div class="drawer-body">
+    <div id="reorderFeeNotice" class="reorder-fee-notice hidden" role="status" aria-live="polite"></div>
     <div id="drawerScheduleBadge" class="schedule-badge hidden" role="status" aria-live="polite" style="margin-bottom:10px">
       <span id="drawerScheduleBadgeText" class="schedule-badge-text">📅 예약주문</span>
       <span class="schedule-badge-actions">
@@ -3034,6 +3082,18 @@
     return !!(msg && msg.role === "assistant" && String(msg.text || "").indexOf("도착 후 5분이 지났습니다") >= 0);
   }
 
+  // 🔔 '배달기사 도착 후 7분이 지났습니다.' 7분 무응답 안내 말풍선인지 — 5분과 같은 방식으로 폴링 경쟁에서도
+  //    3초 긴급 도착 알람 + 7분 팝업을 반드시 울린다 (fireArrivalAutoAlert 내부 notifiedKeys 로 주문 폴링과 중복 방지)
+  function isArrival7mNoticeMessage(msg) {
+    return !!(msg && msg.role === "assistant" && String(msg.text || "").indexOf("도착 후 7분이 지났습니다") >= 0);
+  }
+
+  // 🚨 '10분째 무응답으로 인해 배달 주문 취소하겠습니다.' 10분 무응답 자동 취소 안내 말풍선인지 — 폴링으로 들어오면
+  //    곧바로 전체메뉴보기·예약주문을 잠그고 [약국직원연결] 버튼을 보여 준다
+  function isArrival10mNoticeMessage(msg) {
+    return !!(msg && msg.role === "assistant" && String(msg.text || "").indexOf("10분째 무응답으로 인해 배달 주문 취소하겠습니다") >= 0);
+  }
+
   // ---- 손님 세션 ID · 3초 폴링 (약국 직원 답장 · AI 일시정지 상태) ----
   function isSessionIdFormat(value) {
     return /^[A-Za-z0-9_-]{8,64}$/.test(String(value || ""));
@@ -3093,6 +3153,8 @@
   // 🧹 배달 완료·주문 취소(10분 무응답 자동 취소 포함) 순간 — 다음 /chat 접속 때 새 세션(이전 기록·장바구니 없이)으로 시작하도록 플래그를 남긴다.
   function setResetSessionOnLoad() {
     if (mirror.active) return;   // 👁 미러 모드에서는 손님 브라우저의 리셋 플래그(localStorage)를 건드리지 않는다
+    // 🚨 10분 무응답 자동 취소 — 새 세션으로 지우지 않고 [약국직원연결]·전체메뉴보기/예약주문 잠금 상태를 유지한다
+    if (isArrivalAutoCancelLocked()) return;
     // 📦 맡겨주세요(leave_at_door) 배달 완료 — 손님이 '✅ 확인했습니다'를 누르기 전에는 자동 초기화하지 않는다
     const o = tracker.order || null;
     if (o && String(o.status || "") === "completed" && isLeaveAtDoorOrder(o)
@@ -3132,6 +3194,14 @@
     tracker.lastArrivalNotice10m = null;
     tracker.notifiedKeys = new Set();
     tracker.finishedNotified = new Set();
+    arrivalAutoCancelLocked = false;   // 🚨 새 세션 = 10분 무응답 자동 취소 잠금 해제
+    reorderAccepted = false;
+    reorderInfo = null;
+    autoCancelOrderId = "";
+    customerBlocked = false;
+    document.body.classList.remove("customer-blocked");
+    try { const blockedBanner = $("customerBlockedNotice"); if (blockedBanner) blockedBanner.classList.add("hidden"); } catch (e) { /* ignore */ }
+    renderReorderFeeNotice();
     try {
       localStorage.removeItem(ORDER_KEY);
       localStorage.removeItem(SCHEDULE_KEY);
@@ -3186,7 +3256,10 @@
     // ✅ 사장님이 [닫기]로 닫은 주문 전 문의(pre_order_closed)나 주문으로 옮겨간 세션은 새 세션으로 지우지 않고
     //    “문의가 종료되었습니다.” 안내와 잠긴 입력창을 그대로 보여 준다(기록도 유지).
     if (data && data.pre_order_closed === true) return false;
-    // 🧹 완료(completed)뿐 아니라 취소(cancelled · 10분 무응답 자동 취소 포함)된 주문으로 끝난 세션도 새 세션으로 시작한다.
+    // 🚨 10분 무응답 자동 취소 — 새 세션으로 지우지 않고 10분 자동 취소 안내([약국직원연결] 버튼)와
+    //    전체메뉴보기·예약주문 잠금 상태를 그대로 복원한다 (일반 수동 취소는 아래에서 새 세션으로 초기화한다).
+    if (data && data.arrival_auto_cancelled === true) return false;
+    // 🧹 완료(completed)뿐 아니라 취소(cancelled · 일반 수동 취소)된 주문으로 끝난 세션도 새 세션으로 시작한다.
     const latestStatus = String((data && data.latest_order_status) || "");
     if (latestStatus === "completed" || latestStatus === "cancelled") return true;
     if (data && data.latest_order_id) return false; // 진행 중(pending·preparing·delivering·ready_for_pickup) 주문이 있으면 그대로 복원한다
@@ -3222,7 +3295,7 @@
       if (input) { input.disabled = true; input.value = ""; input.placeholder = "문의가 종료되었습니다."; }
       if (send) send.disabled = true;
       try { $("typing").classList.add("hidden"); } catch (e) { /* ignore */ }
-    } else if (!MIRROR_MODE && !mirror.active && !sending) {
+    } else if (!MIRROR_MODE && !mirror.active && !sending && !customerBlocked) {
       if (input) { input.disabled = false; input.placeholder = "필요한 약 및 증상 입력해주세요"; }
       if (send) send.disabled = false;
     }
@@ -3264,6 +3337,155 @@
 
   // 🚚 주문 진행 중(접수 대기·준비 중·배달 출발·포장 완료, 또는 주문 접수 직후 트래커 열린 상태) 판정
   const ORDER_IN_PROGRESS_TIP = "주문 진행 중에는 이용할 수 없어요";
+  // 🚨 10분 무응답 자동 취소 상태 — 전체메뉴보기·예약주문·주문서를 잠그고 [재주문]·[다음에 주문할게요]·[약국직원연결]만 누를 수 있게 한다.
+  //    · [재주문] 수락(reorderAccepted) → 이전 배달료 2배 안내 후 전체메뉴보기·예약주문 다시 열림
+  //    · [다음에 주문할게요] → '개인사정으로 인한 주문취소' 자동 주문 차단(customerBlocked) — 모든 버튼 비활성화
+  //    주문 스냅샷의 arrival_auto_cancelled · 세션 폴링 응답 · 10분 자동 취소 채팅 안내로 켜진다 (일반 수동 취소는 잠그지 않는다).
+  let arrivalAutoCancelLocked = false;
+  let reorderAccepted = false;
+  let reorderInfo = null;
+  let autoCancelOrderId = "";
+  let customerBlocked = false;
+  const ARRIVAL_AUTO_CANCEL_LOCK_TIP = "10분 무응답으로 주문이 자동 취소되었어요 — [약국직원연결]로 문의해 주세요";
+  const CUSTOMER_BLOCKED_NOTICE_TEXT = "개인사정으로 인한 주문취소시 더이상 우리약국에서 주문할수 없습니다";
+  function isArrivalAutoCancelLocked() {
+    if (customerBlocked) return true;
+    if (reorderAccepted) return false;
+    if (arrivalAutoCancelLocked) return true;
+    const order = tracker.order;
+    return !!(order && order.arrival_auto_cancelled === true);
+  }
+  function applyArrivalAutoCancelState(flag, orderId) {
+    if (orderId) autoCancelOrderId = String(orderId);
+    if (!flag) return;
+    if (arrivalAutoCancelLocked) { syncAutoCancelActions(); return; }
+    arrivalAutoCancelLocked = true;
+    syncQuickOrderButtons();
+    syncAutoCancelActions();
+  }
+  // 🔄 [재주문] 수락 상태 — 이전 배달료 2배 안내 + 전체메뉴보기·예약주문 다시 열기
+  function applyReorderAcceptedState(reorder) {
+    const info = reorder && typeof reorder === "object" ? reorder : {};
+    reorderAccepted = true;
+    reorderInfo = {
+      active: true,
+      from_order_id: String(info.from_order_id || autoCancelOrderId || ""),
+      previous_delivery_fee_vnd: Number(info.previous_delivery_fee_vnd || 0) || 0,
+      fee_multiplier: Number(info.fee_multiplier || 2) || 2,
+      reorder_delivery_fee_vnd: Number(info.reorder_delivery_fee_vnd || 0) || 0
+    };
+    if (reorderInfo.from_order_id) autoCancelOrderId = reorderInfo.from_order_id;
+    renderReorderFeeNotice();
+    syncQuickOrderButtons();
+    syncAutoCancelActions();
+  }
+  function resetReorderFeeState() {
+    reorderAccepted = false;
+    reorderInfo = null;
+    renderReorderFeeNotice();
+  }
+  function renderReorderFeeNotice() {
+    const box = $("reorderFeeNotice");
+    if (!box) return;
+    if (!reorderInfo || !reorderInfo.active) { box.classList.add("hidden"); box.textContent = ""; return; }
+    const base = reorderInfo.previous_delivery_fee_vnd;
+    const fee = reorderInfo.reorder_delivery_fee_vnd;
+    box.textContent = base > 0
+      ? ("🔄 재주문 배달료: " + fmtVnd(fee) + " (이전 배달료 " + fmtVnd(base) + "의 " + reorderInfo.fee_multiplier + "배)")
+      : "🔄 재주문이 진행 중이에요 — 전체메뉴보기에서 다시 주문해 주세요.";
+    box.classList.remove("hidden");
+  }
+  // 🚨 10분 무응답 자동 취소 — [재주문] · [다음에 주문할게요] 버튼 표시/숨김
+  function syncAutoCancelActions() {
+    const box = $("autoCancelActions");
+    if (!box) return;
+    const show = !customerBlocked && !reorderAccepted && isArrivalAutoCancelLocked();
+    box.classList.toggle("hidden", !show);
+    ["reorderBtn", "autoCancelDeclineBtn"].forEach((id) => {
+      const btn = $(id);
+      if (!btn) return;
+      btn.disabled = !show;
+      btn.setAttribute("aria-disabled", show ? "false" : "true");
+    });
+  }
+  // 🚫 '개인사정으로 인한 주문취소' 자동 주문 차단 — 모든 버튼·입력 비활성화 + 안내 배너
+  function applyCustomerBlockedState(flag) {
+    if (!flag) return;
+    if (customerBlocked) return;
+    customerBlocked = true;
+    const banner = $("customerBlockedNotice");
+    if (banner) { banner.textContent = CUSTOMER_BLOCKED_NOTICE_TEXT; banner.classList.remove("hidden"); }
+    document.body.classList.add("customer-blocked");
+    document.querySelectorAll("button, input, textarea, select").forEach((node) => {
+      try { node.disabled = true; } catch (e) { /* ignore */ }
+      node.setAttribute("aria-disabled", "true");
+    });
+    const badge = $("menuHintBadge");
+    if (badge) badge.classList.add("hidden");
+    syncQuickOrderButtons();
+    syncAutoCancelActions();
+  }
+  // 🔄 [재주문] — 10분 무응답 자동 취소된 주문의 이전 배달료 2배 안내 + 전체메뉴보기·예약주문 열기
+  async function handleAutoCancelReorder() {
+    if (mirror.active || customerBlocked) return;
+    const orderId = String(autoCancelOrderId || (tracker.order && tracker.order.order_id) || "");
+    if (!orderId || !sessionId) return;
+    const btn = $("reorderBtn");
+    if (btn) { btn.disabled = true; btn.textContent = "안내 중…"; }
+    try {
+      const resp = await fetch("/api/orders/" + encodeURIComponent(orderId) + "/auto-cancel-reorder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: sessionId })
+      });
+      const data = await resp.json().catch(() => null);
+      if (resp.ok && data && data.ok) {
+        if (data.chat_message) handlePolledMessage(data.chat_message);
+        applyReorderAcceptedState(data.reorder || {});
+        if (data.message) toast(data.message);
+      } else if (data && data.customer_blocked) {
+        applyCustomerBlockedState(true);
+      } else {
+        toast((data && (data.message || data.error)) || "재주문 안내를 불러오지 못했어요. 잠시 후 다시 시도해 주세요.");
+      }
+    } catch (e) {
+      toast("재주문 안내를 불러오지 못했어요. 잠시 후 다시 시도해 주세요.");
+    } finally {
+      if (btn) btn.textContent = "🔄 재주문";
+      syncQuickOrderButtons();
+      syncAutoCancelActions();
+    }
+  }
+  // 👋 [다음에 주문할게요] — '개인사정으로 인한 주문취소' 안내 후 자동 주문 차단
+  async function handleAutoCancelDecline() {
+    if (mirror.active || customerBlocked) return;
+    const orderId = String(autoCancelOrderId || (tracker.order && tracker.order.order_id) || "");
+    if (!orderId || !sessionId) return;
+    const btn = $("autoCancelDeclineBtn");
+    if (btn) { btn.disabled = true; btn.textContent = "처리 중…"; }
+    try {
+      const resp = await fetch("/api/orders/" + encodeURIComponent(orderId) + "/auto-cancel-decline", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: sessionId })
+      });
+      const data = await resp.json().catch(() => null);
+      if (resp.ok && data && data.ok) {
+        if (data.chat_message) handlePolledMessage(data.chat_message);
+        applyCustomerBlockedState(true);
+        if (data.message) toast(data.message);
+      } else {
+        toast((data && (data.message || data.error)) || "처리하지 못했어요. 잠시 후 다시 시도해 주세요.");
+        if (btn) { btn.disabled = false; btn.textContent = "👋 다음에 주문할게요"; }
+      }
+    } catch (e) {
+      toast("처리하지 못했어요. 잠시 후 다시 시도해 주세요.");
+      if (btn) { btn.disabled = false; btn.textContent = "👋 다음에 주문할게요"; }
+    } finally {
+      syncQuickOrderButtons();
+      syncAutoCancelActions();
+    }
+  }
   function isOrderInProgress() {
     if (!tracker.orderId || !tracker.token) return false;
     const order = tracker.order;
@@ -3303,6 +3525,15 @@
     const closed = isClosedByDeliveryHours();
     const closedTip = closedDeliveryHoursToast();
     box.querySelectorAll(".chip").forEach((chip) => {
+      // 🚫 '개인사정으로 인한 주문취소' 자동 주문 차단 — 병원 안내·응급상황 포함 모든 빠른질문 칩 비활성화
+      if (customerBlocked) {
+        chip.disabled = true;
+        chip.classList.add("chip-closed-disabled");
+        chip.classList.remove("hospital-guide-chip", "emergency-guide-chip");
+        chip.setAttribute("aria-disabled", "true");
+        chip.title = CUSTOMER_BLOCKED_NOTICE_TEXT;
+        return;
+      }
       if (isHospitalGuideChip(chip.textContent)) {
         // 🏥 병원 안내는 영업시간 외·일요일·임시 휴무일에도 항상 활성 (disabled=false · 클릭 가능 · 밝은 색)
         chip.disabled = false;
@@ -3331,6 +3562,7 @@
   function syncQuickOrderButtons() {
     const busy = isOrderInProgress();
     const closed = isClosedByDeliveryHours();
+    const autoCancelLocked = isArrivalAutoCancelLocked();
     ["scheduleOrderBtn", "leaveChatBtn"].forEach((id) => {
       const btn = $(id);
       if (!btn) return;
@@ -3339,6 +3571,13 @@
       btn.title = busy ? ORDER_IN_PROGRESS_TIP : "";
       btn.classList.toggle("locked", busy);
       btn.setAttribute("aria-disabled", busy ? "true" : "false");
+      // 🚨 10분 무응답 자동 취소 — 예약주문·다음에 주문할게요 비활성화(회색) · [약국직원연결]만 누를 수 있다
+      if (autoCancelLocked) {
+        btn.disabled = true;
+        btn.classList.add("locked");
+        btn.setAttribute("aria-disabled", "true");
+        if (!busy) btn.title = ARRIVAL_AUTO_CANCEL_LOCK_TIP;
+      }
       // 🕗 배달 가능 시간(월~토 08:00~21:40) 외·일요일 — 주문 진행 중이 아니어도 2버튼 모두 비활성화(회색)
       if (closed) {
         btn.disabled = true;
@@ -3351,6 +3590,8 @@
     syncMenuOrderButton();
     // 🏥🕗 빠른질문 칩 — 영업시간 외에는 '병원 안내'·'응급상황'만 활성, 나머지 빠른질문 칩은 비활성화
     syncQuickReplyChips();
+    // 🚨 10분 무응답 자동 취소 — [재주문] · [다음에 주문할게요] 버튼 표시/숨김
+    syncAutoCancelActions();
   }
 
   // 🚚 주문 진행 중 — 전체메뉴보기 버튼을 회색으로 비활성화하고 말풍선 배지도 숨긴다.
@@ -3360,6 +3601,8 @@
   const MENU_BLOCKED_MESSAGE = "주문 진행 중에는 전체메뉴보기를 이용할 수 없어요";
   function isMenuBlockedByOrder() {
     if (mirror.active) return false;
+    // 🚨 10분 무응답 자동 취소 — 전체메뉴보기(true) 잠금 ([약국직원연결]만 누를 수 있다)
+    if (isArrivalAutoCancelLocked()) return true;
     if (!tracker.orderId || !tracker.order) return false;
     const status = String(tracker.order.status || "");
     return status === "pending" || status === "preparing" || status === "delivering" || status === "ready_for_pickup";
@@ -3372,6 +3615,7 @@
     btn.disabled = blocked;
     btn.classList.toggle("menu-blocked", blocked);
     btn.title = blocked ? MENU_BLOCKED_MESSAGE : "";
+    if (blocked && isArrivalAutoCancelLocked()) btn.title = ARRIVAL_AUTO_CANCEL_LOCK_TIP;
     btn.setAttribute("aria-disabled", blocked ? "true" : "false");
     // 🕗 배달 가능 시간(월~토 08:00~21:40) 외·일요일 — 전체메뉴보기 비활성화(회색) + 노란 배지 숨김
     if (closed) {
@@ -3394,6 +3638,7 @@
   function openScheduleModal() {
     if (mirror.active) return;
     if (isOrderInProgress()) return;
+    if (isArrivalAutoCancelLocked()) { toast(ARRIVAL_AUTO_CANCEL_LOCK_TIP); return; }
     if (isClosedByDeliveryHours()) { toast(closedDeliveryHoursToast()); return; }
     const modal = $("scheduleOrderModal");
     if (!modal) return;
@@ -3546,6 +3791,7 @@
     if (mirror.active) return;
     if (leavingChat) return;
     if (isOrderInProgress()) return;
+    if (isArrivalAutoCancelLocked()) { toast(ARRIVAL_AUTO_CANCEL_LOCK_TIP); return; }
     if (isClosedByDeliveryHours()) { toast(closedDeliveryHoursToast()); return; }
     if (scheduledFor) clearSchedule(true);
     leavingChat = true;
@@ -3595,9 +3841,13 @@
     const isArrivalNotice = isArrivalNoticeMessage(msg);
     // 🔔 5분 무응답 안내도 전송 중(sending)이어도 절대 건너뛰지 않는다 — 3초 긴급 도착 알람 + 5분 팝업을 직접 울린다
     const isArrival5mNotice = isArrival5mNoticeMessage(msg);
+    // 🔔 7분 무응답 안내도 전송 중(sending)이어도 절대 건너뛰지 않는다 — 3초 긴급 도착 알람 + 7분 팝업을 직접 울린다
+    const isArrival7mNotice = isArrival7mNoticeMessage(msg);
+    // 🚨 10분 무응답 자동 취소 안내도 전송 중(sending)이어도 절대 건너뛰지 않는다 — [약국직원연결] 버튼·버튼 잠금을 즉시 보여 준다
+    const isArrival10mNotice = isArrival10mNoticeMessage(msg);
     // AI 답변은 /api/chat 응답에서 그리므로, 전송 중이 아닐 때 폴링으로 먼저 보이면(응답 유실) 그려 준다.
     // (전송 중이라 건너뛴 AI 답변은 lastMessageId 를 올리지 않아 유실되지 않는다 — 응답에서 그리거나 다음 폴링에 그린다)
-    if (msg.role === "assistant" && (!sending || isArrivalNotice || isArrival5mNotice)) {
+    if (msg.role === "assistant" && (!sending || isArrivalNotice || isArrival5mNotice || isArrival7mNotice || isArrival10mNotice)) {
       rememberServerMessage(msg);
       addMessage("assistant", msg.text, msg.products || [], null, !!msg.show_delivery_fee_button, !!msg.show_severe_symptom_button, msg.action_buttons || []);
       if (msg.show_child_info_button) attachChildInfoButton();
@@ -3609,6 +3859,14 @@
         // 🔔 도착 후 5분 무응답 — 주문 폴링을 기다리지 않고 지금 바로 3초 긴급 도착 알람 + 5분 팝업 (일반 띵은 중복으로 울리지 않는다)
         scrollToBottom(true);
         fireArrival5mAlertFromChatMessage();
+      } else if (isArrival7mNotice) {
+        // 🔔 도착 후 7분 무응답 — 주문 폴링을 기다리지 않고 지금 바로 3초 긴급 도착 알람 + 7분 팝업 (일반 띵은 중복으로 울리지 않는다)
+        scrollToBottom(true);
+        fireArrival7mAlertFromChatMessage();
+      } else if (isArrival10mNotice) {
+        // 🚨 도착 후 10분 무응답 자동 취소 — [약국직원연결] 버튼이 붙은 안내를 즉시 보여 주고 전체메뉴보기·예약주문을 잠근다
+        scrollToBottom(true);
+        applyArrivalAutoCancelState(true);
       } else if (!isArrivalNotice) {
         // 🔔 새 안내 메시지 — 도착 메시지는 기존 도착 알림소리가 따로 울리므로 띵을 중복으로 울리지 않는다
         notifyCustomerDing();
@@ -3625,6 +3883,10 @@
       if (data && data.ok) {
         applyPreOrderClosedState(!!data.pre_order_closed);
         updateStaffTakeover(!!data.staff_takeover);
+        // 🚨 10분 무응답 자동 취소 — 전체메뉴보기·예약주문 잠금 · 🔄 재주문 수락 · 🚫 자동 주문 차단 (페이지를 다시 열어도 유지)
+        applyArrivalAutoCancelState(data.arrival_auto_cancelled === true, data.latest_order_id);
+        if (data.reorder && data.reorder.active && !reorderAccepted) applyReorderAcceptedState(data.reorder);
+        applyCustomerBlockedState(data.customer_blocked === true);
         (Array.isArray(data.messages) ? data.messages : []).forEach(handlePolledMessage);
       }
     } catch (e) { /* ignore */ } finally {
@@ -3639,6 +3901,10 @@
       const data = await resp.json().catch(() => null);
       if (!data || !data.ok) return;
       applyPreOrderClosedState(!!data.pre_order_closed);
+      // 🚨 10분 무응답 자동 취소 — 다시 열어도 전체메뉴보기·예약주문 잠금 · 재주문 수락 · 자동 주문 차단 상태를 복원한다
+      applyArrivalAutoCancelState(data.arrival_auto_cancelled === true, data.latest_order_id);
+      if (data.reorder && data.reorder.active) applyReorderAcceptedState(data.reorder);
+      applyCustomerBlockedState(data.customer_blocked === true);
       // 🧹 진행 중 주문이 없으면(완료·취소된 주문, 또는 주문 없는 이전 대화만 남은 세션) 플래그가 없어도 이전 기록을 다시 그리지 않고 새 세션으로 시작한다.
       //    ?order=...&token=... 링크(skipAutoReset) · 미러 모드(early return) · 진행 중 주문은 그대로 복원한다.
       if (!skipAutoReset && isFinishedChatSession(data, data.messages || [])) {
@@ -5523,6 +5789,8 @@
   }
 
   function openDrawer() {
+    // 🚨 10분 무응답 자동 취소 — 주문서 열기·주문 접수 차단 ([약국직원연결]만 누를 수 있다)
+    if (isArrivalAutoCancelLocked()) { toast(ARRIVAL_AUTO_CANCEL_LOCK_TIP); return; }
     $("drawerBackdrop").classList.remove("hidden");
     $("cartDrawer").classList.remove("hidden");
     renderCart();
@@ -6853,6 +7121,8 @@
 
   async function submitOrder() {
     if (orderCountdown) return;   // ⏱️ 3초 카운트다운·접수 진행 중에는 중복 제출을 무시한다
+    // 🚨 10분 무응답 자동 취소 — 새 주문 접수 차단 ([약국직원연결]만 누를 수 있다)
+    if (isArrivalAutoCancelLocked()) { showFormError(ARRIVAL_AUTO_CANCEL_LOCK_TIP); return; }
     if (addToOrder) { await submitAddItems(); return; }   // ➕ 약 추가 모드 — 일반 신규 주문 대신 기존 주문에 합산
     showFormError("");
     if (shopOpen === false) { showFormError(CLOSED_HOURS_ORDER_MESSAGE); return; }
@@ -8356,7 +8626,7 @@
     playUrgent3sAlarm();
     showStatusPopup({ kind: stage });   // 🛵 5분/7분 무응답 — 화면 중앙 팝업 (미러 모드·확인 완료 주문에는 뜨지 않는다)
     if (stage === "7m") {
-      // 7분 단계는 알림음만 — 채팅 메시지는 보내지 않는다 (팝업·같은 제목·본문 브라우저 알림은 showStatusPopup 안에서)
+      // 🔔 7분 단계도 5분과 같이 채팅 안내 + Web Push + 팝업으로 알린다 (팝업·같은 제목·본문 브라우저 알림은 showStatusPopup 안에서)
       toast(ARRIVAL_7M_TOAST);
     } else {
       toast(ARRIVAL_5M_TOAST);
@@ -8412,7 +8682,7 @@
         showStatusPopup({ kind: "arrived" });
       }
     }
-    // 🔔 기사 도착 후 무응답 자동 에스컬레이션 — 5분(알림음+팝업) · 7분(알림음+팝업, 채팅 메시지 없음) · 10분(무응답 자동 취소 — 띵+팝업)
+    // 🔔 기사 도착 후 무응답 자동 에스컬레이션 — 5분(알림음+안내+팝업) · 7분(알림음+안내+팝업) · 10분(무응답 자동 취소 — 띵+팝업)
     //    손님이 확인(확인했습니다 · 채팅 메시지 · 배달 완료 · 취소)하면 서버가 이후 단계를 모두 중단한다.
     const notice5 = !!order.arrival_notice_5m_sent;
     const ping7 = !!order.arrival_ping_7m_sent;
@@ -8557,6 +8827,19 @@
     const status = String((order && order.status) || "");
     if (status === "completed" || status === "cancelled") return;
     fireArrivalAutoAlert(orderId, "5m");
+  }
+
+  // 🔔 7분 무응답 안내가 채팅 폴링(handlePolledMessage)으로 먼저 들어왔을 때 — 5분과 같은 방식으로
+  //    바로 3초 긴급 도착 알람 + 7분 팝업을 울린다. 주문 폴링의 7분 알림과 같은 키(orderId:arrival-auto:7m)로 중복 방지.
+  function fireArrival7mAlertFromChatMessage() {
+    if (mirror.active) return;
+    const order = tracker.order || null;
+    const orderId = String((order && order.order_id) || tracker.orderId || "");
+    if (!orderId) return;
+    if (order && String(order.customer_arrival_ack_at || "").trim()) return;   // 이미 확인 완료된 주문
+    const status = String((order && order.status) || "");
+    if (status === "completed" || status === "cancelled") return;
+    fireArrivalAutoAlert(orderId, "7m");
   }
 
   // 👋 기사 도착 후 손님이 채팅 메시지를 보내면 서버가 '도착 확인'으로 기록한다 — 즉시 ✅ 확인 완료로 동기화·추가 알람 차단
@@ -9168,6 +9451,10 @@
       tracker.watchStartedAt = Date.now();   // 🕒 이 화면에서 주문 추적을 시작한 시각 (첫 관측 도착 알림 판단용)
       tracker.watchStartedServerMs = 0;
       tracker.firstSnapshot = !order;   // 🕒 order 없이(복원·주문 링크·내 주문 찾기) 시작하면 첫 관측은 팝업·소리 없이 기준값만 저장
+      // 🚨 새 주문 추적 시작 — 직전 주문이 10분 무응답 자동 취소로 잠겨 있었더라도 새 주문이면 잠금을 다시 맞춘다
+      arrivalAutoCancelLocked = !!(order && order.arrival_auto_cancelled === true);
+      if (order && order.arrival_auto_cancelled === true) autoCancelOrderId = String(order.order_id || orderId || "");
+      else { resetReorderFeeState(); autoCancelOrderId = ""; }   // 🔄 새 주문이 시작되면 재주문 배달료 안내는 끝
       closeStatusPopup();
       clearCompletedScreenTimer();
       hideCompletedThanksScreen();
@@ -9269,6 +9556,8 @@
       if (data && data.ok && data.order) {
         const prevStatus = String((tracker.order && tracker.order.status) || "");
         tracker.order = data.order;
+        // 🚨 10분 무응답 자동 취소 — 전체메뉴보기·예약주문 잠금
+        if (data.order && data.order.arrival_auto_cancelled === true) applyArrivalAutoCancelState(true, data.order.order_id);
         const keysBefore = tracker.notifiedKeys.size;
         applyTrackerTime(data.server_time);
         // 🕒 이 화면에서 추적을 시작한 시각을 서버 시각 기준으로 환산 — 첫 관측 도착 알림이 새 알림인지 판단한다
@@ -9475,6 +9764,12 @@
     const key = String(order.order_id || tracker.orderId || "") + ":" + status;
     if (tracker.finishedNotified.has(key)) return;
     tracker.finishedNotified.add(key);
+    // 🚨 10분 무응답 자동 취소 — 새 세션으로 지우지 않고 [약국직원연결] 말풍선·전체메뉴보기/예약주문 잠금 상태를 유지한다
+    //    (바로 아래 setResetSessionOnLoad 는 잠금 중이면 리셋 플래그를 남기지 않는다)
+    if (status === "cancelled" && order && order.arrival_auto_cancelled === true) {
+      arrivalAutoCancelLocked = true;
+      autoCancelOrderId = String(order.order_id || tracker.orderId || autoCancelOrderId || "");
+    }
     // 🧹 완료(completed)·취소(cancelled · 10분 무응답 자동 취소 arrival_auto_cancelled 포함)된 주문 —
     //    다음에 /chat 에 다시 들어오면 이전 대화 기록·진행 카드·장바구니 없이 새 세션(첫 인사만)으로 깨끗하게 시작하도록 플래그를 남긴다.
     //    (미러 모드에서는 setResetSessionOnLoad 내부에서 건너뛴다 · 카드가 이미 숨겨진 경우에도 반드시 남긴다)
@@ -10770,6 +11065,9 @@
   $("productGuideModal").addEventListener("click", (ev) => { if (ev.target === $("productGuideModal")) closeProductGuide(); });
   // 📋 전체메뉴보기 모달
   $("openMenuBtn").addEventListener("click", openMenu);
+  // 🚨 10분 무응답 자동 취소 — [재주문] (배달료 2배 안내) · [다음에 주문할게요] (자동 주문 차단)
+  $("reorderBtn").addEventListener("click", handleAutoCancelReorder);
+  $("autoCancelDeclineBtn").addEventListener("click", handleAutoCancelDecline);
   // 💬 안내 말풍선 안 빨간 [전체메뉴]·[📋 전체메뉴보기] 버튼을 눌러도 바로 전체메뉴 모달이 열린다 (button 이라 키보드 Enter/Space 도 기본 클릭)
   $("chatList").addEventListener("click", (ev) => {
     if (mirror.active) return;   // 👁 미러 모드에서는 말풍선 안 메뉴 버튼으로 손님 주문 UI 를 열지 않는다

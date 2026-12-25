@@ -4,7 +4,7 @@
 - GET /api/push/config 는 VAPID 공개키만 내려 준다 (비밀키 절대 미노출)
 - POST /api/orders/{order_id}/push/subscribe 는 order_token 검증 필수 (없거나 틀리면 404)
 - order_push_subscriptions 표 저장·조회·삭제 · 404/410 만료 구독 자동 삭제
-- 준비중 · 배달 출발 · 기사 도착(mark-arrived/driver arrive/ping-arrival) · 5분 경과 · 10분 무응답 자동 취소 · 배달 완료
+- 준비중 · 배달 출발 · 기사 도착(mark-arrived/driver arrive/ping-arrival) · 5분·7분 경과 · 10분 무응답 자동 취소 · 배달 완료
   전환마다 send_order_push 가 불린다
 - web/chat.html: 버튼·iOS 안내·subscribe 플로우 마커
 """
@@ -498,6 +498,72 @@ def test_5m_unanswered_triggers_order_push_once(client, tmp_store, stub_dk, capt
 
     # 다시 폴링해도 같은 5분 단계는 중복 발송되지 않는다
     client.get(f"/api/orders/{order_id}", params={"token": token})
+    assert len([c for c in captured_order_push if c["title"] == "🔔 배달기사 도착 후 5분 경과"]) == 1
+
+
+def test_7m_unanswered_sends_chat_message_and_order_push_once(client, tmp_store, stub_dk, captured_order_push):
+    sid = "push-7m-0001"
+    created = _create(client, session_id=sid)
+    order_id, token = created["order_id"], created["order_token"]
+    _admin_login(client)
+    _to_delivering(client, order_id)
+    dtoken = tmp_store.get_order(order_id)["driver_token"]
+    assert client.post(f"/api/driver/{order_id}/arrive", json={"token": dtoken}).status_code == 200
+    _backdate_arrival(tmp_store, order_id, 301)
+    captured_order_push.clear()
+    assert client.get(f"/api/orders/{order_id}", params={"token": token}).status_code == 200
+    assert len([c for c in captured_order_push if c["title"] == "🔔 배달기사 도착 후 5분 경과"]) == 1
+
+    # 도착 후 7분(420초) 경과 — 손님 채팅 세션에 7분 안내 1회 + '🔔 배달기사 도착 후 7분 경과' 푸시 1회
+    _backdate_arrival(tmp_store, order_id, 421)
+    captured_order_push.clear()
+    polled = client.get(f"/api/orders/{order_id}", params={"token": token})
+    assert polled.status_code == 200
+    order = polled.json()["order"]
+    assert order["arrival_ping_7m_sent"] is True
+    assert order["manual_arrival_ping_count"] == 2
+
+    msgs = client.get(f"/api/chat/session/{sid}/messages", params={"after_id": 0}).json()["messages"]
+    texts = [m["text"] for m in msgs if m.get("role") == "assistant"]
+    assert texts.count(orders_mod.ARRIVAL_7M_CHAT_MESSAGE) == 1
+    assert texts.count(orders_mod.ARRIVAL_5M_CHAT_MESSAGE) == 1
+
+    seven = [c for c in captured_order_push if c["title"] == "🔔 배달기사 도착 후 7분 경과"]
+    assert len(seven) == 1
+    assert seven[0]["body"] == "10분째 무응답 시 배달주문이 취소됩니다."
+    assert seven[0]["url"] == "/chat"
+    assert seven[0]["order_id"] == order_id
+    assert seven[0]["tag"] == f"order:{order_id}:7m"
+    assert seven[0]["tag"].endswith(":7m")
+
+    # 다시 폴링해도 같은 7분 단계는 채팅·푸시 모두 중복 발송되지 않는다
+    client.get(f"/api/orders/{order_id}", params={"token": token})
+    client.get(f"/api/chat/session/{sid}/messages", params={"after_id": 0})
+    assert len([c for c in captured_order_push if c["title"] == "🔔 배달기사 도착 후 7분 경과"]) == 1
+    msgs2 = client.get(f"/api/chat/session/{sid}/messages", params={"after_id": 0}).json()["messages"]
+    assert [m["text"] for m in msgs2 if m.get("role") == "assistant"].count(orders_mod.ARRIVAL_7M_CHAT_MESSAGE) == 1
+
+
+def test_7m_jump_from_zero_sends_5m_and_7m_pushes_each_once(client, tmp_store, stub_dk, captured_order_push):
+    created = _create(client)
+    order_id, token = created["order_id"], created["order_token"]
+    _admin_login(client)
+    _to_delivering(client, order_id)
+    dtoken = tmp_store.get_order(order_id)["driver_token"]
+    assert client.post(f"/api/driver/{order_id}/arrive", json={"token": dtoken}).status_code == 200
+    _backdate_arrival(tmp_store, order_id, 421)
+    captured_order_push.clear()
+
+    polled = client.get(f"/api/orders/{order_id}", params={"token": token})
+    assert polled.status_code == 200
+    assert polled.json()["order"]["manual_arrival_ping_count"] == 2
+    five = [c for c in captured_order_push if c["title"] == "🔔 배달기사 도착 후 5분 경과"]
+    seven = [c for c in captured_order_push if c["title"] == "🔔 배달기사 도착 후 7분 경과"]
+    assert len(five) == 1 and len(seven) == 1
+    assert five[0]["tag"].endswith(":5m") and seven[0]["tag"].endswith(":7m")
+
+    client.get(f"/api/orders/{order_id}", params={"token": token})
+    assert len([c for c in captured_order_push if c["title"] == "🔔 배달기사 도착 후 7분 경과"]) == 1
     assert len([c for c in captured_order_push if c["title"] == "🔔 배달기사 도착 후 5분 경과"]) == 1
 
 

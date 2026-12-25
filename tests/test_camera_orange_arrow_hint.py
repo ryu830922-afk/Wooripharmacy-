@@ -166,7 +166,7 @@ def test_trigger_text_matches_notice_and_spelling_variants(client):
 def test_polled_assistant_message_triggers_hint_once_per_message_id(client):
     html = _chat_html(client)
     fn = _block(html, "function handlePolledMessage(msg) {", "async function pollSessionMessages() {")
-    assistant_branch = fn[fn.index('if (msg.role === "assistant" && (!sending || isArrivalNotice || isArrival5mNotice)) {'):]
+    assistant_branch = fn[fn.index('if (msg.role === "assistant" && (!sending || isArrivalNotice || isArrival5mNotice || isArrival7mNotice || isArrival10mNotice)) {'):]
     assert "maybeShowCameraTransferHint(msg.text, msg.id);" in assistant_branch
     # 말풍선을 그린 뒤에 호출된다
     assert assistant_branch.index("addMessage(\"assistant\", msg.text") < assistant_branch.index("maybeShowCameraTransferHint(msg.text, msg.id);")

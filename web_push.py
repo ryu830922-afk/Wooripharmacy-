@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """📲 잠금화면 Web Push (VAPID) — 사장님 기기에 새 주문·새 손님 문의·자동 취소 알림,
-손님 기기에 주문 진행(준비·배달 출발·도착·5분 경과·자동 취소·완료) 알림.
+손님 기기에 주문 진행(준비·배달 출발·도착·5분·7분 경과·자동 취소·완료) 알림.
 
 환경변수:
     VAPID_PUBLIC_KEY   — 브라우저 pushManager.subscribe(applicationServerKey) 에 쓰는 공개키 (Base64 URL)

@@ -80,16 +80,21 @@ def test_handle_polled_message_fires_5m_alert_and_force_scrolls(client):
     html = _chat_html(client)
     fn = _block(html, "function handlePolledMessage(msg) {", "async function pollSessionMessages()")
     assert "const isArrival5mNotice = isArrival5mNoticeMessage(msg);" in fn
-    # 5분 안내도 전송 중(sending)이어도 절대 건너뛰지 않는다
-    assert 'if (msg.role === "assistant" && (!sending || isArrivalNotice || isArrival5mNotice)) {' in fn
+    assert "const isArrival7mNotice = isArrival7mNoticeMessage(msg);" in fn
+    # 5분·7분·10분 안내도 전송 중(sending)이어도 절대 건너뛰지 않는다
+    assert 'if (msg.role === "assistant" && (!sending || isArrivalNotice || isArrival5mNotice || isArrival7mNotice || isArrival10mNotice)) {' in fn
     # 그린 직후 맨 아래로 강제 스크롤 + 3초 긴급 알람/5분 팝업 실행
     assert "if (isArrival5mNotice) {" in fn
     inside = fn[fn.index("if (isArrival5mNotice) {"):fn.index("} else if (!isArrivalNotice) {")]
     assert "scrollToBottom(true);" in inside
     assert "fireArrival5mAlertFromChatMessage();" in inside
-    # 5분 안내는 일반 '띵'을 중복으로 울리지 않는다 (else if 로 배제)
+    # 7분 안내도 같은 방식으로 즉시 알람·팝업 (일반 '띵' 배제)
+    assert "} else if (isArrival7mNotice) {" in inside
+    assert "fireArrival7mAlertFromChatMessage();" in inside
+    # 5분·7분 안내는 일반 '띵'을 중복으로 울리지 않는다 (else if 로 배제)
     assert "else if (!isArrivalNotice)" in fn
     assert fn.index("fireArrival5mAlertFromChatMessage();") < fn.index("} else if (!isArrivalNotice) {")
+    assert fn.index("fireArrival7mAlertFromChatMessage();") < fn.index("} else if (!isArrivalNotice) {")
 
 
 def test_fire_arrival_5m_alert_from_chat_message_guards_and_calls_auto_alert_5m(client):

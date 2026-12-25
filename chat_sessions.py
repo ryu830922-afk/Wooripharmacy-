@@ -113,7 +113,14 @@ CREATE TABLE IF NOT EXISTS chat_sessions (
     closed_at TEXT NOT NULL DEFAULT '',
     pre_order_closed INTEGER NOT NULL DEFAULT 0,
     pre_order_closed_at TEXT NOT NULL DEFAULT '',
-    pre_order_closed_reason TEXT NOT NULL DEFAULT ''
+    pre_order_closed_reason TEXT NOT NULL DEFAULT '',
+    customer_blocked INTEGER NOT NULL DEFAULT 0,
+    customer_blocked_at TEXT NOT NULL DEFAULT '',
+    customer_blocked_reason TEXT NOT NULL DEFAULT '',
+    reorder_from_order_id TEXT NOT NULL DEFAULT '',
+    reorder_base_fee_vnd INTEGER NOT NULL DEFAULT 0,
+    reorder_fee_multiplier INTEGER NOT NULL DEFAULT 0,
+    reorder_accepted_at TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS chat_messages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -185,6 +192,19 @@ class ChatSessionStore:
         # 🔒 주문 전 문의 닫힘 사유 — 'order'(주문 접수로 자동 닫힘: 주문 채팅·종료 후 새 세션) / 'admin'(사장님 [닫기])
         if "pre_order_closed_reason" not in existing:
             conn.execute("ALTER TABLE chat_sessions ADD COLUMN pre_order_closed_reason TEXT NOT NULL DEFAULT ''")
+        # 🚫 '개인사정으로 인한 주문취소' 자동 주문 차단 (세션 단위) — 다시 열어도 모든 버튼 비활성화
+        # 🔄 10분 무응답 자동 취소 후 [재주문] — 이전 배달료의 2배 배율을 새 주문 접수 때까지 세션에 보관
+        for column, ddl in (
+            ("customer_blocked", "INTEGER NOT NULL DEFAULT 0"),
+            ("customer_blocked_at", "TEXT NOT NULL DEFAULT ''"),
+            ("customer_blocked_reason", "TEXT NOT NULL DEFAULT ''"),
+            ("reorder_from_order_id", "TEXT NOT NULL DEFAULT ''"),
+            ("reorder_base_fee_vnd", "INTEGER NOT NULL DEFAULT 0"),
+            ("reorder_fee_multiplier", "INTEGER NOT NULL DEFAULT 0"),
+            ("reorder_accepted_at", "TEXT NOT NULL DEFAULT ''"),
+        ):
+            if column not in existing:
+                conn.execute(f"ALTER TABLE chat_sessions ADD COLUMN {column} {ddl}")
         message_columns = {str(row["name"]) for row in conn.execute("PRAGMA table_info(chat_messages)").fetchall()}
         if "products_json" not in message_columns:
             conn.execute("ALTER TABLE chat_messages ADD COLUMN products_json TEXT NOT NULL DEFAULT ''")
@@ -238,6 +258,23 @@ class ChatSessionStore:
             "pre_order_closed_at": (row["pre_order_closed_at"] or "") if "pre_order_closed_at" in row.keys() else "",
             "pre_order_closed_reason": (
                 (row["pre_order_closed_reason"] or "") if "pre_order_closed_reason" in row.keys() else ""
+            ),
+            "customer_blocked": bool(row["customer_blocked"]) if "customer_blocked" in row.keys() else False,
+            "customer_blocked_at": (row["customer_blocked_at"] or "") if "customer_blocked_at" in row.keys() else "",
+            "customer_blocked_reason": (
+                (row["customer_blocked_reason"] or "") if "customer_blocked_reason" in row.keys() else ""
+            ),
+            "reorder_from_order_id": (
+                (row["reorder_from_order_id"] or "") if "reorder_from_order_id" in row.keys() else ""
+            ),
+            "reorder_base_fee_vnd": (
+                int(row["reorder_base_fee_vnd"] or 0) if "reorder_base_fee_vnd" in row.keys() else 0
+            ),
+            "reorder_fee_multiplier": (
+                int(row["reorder_fee_multiplier"] or 0) if "reorder_fee_multiplier" in row.keys() else 0
+            ),
+            "reorder_accepted_at": (
+                (row["reorder_accepted_at"] or "") if "reorder_accepted_at" in row.keys() else ""
             ),
         }
 
@@ -1034,9 +1071,130 @@ class ChatSessionStore:
             updated = conn.execute("SELECT * FROM chat_sessions WHERE session_id = ?", (session_id,)).fetchone()
         return {"session": self._row_to_session(updated), "messages": [message], "message": LEAVE_MESSAGE}
 
+    def set_customer_blocked(
+        self, session_id: str, flag: bool = True, *, reason: str = "", now: Any = None
+    ) -> dict[str, Any]:
+        """🚫 손님 주문 차단(세션 단위) 켜기/끄기 — [다음에 주문할게요](개인사정으로 인한 주문취소) · 관리자 차단 해제 시."""
+        session_id = normalize_session_id(session_id)
+        if not session_id:
+            raise ChatSessionError("session_id가 필요합니다.", code="invalid_session_id")
+        at = now_vn(now)
+        with self._lock:
+            conn = self._db()
+            with conn:
+                self._require_session(conn, session_id)
+                if flag:
+                    conn.execute(
+                        "UPDATE chat_sessions SET customer_blocked = 1, customer_blocked_at = ?, "
+                        "customer_blocked_reason = ? WHERE session_id = ?",
+                        (at, str(reason or "")[:300], session_id),
+                    )
+                else:
+                    conn.execute(
+                        "UPDATE chat_sessions SET customer_blocked = 0, customer_blocked_at = '', "
+                        "customer_blocked_reason = '' WHERE session_id = ?",
+                        (session_id,),
+                    )
+            row = conn.execute("SELECT * FROM chat_sessions WHERE session_id = ?", (session_id,)).fetchone()
+        return self._row_to_session(row)
+
+    def clear_customer_blocked_for_sessions(self, session_ids: Any) -> int:
+        """관리자 차단 해제 — 해당 전화번호로 연결된 세션들의 customer_blocked 플래그를 모두 푼다."""
+        ids: list[str] = []
+        for raw in session_ids or []:
+            try:
+                sid = normalize_session_id(raw)
+            except ChatSessionError:
+                continue
+            if sid and sid not in ids:
+                ids.append(sid)
+        if not ids:
+            return 0
+        placeholders = ",".join("?" for _ in ids)
+        with self._lock:
+            conn = self._db()
+            with conn:
+                cur = conn.execute(
+                    "UPDATE chat_sessions SET customer_blocked = 0, customer_blocked_at = '', "
+                    f"customer_blocked_reason = '' WHERE session_id IN ({placeholders}) AND customer_blocked = 1",
+                    tuple(ids),
+                )
+                return int(cur.rowcount or 0)
+
+    def accept_auto_cancel_reorder(
+        self,
+        session_id: str,
+        order_id: str,
+        base_fee_vnd: int,
+        multiplier: int = 2,
+        *,
+        now: Any = None,
+    ) -> tuple[dict[str, Any], bool]:
+        """🔄 10분 무응답 자동 취소 후 [재주문] 수락 — 세션에 재주문 배달료 배율을 저장한다.
+
+        반환: (세션, 새로 수락했는지). 같은 주문으로 이미 수락한 상태면 changed=False (중복 안내 없음).
+        """
+        session_id = normalize_session_id(session_id)
+        if not session_id:
+            raise ChatSessionError("session_id가 필요합니다.", code="invalid_session_id")
+        clean_order_id = str(order_id or "").strip()[:40]
+        try:
+            base = max(0, int(base_fee_vnd or 0))
+        except (TypeError, ValueError):
+            base = 0
+        try:
+            mult = max(1, int(multiplier or 2))
+        except (TypeError, ValueError):
+            mult = 2
+        at = now_vn(now)
+        with self._lock:
+            conn = self._db()
+            with conn:
+                row = conn.execute("SELECT * FROM chat_sessions WHERE session_id = ?", (session_id,)).fetchone()
+                if row is None:
+                    conn.execute(
+                        "INSERT INTO chat_sessions (session_id, created_at, updated_at) VALUES (?, ?, ?)",
+                        (session_id, at, at),
+                    )
+                    row = conn.execute("SELECT * FROM chat_sessions WHERE session_id = ?", (session_id,)).fetchone()
+                already = (
+                    str(row["reorder_from_order_id"] or "") == clean_order_id
+                    and int(row["reorder_fee_multiplier"] or 0) == mult
+                    and int(row["reorder_base_fee_vnd"] or 0) == base
+                )
+                if not already:
+                    conn.execute(
+                        "UPDATE chat_sessions SET reorder_from_order_id = ?, reorder_base_fee_vnd = ?, "
+                        "reorder_fee_multiplier = ?, reorder_accepted_at = ? WHERE session_id = ?",
+                        (clean_order_id, base, mult, at, session_id),
+                    )
+            updated = conn.execute("SELECT * FROM chat_sessions WHERE session_id = ?", (session_id,)).fetchone()
+        return self._row_to_session(updated), (not already)
+
+    def clear_auto_cancel_reorder(self, session_id: str) -> dict[str, Any] | None:
+        """새 주문이 접수되면 세션의 재주문 배달료 배율을 소비(초기화)한다."""
+        try:
+            session_id = normalize_session_id(session_id)
+        except ChatSessionError:
+            return None
+        if not session_id:
+            return None
+        with self._lock:
+            conn = self._db()
+            row = conn.execute("SELECT * FROM chat_sessions WHERE session_id = ?", (session_id,)).fetchone()
+            if row is None:
+                return None
+            with conn:
+                conn.execute(
+                    "UPDATE chat_sessions SET reorder_from_order_id = '', reorder_base_fee_vnd = 0, "
+                    "reorder_fee_multiplier = 0, reorder_accepted_at = '' WHERE session_id = ?",
+                    (session_id,),
+                )
+            updated = conn.execute("SELECT * FROM chat_sessions WHERE session_id = ?", (session_id,)).fetchone()
+        return self._row_to_session(updated)
+
     def set_staff_takeover(self, session_id: str, flag: bool, *, now: Any = None) -> dict[str, Any]:
         """직원 직접 답변 모드(AI 일시정지) 켜기/끄기. 켜면 직원 연결 요청도 읽음 처리한다."""
-        session_id = normalize_session_id(session_id)
         if not session_id:
             raise ChatSessionError("session_id가 필요합니다.", code="invalid_session_id")
         at = now_vn(now)

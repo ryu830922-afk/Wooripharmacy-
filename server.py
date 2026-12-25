@@ -2057,7 +2057,7 @@ def _notify_admin_arrival_auto_cancel(order: dict) -> None:
 
 
 # ---------------------------------------------------------------------------
-# 📲 손님 주문 진행 잠금화면 Web Push — 준비·배달 출발·기사 도착·5분 경과·자동 취소·배달 완료
+# 📲 손님 주문 진행 잠금화면 Web Push — 준비·배달 출발·기사 도착·5분/7분 경과·자동 취소·배달 완료
 # ---------------------------------------------------------------------------
 
 def _push_order(order_id: str, title: str, body: str, *, url: str = "/chat", tag: str = "") -> dict:
@@ -2144,6 +2144,19 @@ def _notify_order_arrival_5m(order: dict) -> None:
         "10분 이상 지연 시 배달주문 취소됩니다.",
         url="/chat",
         tag=_order_push_tag(order_id, "5m"),
+    )
+
+
+def _notify_order_arrival_7m(order: dict) -> None:
+    order_id = str((order or {}).get("order_id") or "")
+    if not order_id:
+        return
+    _push_order(
+        order_id,
+        "🔔 배달기사 도착 후 7분 경과",
+        "10분째 무응답 시 배달주문이 취소됩니다.",
+        url="/chat",
+        tag=_order_push_tag(order_id, "7m"),
     )
 
 
@@ -2443,11 +2456,12 @@ async def _send_tracking_url_chat_notice(order: dict) -> bool:
 
 
 async def _send_arrival_escalation_notices(order_id: str) -> dict | None:
-    """기사 도착 후 무응답 3단계 자동 처리 — 5분(알림음+안내) · 7분(알림음만) · 10분(취소 예고 안내).
+    """기사 도착 후 무응답 3단계 자동 처리 — 5분(알림음+안내+푸시) · 7분(알림음+안내+푸시) · 10분(취소 예고 안내+푸시).
 
     orders.claim_arrival_escalation 으로 도래한 단계를 원자적으로 1회만 선점한 뒤
-    손님 채팅 세션에 assistant 메시지(5분·10분)를 저장한다. 7분 단계는 manual_arrival_ping_count
-    증가(알림음 트리거)만 하고 채팅 메시지는 보내지 않는다.
+    손님 채팅 세션에 assistant 메시지(5분·7분·10분)를 저장하고, 5분·7분 단계는
+    manual_arrival_ping_count 증가(알림음 트리거)와 함께 손님 기기 Web Push 를 보낸다.
+    한 번의 폴링에서 5분·7분이 함께 도래하면 두 단계의 안내 말풍선·푸시를 각각 1회씩 보낸다.
     """
     try:
         claimed = await run_in_threadpool(order_store.claim_arrival_escalation, order_id)
@@ -2462,8 +2476,15 @@ async def _send_arrival_escalation_notices(order_id: str) -> dict | None:
         message = str(stage.get("message") or "")
         if not message or not session_id:
             continue
+        # 🚨 10분 무응답 자동 취소 안내 말풍선에는 [약국직원연결] 버튼만 붙인다 — /chat 에서 전체메뉴보기·예약주문을
+        #    잠그고 손님은 이 버튼(또는 채팅 입력)으로만 약국 직원과 이야기할 수 있다.
+        append_kwargs: dict[str, Any] = {}
+        if stage.get("stage") == "10m":
+            append_kwargs["action_buttons"] = [dict(btn) for btn in ai_chat.CONNECT_STAFF_ACTION_BUTTONS]
         try:
-            await run_in_threadpool(chat_session_store.append_message, session_id, "assistant", message)
+            await run_in_threadpool(
+                chat_session_store.append_message, session_id, "assistant", message, **append_kwargs
+            )
         except Exception as exc:  # noqa: BLE001 - 저장 실패 시 해당 단계 플래그를 되돌려 다음 폴링에 다시 시도
             log.warning("도착 후 %s 무응답 안내 채팅 저장 실패(무시): %s", stage.get("stage"), exc)
             try:
@@ -2471,10 +2492,12 @@ async def _send_arrival_escalation_notices(order_id: str) -> dict | None:
             except Exception:  # noqa: BLE001
                 pass
             return None
-    # 🔔 5분 무응답 → 손님 기기로 잠금화면 푸시
+    # 🔔 5분·7분 무응답 → 손님 기기로 잠금화면 푸시
     for stage in claimed["stages"]:
         if stage.get("stage") == "5m":
             _notify_order_arrival_5m(order)
+        elif stage.get("stage") == "7m":
+            _notify_order_arrival_7m(order)
     # 🚨 10분 무응답 자동 취소 → 사장님·손님 기기로 잠금화면 푸시
     if claimed.get("auto_cancelled"):
         _notify_admin_arrival_auto_cancel(order)
@@ -3238,6 +3261,26 @@ async def api_chat(request: Request) -> Response:
         return JSONResponse({"ok": False, "code": "bad_request", "reply": str(exc)}, status_code=400)
     image_base64 = image[0] if image else None
     image_media_type = image[1] if image else None
+
+    # 🚫 '개인사정으로 인한 주문취소' 자동 주문 차단된 세션 — 새 메시지도 받지 않는다 (403)
+    if session_id:
+        try:
+            chat_session_row = await run_in_threadpool(chat_session_store.get_session, session_id)
+        except Exception as exc:  # noqa: BLE001 - 세션 조회 실패로 정상 채팅을 막지 않는다
+            log.warning("채팅 세션 차단 조회 실패(무시): %s", exc)
+            chat_session_row = None
+        if chat_session_row and chat_session_row.get("customer_blocked"):
+            return JSONResponse(
+                {
+                    "ok": False,
+                    "code": "customer_blocked",
+                    "error": orders.AUTO_CANCEL_DECLINE_BLOCK_MESSAGE,
+                    "message": orders.AUTO_CANCEL_DECLINE_BLOCK_MESSAGE,
+                    "reply": orders.AUTO_CANCEL_DECLINE_BLOCK_MESSAGE,
+                    "customer_blocked": True,
+                },
+                status_code=403,
+            )
 
     allowed, retry_after = chat_limiter.allow(_client_ip(request))
     if not allowed:
@@ -4106,6 +4149,28 @@ async def api_chat_session_messages(request: Request) -> Response:
     except Exception:  # noqa: BLE001 - 조회 실패로 채팅을 막지 않는다
         has_active_order = False
     pre_order_closed_effective = _pre_order_closed_is_effective(session, has_active_order)
+    arrival_auto_cancelled = bool((latest_order or {}).get("arrival_auto_cancelled"))
+    # 🚫 '개인사정으로 인한 주문취소' 자동 주문 차단 — 세션 플래그 또는 최신 주문 전화번호가 차단 목록에 있으면 True
+    session_blocked = bool(session and session.get("customer_blocked"))
+    phone_blocked = False
+    if not session_blocked and latest_order:
+        try:
+            phone_blocked = await run_in_threadpool(order_store.is_customer_blocked, latest_order.get("phone"))
+        except Exception:  # noqa: BLE001 - 차단 조회 실패로 채팅을 막지 않는다
+            phone_blocked = False
+    customer_blocked = bool(session_blocked or phone_blocked)
+    # 🔄 10분 무응답 자동 취소 후 [재주문] 수락 — 이전 배달료의 2배 배율이 새 주문 접수 전까지 유지된다
+    reorder_info = None
+    if session and int(session.get("reorder_fee_multiplier") or 0) > 0 and session.get("reorder_from_order_id"):
+        reorder_base_fee = int(session.get("reorder_base_fee_vnd") or 0)
+        reorder_multiplier = int(session.get("reorder_fee_multiplier") or 0)
+        reorder_info = {
+            "active": True,
+            "from_order_id": str(session.get("reorder_from_order_id") or ""),
+            "previous_delivery_fee_vnd": reorder_base_fee,
+            "fee_multiplier": reorder_multiplier,
+            "reorder_delivery_fee_vnd": max(0, reorder_base_fee * reorder_multiplier),
+        }
     return JSONResponse({
         "ok": True,
         "session_id": session_id,
@@ -4117,6 +4182,11 @@ async def api_chat_session_messages(request: Request) -> Response:
         "latest_order_id": str((latest_order or {}).get("order_id") or ""),
         "latest_order_status": latest_status,
         "session_finished": bool(latest_order) and latest_status == "completed",
+        # 🚨 10분 무응답 자동 취소 — /chat 이 페이지를 다시 열어도 전체메뉴보기·예약주문을 잠그고
+        #    [약국직원연결] 말풍선·버튼을 유지할 수 있도록 알려 준다 (일반 수동 취소는 False).
+        "arrival_auto_cancelled": arrival_auto_cancelled,
+        "customer_blocked": customer_blocked,
+        "reorder": reorder_info,
         "messages": items,
         "last_message_id": items[-1]["id"] if items else after_id,
         "server_time": now_iso(),
@@ -4378,6 +4448,26 @@ async def api_create_order(request: Request) -> Response:
     if blocked:
         return _blocked_customer_response()
 
+    # 🚫 세션 단위 자동 주문 차단('개인사정으로 인한 주문취소' → [다음에 주문할게요]) — 전화번호를 아직 몰라도 차단된 세션이면 거절
+    blocked_session_sid = str(clean.get("session_id") or "").strip()
+    if blocked_session_sid:
+        try:
+            blocked_session = await run_in_threadpool(chat_session_store.get_session, blocked_session_sid)
+        except Exception as exc:  # noqa: BLE001 - 차단 조회 실패로 정상 주문을 막지 않는다
+            log.warning("세션 차단 여부 조회 실패(무시): %s", exc)
+            blocked_session = None
+        if blocked_session and blocked_session.get("customer_blocked"):
+            return JSONResponse(
+                {
+                    "ok": False,
+                    "code": "customer_blocked",
+                    "error": orders.AUTO_CANCEL_DECLINE_BLOCK_MESSAGE,
+                    "message": orders.AUTO_CANCEL_DECLINE_BLOCK_MESSAGE,
+                    "customer_blocked": True,
+                },
+                status_code=403,
+            )
+
     allowed, retry_after = order_limiter.allow(_client_ip(request))
     if not allowed:
         return JSONResponse(
@@ -4434,6 +4524,26 @@ async def api_create_order(request: Request) -> Response:
             status_code=400,
         )
 
+    # 🔄 10분 무응답 자동 취소 후 [재주문] 수락 — 이전 주문 배달료의 2배(예: 80,000동 → 160,000동)를 적용하고,
+    #    주문이 접수되면 세션의 재주문 배율을 소비(초기화)한다.
+    reorder_applied = False
+    if not is_pickup_order and blocked_session_sid:
+        try:
+            reorder_session = await run_in_threadpool(chat_session_store.get_session, blocked_session_sid)
+        except Exception as exc:  # noqa: BLE001 - 조회 실패로 정상 주문을 막지 않는다
+            log.warning("재주문 배달료 조회 실패(무시): %s", exc)
+            reorder_session = None
+        reorder_multiplier = int((reorder_session or {}).get("reorder_fee_multiplier") or 0)
+        reorder_base_fee = int((reorder_session or {}).get("reorder_base_fee_vnd") or 0)
+        if reorder_multiplier > 0 and (reorder_session or {}).get("reorder_from_order_id"):
+            delivery_fee_vnd = max(0, reorder_base_fee * reorder_multiplier)
+            delivery_info = dict(delivery_info or {})
+            delivery_info["reason"] = (
+                f"자동 취소 재주문 배달료 {reorder_multiplier}배 "
+                f"({reorder_base_fee:,}동 → {delivery_fee_vnd:,}동)"
+            )
+            reorder_applied = True
+
     order, token = await run_in_threadpool(order_store.create_order, clean, delivery_fee_vnd, delivery_info)
     # 주문에 /chat 세션(session_id)이 연결되어 있으면 채팅 세션을 미리 만들어 둔다.
     # → 손님이 채팅을 한 번도 안 보내고 바로 주문했어도 /admin 주문 카드 [💬 손님 채팅]에서 바로 답장할 수 있다.
@@ -4443,6 +4553,12 @@ async def api_create_order(request: Request) -> Response:
             await run_in_threadpool(chat_session_store.ensure_session, order_session_id)
         except Exception as exc:  # noqa: BLE001 - 채팅 세션 연결 실패로 주문을 막지 않는다
             log.warning("주문의 채팅 세션 연결 실패(무시): %s", exc)
+        # 🔄 재주문 배달료 배율은 이 주문으로 소비됐다 — 다음 주문부터는 정상 배달료로 계산된다
+        if reorder_applied:
+            try:
+                await run_in_threadpool(chat_session_store.clear_auto_cancel_reorder, order_session_id)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("재주문 배달료 상태 초기화 실패(무시): %s", exc)
         # 🛒 문의 후 주문 접수한 손님 — 주문 전 문의 자동 닫기(needs_staff=0 · unread=0 · pre_order_closed=1).
         #    기록은 보존되고, 손님은 이제 주문접수한 채팅창(주문 연결 세션)에서 계속 메시지를 보낼 수 있다.
         try:
@@ -4715,6 +4831,174 @@ async def api_ack_arrival(request: Request) -> Response:
         "arrival_elapsed_seconds": order.get("arrival_elapsed_seconds"),
         "arrival_unanswered_5m": bool(order.get("arrival_unanswered_5m")),
         "order": _public_order(order),
+        "server_time": now_iso(),
+    })
+
+
+@mcp.custom_route("/api/orders/{order_id}/auto-cancel-reorder", methods=["POST"])
+async def api_orders_auto_cancel_reorder(request: Request) -> Response:
+    """🔄 10분 무응답 자동 취소된 주문의 [재주문] — 이전 배달료의 2배를 세션에 저장하고 안내 말풍선을 남긴다.
+
+    입력: {session_id} — 그 주문의 session_id 와 일치해야 한다.
+    - 이전 주문의 delivery_fee_vnd × 2 (예: 80,000동 → 160,000동) 를 재주문 배달료로 안내하고
+      세션에 배율(2)을 저장한다. 새 주문이 접수되면 POST /api/orders 가 그 배율을 적용하고 초기화한다.
+    응답: {ok, order_id, changed, reorder: {active, from_order_id, previous_delivery_fee_vnd,
+           fee_multiplier, reorder_delivery_fee_vnd}, message, chat_message}
+    """
+    order_id = str(request.path_params.get("order_id") or "").strip()
+    payload = await _read_json_object(request) or {}
+    try:
+        session_id = chat_sessions.normalize_session_id(payload.get("session_id"))
+    except chat_sessions.ChatSessionError as exc:
+        return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
+    if not session_id:
+        return JSONResponse(
+            {"ok": False, "code": "invalid_session_id", "error": "session_id가 필요합니다."}, status_code=400
+        )
+    order = await run_in_threadpool(order_store.get_order, order_id)
+    if order is None:
+        return JSONResponse({"ok": False, "code": "not_found", "error": "주문을 찾을 수 없습니다."}, status_code=404)
+    if str(order.get("session_id") or "") != session_id:
+        return JSONResponse(
+            {"ok": False, "code": "forbidden", "error": "이 주문의 채팅 세션이 아닙니다."}, status_code=403
+        )
+    if not order.get("arrival_auto_cancelled"):
+        return JSONResponse(
+            {
+                "ok": False,
+                "code": "not_auto_cancelled",
+                "error": "10분 무응답 자동 취소된 주문만 재주문할 수 있습니다.",
+                "message": "10분 무응답 자동 취소된 주문만 재주문할 수 있습니다.",
+            },
+            status_code=409,
+        )
+    # 🚫 차단된 손님은 재주문 안내를 받을 수 없다
+    try:
+        session_row = await run_in_threadpool(chat_session_store.get_session, session_id)
+    except Exception:  # noqa: BLE001
+        session_row = None
+    blocked = bool(session_row and session_row.get("customer_blocked"))
+    if not blocked:
+        try:
+            blocked = await run_in_threadpool(order_store.is_customer_blocked, order.get("phone"))
+        except Exception:  # noqa: BLE001
+            blocked = False
+    if blocked:
+        return JSONResponse(
+            {
+                "ok": False,
+                "code": "customer_blocked",
+                "error": orders.AUTO_CANCEL_DECLINE_BLOCK_MESSAGE,
+                "message": orders.AUTO_CANCEL_DECLINE_BLOCK_MESSAGE,
+                "customer_blocked": True,
+            },
+            status_code=403,
+        )
+    base_fee = max(0, int(order.get("delivery_fee_vnd") or 0))
+    multiplier = orders.AUTO_CANCEL_REORDER_FEE_MULTIPLIER
+    reorder_fee = base_fee * multiplier if base_fee > 0 else 0
+    message = orders.auto_cancel_reorder_chat_message(base_fee, multiplier)
+    try:
+        session_after, changed = await run_in_threadpool(
+            chat_session_store.accept_auto_cancel_reorder, session_id, order_id, base_fee, multiplier
+        )
+    except chat_sessions.ChatSessionError as exc:
+        return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
+    chat_message = None
+    if changed:
+        try:
+            chat_message = await run_in_threadpool(
+                chat_session_store.append_message, session_id, "assistant", message
+            )
+        except Exception as exc:  # noqa: BLE001 - 안내 저장 실패로 재주문 수락을 막지 않는다
+            log.warning("재주문 안내 채팅 저장 실패(무시): %s", exc)
+    return JSONResponse({
+        "ok": True,
+        "order_id": order_id,
+        "changed": changed,
+        "reorder": {
+            "active": True,
+            "from_order_id": order_id,
+            "previous_delivery_fee_vnd": base_fee,
+            "fee_multiplier": multiplier,
+            "reorder_delivery_fee_vnd": reorder_fee,
+        },
+        "message": message,
+        "chat_message": chat_message,
+        "server_time": now_iso(),
+    })
+
+
+@mcp.custom_route("/api/orders/{order_id}/auto-cancel-decline", methods=["POST"])
+async def api_orders_auto_cancel_decline(request: Request) -> Response:
+    """👋 10분 무응답 자동 취소된 주문의 [다음에 주문할게요] — '개인사정으로 인한 주문취소' 자동 주문 차단.
+
+    입력: {session_id} — 그 주문의 session_id 와 일치해야 한다.
+    - 손님 전화번호를 blocked_customers 에 사유 '개인사정으로 인한 주문취소 (10분 무응답 자동취소)' 로 차단하고
+      세션(customer_blocked)도 차단 상태로 표시한다 (다시 열어도 모든 버튼 비활성화).
+    - 안내 말풍선: "개인사정으로 인한 주문취소시 더이상 우리약국에서 주문할수 없습니다"
+    """
+    order_id = str(request.path_params.get("order_id") or "").strip()
+    payload = await _read_json_object(request) or {}
+    try:
+        session_id = chat_sessions.normalize_session_id(payload.get("session_id"))
+    except chat_sessions.ChatSessionError as exc:
+        return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
+    if not session_id:
+        return JSONResponse(
+            {"ok": False, "code": "invalid_session_id", "error": "session_id가 필요합니다."}, status_code=400
+        )
+    order = await run_in_threadpool(order_store.get_order, order_id)
+    if order is None:
+        return JSONResponse({"ok": False, "code": "not_found", "error": "주문을 찾을 수 없습니다."}, status_code=404)
+    if str(order.get("session_id") or "") != session_id:
+        return JSONResponse(
+            {"ok": False, "code": "forbidden", "error": "이 주문의 채팅 세션이 아닙니다."}, status_code=403
+        )
+    if not order.get("arrival_auto_cancelled"):
+        return JSONResponse(
+            {
+                "ok": False,
+                "code": "not_auto_cancelled",
+                "error": "10분 무응답 자동 취소된 주문에서만 주문 차단을 선택할 수 있습니다.",
+                "message": "10분 무응답 자동 취소된 주문에서만 주문 차단을 선택할 수 있습니다.",
+            },
+            status_code=409,
+        )
+    try:
+        blocked_customer, _created = await run_in_threadpool(
+            order_store.add_blocked_customer,
+            str(order.get("customer_name") or "손님"),
+            str(order.get("phone") or ""),
+            orders.AUTO_CANCEL_DECLINE_BLOCK_REASON,
+            order_id,
+        )
+    except orders.OrderError as exc:
+        return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
+    try:
+        await run_in_threadpool(chat_session_store.ensure_session, session_id)
+        await run_in_threadpool(
+            chat_session_store.set_customer_blocked,
+            session_id,
+            True,
+            reason=orders.AUTO_CANCEL_DECLINE_BLOCK_REASON,
+        )
+    except Exception as exc:  # noqa: BLE001 - 세션 차단 표시 실패로 차단 자체를 막지 않는다
+        log.warning("세션 차단 표시 실패(무시): %s", exc)
+    chat_message = None
+    try:
+        chat_message = await run_in_threadpool(
+            chat_session_store.append_message, session_id, "assistant", orders.AUTO_CANCEL_DECLINE_BLOCK_MESSAGE
+        )
+    except Exception as exc:  # noqa: BLE001
+        log.warning("주문 차단 안내 저장 실패(무시): %s", exc)
+    return JSONResponse({
+        "ok": True,
+        "order_id": order_id,
+        "customer_blocked": True,
+        "message": orders.AUTO_CANCEL_DECLINE_BLOCK_MESSAGE,
+        "blocked_customer": blocked_customer,
+        "chat_message": chat_message,
         "server_time": now_iso(),
     })
 
@@ -5856,10 +6140,28 @@ async def admin_blocked_customer_item(request: Request) -> Response:
                 "server_time": now_iso(),
             }
         )
+    # 🚫 차단 해제 전에 대상 전화번호를 찾아 두고, 해제 후 그 번호로 연결된 세션들의 자동 차단 플래그도 함께 푼다.
+    blocked_row = None
+    try:
+        for item in await run_in_threadpool(order_store.list_blocked_customers):
+            if str(item.get("id")) == str(blocked_id):
+                blocked_row = item
+                break
+    except Exception:  # noqa: BLE001
+        blocked_row = None
     try:
         await run_in_threadpool(order_store.remove_blocked_customer, blocked_id)
     except orders.OrderError as exc:
         return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
+    if blocked_row:
+        try:
+            blocked_session_ids = await run_in_threadpool(
+                order_store.session_ids_for_phone, blocked_row.get("phone_raw")
+            )
+            if blocked_session_ids:
+                await run_in_threadpool(chat_session_store.clear_customer_blocked_for_sessions, blocked_session_ids)
+        except Exception as exc:  # noqa: BLE001 - 세션 차단 해제 동기화 실패로 관리자 작업을 막지 않는다
+            log.warning("세션 차단 해제 동기화 실패(무시): %s", exc)
     items = await run_in_threadpool(order_store.list_blocked_customers)
     return JSONResponse(
         {
