@@ -5993,7 +5993,11 @@ def _with_chat_display_labels(sessions: list[dict]) -> list[dict]:
 
 @mcp.custom_route("/api/admin/chats", methods=["GET"])
 async def admin_chats(request: Request) -> Response:
-    """손님 채팅 세션 목록 — needs_staff(직원 연결 요청) 최상단, 최근 활동 순 · 배지 카운트."""
+    """손님 채팅 세션 목록 — needs_staff(직원 연결 요청) 최상단, 최근 활동 순 · 배지 카운트.
+
+    ?pre_order_only=1 이면 아직 주문이 없는 손님의 채팅 문의만 최신순으로 돌려준다
+    (주문 카드에 속한 세션은 제외 — [💬 주문 전 문의] 탭 전용).
+    """
     if not _admin_authed(request):
         return _unauthorized()
     try:
@@ -6001,6 +6005,36 @@ async def admin_chats(request: Request) -> Response:
     except ValueError:
         limit = 100
     include_closed = (request.query_params.get("include_closed") or "").strip().lower() in ("1", "true", "yes")
+    pre_order_only = (request.query_params.get("pre_order_only") or "").strip().lower() in ("1", "true", "yes")
+    if pre_order_only:
+        try:
+            order_session_ids = await run_in_threadpool(order_store.session_ids_with_orders)
+        except Exception:  # noqa: BLE001 - 주문 세션 조회 실패로 문의 목록을 막지 않는다
+            log.exception("주문 연결 세션 목록을 읽지 못했습니다")
+            order_session_ids = set()
+        sessions = await run_in_threadpool(
+            chat_session_store.list_pre_order_sessions, limit, order_session_ids
+        )
+        sessions = _with_chat_display_labels(sessions)
+        counts = await run_in_threadpool(chat_session_store.counts)
+        pre_order_counts = {
+            "total": len(sessions),
+            "needs_staff": sum(1 for s in sessions if s.get("needs_staff")),
+            "unread": sum(1 for s in sessions if int(s.get("unread_count") or 0) > 0),
+            "attention": sum(
+                1
+                for s in sessions
+                if s.get("needs_staff") or int(s.get("unread_count") or 0) > 0
+            ),
+        }
+        return JSONResponse({
+            "ok": True,
+            "sessions": sessions,
+            "pre_order_only": True,
+            "counts": counts,
+            "pre_order_counts": pre_order_counts,
+            "server_time": now_iso(),
+        })
     sessions = await run_in_threadpool(chat_session_store.list_sessions, limit, include_closed)
     sessions = _with_chat_display_labels(sessions)
     counts = await run_in_threadpool(chat_session_store.counts)
@@ -6081,9 +6115,13 @@ async def admin_chat_read(request: Request) -> Response:
     if not session_id:
         return JSONResponse({"ok": False, "code": "not_found", "error": "손님 채팅 세션을 찾을 수 없습니다."}, status_code=404)
     payload = await _read_json_object(request) or {}
+    # 확인/읽음 → 읽지 않은 수 0 · needs_staff 도 해제(종 알람 사라짐).
+    # clear_needs_staff=false 를 명시적으로 보낸 경우에만 needs_staff 를 유지한다.
+    clear_raw = payload.get("clear_needs_staff")
+    clear_needs_staff = True if clear_raw is None else bool(clear_raw)
     try:
         session = await run_in_threadpool(
-            chat_session_store.mark_read, session_id, clear_needs_staff=bool(payload.get("clear_needs_staff"))
+            chat_session_store.mark_read, session_id, clear_needs_staff=clear_needs_staff
         )
     except chat_sessions.ChatSessionError as exc:
         return _invalid_chat_session(exc)
@@ -6118,11 +6156,16 @@ async def admin_chat_reply(request: Request) -> Response:
         reply_text = (out.get("message") or {}).get("text") or payload.get("text")
         _notify_order_staff_reply(latest_order, reply_text)
     counts = await run_in_threadpool(chat_session_store.counts)
+    reply_session = dict(out["session"])
+    reply_session["ai_paused"] = bool(reply_session.get("staff_takeover"))
+    reply_session["unread_count"] = int(reply_session.get("unread_by_staff") or 0)
     return JSONResponse({
         "ok": True,
-        "session": out["session"],
+        "session": reply_session,
         "message": out["message"],
         "staff_takeover": True,
+        "ai_paused": True,
+        "needs_staff": False,
         "counts": counts,
         "server_time": now_iso(),
     })

@@ -3491,6 +3491,15 @@ class OrderStore:
             ).fetchone()
             return self._row_to_order(conn, row) if row is not None else None
 
+    def session_ids_with_orders(self) -> set[str]:
+        """💬 주문 전 문의 필터용 — orders 테이블에 session_id 로 연결된 모든 주문의 세션 id 집합."""
+        with self._lock:
+            conn = self._db()
+            rows = conn.execute(
+                "SELECT DISTINCT session_id FROM orders WHERE session_id IS NOT NULL AND session_id != ''"
+            ).fetchall()
+        return {str(row["session_id"]) for row in rows}
+
     def has_active_order_for_session(self, session_id: str) -> bool:
         """👋 인사 문구 분기용 — 채팅 세션(session_id)에 완료·취소되지 않은(진행 중) 주문이 있는지."""
         sid = str(session_id or "").strip()

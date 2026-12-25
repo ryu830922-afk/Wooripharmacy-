@@ -189,10 +189,19 @@ def test_admin_page_chat_tab_close_ui_removed_but_close_api_intact(client):
     assert "종료된 문의 보기" not in html and "종료된 문의 숨기기" not in html
     assert "function closeSelectedChat()" not in html
     assert "function toggleClosedChatsView()" not in html
-    # 2026-12-24 — 채팅 탭·턴은 제거됐고, [👁 손님 화면 보기] 종 알람 해제용 읽음 처리(POST .../read)만 남는다
+    # 2026-12-25 — [💬 주문 전 문의] 탭이 추가돼 주문 전 문의 전용 호출(목록·상세·읽음·답장)이 생겼고,
+    # [💬 손님 실시간 채팅] 탭은 여전히 없다. 주문 카드 종 알람 해제용 read 호출도 그대로 남는다.
     chat_api_lines = [ln.strip() for ln in html.splitlines() if "/api/admin/chats" in ln]
-    assert len(chat_api_lines) == 1
-    assert chat_api_lines[0].startswith('fetch("/api/admin/chats/"') and chat_api_lines[0].endswith('"/read", {')
+    assert any(
+        ln.startswith('fetch("/api/admin/chats/"') and ln.endswith('"/read", {')
+        for ln in chat_api_lines
+    )
+    for ln in chat_api_lines:
+        assert (
+            ln.startswith('fetch("/api/admin/chats/"')
+            or 'api("/api/admin/chats?pre_order_only=1' in ln
+            or 'api("/api/admin/chats/"' in ln
+        ), ln
     assert "include_closed=1" not in html
     assert 'id="orderChatCloseBtn"' not in html
     assert "function closeOrderChatInquiry()" not in html

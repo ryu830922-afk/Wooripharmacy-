@@ -426,6 +426,72 @@ class ChatSessionStore:
             ).fetchall()
             return [self._row_to_session(row) for row in rows]
 
+    def list_pre_order_sessions(
+        self,
+        limit: int = 100,
+        exclude_session_ids: Any = None,
+        *,
+        now: Any = None,
+    ) -> list[dict[str, Any]]:
+        """💬 주문 전 문의 — 아직 주문이 없는 손님의 채팅 문의 세션만 최신순으로 돌려준다.
+
+        - 실제 손님 메시지(role='user')가 1건 이상 있는 세션만 (빈 세션 제외)
+        - 종료(closed=1) 세션 제외 (조회 전 30분 무응답 미주문 문의 자동 종료)
+        - 주문이 연결된 세션 제외 — 같은 DB 의 orders 테이블에서 session_id 로 연결된 주문이
+          1건이라도 있으면 제외하고, 별도 order_store 의 주문 세션 목록(exclude_session_ids)도 제외한다
+          → 주문 카드에 속한 세션은 주문 전 문의 목록에 섞이지 않는다(주문 카드와 완전히 분리)
+        반환 항목: 세션 기본 필드 + order_id("") · message_count · user_message_count ·
+                   unread_count · ai_paused · last_user_message · last_user_message_at
+        """
+        try:
+            limit = max(1, min(int(limit or 100), 500))
+        except (TypeError, ValueError):
+            limit = 100
+        exclude: set[str] = set()
+        for raw in exclude_session_ids or []:
+            sid = str(raw or "").strip()
+            if sid:
+                exclude.add(sid)
+        with self._lock:
+            self.auto_close_idle_sessions(now=now)
+            conn = self._db()
+            order_columns = {str(r["name"]) for r in conn.execute("PRAGMA table_info(orders)").fetchall()}
+            order_filter = (
+                "AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.session_id = s.session_id)"
+                if "session_id" in order_columns
+                else ""
+            )
+            rows = conn.execute(
+                f"""
+                SELECT s.*,
+                    (SELECT COUNT(*) FROM chat_messages m WHERE m.session_id = s.session_id) AS message_count,
+                    (SELECT COUNT(*) FROM chat_messages m WHERE m.session_id = s.session_id AND m.role = 'user') AS user_message_count,
+                    (SELECT m.text FROM chat_messages m WHERE m.session_id = s.session_id AND m.role = 'user' ORDER BY m.id DESC LIMIT 1) AS last_user_message,
+                    (SELECT m.created_at FROM chat_messages m WHERE m.session_id = s.session_id AND m.role = 'user' ORDER BY m.id DESC LIMIT 1) AS last_user_message_at
+                FROM chat_sessions s
+                WHERE s.closed = 0
+                  {order_filter}
+                  AND EXISTS (SELECT 1 FROM chat_messages m WHERE m.session_id = s.session_id AND m.role = 'user')
+                ORDER BY s.last_message_at DESC, s.rowid DESC
+                """
+            ).fetchall()
+            out: list[dict[str, Any]] = []
+            for row in rows:
+                session = self._row_to_session(row)
+                if session["session_id"] in exclude:
+                    continue
+                session["order_id"] = ""
+                session["message_count"] = int(row["message_count"] or 0)
+                session["user_message_count"] = int(row["user_message_count"] or 0)
+                session["unread_count"] = int(session.get("unread_by_staff") or 0)
+                session["ai_paused"] = bool(session.get("staff_takeover"))
+                session["last_user_message"] = self._preview(str(row["last_user_message"] or ""))
+                session["last_user_message_at"] = str(row["last_user_message_at"] or "")
+                out.append(session)
+                if len(out) >= limit:
+                    break
+            return out
+
     def auto_close_idle_sessions(
         self, idle_minutes: float = AUTO_CLOSE_IDLE_MINUTES, *, now: Any = None
     ) -> list[str]:

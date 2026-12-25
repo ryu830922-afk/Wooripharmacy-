@@ -63,10 +63,19 @@ def test_admin_chat_tab_removed_and_order_card_bell_alarm_kept(client):
         "state.chatTimer", "chatTick()",
     ):
         assert gone_fn not in html, gone_fn
-    # 2026-12-24 — 채팅 탭은 제거됐고, [👁 손님 화면 보기] 종 알람 해제용 읽음 처리(POST .../read)만 남는다
+    # 2026-12-25 — [💬 주문 전 문의] 탭이 추가돼 주문 전 문의 전용 호출(목록·상세·읽음·답장)이 생겼고,
+    # [💬 손님 실시간 채팅] 탭은 여전히 없다. 주문 카드 종 알람 해제용 read 호출도 그대로 남는다.
     chat_api_lines = [ln.strip() for ln in html.splitlines() if "/api/admin/chats" in ln]
-    assert len(chat_api_lines) == 1
-    assert chat_api_lines[0].startswith('fetch("/api/admin/chats/"') and chat_api_lines[0].endswith('"/read", {')
+    assert any(
+        ln.startswith('fetch("/api/admin/chats/"') and ln.endswith('"/read", {')
+        for ln in chat_api_lines
+    )
+    for ln in chat_api_lines:
+        assert (
+            ln.startswith('fetch("/api/admin/chats/"')
+            or 'api("/api/admin/chats?pre_order_only=1' in ln
+            or 'api("/api/admin/chats/"' in ln
+        ), ln
 
     # /admin 은 주문판으로 바로 뜬다 — AI 답변 설정·배달 구역 화면 전환은 그대로
     assert 'setView("orders");' in html
