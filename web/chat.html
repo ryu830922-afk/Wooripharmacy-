@@ -129,6 +129,16 @@
   .bubble .lookup-cat-emph:hover { color: #0f766e; }
   .bubble .lookup-cat-emph:active { opacity: .7; }
   .bubble .lookup-cat-emph:focus-visible { outline: 2px solid #0f766e; outline-offset: 2px; }
+  /* 🔗 말풍선 속 배달K 카테고리명 — 진한 검은색 굵은 글씨, 누르면 전체메뉴 모달에서 해당 카테고리 상품 목록으로 바로 이동 */
+  .bubble .cat-inline-link {
+    display: inline; padding: 0 1px; margin: 0; border: none; background: transparent;
+    color: #0f172a; font-weight: 800; font-family: inherit; font-size: inherit; line-height: inherit;
+    cursor: pointer; text-decoration: underline; text-decoration-color: rgba(15, 23, 42, 0.38);
+    text-underline-offset: 2px; border-radius: 3px;
+  }
+  .bubble .cat-inline-link:hover { text-decoration-color: #0f172a; }
+  .bubble .cat-inline-link:active { opacity: .68; background: rgba(15, 23, 42, 0.08); }
+  .bubble .cat-inline-link:focus-visible { outline: 2px solid #0f172a; outline-offset: 2px; }
   /* 말풍선 안 빨간 [전체메뉴] — 누르면 바로 전체메뉴 모달이 열리는 버튼 (밑줄·손가락 커서로 클릭 가능함을 표시) */
   .bubble button.lookup-menu-emph {
     border: none; background: none; padding: 0 2px; margin: 0; font-family: inherit; line-height: inherit;
@@ -2806,6 +2816,98 @@
     });
   }
 
+  // 🔗 말풍선 속 배달K 카테고리명 — 진한 검은색 굵은 클릭 버튼(.cat-inline-link) 으로 바꾼다.
+  //    - 패턴 A: "네! 까마그라는 전체메뉴보기 → 남성전용/ 탈모약/금연패치 카테고리에서 확인하실 수 있어요."
+  //    - 패턴 B: "• 진통해열/소염제: 타이레놀 500mg, ..." (이미 .lookup-cat-emph 로 그려진 카테고리명도 같은 버튼으로 교체)
+  //    - innerHTML 문자열 주입 없이 DOM API(document.createElement · document.createTextNode)로만 조립한다 (XSS 방지)
+  //    - 누르면 openMenuCategory(categoryName) → 전체메뉴 모달에서 해당 카테고리 상품 목록으로 바로 이동
+  const CATEGORY_ARROW_RE = /전체메뉴보기\s*(?:→|->|➡|›|>)\s*([^\n]{1,80}?)\s*카테고리에서/g;
+  const CATEGORY_ARROW_AFTER_BTN_RE = /^\s*(?:→|->|➡|›|>)\s*([^\n]{1,80}?)\s*카테고리에서/;
+  const CATEGORY_BULLET_RE = /^([^\n:]{2,60}?)\s*:\s/;
+  const CATEGORY_TARGET_BULLET_RE = /^(?:성인|어린이)\s*\(([^\n()]{2,60})\)\s*:/;
+  function buildCategoryInlineLink(rawName) {
+    const name = String(rawName === undefined || rawName === null ? "" : rawName).trim();
+    if (!name) return null;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "cat-inline-link";
+    btn.setAttribute("data-cat", name);
+    btn.setAttribute("aria-label", name + " 카테고리 상품 바로 보기");
+    btn.appendChild(document.createTextNode(name));
+    return btn;
+  }
+  function attachCategoryLinks(bubble) {
+    if (!bubble || !document.createTreeWalker) return;
+    // ① 이미 .lookup-cat-emph[data-cat] 강조로 그려진 카테고리명 → 같은 클릭 버튼(.cat-inline-link)으로 교체
+    if (bubble.querySelectorAll) {
+      const marked = bubble.querySelectorAll(".lookup-cat-emph[data-cat]");
+      for (let i = 0; i < marked.length; i++) {
+        const node = marked[i];
+        const btn = buildCategoryInlineLink(node.getAttribute("data-cat") || node.textContent || "");
+        if (btn && node.parentNode) node.parentNode.replaceChild(btn, node);
+      }
+    }
+    // ② 텍스트 노드 안 카테고리명 → 클릭 버튼으로 교체 (DOM API 로만 조립)
+    const walker = document.createTreeWalker(bubble, NodeFilter.SHOW_TEXT, null);
+    const textNodes = [];
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      if (!node || !node.nodeValue || !node.nodeValue.trim()) continue;
+      const parent = node.parentElement;
+      if (parent && parent.closest && parent.closest("button, a, strong, code, .welcome-notice")) continue;
+      textNodes.push(node);
+    }
+    textNodes.forEach((node) => {
+      const text = node.nodeValue;
+      const ranges = [];
+      const pushRange = (start, raw) => {
+        const value = String(raw || "");
+        const lead = value.length - value.replace(/^\s+/, "").length;
+        const name = value.trim();
+        if (!name) return;
+        ranges.push({ start: start + lead, end: start + lead + name.length, name: name });
+      };
+      // A) '전체메뉴보기 → {카테고리} 카테고리에서'
+      let m;
+      CATEGORY_ARROW_RE.lastIndex = 0;
+      while ((m = CATEGORY_ARROW_RE.exec(text)) !== null) {
+        pushRange(m.index + m[0].indexOf(m[1]), m[1]);
+      }
+      // A-2) '[📋 전체메뉴보기] → {카테고리} 카테고리에서' — 전체메뉴보기 버튼 바로 뒤 텍스트 노드
+      const prev = node.previousSibling;
+      if (prev && prev.nodeType === 1 && prev.classList && prev.classList.contains("menu-inline-btn")) {
+        const after = text.match(CATEGORY_ARROW_AFTER_BTN_RE);
+        if (after) pushRange(after[0].indexOf(after[1]), after[1]);
+      }
+      // B) 목록 줄 '• {카테고리}: 약1, 약2' · '성인 ({카테고리}): 약' — 슬래시(/)가 든 카테고리명만
+      const parent = node.parentElement;
+      if (parent && parent.tagName === "LI") {
+        const target = text.match(CATEGORY_TARGET_BULLET_RE);
+        if (target) {
+          pushRange(target[0].indexOf(target[1]), target[1]);
+        } else {
+          const plain = text.match(CATEGORY_BULLET_RE);
+          const plainName = plain ? String(plain[1] || "").trim() : "";
+          if (plainName && (plainName.indexOf("/") !== -1 || findMenuCategoryByName(plainName))) pushRange(0, plain[1]);
+        }
+      }
+      if (!ranges.length) return;
+      ranges.sort((a, b) => a.start - b.start);
+      const frag = document.createDocumentFragment();
+      let last = 0;
+      ranges.forEach((r) => {
+        if (r.start < last) return;
+        if (r.start > last) frag.appendChild(document.createTextNode(text.slice(last, r.start)));
+        const btn = buildCategoryInlineLink(r.name);
+        if (btn) frag.appendChild(btn);
+        else frag.appendChild(document.createTextNode(text.slice(r.start, r.end)));
+        last = r.end;
+      });
+      if (last < text.length) frag.appendChild(document.createTextNode(text.slice(last)));
+      if (node.parentNode) node.parentNode.replaceChild(frag, node);
+    });
+  }
+
   function formatReply(text, opts) {
     const raw = String(text || "").replace(/\r\n/g, "\n").trim();
     if (!raw) return "";
@@ -3527,6 +3629,8 @@
     bubble.innerHTML = formatReply(text, { lookupEmphasis: role === "assistant" });
     // 🔗 말풍선 안 http(s) 주소(그랩 추적 링크 등)는 누르면 바로 열리는 링크로 바꾼다 (DOM createElement 사용)
     linkifyBubbleUrls(bubble);
+    // 🔗 말풍선 안 배달K 카테고리명 → 진한 검은 굵은 클릭 버튼(.cat-inline-link) · 누르면 해당 카테고리 바로 열기
+    if (role === "assistant") attachCategoryLinks(bubble);
     if (role === "assistant" && notice) {
       // 첫 인사 말풍선 안에 눈에 잘 띄는 공지 박스로 표시
       const box = el("div", "welcome-notice");
@@ -4444,6 +4548,20 @@
   }
 
   async function openMenuCategory(cat) {
+    // 🔗 말풍선 속 카테고리명 링크(.cat-inline-link) — 카테고리 '이름'(문자열)으로 들어오면 이름 매칭 후 그 카테고리로 바로 이동
+    if (typeof cat === "string") {
+      if (mirror.active) return;
+      // 🚚 주문 진행 중이면 전체메뉴보기 비활성화 — 말풍선 속 카테고리 링크도 열지 않는다 (추가 약 구매 모드는 허용)
+      if (!addToOrder && isMenuBlockedByOrder()) {
+        toast(MENU_BLOCKED_MESSAGE);
+        return;
+      }
+      if (!addToOrder && isClosedByDeliveryHours()) {
+        toast(closedDeliveryHoursToast());
+        return;
+      }
+      return openMenuCategoryByName(cat);
+    }
     const token = ++menuView.token;
     menuView.category = cat;
     menuView.items = [];
@@ -10569,6 +10687,9 @@
     // 말풍선 속 카테고리명을 누르면 전체메뉴 모달에서 그 카테고리 상품 목록으로 바로 이동
     const catLink = ev.target && ev.target.closest ? ev.target.closest(".lookup-cat-emph[data-cat]") : null;
     if (catLink) openMenuCategoryByName(catLink.getAttribute("data-cat") || "");
+    // 🔗 진한 검은 굵은 카테고리 링크(.cat-inline-link) — 카테고리 이름으로 바로 이동
+    const catBtn = ev.target && ev.target.closest ? ev.target.closest(".cat-inline-link[data-cat]") : null;
+    if (catBtn) openMenuCategory(catBtn.getAttribute("data-cat") || "");
   });
   // ⌨️ 카테고리명(role="button") — Enter/Space 로도 해당 카테고리 상품 목록으로 이동
   $("chatList").addEventListener("keydown", (ev) => {
