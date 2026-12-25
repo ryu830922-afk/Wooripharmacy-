@@ -2026,7 +2026,12 @@ def _notify_admin_new_order(order: dict) -> None:
 
 
 def _notify_admin_new_inquiry(session_id: str, text: Any, *, was_waiting: bool = False) -> None:
-    """💬 손님이 직원 답변 대기(needs_staff)로 새로 올라오면 사장님 기기로 푸시."""
+    """💬 손님 문의(새 문의·대기 중 후속 메시지 포함)를 사장님 기기로 푸시.
+
+    같은 세션은 항상 같은 tag(inquiry:{session_id}) 로 보내 잠금화면 카드가 쌓이지 않고
+    최신 메시지로 교체되며 다시 울린다(sw.js 의 renotify: true).
+    was_waiting 인자는 예전 호환용 — 새 호출은 넘기지 않는다.
+    """
     if was_waiting:
         return
     preview = str(text or "").strip().replace("\n", " ")[:60]
@@ -3362,7 +3367,6 @@ async def api_chat(request: Request) -> Response:
                         categories=[category] if category else [],
                     ))
                 if ai_chat.is_suggestion_reject_message(last_user):
-                    already_waiting = bool(followup_session.get("needs_staff"))
                     try:
                         saved_user = await run_in_threadpool(
                             chat_session_store.append_message,
@@ -3375,8 +3379,8 @@ async def api_chat(request: Request) -> Response:
                         )
                     except chat_sessions.ChatSessionError as exc:
                         return JSONResponse({"ok": False, "code": exc.code, "reply": exc.message}, status_code=exc.status_code)
-                    if not already_waiting:
-                        _notify_admin_new_inquiry(session_id, user_text)
+                    # 💬 손님 새 메시지 → 이미 직원 대기 중이어도 사장님 기기로 푸시(같은 tag 로 교체 알림)
+                    _notify_admin_new_inquiry(session_id, user_text)
                     return JSONResponse(_typo_followup_response(
                         code=medicine_lookup.CODE_TYPO_REJECTED,
                         reply=medicine_lookup.TYPO_REJECTED_MESSAGE,
@@ -3542,7 +3546,6 @@ async def api_chat(request: Request) -> Response:
                 #   직원 답장 이후(staff_takeover=True)에는 이 세션에서 AI 답변·자동 직원대기 안내를 보내지 않는다.
                 #   다만 손님 새 메시지는 저장하고 needs_staff·unread_by_staff 를 다시 올려
                 #   [👁 손님 화면 보기] 종 알람(🔔)이 다시 켜지게 한다.
-                already_waiting = bool(session.get("needs_staff"))
                 saved = await run_in_threadpool(
                     chat_session_store.append_message,
                     session_id,
@@ -3550,9 +3553,8 @@ async def api_chat(request: Request) -> Response:
                     user_text,
                     mark_needs_staff=True,
                 )
-                # 💬 손님 새 메시지 → 사장님 기기로 잠금화면 푸시 (이미 대기 중이면 중복 푸시 없음)
-                if not already_waiting:
-                    _notify_admin_new_inquiry(session_id, user_text)
+                # 💬 손님 새 메시지 → 사장님 기기로 잠금화면 푸시 (이미 대기 중이어도 알린다 — 같은 tag 로 교체 알림)
+                _notify_admin_new_inquiry(session_id, user_text)
                 return JSONResponse({
                     "ok": True,
                     "code": "staff_takeover",
@@ -3617,9 +3619,8 @@ async def api_chat(request: Request) -> Response:
                     user_text,
                     mark_needs_staff=True,
                 )
-                # 💬 새 손님 문의(직원 답변 대기 전환) → 사장님 기기로 잠금화면 푸시
-                if not already_waiting:
-                    _notify_admin_new_inquiry(session_id, user_text)
+                # 💬 손님 새 문의 메시지 → 이미 직원 대기 중이어도 사장님 기기로 잠금화면 푸시(같은 tag 로 교체 알림)
+                _notify_admin_new_inquiry(session_id, user_text)
                 base_response = {
                     "ok": True,
                     "products": [],
@@ -3779,8 +3780,8 @@ async def api_chat(request: Request) -> Response:
                 await run_in_threadpool(chat_session_store.set_needs_staff, session_id, True)
         except chat_sessions.ChatSessionError as exc:
             log.warning("채팅 세션 AI 답변 저장 실패: %s", exc)
-        # 💬 이번 턴에 직원 답변 대기(needs_staff)로 새로 올라오면 사장님 기기로 잠금화면 푸시
-        if needs_staff_now and not bool(session.get("needs_staff")):
+        # 💬 이번 턴에 직원 답변 대기(needs_staff)로 올라오면 사장님 기기로 잠금화면 푸시(이미 대기 중이어도 알림)
+        if needs_staff_now:
             _notify_admin_new_inquiry(session_id, user_text)
     else:
         result["ai_auto_reply_enabled"] = ai_auto_reply_enabled
@@ -3917,20 +3918,38 @@ def _ack_only_response(
     }
 
 
+def _pre_order_closed_is_effective(session: dict | None, has_active_order: bool) -> bool:
+    """🔒 주문 전 문의 닫힘이 지금 손님 입력을 실제로 막아야 하는지.
+
+    - pre_order_closed=0 → False
+    - 주문 접수로 자동 닫힘(reason='order') → False (주문 채팅·주문 종료 후 새 세션 흐름이 처리)
+    - 사장님 [닫기](reason='admin' 또는 사유 없는 예전 값) → 진행 중 주문이 없으면 True
+      · 이전에 배달 완료·취소된 주문이 있어도 새로 연 주문 전 문의는 제대로 닫힌다.
+    """
+    if not session or not session.get("pre_order_closed"):
+        return False
+    if str(session.get("pre_order_closed_reason") or "") == "order":
+        return False
+    return not has_active_order
+
+
 async def _pre_order_inquiry_locked_for_customer(session_id: str) -> bool:
-    """🔒 손님 /chat 세션이 닫힌 주문 전 문의인지 — pre_order_closed=1 이고 연결된 주문이 하나도 없을 때만 True.
+    """🔒 손님 /chat 세션이 닫힌 주문 전 문의인지 — 사장님 [닫기] 로 닫혔고 진행 중 주문이 없을 때만 True.
 
     주문이 접수된 세션(주문접수한 채팅창)은 pre_order_closed 플래그가 생겨도 새 메시지를 계속 보낼 수 있다.
+    배달 완료·취소된 예전 주문이 있어도 새로 연 주문 전 문의가 [닫기]로 제대로 닫히도록 활성 주문만 본다.
     """
     session = await run_in_threadpool(chat_session_store.get_session, session_id)
     if not session or not session.get("pre_order_closed"):
         return False
+    if str(session.get("pre_order_closed_reason") or "") == "order":
+        return False
     try:
-        latest_order = await run_in_threadpool(order_store.latest_order_for_session, session_id)
+        has_active_order = await run_in_threadpool(order_store.has_active_order_for_session, session_id)
     except Exception:  # noqa: BLE001 - 주문 조회 실패 시 닫힘 여부를 판단할 수 없으니 막지 않는다
         log.warning("주문 전 문의의 주문 연결 조회 실패(무시)")
         return False
-    return latest_order is None
+    return not has_active_order
 
 
 def _is_connect_staff_request(payload: dict, last_user: str) -> bool:
@@ -4081,7 +4100,12 @@ async def api_chat_session_messages(request: Request) -> Response:
         latest_order = None
     latest_status = str((latest_order or {}).get("status") or "")
     # ✅ 주문 전 문의가 사장님 [닫기] 또는 주문 접수로 닫혔는지 — 주문이 연결된 채팅(주문접수한 채팅창)은 열린 상태로 내려준다.
-    pre_order_closed_effective = bool(session and session.get("pre_order_closed")) and latest_order is None
+    #    사장님 [닫기]는 진행 중 주문이 없을 때만 적용한다 — 이전에 완료·취소된 주문이 있어도 새 문의는 닫힌다.
+    try:
+        has_active_order = await run_in_threadpool(order_store.has_active_order_for_session, session_id)
+    except Exception:  # noqa: BLE001 - 조회 실패로 채팅을 막지 않는다
+        has_active_order = False
+    pre_order_closed_effective = _pre_order_closed_is_effective(session, has_active_order)
     return JSONResponse({
         "ok": True,
         "session_id": session_id,
@@ -6074,7 +6098,9 @@ async def admin_chats(request: Request) -> Response:
     pre_order_only = (request.query_params.get("pre_order_only") or "").strip().lower() in ("1", "true", "yes")
     if pre_order_only:
         try:
-            order_session_ids = await run_in_threadpool(order_store.session_ids_with_orders)
+            # 🚚 진행 중(완료·취소 아님) 주문이 연결된 세션만 제외 — 이전에 배달 완료·취소된 주문이 있는
+            #    손님이 다시 주문 전 문의를 해도 [주문 전 문의] 목록·배지에 보이도록 한다.
+            order_session_ids = await run_in_threadpool(order_store.active_session_ids_with_orders)
         except Exception:  # noqa: BLE001 - 주문 세션 조회 실패로 문의 목록을 막지 않는다
             log.exception("주문 연결 세션 목록을 읽지 못했습니다")
             order_session_ids = set()

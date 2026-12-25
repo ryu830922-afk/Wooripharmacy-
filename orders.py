@@ -3492,11 +3492,25 @@ class OrderStore:
             return self._row_to_order(conn, row) if row is not None else None
 
     def session_ids_with_orders(self) -> set[str]:
-        """💬 주문 전 문의 필터용 — orders 테이블에 session_id 로 연결된 모든 주문의 세션 id 집합."""
+        """💬 orders 테이블에 session_id 로 연결된 모든 주문(완료·취소 포함)의 세션 id 집합."""
         with self._lock:
             conn = self._db()
             rows = conn.execute(
                 "SELECT DISTINCT session_id FROM orders WHERE session_id IS NOT NULL AND session_id != ''"
+            ).fetchall()
+        return {str(row["session_id"]) for row in rows}
+
+    def active_session_ids_with_orders(self) -> set[str]:
+        """💬 주문 전 문의 필터용 — 완료·취소되지 않은 **진행 중** 주문이 연결된 세션 id 집합.
+
+        이전에 배달 완료·취소된 주문이 있는 손님이 다시 주문 전 문의를 해도
+        [주문 전 문의] 목록에서 사라지지 않도록 활성 주문만 제외한다(has_active_order_for_session 과 같은 기준).
+        """
+        with self._lock:
+            conn = self._db()
+            rows = conn.execute(
+                "SELECT DISTINCT session_id FROM orders WHERE session_id IS NOT NULL AND session_id != '' "
+                "AND status NOT IN ('completed', 'cancelled')"
             ).fetchall()
         return {str(row["session_id"]) for row in rows}
 

@@ -399,7 +399,7 @@ def test_new_staff_inquiry_push_preview_max_60_chars(client, tmp_store, stub_dk,
 
 
 def test_free_text_staff_flow_triggers_admin_push(client, tmp_store, stub_dk, captured_push, ai_off_default):
-    """AI 자동 답변 OFF — 자유 질문이 직원 답변 대기로 올라가면 푸시."""
+    """AI 자동 답변 OFF — 자유 질문이 직원 답변 대기로 올라가면 푸시, 대기 중 후속 메시지도 다시 푸시."""
     sid = "push-inquiry-0003"
     resp = client.post(
         "/api/chat",
@@ -410,12 +410,15 @@ def test_free_text_staff_flow_triggers_admin_push(client, tmp_store, stub_dk, ca
     assert len(inquiries) == 1
     assert inquiries[0]["body"] == "주차 되나요?"
 
-    # 이미 대기 중인 세션의 추가 질문은 새 문의 푸시를 다시 보내지 않는다
+    # 이미 대기 중인 세션의 추가 손님 메시지도 사장님 기기로 다시 푸시한다 (같은 tag 로 교체 알림)
     client.post(
         "/api/chat",
         json={"messages": [{"role": "user", "content": "계좌이체 되나요?"}], "session_id": sid},
     )
-    assert len([c for c in captured_push if c["title"] == "💬 새 손님 문의"]) == 1
+    inquiries = [c for c in captured_push if c["title"] == "💬 새 손님 문의"]
+    assert len(inquiries) == 2
+    assert inquiries[1]["body"] == "계좌이체 되나요?"
+    assert inquiries[1]["tag"] == "inquiry:" + sid
 
 
 def test_arrival_auto_cancel_triggers_admin_push(client, tmp_store, stub_dk, captured_push):

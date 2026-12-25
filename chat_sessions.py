@@ -112,7 +112,8 @@ CREATE TABLE IF NOT EXISTS chat_sessions (
     closed INTEGER NOT NULL DEFAULT 0,
     closed_at TEXT NOT NULL DEFAULT '',
     pre_order_closed INTEGER NOT NULL DEFAULT 0,
-    pre_order_closed_at TEXT NOT NULL DEFAULT ''
+    pre_order_closed_at TEXT NOT NULL DEFAULT '',
+    pre_order_closed_reason TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS chat_messages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -181,6 +182,9 @@ class ChatSessionStore:
             conn.execute("ALTER TABLE chat_sessions ADD COLUMN pre_order_closed INTEGER NOT NULL DEFAULT 0")
         if "pre_order_closed_at" not in existing:
             conn.execute("ALTER TABLE chat_sessions ADD COLUMN pre_order_closed_at TEXT NOT NULL DEFAULT ''")
+        # 🔒 주문 전 문의 닫힘 사유 — 'order'(주문 접수로 자동 닫힘: 주문 채팅·종료 후 새 세션) / 'admin'(사장님 [닫기])
+        if "pre_order_closed_reason" not in existing:
+            conn.execute("ALTER TABLE chat_sessions ADD COLUMN pre_order_closed_reason TEXT NOT NULL DEFAULT ''")
         message_columns = {str(row["name"]) for row in conn.execute("PRAGMA table_info(chat_messages)").fetchall()}
         if "products_json" not in message_columns:
             conn.execute("ALTER TABLE chat_messages ADD COLUMN products_json TEXT NOT NULL DEFAULT ''")
@@ -232,6 +236,9 @@ class ChatSessionStore:
             "closed_at": (row["closed_at"] or "") if "closed_at" in row.keys() else "",
             "pre_order_closed": bool(row["pre_order_closed"]) if "pre_order_closed" in row.keys() else False,
             "pre_order_closed_at": (row["pre_order_closed_at"] or "") if "pre_order_closed_at" in row.keys() else "",
+            "pre_order_closed_reason": (
+                (row["pre_order_closed_reason"] or "") if "pre_order_closed_reason" in row.keys() else ""
+            ),
         }
 
     @staticmethod
@@ -455,7 +462,8 @@ class ChatSessionStore:
           1건이라도 있으면 제외하고, 별도 order_store 의 주문 세션 목록(exclude_session_ids)도 제외한다
           → 주문 카드에 속한 세션은 주문 전 문의 목록에 섞이지 않는다(주문 카드와 완전히 분리)
         반환 항목: 세션 기본 필드 + order_id("") · message_count · user_message_count ·
-                   unread_count · ai_paused · last_user_message · last_user_message_at
+                   unread_count · ai_paused · last_user_message · last_user_message_at ·
+                   last_message_id · last_user_message_id
         """
         try:
             limit = max(1, min(int(limit or 100), 500))
@@ -470,8 +478,12 @@ class ChatSessionStore:
             self.auto_close_idle_sessions(now=now)
             conn = self._db()
             order_columns = {str(r["name"]) for r in conn.execute("PRAGMA table_info(orders)").fetchall()}
+            # 🚚 진행 중(완료·취소 아님) 주문이 연결된 세션만 제외한다 — 이전에 배달 완료·취소된 주문이 있는
+            #    손님이 다시 주문 전 문의를 해도 [주문 전 문의] 목록에 보이도록(has_active_order_for_session 과 같은 기준).
+            final_placeholders = ",".join("?" for _ in ORDER_FINAL_STATUSES)
             order_filter = (
-                "AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.session_id = s.session_id)"
+                f"AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.session_id = s.session_id "
+                f"AND o.status NOT IN ({final_placeholders}))"
                 if "session_id" in order_columns
                 else ""
             )
@@ -481,7 +493,9 @@ class ChatSessionStore:
                     (SELECT COUNT(*) FROM chat_messages m WHERE m.session_id = s.session_id) AS message_count,
                     (SELECT COUNT(*) FROM chat_messages m WHERE m.session_id = s.session_id AND m.role = 'user') AS user_message_count,
                     (SELECT m.text FROM chat_messages m WHERE m.session_id = s.session_id AND m.role = 'user' ORDER BY m.id DESC LIMIT 1) AS last_user_message,
-                    (SELECT m.created_at FROM chat_messages m WHERE m.session_id = s.session_id AND m.role = 'user' ORDER BY m.id DESC LIMIT 1) AS last_user_message_at
+                    (SELECT m.created_at FROM chat_messages m WHERE m.session_id = s.session_id AND m.role = 'user' ORDER BY m.id DESC LIMIT 1) AS last_user_message_at,
+                    (SELECT MAX(m.id) FROM chat_messages m WHERE m.session_id = s.session_id) AS last_message_id,
+                    (SELECT MAX(m.id) FROM chat_messages m WHERE m.session_id = s.session_id AND m.role = 'user') AS last_user_message_id
                 FROM chat_sessions s
                 WHERE s.closed = 0
                   AND s.needs_staff = 1
@@ -489,7 +503,8 @@ class ChatSessionStore:
                   {order_filter}
                   AND EXISTS (SELECT 1 FROM chat_messages m WHERE m.session_id = s.session_id AND m.role = 'user')
                 ORDER BY s.last_message_at DESC, s.rowid DESC
-                """
+                """,
+                tuple(ORDER_FINAL_STATUSES) if order_filter else (),
             ).fetchall()
             out: list[dict[str, Any]] = []
             for row in rows:
@@ -503,6 +518,10 @@ class ChatSessionStore:
                 session["ai_paused"] = bool(session.get("staff_takeover"))
                 session["last_user_message"] = self._preview(str(row["last_user_message"] or ""))
                 session["last_user_message_at"] = str(row["last_user_message_at"] or "")
+                # 🔔 /admin 주문 전 문의 알림 판단용 — 손님 메시지 id 가 커졌는지로 새 손님 메시지를 구분한다
+                #    (직원 답장에는 role='staff' 메시지만 추가되고 last_user_message_id 는 그대로라 오탐 없음)
+                session["last_message_id"] = int(row["last_message_id"] or 0)
+                session["last_user_message_id"] = int(row["last_user_message_id"] or 0)
                 out.append(session)
                 if len(out) >= limit:
                     break
@@ -748,7 +767,10 @@ class ChatSessionStore:
                     sql += ", closed = 0, closed_at = ''"
                 if mark_needs_staff:
                     # ✅ 직원 연결을 다시 요청하면(약국직원연결 · 오타 '아니요' · 자유 문의) 닫혔던 주문 전 문의를 다시 연다
-                    sql += ", needs_staff = 1, needs_staff_at = ?, pre_order_closed = 0, pre_order_closed_at = ''"
+                    sql += (
+                        ", needs_staff = 1, needs_staff_at = ?, pre_order_closed = 0, pre_order_closed_at = '', "
+                        "pre_order_closed_reason = ''"
+                    )
                     params.append(at)
                 sql += " WHERE session_id = ?"
                 params.append(session_id)
@@ -883,7 +905,8 @@ class ChatSessionStore:
                 if flag:
                     conn.execute(
                         "UPDATE chat_sessions SET needs_staff = 1, needs_staff_at = ?, "
-                        "pre_order_closed = 0, pre_order_closed_at = '', updated_at = ? WHERE session_id = ?",
+                        "pre_order_closed = 0, pre_order_closed_at = '', pre_order_closed_reason = '', "
+                        "updated_at = ? WHERE session_id = ?",
                         (at, at, session_id),
                     )
                 else:
@@ -926,17 +949,18 @@ class ChatSessionStore:
           append_message(mark_needs_staff=True) 가 pre_order_closed=0 으로 다시 연다.
         - 주문이 접수돼 자동으로 닫을 때도 같은 함수(auto_close_pre_order_inquiry)를 쓴다.
         """
-        return self._mark_pre_order_closed(session_id, now=now, require_exists=True)
+        return self._mark_pre_order_closed(session_id, now=now, require_exists=True, reason="admin")
 
     def auto_close_pre_order_inquiry(self, session_id: str, *, now: Any = None) -> dict[str, Any] | None:
         """🛒 주문 접수로 주문 전 문의 자동 닫기 — 세션이 있으면 needs_staff=0 · unread=0 · pre_order_closed=1.
 
         세션이 아직 없으면(채팅 없이 바로 주문) None. 기록이 있는 세션은 지우지 않고 플래그만 세운다.
+        닫힘 사유(pre_order_closed_reason)는 'order' — 주문 채팅·주문 종료 후 새 세션 흐름을 방해하지 않는다.
         """
-        return self._mark_pre_order_closed(session_id, now=now, require_exists=False)
+        return self._mark_pre_order_closed(session_id, now=now, require_exists=False, reason="order")
 
     def _mark_pre_order_closed(
-        self, session_id: str, *, now: Any = None, require_exists: bool = True
+        self, session_id: str, *, now: Any = None, require_exists: bool = True, reason: str = "admin"
     ) -> dict[str, Any] | None:
         session_id = normalize_session_id(session_id)
         if not session_id:
@@ -954,8 +978,8 @@ class ChatSessionStore:
             with conn:
                 conn.execute(
                     "UPDATE chat_sessions SET needs_staff = 0, unread_by_staff = 0, "
-                    "pre_order_closed = 1, pre_order_closed_at = ? WHERE session_id = ?",
-                    (at, session_id),
+                    "pre_order_closed = 1, pre_order_closed_at = ?, pre_order_closed_reason = ? WHERE session_id = ?",
+                    (at, str(reason or "admin"), session_id),
                 )
             updated = conn.execute("SELECT * FROM chat_sessions WHERE session_id = ?", (session_id,)).fetchone()
         return self._row_to_session(updated)

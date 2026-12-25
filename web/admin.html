@@ -108,6 +108,8 @@
   .poi-item { display: block; width: 100%; text-align: left; border: 1px solid var(--line); border-radius: 12px; background: #f8fafc; padding: 9px 10px; color: var(--text); cursor: pointer; }
   .poi-item:active { transform: scale(.99); }
   .poi-item.needs-staff { border-color: #fca5a5; background: #fff1f2; border-left: 5px solid var(--red); }
+  .poi-item.unread { box-shadow: 0 0 0 2px rgba(220,38,38,.22); }
+  @keyframes poiPulse { 0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(220,38,38,.55); } 50% { transform: scale(1.1); box-shadow: 0 0 0 5px rgba(220,38,38,0); } }
   .poi-item.active { border-color: var(--teal); box-shadow: 0 0 0 2px rgba(15,118,110,.14); background: var(--teal-soft); }
   .poi-item .poi-top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-bottom: 3px; }
   .poi-item .poi-id { font-size: 13px; font-weight: 800; letter-spacing: .2px; }
@@ -117,7 +119,8 @@
   .poi-badge.waiting { background: var(--red-soft); color: #991b1b; }
   .poi-badge.takeover { background: var(--teal-soft); color: var(--teal-dark); }
   .poi-badge.ai { background: #e2e8f0; color: #475569; }
-  .poi-unread { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; border-radius: 999px; background: var(--red); color: #fff; font-size: 10.5px; font-weight: 800; padding: 0 5px; }
+  .poi-unread { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; border-radius: 999px; background: var(--red); color: #fff; font-size: 10.5px; font-weight: 800; padding: 0 5px; animation: poiPulse 1.2s ease-in-out infinite; }
+  .poi-item.unread .poi-badge.waiting { animation: poiPulse 1.4s ease-in-out infinite; }
   .poi-conv { border: 1px solid var(--line); border-radius: 14px; background: #fff; display: flex; flex-direction: column; min-height: 380px; overflow: hidden; }
   .poi-conv-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 10px 12px; border-bottom: 1px solid var(--line); background: #f8fafc; font-size: 13px; color: var(--muted); }
   .poi-conv-head .poi-head-title { font-size: 14px; font-weight: 800; color: var(--text); }
@@ -1103,6 +1106,8 @@
     chatReadPending: new Set(),
     // 💬 주문 전 문의 — 아직 주문이 없는 손님 문의 목록 · 대화 보기 · 읽음 요청 잠금
     preOrderInquiries: [], preOrderInquiryCounts: {}, preOrderInquirySelectedId: null,
+    // 🔔 주문 전 문의 알림 — 세션별 마지막으로 본 손님 메시지 id (첫 로딩은 알림 없이 초기화 · 새 문의/새 메시지만 울린다)
+    preOrderInquirySeen: {}, preOrderInquiryAlertsReady: false,
     // 🔔 도착 알림 — 지금 보내는 중인 주문 키(order_id + ":ping")
     pinging: new Set(),
     // 🚫 주문 취소 사유 모달 · 주문 차단 모달 · 차단 리스트
@@ -2145,6 +2150,40 @@
     badge.classList.toggle("hidden", waiting <= 0);
   }
 
+  // 🔔 주문 전 문의 알림 — 새 문의 · 손님 새 메시지일 때만 소리·토스트·브라우저 알림(같은 세션은 교체)
+  function preOrderInquiryLastUserId(s) {
+    const v = Number(s && s.last_user_message_id);
+    return Number.isFinite(v) ? v : 0;
+  }
+  function preOrderInquirySeenEntry(s) {
+    return {
+      lastUserMessageId: preOrderInquiryLastUserId(s),
+      lastMessageId: Number((s && s.last_message_id) || 0),
+      unreadCount: Number((s && s.unread_count) || 0)
+    };
+  }
+  function alertNewPreOrderInquiries(newInquiries, newMessages) {
+    if (!newInquiries.length && !newMessages.length) return;
+    playChime();
+    const lines = [];
+    newInquiries.slice(0, 3).forEach((s) => {
+      const sid = String(s.session_id || "");
+      const label = preOrderInquiryLabel(s);
+      const preview = String(s.last_user_message || s.last_message || "").trim().slice(0, 40);
+      lines.push("💬 새 주문 전 문의: " + label + (preview ? " — " + preview : ""));
+      showAdminBrowserNotification("💬 새 주문 전 문의", label + (preview ? " · " + preview : ""), "pre-order:" + sid);
+    });
+    newMessages.slice(0, 3).forEach((s) => {
+      const sid = String(s.session_id || "");
+      const label = preOrderInquiryLabel(s);
+      const preview = String(s.last_user_message || "").trim().slice(0, 40);
+      lines.push("💬 문의 새 메시지: " + label + (preview ? " — " + preview : ""));
+      showAdminBrowserNotification("💬 문의 새 메시지", label + (preview ? " · " + preview : ""), "pre-order:" + sid);
+    });
+    if (lines.length) {
+      toast(lines[0] + (lines.length > 1 ? " 외 " + (lines.length - 1) + "건" : ""));
+    }
+  }
   async function loadPreOrderInquiries(manual) {
     const res = await api("/api/admin/chats?pre_order_only=1&limit=100");
     if (res.status === 401) return;
@@ -2153,6 +2192,29 @@
       return;
     }
     const sessions = Array.isArray(res.data.sessions) ? res.data.sessions : [];
+    // 🔔 주문 전 문의 알림 — 첫 로딩은 지금 있는 문의를 '이미 본 것'으로 초기화만 하고 울리지 않는다.
+    //    이후 폴링에서 새 세션(새 문의) 또는 last_user_message_id 가 커진 세션(손님 새 메시지)만 알린다.
+    //    직원 답장은 role='staff' 로만 추가되어 last_user_message_id 가 그대로라 오탐이 없다.
+    const prevSeen = state.preOrderInquirySeen || {};
+    if (!state.preOrderInquiryAlertsReady) {
+      const seeded = {};
+      sessions.forEach((s) => { const sid = String(s.session_id || ""); if (sid) seeded[sid] = preOrderInquirySeenEntry(s); });
+      state.preOrderInquirySeen = seeded;
+      state.preOrderInquiryAlertsReady = true;
+    } else {
+      const newInquiries = [], newMessages = [];
+      sessions.forEach((s) => {
+        const sid = String(s.session_id || "");
+        if (!sid) return;
+        const prev = prevSeen[sid];
+        if (!prev) newInquiries.push(s);
+        else if (preOrderInquiryLastUserId(s) > Number(prev.lastUserMessageId || 0)) newMessages.push(s);
+      });
+      const nextSeen = {};
+      sessions.forEach((s) => { const sid = String(s.session_id || ""); if (sid) nextSeen[sid] = preOrderInquirySeenEntry(s); });
+      state.preOrderInquirySeen = nextSeen;
+      alertNewPreOrderInquiries(newInquiries, newMessages);
+    }
     state.preOrderInquiries = sessions;
     const waiting = sessions.filter((s) => s.needs_staff || Number(s.unread_count || 0) > 0).length;
     state.preOrderInquiryCounts = Object.assign({}, res.data.pre_order_counts || {}, { attention: waiting });
@@ -2177,8 +2239,9 @@
     items.forEach((s) => {
       const sid = String(s.session_id || "");
       const waiting = !!s.needs_staff || Number(s.unread_count || 0) > 0;
+      const unreadNow = Number(s.unread_count || 0) > 0;
       const active = sid === state.preOrderInquirySelectedId;
-      const btn = el("button", "poi-item" + (waiting ? " needs-staff" : "") + (active ? " active" : ""));
+      const btn = el("button", "poi-item" + (waiting ? " needs-staff" : "") + (unreadNow ? " unread" : "") + (active ? " active" : ""));
       btn.type = "button";
       btn.dataset.sessionId = sid;
       const top = el("div", "poi-top");

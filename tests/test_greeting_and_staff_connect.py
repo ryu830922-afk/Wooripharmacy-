@@ -736,7 +736,7 @@ def test_connect_staff_after_staff_reply_rings_bell_again(client, tmp_store, stu
     assert int(session["unread_by_staff"] or 0) == 1
 
 
-def test_greeting_flow_connect_staff_then_normal_inquiry_keeps_waiting_without_second_push(
+def test_greeting_flow_connect_staff_then_normal_inquiry_pushes_again_with_same_tag(
     client, ai_off_default, install_fake, stub_dk, admin_pushes
 ):
     fake = install_fake([])
@@ -750,7 +750,11 @@ def test_greeting_flow_connect_staff_then_normal_inquiry_keeps_waiting_without_s
     assert waiting["code"] == "staff_waiting"
     assert waiting["needs_staff"] is True
     assert waiting["reply"] == EXACT_GENERAL_MESSAGE
-    assert len(admin_pushes) == 1   # 이미 대기 중이면 중복 푸시 없음
+    # 🔔 이미 직원 대기 중이어도 손님의 새 메시지는 사장님 기기로 다시 푸시(같은 tag 로 교체 알림)
+    assert len(admin_pushes) == 2
+    args, kwargs = admin_pushes[1]
+    assert args[0] == "💬 새 손님 문의"
+    assert kwargs.get("tag") == "inquiry:" + sid
     assert fake.messages.calls == []
 
 
