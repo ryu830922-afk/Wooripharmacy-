@@ -160,6 +160,27 @@ def preparing_chat_notice(payment_method: Any) -> str:
     return PREPARING_CHAT_NOTICE
 
 
+# 📦 사장님이 '포장 완료'(ready_for_pickup)로 바꿀 때 손님 채팅창에 1회 자동 발송하는 안내
+# (방문 예정 시간(visit_time)이 있으면 마지막 줄에 '방문 예정: …'을 붙이고, 없으면 뺀다)
+READY_FOR_PICKUP_CHAT_NOTICE = (
+    "📦 포장이 완료되었습니다!\n"
+    "우리약국(호치민)에서 픽업해 주세요."
+)
+READY_FOR_PICKUP_CHAT_NOTICE_WITH_VISIT_TEMPLATE = (
+    "📦 포장이 완료되었습니다!\n"
+    "우리약국(호치민)에서 픽업해 주세요.\n"
+    "방문 예정: {visit_time}"
+)
+
+
+def ready_for_pickup_chat_notice(visit_time: Any = "") -> str:
+    """'포장 완료' 전환 시 자동 안내 문구 — 방문 예정 시간이 있으면 '방문 예정: {visit_time}' 줄을 붙인다."""
+    when = str(visit_time or "").strip().replace("T", " ")[:16]
+    if when:
+        return READY_FOR_PICKUP_CHAT_NOTICE_WITH_VISIT_TEMPLATE.format(visit_time=when)
+    return READY_FOR_PICKUP_CHAT_NOTICE
+
+
 # 🛵 '배달 출발'(delivering) 전환 시 손님 채팅창에 1회 자동 발송하는 안내
 # (도착 예정 시간(분)이 있으면 2번째 줄에, 기사 오토바이 번호가 있으면 그다음 줄에 넣고,
 #  없으면 그 줄을 각각 빼고 보낸다)
@@ -1709,6 +1730,7 @@ CREATE TABLE IF NOT EXISTS orders (
     thanks_notice_sent INTEGER NOT NULL DEFAULT 0,
     preparing_notice_sent INTEGER NOT NULL DEFAULT 0,
     delivering_notice_sent INTEGER NOT NULL DEFAULT 0,
+    ready_for_pickup_notice_sent INTEGER NOT NULL DEFAULT 0,
     eta_minutes INTEGER,
     driver_plate TEXT NOT NULL DEFAULT '',
     departed_at TEXT NOT NULL DEFAULT '',
@@ -1817,6 +1839,7 @@ _ORDER_EXTRA_COLUMNS: tuple[tuple[str, str], ...] = (
     ("thanks_notice_sent", "INTEGER NOT NULL DEFAULT 0"),
     ("preparing_notice_sent", "INTEGER NOT NULL DEFAULT 0"),
     ("delivering_notice_sent", "INTEGER NOT NULL DEFAULT 0"),
+    ("ready_for_pickup_notice_sent", "INTEGER NOT NULL DEFAULT 0"),
     ("eta_minutes", "INTEGER"),
     ("driver_plate", "TEXT NOT NULL DEFAULT ''"),
     ("departed_at", "TEXT NOT NULL DEFAULT ''"),
@@ -2174,6 +2197,11 @@ class OrderStore:
             ),
             "delivering_notice_sent": (
                 bool(row["delivering_notice_sent"]) if "delivering_notice_sent" in row.keys() else False
+            ),
+            "ready_for_pickup_notice_sent": (
+                bool(row["ready_for_pickup_notice_sent"])
+                if "ready_for_pickup_notice_sent" in row.keys()
+                else False
             ),
             "eta_minutes": (
                 int(row["eta_minutes"])
@@ -2620,6 +2648,28 @@ class OrderStore:
             conn = self._db()
             with conn:
                 conn.execute("UPDATE orders SET delivering_notice_sent = 0 WHERE order_id = ?", (order_id,))
+
+    # -- 📦 포장 완료 안내 1회 발송 표시 --------------------------------------
+
+    def mark_ready_for_pickup_notice_sent(self, order_id: str) -> bool:
+        """'포장 완료' 안내를 채팅 세션에 보낼 차례인지 원자적으로 표시한다 (처음 1회만 True)."""
+        order_id = str(order_id or "").strip()
+        with self._lock:
+            conn = self._db()
+            cur = conn.execute(
+                "UPDATE orders SET ready_for_pickup_notice_sent = 1 WHERE order_id = ? AND COALESCE(ready_for_pickup_notice_sent, 0) = 0",
+                (order_id,),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
+    def reset_ready_for_pickup_notice_sent(self, order_id: str) -> None:
+        """포장 완료 안내 저장이 실패했을 때 다시 보낼 수 있게 표시를 되돌린다."""
+        order_id = str(order_id or "").strip()
+        with self._lock:
+            conn = self._db()
+            with conn:
+                conn.execute("UPDATE orders SET ready_for_pickup_notice_sent = 0 WHERE order_id = ?", (order_id,))
 
     # -- 📋 내 주문 찾기 (전화번호 조회) ------------------------------------
 

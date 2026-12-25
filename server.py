@@ -1755,6 +1755,7 @@ def _public_order(order: dict) -> dict:
     public.pop("thanks_notice_sent", None)
     public.pop("preparing_notice_sent", None)
     public.pop("delivering_notice_sent", None)
+    public.pop("ready_for_pickup_notice_sent", None)
     if public.get("status") in ("completed", "cancelled"):
         public["driver_lat"] = None
         public["driver_lng"] = None
@@ -2364,6 +2365,41 @@ async def _send_delivering_notice(order: dict) -> bool:
         log.warning("배달 출발 안내 채팅 저장 실패(무시): %s", exc)
         try:
             await run_in_threadpool(order_store.reset_delivering_notice_sent, order_id)
+        except Exception:  # noqa: BLE001
+            pass
+        return False
+
+
+async def _send_ready_for_pickup_notice(order: dict) -> bool:
+    """'포장 완료'(ready_for_pickup) 전환 안내를 손님 채팅 세션에 1회만 저장한다.
+
+    "📦 포장이 완료되었습니다!\n우리약국(호치민)에서 픽업해 주세요." 를 보내고,
+    방문 예정 시간(visit_time)이 있으면 "방문 예정: {visit_time}" 줄을 붙인다.
+    ready_for_pickup_notice_sent 플래그로 원자적으로 1회만 발송한다.
+    """
+    session_id = str(order.get("session_id") or "")
+    order_id = str(order.get("order_id") or "")
+    if not session_id or not order_id:
+        return False
+    try:
+        first = await run_in_threadpool(order_store.mark_ready_for_pickup_notice_sent, order_id)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("포장 완료 안내 발송 표시 실패(무시): %s", exc)
+        return False
+    if not first:
+        return False
+    try:
+        await run_in_threadpool(
+            chat_session_store.append_message,
+            session_id,
+            "assistant",
+            orders.ready_for_pickup_chat_notice(order.get("visit_time")),
+        )
+        return True
+    except Exception as exc:  # noqa: BLE001 - 저장 실패 시 표시를 되돌려 다음에 다시 보낼 수 있게 한다
+        log.warning("포장 완료 안내 채팅 저장 실패(무시): %s", exc)
+        try:
+            await run_in_threadpool(order_store.reset_ready_for_pickup_notice_sent, order_id)
         except Exception:  # noqa: BLE001
             pass
         return False
@@ -5344,8 +5380,10 @@ async def admin_order_status(request: Request) -> Response:
     if changed and order.get("status") == "delivering":
         delivering_notice_sent = await _send_delivering_notice(order)
         _notify_order_delivering(order)
-    # 📦 사장님이 '포장 완료'(ready_for_pickup)로 바꿀 때 손님 기기로 잠금화면 푸시
+    # 📦 사장님이 '포장 완료'(ready_for_pickup)로 바꿀 때 손님 채팅창에 1회 자동 안내 + 손님 기기로 잠금화면 푸시
+    ready_for_pickup_notice_sent = False
     if changed and order.get("status") == "ready_for_pickup":
+        ready_for_pickup_notice_sent = await _send_ready_for_pickup_notice(order)
         _notify_order_ready_for_pickup(order)
     return JSONResponse(
         {
@@ -5354,6 +5392,7 @@ async def admin_order_status(request: Request) -> Response:
             "thanks_notice_sent": thanks_sent,
             "preparing_notice_sent": preparing_notice_sent,
             "delivering_notice_sent": delivering_notice_sent,
+            "ready_for_pickup_notice_sent": ready_for_pickup_notice_sent,
             "order": _admin_order(order),
             "server_time": now_iso(),
         }
