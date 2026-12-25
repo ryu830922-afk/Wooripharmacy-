@@ -56,7 +56,7 @@ def test_mount_transfer_guide_replaces_existing_and_uses_anchor(client):
 
 def test_add_message_reanchors_transfer_guide_when_new_order_notice_appended(client):
     html = _chat_html(client)
-    fn = html[html.index("function addMessage(role, text, products, notice, feeButton, severeButton) {"):html.index("function buildProductCard(p) {")]
+    fn = html[html.index("function addMessage(role, text, products, notice, feeButton, severeButton, actionButtons) {"):html.index("function buildProductCard(p) {")]
     assert 'if (role === "assistant" && row.getAttribute("data-order-notice") === "1") {' in fn
     reanchor = fn[fn.index('if (role === "assistant" && row.getAttribute("data-order-notice") === "1") {'):]
     assert 'const guide = $("transferGuideCard");' in reanchor
@@ -74,7 +74,7 @@ def test_scroll_and_driver_live_card_behaviour_preserved(client):
     live = _block(html, "function mountDriverLiveCard(box) {", "function dockDriverLiveCardInTracker(box) {")
     assert "if (box.parentNode !== list || box !== list.lastElementChild) list.appendChild(box);" in live
     # 새 메시지가 붙으면 기사 위치 카드를 맨 아래로 다시 옮긴다
-    fn = html[html.index("function addMessage(role, text, products, notice, feeButton, severeButton) {"):html.index("function buildProductCard(p) {")]
+    fn = html[html.index("function addMessage(role, text, products, notice, feeButton, severeButton, actionButtons) {"):html.index("function buildProductCard(p) {")]
     assert '$("chatList").appendChild(liveCard);' in fn
 
 

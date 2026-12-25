@@ -154,7 +154,8 @@ GENERAL_FREE_TEXTS = [
     "카드 되나요?",
     "주차 되나요",
     "영업시간 알려주세요",
-    "안녕하세요",
+    # '안녕하세요' 같은 순수 인사 메시지는 2026-12-25부터 안내 문구+[약국직원연결] 버튼(greeting)으로 처리한다
+    # (tests/test_greeting_and_staff_connect.py 참고)
 ]
 
 # 약 이름 조회(자동 응답)가 아니라 직원 대기로 남는 약제품·증상 문의 — 기존 전체메뉴보기 안내 유지
@@ -252,7 +253,7 @@ def test_already_waiting_general_inquiry_gets_exact_short_message(
     monkeypatch.setattr(chat_sessions, "DEDUP_WINDOW_SECONDS", -1)
     fake = install_fake([])
     sid = "handoff-repeat-gen"
-    first = _post(client, "안녕하세요", sid)
+    first = _post(client, "배달 언제 와요", sid)
     assert first["code"] == "staff_reply_off" and first["reply"] == EXACT_GENERAL_MESSAGE
 
     second = _post(client, "빨리 배송해주세요", sid)
@@ -271,7 +272,7 @@ def test_already_waiting_general_inquiry_gets_exact_short_message(
 
     msgs = client.get(f"/api/chat/session/{sid}/messages", params={"after_id": 0}).json()["messages"]
     assert [m["text"] for m in msgs] == [
-        "안녕하세요",
+        "배달 언제 와요",
         EXACT_GENERAL_MESSAGE,
         "빨리 배송해주세요",
         EXACT_GENERAL_MESSAGE,

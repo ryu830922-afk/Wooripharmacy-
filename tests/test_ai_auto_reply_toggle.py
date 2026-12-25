@@ -480,7 +480,7 @@ def test_switch_on_free_text_calls_ai_and_returns_reply(client, ai_off_default, 
 def test_switch_off_after_on_returns_to_staff_waiting(client, ai_off_default, install_fake, stub_dk, logged_in):
     client.put("/api/admin/ai-settings", json={"ai_auto_reply_enabled": True})
     install_fake([_FakeResponse([_TextBlock("AI 답변")])])
-    first = client.post("/api/chat", json=_user_msg("안녕하세요", session_id="auto-toggle-0001")).json()
+    first = client.post("/api/chat", json=_user_msg("타이레놀 얼마예요?", session_id="auto-toggle-0001")).json()
     assert first["code"] == "ok"
 
     client.put("/api/admin/ai-settings", json={"ai_auto_reply_enabled": False})

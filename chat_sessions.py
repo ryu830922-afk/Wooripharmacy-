@@ -6,9 +6,11 @@
 
 - `chat_sessions`  : 세션 1개 = 손님 1명 (needs_staff · staff_takeover · unread_by_staff · 마지막 메시지)
 - `chat_messages`  : 메시지 1개 = (session_id, role, text, created_at, staff_takeover, needs_staff,
-    products_json, show_delivery_fee_button, show_severe_symptom_button, show_child_info_button)
+    products_json, show_delivery_fee_button, show_severe_symptom_button, show_child_info_button,
+    action_buttons_json)
     role: "user"(손님) / "assistant"(AI) / "staff"(약국 직원)
     products_json: assistant 답변 아래 붙던 상품 카드([담기]/[담기 · 옵션 선택]) 목록 JSON — /chat 재접속 시 카드 복원용
+    action_buttons_json: assistant 말풍선 아래 인라인 버튼([약국직원연결] 등) 목록 JSON — /chat 재접속·폴링 복원용
 - DB 경로: ORDERS_DB_PATH 환경변수, 기본값은 이 파일과 같은 폴더의 orders.db (주문과 같은 파일)
 """
 
@@ -33,6 +35,9 @@ MAX_STAFF_MESSAGE_LEN = 2000
 MAX_PREVIEW_LEN = 160
 # /chat 재접속 시 복원할 상품 카드 최대 개수 (한 메시지에 저장하는 상품 카드 수)
 MAX_STORED_PRODUCT_CARDS = 50
+# 말풍선 아래 인라인 버튼([약국직원연결] 등) 저장 상한
+MAX_STORED_ACTION_BUTTONS = 4
+MAX_ACTION_BUTTON_LABEL_LEN = 40
 # 모바일 더블탭 등으로 같은 메시지가 짧은 간격에 두 번 저장되는 것을 막는 중복 가드 창(초)
 DEDUP_WINDOW_SECONDS = 3.0
 # ⏱️ 미주문 채팅 자동 종료 — 마지막 대화(손님 메시지·직원 답장) 후 이 시간(분) 동안
@@ -118,7 +123,8 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     products_json TEXT NOT NULL DEFAULT '',
     show_delivery_fee_button INTEGER NOT NULL DEFAULT 0,
     show_severe_symptom_button INTEGER NOT NULL DEFAULT 0,
-    show_child_info_button INTEGER NOT NULL DEFAULT 0
+    show_child_info_button INTEGER NOT NULL DEFAULT 0,
+    action_buttons_json TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_chat_messages_session ON chat_messages(session_id, id);
 CREATE INDEX IF NOT EXISTS idx_chat_sessions_updated ON chat_sessions(updated_at);
@@ -158,6 +164,7 @@ class ChatSessionStore:
 
         - chat_sessions: closed · closed_at
         - chat_messages: products_json · show_delivery_fee_button · show_severe_symptom_button · show_child_info_button
+          · action_buttons_json
           (assistant 메시지의 상품 카드·버튼 메타데이터 — /chat 재접속 시 상품 카드·담기 버튼 복원용)
         """
         existing = {str(row["name"]) for row in conn.execute("PRAGMA table_info(chat_sessions)").fetchall()}
@@ -174,6 +181,8 @@ class ChatSessionStore:
             conn.execute("ALTER TABLE chat_messages ADD COLUMN show_severe_symptom_button INTEGER NOT NULL DEFAULT 0")
         if "show_child_info_button" not in message_columns:
             conn.execute("ALTER TABLE chat_messages ADD COLUMN show_child_info_button INTEGER NOT NULL DEFAULT 0")
+        if "action_buttons_json" not in message_columns:
+            conn.execute("ALTER TABLE chat_messages ADD COLUMN action_buttons_json TEXT NOT NULL DEFAULT ''")
 
     def close(self) -> None:
         with self._lock:
@@ -239,6 +248,53 @@ class ChatSessionStore:
             return ""
 
     @staticmethod
+    def _parse_action_buttons(raw: Any) -> list[dict[str, str]]:
+        """저장된 action_buttons_json 을 말풍선 아래 인라인 버튼 목록으로 되돌린다. 비었거나 잘못된 값이면 빈 목록."""
+        if not raw:
+            return []
+        try:
+            data = json.loads(str(raw))
+        except (TypeError, ValueError):
+            return []
+        if not isinstance(data, list):
+            return []
+        buttons: list[dict[str, str]] = []
+        for item in data:
+            if not isinstance(item, dict):
+                continue
+            btn_id = str(item.get("id") or "").strip()
+            label = str(item.get("label") or "").strip()
+            if not btn_id or not label:
+                continue
+            buttons.append({"id": btn_id[:40], "label": label[:MAX_ACTION_BUTTON_LABEL_LEN]})
+            if len(buttons) >= MAX_STORED_ACTION_BUTTONS:
+                break
+        return buttons
+
+    @staticmethod
+    def _serialize_action_buttons(buttons: Any) -> str:
+        """assistant 메시지의 인라인 버튼 목록을 JSON 문자열로 바꾼다. 비었거나 잘못된 값이면 빈 문자열."""
+        if not isinstance(buttons, (list, tuple)):
+            return ""
+        cleaned: list[dict[str, str]] = []
+        for item in buttons:
+            if not isinstance(item, dict):
+                continue
+            btn_id = str(item.get("id") or "").strip()
+            label = str(item.get("label") or "").strip()
+            if not btn_id or not label:
+                continue
+            cleaned.append({"id": btn_id[:40], "label": label[:MAX_ACTION_BUTTON_LABEL_LEN]})
+            if len(cleaned) >= MAX_STORED_ACTION_BUTTONS:
+                break
+        if not cleaned:
+            return ""
+        try:
+            return json.dumps(cleaned, ensure_ascii=False)
+        except (TypeError, ValueError):
+            return ""
+
+    @staticmethod
     def _row_to_message(row: sqlite3.Row) -> dict[str, Any]:
         keys = row.keys()
         return {
@@ -253,6 +309,7 @@ class ChatSessionStore:
             "show_delivery_fee_button": bool(row["show_delivery_fee_button"]) if "show_delivery_fee_button" in keys else False,
             "show_severe_symptom_button": bool(row["show_severe_symptom_button"]) if "show_severe_symptom_button" in keys else False,
             "show_child_info_button": bool(row["show_child_info_button"]) if "show_child_info_button" in keys else False,
+            "action_buttons": ChatSessionStore._parse_action_buttons(row["action_buttons_json"]) if "action_buttons_json" in keys else [],
         }
 
     @staticmethod
@@ -464,18 +521,21 @@ class ChatSessionStore:
         show_delivery_fee_button: int = 0,
         show_severe_symptom_button: int = 0,
         show_child_info_button: int = 0,
+        action_buttons_json: str = "",
     ) -> dict[str, Any]:
         cur = conn.execute(
             """
             INSERT INTO chat_messages (
                 session_id, role, text, created_at, staff_takeover, needs_staff,
-                products_json, show_delivery_fee_button, show_severe_symptom_button, show_child_info_button
+                products_json, show_delivery_fee_button, show_severe_symptom_button, show_child_info_button,
+                action_buttons_json
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 session_id, role, text, at, staff_takeover, needs_staff,
                 products_json, show_delivery_fee_button, show_severe_symptom_button, show_child_info_button,
+                action_buttons_json,
             ),
         )
         row = conn.execute("SELECT * FROM chat_messages WHERE id = ?", (cur.lastrowid,)).fetchone()
@@ -494,14 +554,15 @@ class ChatSessionStore:
         show_delivery_fee_button: bool = False,
         show_severe_symptom_button: bool = False,
         show_child_info_button: bool = False,
+        action_buttons: Any = None,
     ) -> dict[str, Any]:
         """메시지 1개를 저장하고 세션의 마지막 메시지·읽지 않은 수·needs_staff 를 갱신한다.
 
         - role: "user" / "assistant" / "staff"
         - mark_needs_staff=True 면 이 메시지와 세션에 needs_staff 를 표시한다.
         - increment_unread: 기본값은 role == "user" 일 때만 True.
-        - products / show_*_button: assistant 메시지에만 저장한다. /chat 을 나갔다가 다시 들어왔을 때
-          말풍선 아래 상품 카드([담기]·[담기 · 옵션 선택])와 버튼을 그대로 복원하기 위한 값이다.
+        - products / show_*_button / action_buttons: assistant 메시지에만 저장한다. /chat 을 나갔다가 다시 들어왔을 때
+          말풍선 아래 상품 카드([담기]·[담기 · 옵션 선택])와 버튼([약국직원연결] 등)을 그대로 복원하기 위한 값이다.
         """
         session_id = normalize_session_id(session_id)
         if not session_id:
@@ -523,6 +584,7 @@ class ChatSessionStore:
         fee_flag = 1 if (is_assistant and show_delivery_fee_button) else 0
         severe_flag = 1 if (is_assistant and show_severe_symptom_button) else 0
         child_flag = 1 if (is_assistant and show_child_info_button) else 0
+        action_buttons_json = self._serialize_action_buttons(action_buttons) if is_assistant else ""
         with self._lock:
             conn = self._db()
             with conn:
@@ -547,6 +609,7 @@ class ChatSessionStore:
                     show_delivery_fee_button=fee_flag,
                     show_severe_symptom_button=severe_flag,
                     show_child_info_button=child_flag,
+                    action_buttons_json=action_buttons_json,
                 )
                 unread = int(srow["unread_by_staff"] or 0) + (1 if increment_unread else 0)
                 sql = (
@@ -630,6 +693,7 @@ class ChatSessionStore:
                     show_delivery_fee_button=bool(entry.get("show_delivery_fee_button")),
                     show_severe_symptom_button=bool(entry.get("show_severe_symptom_button")),
                     show_child_info_button=bool(entry.get("show_child_info_button")),
+                    action_buttons=entry.get("action_buttons"),
                 )
             )
         return {"messages": saved, "session": self.get_session(session_id)}

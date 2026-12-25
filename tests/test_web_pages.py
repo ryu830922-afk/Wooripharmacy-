@@ -95,10 +95,10 @@ def test_chat_page_served_as_mobile_html(client):
     assert 'const SEVERE_SYMPTOM_BUTTON_LABEL = "💊 증상이 심한 경우 (조제약 추천)";' in html
     assert 'const SEVERE_SYMPTOM_BUTTON_MESSAGE = "증상이 심한 경우예요. 말씀드린 증상에 맞는 조제약으로 추천해 주세요.";' in html
     assert "severe-symptom-btn" in html and ".severe-symptom-btn" in html
-    assert "function addMessage(role, text, products, notice, feeButton, severeButton)" in html
+    assert "function addMessage(role, text, products, notice, feeButton, severeButton, actionButtons)" in html
     assert 'if (role === "assistant" && severeButton)' in html
     assert "sendMessage(SEVERE_SYMPTOM_BUTTON_MESSAGE)" in html
-    assert 'addMessage("assistant", reply, data.products || [], null, !!data.show_delivery_fee_button, !!data.show_severe_symptom_button);' in html
+    assert 'addMessage("assistant", reply, data.products || [], null, !!data.show_delivery_fee_button, !!data.show_severe_symptom_button, data.action_buttons || []);' in html
 
 
 def test_chat_pin_confirm_shows_delivery_notice_only_over_2_5km(client):

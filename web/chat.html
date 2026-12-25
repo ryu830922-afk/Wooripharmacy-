@@ -1015,6 +1015,17 @@
     color: #1e3a8a; border-radius: 12px; padding: 10px 12px; font-size: 13.5px; font-weight: 800; text-align: center;
   }
   .child-info-btn:active { transform: scale(.98); }
+  /* 👋 인사 안내의 [약국직원연결] 같은 인라인 동작 버튼 — 깔끔한 둥근 버튼 */
+  .action-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  .action-btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+    border: 1.5px solid var(--teal); background: #fff; color: var(--teal-dark);
+    border-radius: 999px; padding: 9px 16px; font-family: inherit; font-size: 13.5px; font-weight: 800;
+    text-align: center; cursor: pointer;
+  }
+  .action-btn:active { transform: scale(.97); background: var(--teal-soft); }
+  .action-btn:disabled { opacity: .55; cursor: default; }
+  .action-btn.is-clicked { background: var(--teal-soft); border-color: #99d5cc; opacity: .75; }
   /* 🏥 빠른질문 '병원 안내' — 병원 이름 버튼(누르면 안내 사진을 #photoModal 로 크게 연다) */
   .hospital-guide-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
   .hospital-guide-btn {
@@ -2087,6 +2098,9 @@
   // '약국 직원상담' 직접 입력(또는 예전 문구 '찾으시는 약이 없는 경우' 직접 입력)을 보내면 AI 응답을 기다리지 않고 바로 띄우는 직원 연결 안내
   // (기본 빠른 질문 버튼에서는 빠졌지만 직원 연결 동작은 그대로 유지)
   const PHARMACIST_CONNECT_MESSAGE = "잠시만 기다려주세요. 직원분을 연결해 드리겠습니다.";
+  // 👋 인사 안내 말풍선의 [약국직원연결] 버튼 — 누르면 이 텍스트와 action:"connect_staff" 신호를 /api/chat 로 보낸다 (AI 호출 없음)
+  const ACTION_BUTTON_CONNECT_STAFF_TEXT = "약국직원연결";
+  const ACTION_BUTTON_CONNECT_STAFF_ACTION = "connect_staff";
   // 손님 세션 ID (localStorage 에 생성·유지) — /admin 손님 실시간 채팅 · 직원 직접 답변 모드(AI 일시정지)
   const SESSION_KEY = "woori_chat_session_v1";
   // 🧹 배달 완료된 주문 뒤 /chat 에 다시 들어오면 — 서버 DB 기록은 그대로 두고 브라우저 화면만 새 세션으로 깨끗하게 시작한다.
@@ -3398,7 +3412,7 @@
     // (전송 중이라 건너뛴 AI 답변은 lastMessageId 를 올리지 않아 유실되지 않는다 — 응답에서 그리거나 다음 폴링에 그린다)
     if (msg.role === "assistant" && (!sending || isArrivalNotice || isArrival5mNotice)) {
       rememberServerMessage(msg);
-      addMessage("assistant", msg.text, msg.products || [], null, !!msg.show_delivery_fee_button, !!msg.show_severe_symptom_button);
+      addMessage("assistant", msg.text, msg.products || [], null, !!msg.show_delivery_fee_button, !!msg.show_severe_symptom_button, msg.action_buttons || []);
       if (msg.show_child_info_button) attachChildInfoButton();
       history.push({ role: "assistant", content: msg.text });
       // 📷 계좌이체 캡쳐본 안내 — 카메라 버튼 위 주황색 화살표 5초 (같은 메시지 id 는 한 번만)
@@ -3454,8 +3468,8 @@
           addMessage("staff", m.text);
           history.push({ role: "assistant", content: STAFF_HISTORY_PREFIX + m.text });
         } else if (m.role === "assistant") {
-          // 서버에 함께 저장된 상품 카드([담기] / [담기 · 옵션 선택])와 버튼 플래그를 그대로 복원한다.
-          addMessage("assistant", m.text, m.products || [], null, !!m.show_delivery_fee_button, !!m.show_severe_symptom_button);
+          // 서버에 함께 저장된 상품 카드([담기] / [담기 · 옵션 선택])와 버튼 플래그·인라인 버튼을 그대로 복원한다.
+          addMessage("assistant", m.text, m.products || [], null, !!m.show_delivery_fee_button, !!m.show_severe_symptom_button, m.action_buttons || []);
           if (m.show_child_info_button) attachChildInfoButton();
           history.push({ role: "assistant", content: m.text });
           // 📷 이미 보여 준 메시지(sessionStorage 기록)는 새로고침해도 다시 띄우지 않는다
@@ -3472,10 +3486,11 @@
   }
 
   // ---- chat bubbles ----
-  function addMessage(role, text, products, notice, feeButton, severeButton) {
+  function addMessage(role, text, products, notice, feeButton, severeButton, actionButtons) {
     // 🤫 빈 답변(무응답) — '약' 아바타만 있는 빈 말풍선을 그리지 않는다.
     const hasProducts = Array.isArray(products) && products.length > 0;
-    if ((role === "assistant" || role === "staff") && !String(text || "").trim() && !hasProducts && !notice && !feeButton && !severeButton) {
+    const hasActionButtons = Array.isArray(actionButtons) && actionButtons.length > 0;
+    if ((role === "assistant" || role === "staff") && !String(text || "").trim() && !hasProducts && !notice && !feeButton && !severeButton && !hasActionButtons) {
       return null;
     }
     const row = el("div", "msg " + role);
@@ -3535,6 +3550,11 @@
       body.appendChild(severeBtn);
     }
 
+    // 👋 인사 안내 말풍선 아래 [약국직원연결] 같은 인라인 버튼 (세션 복원·폴링에서도 그대로 그린다)
+    if (role === "assistant" && hasActionButtons) {
+      attachActionButtons(body, actionButtons);
+    }
+
     if (role === "assistant" && Array.isArray(products) && products.length) {
       const wrap = el("div", "cards");
       wrap.setAttribute("aria-label", "상품 카드");
@@ -3557,6 +3577,47 @@
     }
     if (!suppressAutoScroll) scrollToBottom();
     return row;
+  }
+
+  // 👋 말풍선 아래 인라인 동작 버튼 — action_buttons([{id, label}]) 배열을 둥근 버튼으로 그린다.
+  //    id "connect_staff" 를 누르면 '약국직원연결' 메시지와 action:"connect_staff" 신호를 /api/chat 으로 보낸다(AI 호출 없음).
+  //    👁 미러 모드(사장님 손님 화면 보기)에서는 손님 세션에 쓰기가 생기지 않도록 누를 수 없게 비활성화한다.
+  function attachActionButtons(body, buttons) {
+    const list = (Array.isArray(buttons) ? buttons : []).filter((b) => b && typeof b === "object" && b.id && b.label);
+    if (!list.length || !body) return null;
+    const wrap = el("div", "action-buttons");
+    wrap.setAttribute("role", "group");
+    list.forEach((item) => {
+      const actionId = String(item.id);
+      const btn = el("button", "action-btn", String(item.label));
+      btn.type = "button";
+      btn.setAttribute("data-action-id", actionId);
+      if (MIRROR_MODE || mirror.active) {
+        btn.disabled = true;
+        btn.setAttribute("aria-disabled", "true");
+        btn.title = "손님 화면 보기에서는 누를 수 없어요";
+      } else {
+        btn.addEventListener("click", () => handleActionButtonClick(btn, wrap, actionId));
+      }
+      wrap.appendChild(btn);
+    });
+    body.appendChild(wrap);
+    return wrap;
+  }
+
+  // 인라인 버튼 클릭 — 한 번 누르면 중복 클릭을 막기 위해 비활성화(클릭됨 표시)하고 전용 신호를 보낸다.
+  function handleActionButtonClick(btn, wrap, actionId) {
+    if (MIRROR_MODE || mirror.active) return;   // 👁 미러 모드에서는 손님 세션에 쓰기 금지
+    if (!btn || btn.disabled || btn.getAttribute("data-clicked") === "1") return;
+    if (sending) { toast("잠시 후 다시 눌러 주세요"); return; }
+    if (wrap) wrap.querySelectorAll(".action-btn").forEach((b) => { if (b !== btn) b.disabled = true; });
+    btn.disabled = true;
+    btn.classList.add("is-clicked");
+    btn.setAttribute("data-clicked", "1");
+    btn.setAttribute("aria-disabled", "true");
+    if (actionId === ACTION_BUTTON_CONNECT_STAFF_ACTION) {
+      sendMessage(ACTION_BUTTON_CONNECT_STAFF_TEXT, { action: ACTION_BUTTON_CONNECT_STAFF_ACTION });
+    }
   }
 
   function buildProductCard(p) {
@@ -4769,6 +4830,7 @@
     const message = String(text || "").trim();
     const photo = chatPhoto;
     const isQuickReply = !!(options && options.quickReply) && !photo;
+    const action = options && options.action ? String(options.action) : "";
     if ((!message && !photo) || sending) return;
     // 🏥 '병원 안내'는 영업시간 외·일요일·임시 휴무일에도 24시간 가장 먼저 처리한다 (AI 호출 없음 · 영업시간 가드보다 앞)
     if (!photo && isHospitalGuideMessage(message)) { openHospitalGuidePrompt(message); return; }
@@ -4795,6 +4857,7 @@
       const outgoing = history.slice(-24).map((m) => Object.assign({}, m));
       const body = { messages: outgoing, cart: cartSummaryForApi(), session_id: sessionId };
       if (isQuickReply) body.source = "quick_reply";
+      if (action) body.action = action;   // 👋 [약국직원연결] 인라인 버튼 클릭 신호
       if (photo) {
         // 이번 턴의 마지막 사용자 메시지 본문은 실제 입력 텍스트로 보내고, 사진은 별도 필드로 전달
         outgoing[outgoing.length - 1].content = message || "첨부한 사진을 확인해 주세요.";
@@ -4834,7 +4897,7 @@
       if (!reply && !(Array.isArray(data.products) && data.products.length)) {
         return;
       }
-      addMessage("assistant", reply, data.products || [], null, !!data.show_delivery_fee_button, !!data.show_severe_symptom_button);
+      addMessage("assistant", reply, data.products || [], null, !!data.show_delivery_fee_button, !!data.show_severe_symptom_button, data.action_buttons || []);
       history.push({ role: "assistant", content: reply });
       if (typeof data.assistant_message_id === "number") rememberServerMessage({ id: data.assistant_message_id });
       maybeShowCameraTransferHint(reply, data.assistant_message_id);
@@ -10606,7 +10669,7 @@
     } else if (m.role === "staff") {
       addMessage("staff", m.text);
     } else if (m.role === "assistant") {
-      addMessage("assistant", m.text, m.products || [], null, !!m.show_delivery_fee_button, !!m.show_severe_symptom_button);
+      addMessage("assistant", m.text, m.products || [], null, !!m.show_delivery_fee_button, !!m.show_severe_symptom_button, m.action_buttons || []);
       if (m.show_child_info_button) attachChildInfoButton();
     }
     return true;

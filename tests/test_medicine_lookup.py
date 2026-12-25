@@ -332,7 +332,8 @@ def test_off_not_found_message_matches_user_wording():
 # ---------------------------------------------------------------------------
 
 GENERAL_INQUIRIES = [
-    "안녕하세요",
+    # '안녕하세요' 같은 순수 인사 메시지는 2026-12-25부터 안내 문구+[약국직원연결] 버튼(greeting)으로 처리한다
+    # (tests/test_greeting_and_staff_connect.py 참고)
     "입금했어요",
     "언제 도착해요?",
     "언제 도착하나요",

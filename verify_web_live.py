@@ -513,7 +513,7 @@ def main() -> int:
             and 'const SEVERE_SYMPTOM_BUTTON_LABEL = "💊 증상이 심한 경우 (조제약 추천)";' in chat_html.text
             and 'const SEVERE_SYMPTOM_BUTTON_MESSAGE = "증상이 심한 경우예요. 말씀드린 증상에 맞는 조제약으로 추천해 주세요.";' in chat_html.text
             and "sendMessage(SEVERE_SYMPTOM_BUTTON_MESSAGE)" in chat_html.text
-            and 'addMessage("assistant", reply, data.products || [], null, !!data.show_delivery_fee_button, !!data.show_severe_symptom_button);' in chat_html.text,
+            and 'addMessage("assistant", reply, data.products || [], null, !!data.show_delivery_fee_button, !!data.show_severe_symptom_button, data.action_buttons || []);' in chat_html.text,
             "/chat HTML AI 답변 아래 '💊 증상이 심한 경우 (조제약 추천)' 버튼(클릭 시 조제약 추천 메시지 전송)",
         )
         check(

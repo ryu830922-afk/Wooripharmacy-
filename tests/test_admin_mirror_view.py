@@ -230,7 +230,7 @@ def test_chat_html_mirror_mode_parses_admin_order_and_gates_with_admin_me(client
     assert "tracker.order = data.order;" in payload_fn
     assert 'tracker.token = "";' in payload_fn
     msg_fn = html[html.index("function rememberMirrorMessage(m)"):html.index("function applyMirrorPayload(data, opts)")]
-    assert 'addMessage("assistant", m.text, m.products || [], null, !!m.show_delivery_fee_button, !!m.show_severe_symptom_button);' in msg_fn
+    assert 'addMessage("assistant", m.text, m.products || [], null, !!m.show_delivery_fee_button, !!m.show_severe_symptom_button, m.action_buttons || []);' in msg_fn
     assert 'addMessage("staff", m.text);' in msg_fn
     assert 'addMessage("user", m.text);' in msg_fn
 

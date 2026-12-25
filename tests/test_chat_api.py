@@ -386,7 +386,8 @@ def test_max_tool_rounds_falls_back_to_final_answer_without_tools(client, instal
 
 def test_empty_reply_gets_fallback_message(client, install_fake, stub_dk):
     install_fake([FakeResponse([], stop_reason="end_turn")])
-    data = client.post("/api/chat", json=_user_msg("안녕")).json()
+    # '안녕' 같은 순수 인사는 AI 를 부르지 않고 인사 안내(greeting)로 끊기므로 일반 문의로 확인한다
+    data = client.post("/api/chat", json=_user_msg("영업해요?")).json()
     assert data["ok"] is True
     assert data["reply"]
 
@@ -397,7 +398,7 @@ def test_empty_reply_gets_fallback_message(client, install_fake, stub_dk):
 
 def test_generic_exception_returns_friendly_api_error(client, install_fake, stub_dk):
     install_fake([RuntimeError("secret stack detail")])
-    resp = client.post("/api/chat", json=_user_msg("안녕"))
+    resp = client.post("/api/chat", json=_user_msg("영업해요?"))
     assert resp.status_code == 200
     data = resp.json()
     assert data["ok"] is False
@@ -411,7 +412,7 @@ def test_anthropic_error_returns_friendly_api_error(client, install_fake, stub_d
         pass
 
     install_fake([Boom("upstream boom")])
-    data = client.post("/api/chat", json=_user_msg("안녕")).json()
+    data = client.post("/api/chat", json=_user_msg("영업해요?")).json()
     assert data["ok"] is False
     assert data["code"] == "api_error"
     assert "upstream boom" not in data["reply"]

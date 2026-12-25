@@ -411,9 +411,9 @@ def test_api_chat_reads_saved_instructions_on_every_call(client, logged_in, fake
     assert "오늘은 오후 2시에 조기 마감합니다" in latest
     assert "이지엔6를 먼저 추천" not in latest
 
-    # 비우면 사장님 섹션이 다시 사라진다
+    # 비우면 사장님 섹션이 다시 사라진다 ('안녕하세요'는 인사 안내로 끊기므로 일반 문의로 확인)
     client.put("/api/admin/ai-settings", json={"custom_instructions": ""})
-    client.post("/api/chat", json={"messages": [{"role": "user", "content": "안녕하세요"}]})
+    client.post("/api/chat", json={"messages": [{"role": "user", "content": "영업시간 알려주세요"}]})
     assert ai_chat.OWNER_INSTRUCTIONS_HEADER not in fake_anthropic.messages.calls[3]["system"]
 
 

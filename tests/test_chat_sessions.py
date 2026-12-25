@@ -522,8 +522,8 @@ def test_chat_page_has_session_polling_staff_banner_and_child_modal(client):
     assert 'const ageText = unit === "months" ? "만 " + years + "세 (" + months + "개월)" : "만 " + value + "세";' in html
     assert 'text: ageText + " · " + weight + "kg 어린이 조제약 가능할까요? 증상도 같이 말씀드릴게요."' in html
     assert "if (age.under3)" in html
-    # 기존 AI 호출 버튼 플래그 라인은 그대로 유지된다
-    assert 'addMessage("assistant", reply, data.products || [], null, !!data.show_delivery_fee_button, !!data.show_severe_symptom_button);' in html
+    # 기존 AI 호출 버튼 플래그 라인은 그대로 유지된다 (+ 2026-12-25 인사 안내 [약국직원연결] 인라인 버튼 action_buttons 추가)
+    assert 'addMessage("assistant", reply, data.products || [], null, !!data.show_delivery_fee_button, !!data.show_severe_symptom_button, data.action_buttons || []);' in html
 
 
 def test_chat_page_order_payload_sends_session_id(client):

@@ -222,15 +222,15 @@ def test_guest_local_messages_endpoint_saves_products_and_fee_button(client, stu
 
 def test_chat_html_restores_products_and_button_flags(client):
     html = client.get("/chat").text
-    # 재접속 복원(restoreChatSession) — 저장된 products·버튼 플래그로 말풍선을 다시 그린다
+    # 재접속 복원(restoreChatSession) — 저장된 products·버튼 플래그·인라인 버튼(action_buttons)으로 말풍선을 다시 그린다
     assert (
-        'addMessage("assistant", m.text, m.products || [], null, !!m.show_delivery_fee_button, !!m.show_severe_symptom_button);'
+        'addMessage("assistant", m.text, m.products || [], null, !!m.show_delivery_fee_button, !!m.show_severe_symptom_button, m.action_buttons || []);'
         in html
     )
     assert "if (m.show_child_info_button) attachChildInfoButton();" in html
     # 폴링으로 도착한 AI 답변도 같은 방식으로 상품 카드·버튼을 그린다
     assert (
-        'addMessage("assistant", msg.text, msg.products || [], null, !!msg.show_delivery_fee_button, !!msg.show_severe_symptom_button);'
+        'addMessage("assistant", msg.text, msg.products || [], null, !!msg.show_delivery_fee_button, !!msg.show_severe_symptom_button, msg.action_buttons || []);'
         in html
     )
     assert "if (msg.show_child_info_button) attachChildInfoButton();" in html

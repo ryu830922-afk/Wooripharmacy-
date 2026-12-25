@@ -3276,6 +3276,99 @@ async def api_chat(request: Request) -> Response:
             ai_auto_reply_enabled=ai_auto_reply_enabled,
         ))
 
+    # 👋 손님의 순수 인사 메시지("안녕하세요" 등) — AI 호출 0원 · 직원 연결 알람(needs_staff) 없이
+    #    고정 안내 문구 + [약국직원연결] 버튼을 보낸다. 버튼을 눌렀을 때만 직원 연결을 켠다.
+    greeting_only = (
+        (not image_base64)
+        and (not is_quick_reply)
+        and ai_chat.is_greeting_only_message(last_user)
+    )
+    if greeting_only:
+        greeting_buttons = [dict(btn) for btn in ai_chat.CONNECT_STAFF_ACTION_BUTTONS]
+        if session_id:
+            try:
+                greeting_session = await run_in_threadpool(chat_session_store.ensure_session, session_id)
+                # mark_needs_staff=False · increment_unread=False → 종 알람/미읽음/관리자 푸시를 새로 올리지 않는다.
+                # (이미 대기 중(needs_staff=True)이던 세션의 상태는 그대로 둔다 — 강제로 끄지도 않는다)
+                greeting_user_saved = await run_in_threadpool(
+                    chat_session_store.append_message,
+                    session_id,
+                    "user",
+                    user_text,
+                    mark_needs_staff=False,
+                    increment_unread=False,
+                )
+                greeting_reply_saved = await run_in_threadpool(
+                    chat_session_store.append_message,
+                    session_id,
+                    "assistant",
+                    ai_chat.GREETING_GUIDE_MESSAGE,
+                    action_buttons=greeting_buttons,
+                )
+            except chat_sessions.ChatSessionError as exc:
+                return JSONResponse({"ok": False, "code": exc.code, "reply": exc.message}, status_code=exc.status_code)
+            return JSONResponse(_greeting_response(
+                session_id=session_id,
+                user_message_id=greeting_user_saved["id"],
+                assistant_message_id=greeting_reply_saved["id"],
+                needs_staff=bool(greeting_session.get("needs_staff")),
+                staff_takeover=bool(greeting_session.get("staff_takeover")),
+                ai_auto_reply_enabled=ai_auto_reply_enabled,
+                action_buttons=greeting_buttons,
+            ))
+        return JSONResponse(_greeting_response(
+            session_id=None,
+            user_message_id=None,
+            assistant_message_id=None,
+            needs_staff=False,
+            staff_takeover=False,
+            ai_auto_reply_enabled=ai_auto_reply_enabled,
+            action_buttons=greeting_buttons,
+        ))
+
+    # 👋 [약국직원연결] 버튼 클릭(또는 '약국직원연결' 텍스트) — AI 호출 0원으로 직원 연결을 켠다:
+    #    손님 메시지 저장(needs_staff=True · unread +1) · 관리자 푸시 · "잠시만 기다려주세요. 직원을 연결해 드릴게요."
+    connect_staff_requested = (not image_base64) and _is_connect_staff_request(payload, last_user)
+    if connect_staff_requested:
+        connect_text = last_user or ai_chat.CONNECT_STAFF_BUTTON_LABEL
+        if session_id:
+            try:
+                connect_session = await run_in_threadpool(chat_session_store.ensure_session, session_id)
+                already_waiting = bool(connect_session.get("needs_staff"))
+                connect_user_saved = await run_in_threadpool(
+                    chat_session_store.append_message,
+                    session_id,
+                    "user",
+                    connect_text,
+                    mark_needs_staff=True,
+                    increment_unread=True,
+                )
+                connect_reply_saved = await run_in_threadpool(
+                    chat_session_store.append_message,
+                    session_id,
+                    "assistant",
+                    ai_chat.STAFF_CONNECT_REQUESTED_MESSAGE,
+                )
+            except chat_sessions.ChatSessionError as exc:
+                return JSONResponse({"ok": False, "code": exc.code, "reply": exc.message}, status_code=exc.status_code)
+            # 💬 직원 연결 요청 → 사장님 기기로 잠금화면 푸시 (이미 대기 중이면 중복 푸시 없음)
+            if not already_waiting:
+                _notify_admin_new_inquiry(session_id, connect_text)
+            return JSONResponse(_staff_connect_response(
+                session_id=session_id,
+                user_message_id=connect_user_saved["id"],
+                assistant_message_id=connect_reply_saved["id"],
+                staff_takeover=bool(connect_session.get("staff_takeover")),
+                ai_auto_reply_enabled=ai_auto_reply_enabled,
+            ))
+        return JSONResponse(_staff_connect_response(
+            session_id=None,
+            user_message_id=None,
+            assistant_message_id=None,
+            staff_takeover=False,
+            ai_auto_reply_enabled=ai_auto_reply_enabled,
+        ))
+
     if session_id:
         try:
             session = await run_in_threadpool(chat_session_store.ensure_session, session_id)
@@ -3616,6 +3709,91 @@ def _ack_only_response(
     }
 
 
+def _is_connect_staff_request(payload: dict, last_user: str) -> bool:
+    """[약국직원연결] 인라인 버튼 클릭 신호인지 — action/connect_staff 필드 또는 정확히 '약국직원연결' 텍스트."""
+    action = payload.get("action")
+    if isinstance(action, str) and action.strip().lower() == ai_chat.CONNECT_STAFF_ACTION:
+        return True
+    flag = payload.get("connect_staff")
+    if flag is True:
+        return True
+    if isinstance(flag, str) and flag.strip().lower() in ("1", "true", "yes"):
+        return True
+    compact = re.sub(r"\s+", "", str(last_user or "")).lower()
+    return compact == ai_chat.CONNECT_STAFF_BUTTON_LABEL.lower()
+
+
+def _greeting_response(
+    *,
+    session_id: str | None,
+    user_message_id: int | None,
+    assistant_message_id: int | None,
+    needs_staff: bool,
+    staff_takeover: bool,
+    ai_auto_reply_enabled: bool,
+    action_buttons: list[dict] | None = None,
+) -> dict:
+    """👋 순수 인사 응답 — AI 미호출 · 직원 연결 알람 없음 · 안내 문구 + [약국직원연결] 버튼."""
+    buttons = action_buttons if action_buttons is not None else [dict(b) for b in ai_chat.CONNECT_STAFF_ACTION_BUTTONS]
+    return {
+        "ok": True,
+        "code": "greeting",
+        "reply": ai_chat.GREETING_GUIDE_MESSAGE,
+        "products": [],
+        "shop": None,
+        "tools_used": [],
+        "configured": chat_service.is_configured(),
+        "model": chat_service.model,
+        "staff_takeover": staff_takeover,
+        "skip_ai_reply": False,
+        "ai_auto_reply_enabled": ai_auto_reply_enabled,
+        "quick_reply": False,
+        "show_delivery_fee_button": False,
+        "show_severe_symptom_button": False,
+        "show_child_info_button": False,
+        "session_id": session_id,
+        "user_message_id": user_message_id,
+        "assistant_message_id": assistant_message_id,
+        "needs_staff": needs_staff,
+        "action_buttons": [dict(b) for b in buttons],
+        "server_time": now_iso(),
+    }
+
+
+def _staff_connect_response(
+    *,
+    session_id: str | None,
+    user_message_id: int | None,
+    assistant_message_id: int | None,
+    staff_takeover: bool,
+    ai_auto_reply_enabled: bool,
+) -> dict:
+    """👋 [약국직원연결] 버튼 클릭 응답 — AI 미호출 · needs_staff=True · 종 알람·관리자 푸시."""
+    return {
+        "ok": True,
+        "code": "staff_connect_requested",
+        "reply": ai_chat.STAFF_CONNECT_REQUESTED_MESSAGE,
+        "products": [],
+        "shop": None,
+        "tools_used": [],
+        "configured": chat_service.is_configured(),
+        "model": chat_service.model,
+        "staff_takeover": staff_takeover,
+        "skip_ai_reply": False,
+        "ai_auto_reply_enabled": ai_auto_reply_enabled,
+        "quick_reply": False,
+        "show_delivery_fee_button": False,
+        "show_severe_symptom_button": False,
+        "show_child_info_button": False,
+        "session_id": session_id,
+        "user_message_id": user_message_id,
+        "assistant_message_id": assistant_message_id,
+        "needs_staff": True,
+        "action_buttons": [],
+        "server_time": now_iso(),
+    }
+
+
 def _read_ai_auto_reply_settings() -> tuple[bool, list[str]]:
     """전역 AI 자동 답변 스위치와 빠른질문 목록을 읽는다. 읽지 못해도 기본값(OFF · 기본 버튼)으로 진행."""
     try:
@@ -3796,6 +3974,10 @@ async def api_chat_session_record_messages(request: Request) -> Response:
                 entry["products"] = products[:chat_sessions.MAX_STORED_PRODUCT_CARDS]
             for flag in ("show_delivery_fee_button", "show_severe_symptom_button", "show_child_info_button"):
                 entry[flag] = bool(raw.get(flag))
+            # 말풍선 아래 인라인 버튼([약국직원연결] 등) 메타데이터(선택) — 형식이 틀리면 빈 목록으로 무시
+            action_buttons = raw.get("action_buttons")
+            if isinstance(action_buttons, list) and all(isinstance(b, dict) for b in action_buttons):
+                entry["action_buttons"] = action_buttons[:chat_sessions.MAX_STORED_ACTION_BUTTONS]
         entries.append(entry)
     # 👋 기사 도착 후 손님이 채팅창에 메시지(role=user)를 남기면 '도착 확인'으로 인정한다
     if any(entry.get("role") == "user" for entry in entries):

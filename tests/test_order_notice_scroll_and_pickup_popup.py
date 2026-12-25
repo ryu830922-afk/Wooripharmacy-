@@ -75,7 +75,7 @@ def test_order_received_notice_is_marked_and_tracker_placed_above_it(client):
         assert re.search(pattern.group(1), text) is None, text
 
     # addMessage — assistant 주문접수 안내 말풍선에 data-order-notice="1" 을 붙이고 row 를 돌려준다
-    add = _block(html, "function addMessage(role, text, products, notice, feeButton, severeButton) {", "function buildProductCard(p) {")
+    add = _block(html, "function addMessage(role, text, products, notice, feeButton, severeButton, actionButtons) {", "function buildProductCard(p) {")
     assert 'if (role === "assistant" && isOrderReceivedNoticeText(text)) row.setAttribute("data-order-notice", "1");' in add
     assert add.index('row.setAttribute("data-order-notice", "1")') < add.index('$("chatList").appendChild(row);')
     assert "return row;" in add
@@ -349,7 +349,7 @@ def test_driver_live_map_card_floats_below_last_chat_message(client):
     assert "if (trackerMap.map) invalidateMapSoon(trackerMap.map);" in scroll
 
     # 새 채팅 메시지가 붙으면 실시간 위치 카드를 그 아래(맨 끝)로 다시 옮긴다 — 지도는 그대로
-    add = _block(html, "function addMessage(role, text, products, notice, feeButton, severeButton) {", "function buildProductCard(p) {")
+    add = _block(html, "function addMessage(role, text, products, notice, feeButton, severeButton, actionButtons) {", "function buildProductCard(p) {")
     assert 'const liveCard = $("trTracking");' in add
     assert 'if (liveCard && liveCard.parentNode === $("chatList") && !liveCard.classList.contains("hidden")) {' in add
     assert '$("chatList").appendChild(liveCard);' in add

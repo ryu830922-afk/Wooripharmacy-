@@ -231,7 +231,7 @@ def test_hospital_buttons_open_photo_modal_with_flyer(client):
     assert "HOSPITAL_CALL_NOTICE" not in attacher
 
     # 말풍선을 그릴 때(복원·폴링 포함) 병원 안내 문구면 버튼을 다시 붙인다
-    add = _block(html, "function addMessage(role, text, products, notice, feeButton, severeButton) {", "function buildProductCard(p) {")
+    add = _block(html, "function addMessage(role, text, products, notice, feeButton, severeButton, actionButtons) {", "function buildProductCard(p) {")
     assert 'if (role === "assistant" && isHospitalGuideIntroText(text)) {' in add
     assert "attachHospitalGuideButtons(body);" in add
 
@@ -362,7 +362,7 @@ def test_hospital_guide_intro_match_also_restores_older_session_bubbles(client):
     assert "t.indexOf(HOSPITAL_GUIDE_INTRO) >= 0" in fn
     assert 't.indexOf("병원 안내입니다") >= 0' in fn
     assert 't.indexOf("병원 안내예요") >= 0' in fn
-    add = _block(html, "function addMessage(role, text, products, notice, feeButton, severeButton) {", "function buildProductCard(p) {")
+    add = _block(html, "function addMessage(role, text, products, notice, feeButton, severeButton, actionButtons) {", "function buildProductCard(p) {")
     assert 'if (role === "assistant" && isHospitalGuideIntroText(text)) {' in add
     assert "attachHospitalGuideButtons(body);" in add
 
@@ -596,7 +596,7 @@ def test_emergency_guide_renders_tel_anchors_safely_without_html_injection(clien
     # 안내 문구 카드 마지막에 하단 안내(note)를 붙인다
     assert 'wrap.appendChild(el("div", "emergency-guide-note", EMERGENCY_GUIDE_NOTE));' in fn
     # 말풍선을 그릴 때(복원·폴링 포함) 응급 안내 문구면 전화 카드를 다시 붙인다
-    add = _block(html, "function addMessage(role, text, products, notice, feeButton, severeButton) {", "function buildProductCard(p) {")
+    add = _block(html, "function addMessage(role, text, products, notice, feeButton, severeButton, actionButtons) {", "function buildProductCard(p) {")
     assert 'if (role === "assistant" && isEmergencyGuideIntroText(text)) {' in add
     assert "attachEmergencyGuideCard(body);" in add
     intro = _block(html, "function isEmergencyGuideIntroText(text) {", "// 🚑 '응급상황' 말풍선 아래에")

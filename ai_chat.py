@@ -245,6 +245,19 @@ SEVERE_SYMPTOM_BUTTON_MESSAGE = "증상이 심한 경우예요. 말씀드린 증
 # (예전 빠른 질문 "찾으시는 약이 없는 경우"를 직접 입력한 경우도 is_pharmacist_connect_request 가 감지한다)
 PHARMACIST_CONNECT_MESSAGE = "잠시만 기다려주세요. 직원분을 연결해 드리겠습니다."
 
+# 👋 손님이 "안녕하세요" 같은 순수 인사만 보내면 돌려주는 고정 안내 (AI 호출 0원 · 직원 연결 알람 없음)
+#    아래 '약국직원연결' 버튼을 눌렀을 때만 직원 연결(needs_staff · 종 알람 · 관리자 푸시)을 켠다.
+GREETING_GUIDE_MESSAGE = (
+    "안녕하세요! 필요하신 약이 있으시면 전체메뉴보기 누르시고 구매하시면 되구요, "
+    "약국 직원 연결을 원하시면 아래 '약국직원연결' 버튼을 눌러주세요."
+)
+CONNECT_STAFF_BUTTON_ID = "connect_staff"
+CONNECT_STAFF_BUTTON_LABEL = "약국직원연결"
+CONNECT_STAFF_ACTION = "connect_staff"
+CONNECT_STAFF_ACTION_BUTTONS = ({"id": CONNECT_STAFF_BUTTON_ID, "label": CONNECT_STAFF_BUTTON_LABEL},)
+# [약국직원연결] 버튼을 누르면 어시스턴트가 답하는 직원 연결 안내 (AI 호출 0원)
+STAFF_CONNECT_REQUESTED_MESSAGE = "잠시만 기다려주세요. 직원을 연결해 드릴게요."
+
 # 🤖→👨‍⚕️ 전역 AI 자동 답변 OFF(기본값 · 빠른질문만 자동·AI 답변)일 때
 # 자유 질문·사진 메시지에 보내는 고정 안내 (Claude AI 를 호출하지 않는다)
 STAFF_REPLY_OFF_GUIDE_MESSAGE = (
@@ -438,6 +451,115 @@ def is_ack_only_message(text: Any) -> bool:
     if not tokens or len(tokens) > _ACK_ONLY_MAX_TOKENS:
         return False
     return all(_is_ack_only_token(tok) for tok in tokens)
+
+
+# ---------------------------------------------------------------------------
+# 👋 순수 인사 메시지("안녕하세요" 등) 판별
+#   앞뒤 공백·문장부호(. ! ~ ? …)·이모지·기호를 걷어낸 뒤 인사·안부 표현만으로 이뤄진
+#   메시지면 True. 약 이름·증상·질문·요청·숫자 등 실질 내용이 섞이면 절대 False.
+# ---------------------------------------------------------------------------
+_GREETING_MAX_CHARS = 40
+_GREETING_MAX_TOKENS = 6
+_GREETING_KO_WORDS = frozenset(
+    {
+        # 안녕 계열
+        "안녕", "안뇽", "안녀", "안녕하세요", "안녕하세여", "안녕하세요요", "안녕하세요용", "안녕하세요여",
+        "안녕하세요오", "안녕하새요", "안녕하세오", "안녕하세용", "안녕하세염", "안녕하세욤", "안녕하세얌",
+        "안녕하세여요", "안녕하신가요", "안녕하신지요", "안녕하신가", "안녕하시나요", "안녕하시죠", "안녕하시지요",
+        "안녕하시구요", "안녕하시고요", "안녕하십니까", "안녕하십니까요", "안녕하십니꽈", "안녕하십니당", "안녕하십니깡",
+        "안녕하셨습니까", "안녕하셨어요",
+        # 하이/헬로
+        "하이", "하잉", "하이요", "하이용", "하이여", "하이하이", "헬로", "헬로우", "헬로요", "헬로우요", "헬롱",
+        # 반갑
+        "반갑습니다", "반갑습니당", "반갑습니꽈", "반갑당", "반갑구요", "반가워", "반가워요", "반가워용", "반가워여",
+        "반가워요오", "반가와요", "반가와용",
+        # 수고
+        "수고하세요", "수고하세여", "수고하세요용", "수고하십니다", "수고하십니까", "수고하셨어요", "수고하셨습니다",
+        "수고하셨습니까", "수고했어요", "수고하시고요", "수고하시구요", "수고많으세요", "수고많으십니다", "수고많으셨어요",
+        "수고많으셨습니다",
+        # 좋은 아침/하루/주말/저녁 — 붙여 쓴 형태
+        "좋은아침", "좋은아침입니다", "좋은아침이에요", "좋은아침이예요", "좋은아침이요", "좋은아침이네요", "좋은아침이군요",
+        "좋은하루", "좋은하루되세요", "좋은하루보내세요", "좋은하루보내십시오", "좋은하루보내요", "좋은하루되십시오", "좋은하루되셔요",
+        "좋은주말", "좋은주말되세요", "좋은주말보내세요", "좋은저녁", "좋은저녁이에요", "좋은저녁입니다",
+        "행복한하루", "행복한하루되세요", "행복한하루보내세요", "즐거운하루", "즐거운하루되세요", "즐거운하루보내세요",
+        "여보세요",
+    }
+)
+_GREETING_EN_WORDS = frozenset(
+    {
+        "hello", "hi", "hii", "hiii", "hey", "heya", "hiya", "howdy", "greetings", "hallo", "hola", "yo",
+        "goodmorning", "goodafternoon", "goodevening", "goodday", "goodnight",
+    }
+)
+# "네 안녕하세요"처럼 인사 앞뒤에 자연스럽게 붙는 추임새 — 인사 낱말이 따로 하나 이상 있어야만 인정한다
+_GREETING_FILLER_WORDS = frozenset({"네", "네네", "넵", "예", "응", "아", "어", "오"})
+# 여러 낱말로 된 인사 표현 (공백으로 나뉜 토큰을 이어서 비교)
+_GREETING_PHRASES = tuple(
+    sorted(
+        {
+            ("good", "morning"), ("good", "afternoon"), ("good", "evening"), ("good", "day"), ("good", "night"),
+            ("hi", "there"), ("hello", "there"), ("hey", "there"),
+            ("nice", "to", "meet", "you"), ("nice", "to", "meet", "u"),
+            ("how", "are", "you"), ("how", "are", "u"), ("how", "is", "it", "going"),
+            ("have", "a", "good", "day"), ("have", "a", "nice", "day"), ("have", "a", "great", "day"),
+            ("좋은", "아침"), ("좋은", "아침입니다"), ("좋은", "아침이에요"), ("좋은", "아침이예요"),
+            ("좋은", "아침이요"), ("좋은", "아침이네요"), ("좋은", "아침이군요"),
+            ("좋은", "하루입니다"), ("좋은", "하루예요"), ("좋은", "하루이에요"), ("좋은", "저녁이에요"), ("좋은", "저녁입니다"),
+            ("좋은", "주말입니다"), ("좋은", "주말이에요"),
+            ("좋은", "하루"), ("좋은", "하루", "되세요"), ("좋은", "하루", "보내세요"), ("좋은", "하루", "보내십시오"),
+            ("좋은", "하루", "보내요"), ("좋은", "하루", "되십시오"), ("좋은", "하루", "되셔요"),
+            ("좋은", "하루", "보내시길"), ("좋은", "하루", "되시길"),
+            ("즐거운", "하루"), ("즐거운", "하루", "되세요"), ("즐거운", "하루", "보내세요"),
+            ("행복한", "하루"), ("행복한", "하루", "되세요"), ("행복한", "하루", "보내세요"),
+            ("좋은", "주말"), ("좋은", "주말", "되세요"), ("좋은", "주말", "보내세요"),
+            ("좋은", "저녁"), ("좋은", "저녁", "이에요"), ("좋은", "저녁", "입니다"),
+            ("좋은", "한", "주"), ("좋은", "한", "주", "되세요"), ("좋은", "한", "주", "보내세요"),
+            ("수고", "하셨어요"), ("수고", "많으세요"), ("수고", "많으십니다"), ("수고", "많으셨어요"),
+        },
+        key=lambda p: (-len(p), p),
+    )
+)
+
+
+def is_greeting_only_message(text: Any) -> bool:
+    """손님 메시지가 '안녕하세요·하이·반갑습니다·좋은 아침입니다' 같은 순수 인사 표현뿐인지.
+
+    앞뒤 공백·문장부호(. ! ~ ? …)·이모지·기호를 제거한 뒤 남는 말이 모두 인사 표현(또는
+    '네' 같은 추임새)일 때만 True. '안녕하세요 타이레놀 있나요?', '안녕하세요 배송 언제 와요?',
+    '안녕하세요 주문 취소하고 싶어요' 처럼 약 이름·증상·질문·요청·숫자가 섞이면 False.
+    """
+    raw = str(text or "").strip()
+    if not raw:
+        return False
+    norm = _ack_only_normalize(raw)
+    if not norm or len(norm) > _GREETING_MAX_CHARS:
+        return False
+    tokens = norm.split(" ")
+    if not tokens or len(tokens) > _GREETING_MAX_TOKENS:
+        return False
+    pos = 0
+    matched_greeting = False
+    while pos < len(tokens):
+        matched = 0
+        for phrase in _GREETING_PHRASES:
+            size = len(phrase)
+            if pos + size <= len(tokens) and tuple(tokens[pos:pos + size]) == phrase:
+                matched = size
+                break
+        if matched:
+            pos += matched
+            matched_greeting = True
+            continue
+        tok = tokens[pos]
+        if tok in _GREETING_KO_WORDS or tok in _GREETING_EN_WORDS:
+            matched_greeting = True
+            pos += 1
+            continue
+        if tok in _GREETING_FILLER_WORDS or _is_ack_only_token(tok):
+            pos += 1
+            continue
+        return False
+    return matched_greeting
 
 
 # 만 3세 미만 영유아의 조제약 문의 안내 멘트 (어린이 일반의약품·조제약 추천 및 조제약 버튼 없음)
