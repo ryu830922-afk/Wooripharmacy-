@@ -3241,6 +3241,41 @@ async def api_chat(request: Request) -> Response:
     )
     free_text_goes_to_staff = (not ai_auto_reply_enabled) and (not is_quick_reply)
 
+    # 🤫 손님의 순수 짧은 확인·감사 메시지(네, 네네, 감사합니다, 알겠습니다 등)
+    #    — AI 호출·"잠시만 기다려주세요" 자동 답변·직원 연결 알람(needs_staff) 없이
+    #    대화 기록에만 저장하고 조용히 넘어간다. (사장님 미러 화면에서는 손님 메시지를 그대로 읽는다)
+    ack_only = (not image_base64) and (not is_quick_reply) and ai_chat.is_ack_only_message(last_user)
+    if ack_only:
+        if session_id:
+            try:
+                ack_session = await run_in_threadpool(chat_session_store.ensure_session, session_id)
+                # mark_needs_staff=False · increment_unread=False → 종 알람/미읽음/관리자 푸시를 새로 올리지 않는다.
+                # 이미 대기 중(needs_staff=True)이던 세션의 상태는 그대로 둔다(강제로 끄지도 않는다).
+                ack_saved = await run_in_threadpool(
+                    chat_session_store.append_message,
+                    session_id,
+                    "user",
+                    user_text,
+                    mark_needs_staff=False,
+                    increment_unread=False,
+                )
+            except chat_sessions.ChatSessionError as exc:
+                return JSONResponse({"ok": False, "code": exc.code, "reply": exc.message}, status_code=exc.status_code)
+            return JSONResponse(_ack_only_response(
+                session_id=session_id,
+                user_message_id=ack_saved["id"],
+                needs_staff=bool(ack_session.get("needs_staff")),
+                staff_takeover=bool(ack_session.get("staff_takeover")),
+                ai_auto_reply_enabled=ai_auto_reply_enabled,
+            ))
+        return JSONResponse(_ack_only_response(
+            session_id=None,
+            user_message_id=None,
+            needs_staff=False,
+            staff_takeover=False,
+            ai_auto_reply_enabled=ai_auto_reply_enabled,
+        ))
+
     if session_id:
         try:
             session = await run_in_threadpool(chat_session_store.ensure_session, session_id)
@@ -3539,6 +3574,44 @@ def _medicine_lookup_response(
         "medicine_lookup": True,
         "medicine_lookup_found": bool(lookup["found"]),
         "categories": lookup.get("categories") or [],
+        "server_time": now_iso(),
+    }
+
+
+def _ack_only_response(
+    *,
+    session_id: str | None,
+    user_message_id: int | None,
+    needs_staff: bool,
+    staff_takeover: bool,
+    ai_auto_reply_enabled: bool,
+) -> dict:
+    """🤫 순수 확인·감사 메시지 무응답 응답 — AI 미호출 · 자동 답변 없음 · 종 알람 없음.
+
+    reply="" 에 no_reply/silent=True 를 함께 돌려 /chat 이 빈 말풍선 없이 조용히 넘어가게 한다.
+    """
+    return {
+        "ok": True,
+        "code": "ack_only",
+        "reply": "",
+        "products": [],
+        "shop": None,
+        "tools_used": [],
+        "configured": chat_service.is_configured(),
+        "model": chat_service.model,
+        "staff_takeover": staff_takeover,
+        "skip_ai_reply": True,
+        "no_reply": True,
+        "silent": True,
+        "ai_auto_reply_enabled": ai_auto_reply_enabled,
+        "quick_reply": False,
+        "show_delivery_fee_button": False,
+        "show_severe_symptom_button": False,
+        "show_child_info_button": False,
+        "session_id": session_id,
+        "user_message_id": user_message_id,
+        "assistant_message_id": None,
+        "needs_staff": needs_staff,
         "server_time": now_iso(),
     }
 

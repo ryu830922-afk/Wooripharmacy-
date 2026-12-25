@@ -23,6 +23,7 @@ import json
 import logging
 import os
 import re
+import unicodedata
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable
 
@@ -367,6 +368,77 @@ def is_quick_reply_request(
             if re.sub(r"\s+", " ", item).strip() == normalized:
                 return True
     return False
+
+
+# ---------------------------------------------------------------------------
+# 🤫 순수 짧은 확인·감사 메시지(무응답 처리) 판별
+#   "네", "네네", "감사합니다", "알겠습니다", "OK!" 처럼 확인·승낙·감사 표현만으로 이뤄진
+#   메시지는 AI 호출·자동 안내·직원 연결 알람 없이 조용히 넘어간다.
+#   질문·요청·약 이름·숫자 등 실질 내용이 한 조각이라도 섞여 있으면 절대 True 가 아니다.
+# ---------------------------------------------------------------------------
+_ACK_ONLY_MAX_CHARS = 30
+_ACK_ONLY_MAX_TOKENS = 4
+_ACK_ONLY_REPEAT_KO_RE = re.compile(
+    r"^(?:네{1,4}|넵{1,3}|넹{1,3}|예{1,3}|응{1,3}|ㅇㅇ{1,3}|ㅇㅋ{1,3})$"
+)
+_ACK_ONLY_KO_WORDS = frozenset(
+    {
+        "네엡", "ㅇㅋㅇㅋ", "오케이", "오키", "굿",
+        # 알겠습니다 / 알았습니다
+        "알겠", "알겠어", "알겠어요", "알겠습니다", "알겠습니당", "알겠당",
+        "알았어", "알았어요", "알았습니다", "알았습니당",
+        # 확인
+        "확인", "확인요", "확인했어", "확인했어요", "확인했습니다", "확인했습니당", "확인했음",
+        # 좋아요 / 그래요
+        "좋아", "좋아요", "좋아용", "좋습니다", "좋습니당",
+        "그래", "그래요", "그래용", "그렇군요", "그렇습니다",
+        # 감사 / 고맙
+        "감사", "감사해", "감사해요", "감사해용", "감사합니다", "감사합니당", "감사함다", "감사요", "감사용",
+        "고맙", "고마워", "고마워요", "고마워용", "고맙습니다", "고맙습니당", "고맙당",
+        "땡큐", "쌩큐",
+    }
+)
+_ACK_ONLY_EN_WORDS = frozenset({"good", "thanks", "thankyou", "thanku", "thnks", "thx", "tq", "ty"})
+_ACK_ONLY_EN_OK_RE = re.compile(r"^o+k+(?:a+y+|e+y+|i+)?$")  # ok, okay, okey, oki, okk
+
+
+def _ack_only_normalize(text: str) -> str:
+    """문장부호(. ! ~ ? …)·이모지·기호를 걷어내고 글자(L)·숫자(N)만 남긴 소문자 문자열."""
+    out: list[str] = []
+    for ch in text.lower():
+        if unicodedata.category(ch)[0] in ("L", "N"):
+            out.append(ch)
+        else:
+            out.append(" ")
+    return " ".join("".join(out).split())
+
+
+def _is_ack_only_token(token: str) -> bool:
+    if token in _ACK_ONLY_KO_WORDS or token in _ACK_ONLY_EN_WORDS:
+        return True
+    return bool(_ACK_ONLY_REPEAT_KO_RE.match(token) or _ACK_ONLY_EN_OK_RE.match(token))
+
+
+def is_ack_only_message(text: Any) -> bool:
+    """손님 메시지가 '네·네네·감사합니다·알겠습니다' 같은 순수 짧은 확인·감사 표현뿐인지.
+
+    앞뒤 공백·문장부호(. ! ~ ? …)·일반 이모지를 제거한 뒤 남는 말이 모두 확인·승낙·감사
+    토큰일 때만 True. '네 그런데 타이레놀 있나요?', '감사합니다 배송 언제 와요?',
+    '알겠습니다 취소해 주세요', '네 2개 주세요' 처럼 실질 내용이 섞인 문장은 False.
+    """
+    raw = str(text or "").strip()
+    if not raw:
+        return False
+    norm = _ack_only_normalize(raw)
+    if not norm or len(norm) > _ACK_ONLY_MAX_CHARS:
+        return False
+    # 'thank you' / 'thank u' → 한 토큰으로
+    norm = re.sub(r"\bthank\s*(?:you|u|yu)\b", "thanks", norm)
+    tokens = norm.split(" ")
+    if not tokens or len(tokens) > _ACK_ONLY_MAX_TOKENS:
+        return False
+    return all(_is_ack_only_token(tok) for tok in tokens)
+
 
 # 만 3세 미만 영유아의 조제약 문의 안내 멘트 (어린이 일반의약품·조제약 추천 및 조제약 버튼 없음)
 UNDER3_COMPOUNDED_MESSAGE = (
