@@ -489,6 +489,8 @@ DRIVER_ARRIVED_CHAT_MESSAGE = "배달기사가 도착했습니다."
 COMPLETION_THANKS_CHAT_MESSAGE = "우리약국을 이용해주셔서 감사합니다"
 # 🕒 연욱님 요청(2026-12-23): '배달기사가 도착했습니다.' 말풍선 옆에 도착 시각 표시 — '배달기사가 도착했습니다. (도착 HH:MM)'
 DRIVER_ARRIVED_CHAT_MESSAGE_TEMPLATE = "배달기사가 도착했습니다. (도착 {hhmm})"
+# 🔁 오도착('주문 장소가 아니에요') 뒤 재도착(2회차 이상) — 같은 분에 다시 도착해도 새 말풍선으로 구분되도록 표시
+DRIVER_ARRIVED_CHAT_MESSAGE_REDO_SUFFIX = " · 재도착"
 # 📦 맡겨주세요(leave_at_door) 도착 안내 — 도착 확인 팝업·2버튼 없이 이 안내멘트만 채팅으로 보낸다
 LEAVE_AT_DOOR_ARRIVED_CHAT_MESSAGE = "맡겼습니다 빠른 픽업 부탁드립니다"
 
@@ -501,13 +503,17 @@ def is_leave_at_door_handoff(value: Any) -> bool:
 
 
 def driver_arrived_chat_message(
-    arrived_at: Any = "", now: datetime | None = None, handoff_type: Any = ""
+    arrived_at: Any = "",
+    now: datetime | None = None,
+    handoff_type: Any = "",
+    arrival_round: Any = None,
 ) -> str:
     """🛵 기사 도착 채팅 안내 문구 — '배달기사가 도착했습니다. (도착 HH:MM)'.
 
     도착 시각(driver_arrived_at)을 호치민 현지시간(UTC+7) HH:MM 으로 붙인다.
     driver_arrived_at 이 비었거나 해석할 수 없으면 now(기본 현재 호치민 시각)을 쓴다.
     📦 맡겨주세요(leave_at_door) 주문은 도착 확인 팝업 없이 '맡겼습니다 빠른 픽업 부탁드립니다' 안내만 보낸다.
+    🔁 arrival_round 가 2 이상(오도착 뒤 재도착)이면 끝에 ' · 재도착'을 붙여 새 도착 말풍선으로 구분한다.
     """
     if is_leave_at_door_handoff(handoff_type):
         return LEAVE_AT_DOOR_ARRIVED_CHAT_MESSAGE
@@ -517,7 +523,14 @@ def driver_arrived_chat_message(
         if base.tzinfo is None:
             base = base.replace(tzinfo=VN_TZ)
         dt = base.astimezone(VN_TZ)
-    return DRIVER_ARRIVED_CHAT_MESSAGE_TEMPLATE.format(hhmm=dt.strftime("%H:%M"))
+    text = DRIVER_ARRIVED_CHAT_MESSAGE_TEMPLATE.format(hhmm=dt.strftime("%H:%M"))
+    try:
+        round_no = int(arrival_round or 1)
+    except (TypeError, ValueError):
+        round_no = 1
+    if round_no >= 2:
+        text += DRIVER_ARRIVED_CHAT_MESSAGE_REDO_SUFFIX
+    return text
 
 
 def is_driver_arrived_chat_message(text: Any) -> bool:
@@ -537,6 +550,10 @@ ARRIVAL_LOCATION_STATUSES = (ARRIVAL_LOCATION_CONFIRMED, ARRIVAL_LOCATION_WRONG)
 ARRIVAL_LOCATION_CONFIRMED_CHAT_MESSAGE = "✅ 주문 장소가 맞습니다. (기사님께 사진 장소에서 기다려 달라고 안내했습니다.)"
 ARRIVAL_LOCATION_WRONG_CHAT_MESSAGE = "잠시만요 기사한테 확인해보겠습니다. (기사님께 주소를 다시 확인해 달라고 안내했습니다.)"
 ARRIVAL_LOCATION_WRONG_EVENT_LABEL = "⚠️ 주문 장소가 아니에요 (손님 응답)"
+# 🗑 오도착('주문 장소가 아니에요') 시 틀린 위치의 도착 사진을 자동 삭제 — 이력에 남기는 라벨
+ARRIVAL_LOCATION_WRONG_PHOTO_DELETED_EVENT_LABEL = "🗑 오도착 도착 사진 자동 삭제 (주문 장소가 아니에요)"
+# 🔁 오도착 후 기사님이 새 위치에서 다시 '배달기사 도착했습니다'를 누른 재도착 이력 메모
+DRIVER_REARRIVED_EVENT_NOTE = "재도착"
 
 
 def normalize_arrival_location_choice(value: Any) -> str:
@@ -1768,6 +1785,7 @@ CREATE TABLE IF NOT EXISTS orders (
     customer_arrival_ack_at TEXT NOT NULL DEFAULT '',
     arrival_location_status TEXT NOT NULL DEFAULT '',
     arrival_location_responded_at TEXT NOT NULL DEFAULT '',
+    arrival_round INTEGER NOT NULL DEFAULT 0,
     arrival_notice_5m_sent INTEGER NOT NULL DEFAULT 0,
     arrival_ping_7m_sent INTEGER NOT NULL DEFAULT 0,
     arrival_notice_10m_sent INTEGER NOT NULL DEFAULT 0,
@@ -1877,6 +1895,7 @@ _ORDER_EXTRA_COLUMNS: tuple[tuple[str, str], ...] = (
     ("customer_arrival_ack_at", "TEXT NOT NULL DEFAULT ''"),
     ("arrival_location_status", "TEXT NOT NULL DEFAULT ''"),
     ("arrival_location_responded_at", "TEXT NOT NULL DEFAULT ''"),
+    ("arrival_round", "INTEGER NOT NULL DEFAULT 0"),
     ("arrival_notice_5m_sent", "INTEGER NOT NULL DEFAULT 0"),
     ("arrival_ping_7m_sent", "INTEGER NOT NULL DEFAULT 0"),
     ("arrival_notice_10m_sent", "INTEGER NOT NULL DEFAULT 0"),
@@ -2222,6 +2241,10 @@ class OrderStore:
                 if "arrival_location_responded_at" in row.keys()
                 else ""
             ),
+            # 🔁 도착 회차 — 기사 도착마다 +1 (오도착 후 재도착하면 2, 3…). 손님 화면 팝업·알림 구분 키
+            "arrival_round": (
+                int(row["arrival_round"] or 0) if "arrival_round" in row.keys() else 0
+            ),
             "arrival_elapsed_seconds": arrival_elapsed_seconds,
             "arrival_unanswered_5m": arrival_unanswered_5m,
             "arrival_unanswered_10m": arrival_unanswered_10m,
@@ -2389,6 +2412,45 @@ class OrderStore:
             )
         return row
 
+    def _record_arrival(
+        self, conn: sqlite3.Connection, order_id: str, status: str, at: str, *, redo_after_wrong: bool
+    ) -> None:
+        """🛵 도착 기록 1회 — 새 도착이면 회차+1, 오도착 뒤 재도착이면 확인 상태를 pending 으로 되돌린다.
+
+        - 일반 도착: driver_arrived_at·arrival_round 갱신 + '배달기사 도착' 이력 1건
+        - 오도착('주문 장소가 아니에요') 뒤 재도착: 새 도착 시각·회차로 갱신 + 이전 wrong 응답
+          (arrival_location_status·arrival_location_responded_at·customer_arrival_ack_at)과
+          지난 회차의 알림·에스컬레이션 플래그를 초기화해 손님 확인 대기(pending)로 되돌린다.
+          → 손님 /chat 에 새 사진 + '주문장소가 맞습니다 / 주문 장소가 아니에요' 버튼·팝업이 다시 뜬다.
+        """
+        if redo_after_wrong:
+            conn.execute(
+                """
+                UPDATE orders
+                   SET driver_arrived_at = ?, arrival_location_status = '',
+                       arrival_location_responded_at = '', customer_arrival_ack_at = '',
+                       arrival_chat_notice_sent = 0, arrival_notice_5m_sent = 0,
+                       arrival_ping_7m_sent = 0, arrival_notice_10m_sent = 0,
+                       arrival_round = COALESCE(arrival_round, 0) + 1, updated_at = ?
+                 WHERE order_id = ?
+                """,
+                (at, at, order_id),
+            )
+            conn.execute(
+                "INSERT INTO order_events (order_id, status, at, label, note) VALUES (?, ?, ?, ?, ?)",
+                (order_id, status, at, DRIVER_ARRIVED_EVENT_LABEL, DRIVER_REARRIVED_EVENT_NOTE),
+            )
+        else:
+            conn.execute(
+                "UPDATE orders SET driver_arrived_at = ?, arrival_round = COALESCE(arrival_round, 0) + 1, "
+                "updated_at = ? WHERE order_id = ?",
+                (at, at, order_id),
+            )
+            conn.execute(
+                "INSERT INTO order_events (order_id, status, at, label, note) VALUES (?, ?, ?, ?, ?)",
+                (order_id, status, at, DRIVER_ARRIVED_EVENT_LABEL, ""),
+            )
+
     def mark_driver_arrived(
         self, order_id: str, driver_token: Any, *, now: datetime | None = None
     ) -> tuple[dict, bool]:
@@ -2397,6 +2459,8 @@ class OrderStore:
         - driver_token 불일치 → 403 invalid_driver_token · 없는 주문 404
         - completed / cancelled 주문 → 409 invalid_status_transition
         - 이미 도착 기록이 있으면 changed=False (중복 이력·중복 알림 없음)
+        - 🔁 단, 손님이 '주문 장소가 아니에요'(wrong)를 눌러 도착 사진이 자동 삭제된 뒤에는
+          새 사진을 찍고 다시 누를 수 있다 — 새 도착 시각·회차로 갱신하고 손님 확인 대기로 되돌린다.
         """
         order_id = str(order_id or "").strip()
         with self._lock:
@@ -2409,18 +2473,18 @@ class OrderStore:
                     code="invalid_status_transition",
                     status_code=409,
                 )
-            if (row["driver_arrived_at"] or "").strip():
+            prev_arrived = (row["driver_arrived_at"] or "").strip()
+            prev_loc = (
+                (row["arrival_location_status"] or "").strip()
+                if "arrival_location_status" in row.keys()
+                else ""
+            )
+            redo_after_wrong = bool(prev_arrived) and prev_loc == ARRIVAL_LOCATION_WRONG
+            if prev_arrived and not redo_after_wrong:
                 return self._row_to_order(conn, row), False
             at = now_vn(now)
             with conn:
-                conn.execute(
-                    "UPDATE orders SET driver_arrived_at = ?, updated_at = ? WHERE order_id = ?",
-                    (at, at, order_id),
-                )
-                conn.execute(
-                    "INSERT INTO order_events (order_id, status, at, label, note) VALUES (?, ?, ?, ?, ?)",
-                    (order_id, status, at, DRIVER_ARRIVED_EVENT_LABEL, ""),
-                )
+                self._record_arrival(conn, order_id, status, at, redo_after_wrong=redo_after_wrong)
             updated = self._fetch(conn, order_id)
         assert updated is not None
         return updated, True
@@ -2433,6 +2497,7 @@ class OrderStore:
         - 관리자 세션 인증은 server.py 라우트(_admin_authed)에서 확인한다.
         - 없는 주문 404 not_found · completed / cancelled 주문 409 invalid_status_transition
         - 이미 도착 기록이 있으면 changed=False (중복 이력·중복 알림 없음)
+        - 🔁 오도착('주문 장소가 아니에요') 뒤에는 기사 도착과 같은 재도착 규칙을 따른다.
         """
         order_id = str(order_id or "").strip()
         with self._lock:
@@ -2447,18 +2512,18 @@ class OrderStore:
                     code="invalid_status_transition",
                     status_code=409,
                 )
-            if (row["driver_arrived_at"] or "").strip():
+            prev_arrived = (row["driver_arrived_at"] or "").strip()
+            prev_loc = (
+                (row["arrival_location_status"] or "").strip()
+                if "arrival_location_status" in row.keys()
+                else ""
+            )
+            redo_after_wrong = bool(prev_arrived) and prev_loc == ARRIVAL_LOCATION_WRONG
+            if prev_arrived and not redo_after_wrong:
                 return self._row_to_order(conn, row), False
             at = now_vn(now)
             with conn:
-                conn.execute(
-                    "UPDATE orders SET driver_arrived_at = ?, updated_at = ? WHERE order_id = ?",
-                    (at, at, order_id),
-                )
-                conn.execute(
-                    "INSERT INTO order_events (order_id, status, at, label, note) VALUES (?, ?, ?, ?, ?)",
-                    (order_id, status, at, DRIVER_ARRIVED_EVENT_LABEL, ""),
-                )
+                self._record_arrival(conn, order_id, status, at, redo_after_wrong=redo_after_wrong)
             updated = self._fetch(conn, order_id)
         assert updated is not None
         return updated, True
@@ -2541,7 +2606,13 @@ class OrderStore:
                     code="invalid_status_transition",
                     status_code=409,
                 )
-            if (row["driver_arrived_at"] or "").strip():
+            # 🔁 오도착('주문 장소가 아니에요') 후 재촬영 대기 중에는 도착 기록이 있어도 새 사진을 지울 수 있다
+            loc_status = (
+                (row["arrival_location_status"] or "").strip()
+                if "arrival_location_status" in row.keys()
+                else ""
+            )
+            if (row["driver_arrived_at"] or "").strip() and loc_status != ARRIVAL_LOCATION_WRONG:
                 raise OrderError(
                     DRIVER_ARRIVAL_PHOTO_LOCKED_MESSAGE,
                     code="photo_locked",
@@ -2878,6 +2949,10 @@ class OrderStore:
         - 두 선택 모두 손님이 응답한 것이므로 customer_arrival_ack_at 을 기록한다 (10분 무응답 자동 취소 방지).
         - arrival_location_status · arrival_location_responded_at 저장 + 이력 1건.
         - 선택을 바꾸면(confirmed ↔ wrong) 상태·시각을 갱신하고 이력을 1건 남긴다.
+        - 🗑 '주문 장소가 아니에요'(wrong) 를 누르면 틀린 위치의 도착 사진을 즉시 자동 삭제한다
+          (driver_arrival_photos_json = '[]' · driver_arrival_photo_data_url · driver_arrival_photo_at 비움).
+          안내 문구·wrong 응답 기록·이력은 그대로 유지하고, 기사가 새 사진을 찍어 다시 도착을 누르면
+          재도착(새 도착 시각·회차)으로 확인 대기 상태가 된다.
         - token 은 주문 생성 시 받은 order_token 과 일치해야 한다 (없거나 틀리면 404).
         - 아직 기사 도착 기록이 없는 주문 → 409 arrival_not_recorded
         - 같은 선택을 다시 눌렀으면 changed=False (중복 이력 없음)
@@ -2908,6 +2983,11 @@ class OrderStore:
                 else ""
             )
             if prev_ack and prev_status == choice_value and prev_responded:
+                # 🗑 이미 오도착 상태여도 그 사이 새로 올라온 도착 사진이 있으면 자동 삭제한다
+                if choice_value == ARRIVAL_LOCATION_WRONG and load_driver_arrival_photos(row):
+                    at_now = now_vn(now)
+                    self._clear_arrival_photos_for_wrong(conn, row, order_id, at_now)
+                    return self._fetch(conn, order_id, now=now), False
                 return self._row_to_order(conn, row, now=now), False
             at = now_vn(now)
             event_label = (
@@ -2916,6 +2996,9 @@ class OrderStore:
                 else ARRIVAL_LOCATION_WRONG_EVENT_LABEL
             )
             with conn:
+                if choice_value == ARRIVAL_LOCATION_WRONG:
+                    # 🗑 오도착 — 틀린 위치의 도착 사진을 즉시 자동 삭제 (파일이 아니라 DB data URL 이라 행 비우기)
+                    self._clear_arrival_photos_for_wrong(conn, row, order_id, at)
                 if prev_ack:
                     conn.execute(
                         "UPDATE orders SET arrival_location_status = ?, arrival_location_responded_at = ?, updated_at = ? "
@@ -2935,6 +3018,39 @@ class OrderStore:
             updated = self._fetch(conn, order_id, now=now)
         assert updated is not None
         return updated, True
+
+    def _clear_arrival_photos_for_wrong(
+        self, conn: sqlite3.Connection, row: sqlite3.Row, order_id: str, at: str
+    ) -> None:
+        """🗑 오도착('주문 장소가 아니에요') — 도착 위치 사진을 저장소에서 즉시 삭제한다.
+
+        도착 사진은 디스크 파일이 아니라 orders 행의 data URL(JSON 목록·호환 단일 열)로만 저장되므로
+        목록을 '[]' 로, 호환 단일 열·촬영 시각을 빈 값으로 지우면 어떤 API 응답에도 사진이 남지 않는다.
+        주문 상태·도착 기록·wrong 응답·안내 문구는 건드리지 않고, 사진 삭제 이력 1건만 남긴다.
+        """
+        deleted_count = len(load_driver_arrival_photos(row))
+        with conn:
+            conn.execute(
+                """
+                UPDATE orders
+                   SET driver_arrival_photos_json = '[]',
+                       driver_arrival_photo_data_url = '',
+                       driver_arrival_photo_at = '',
+                       updated_at = ?
+                 WHERE order_id = ?
+                """,
+                (at, order_id),
+            )
+            conn.execute(
+                "INSERT INTO order_events (order_id, status, at, label, note) VALUES (?, ?, ?, ?, ?)",
+                (
+                    order_id,
+                    row["status"],
+                    at,
+                    ARRIVAL_LOCATION_WRONG_PHOTO_DELETED_EVENT_LABEL,
+                    f"{deleted_count}장",
+                ),
+            )
 
     def ack_arrival_by_session(self, session_id: Any, *, now: datetime | None = None) -> dict | None:
         """손님이 /chat 에서 기사 도착 후 메시지를 보내면 응답으로 인정해 도착 확인 시각을 기록한다."""

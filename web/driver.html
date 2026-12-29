@@ -490,6 +490,11 @@
   function hasArrivalPhoto(orderData) {
     return arrivalPhotoList(orderData).length > 0;
   }
+  // 🔁 오도착('주문 장소가 아니에요') 후 재촬영·재도착 대기 — 사진이 자동 삭제됐으니
+  //    기사는 새 위치에서 사진을 다시 찍고 '배달기사 도착했습니다'를 다시 누를 수 있다
+  function isWrongLocationRedo(orderData) {
+    return String((orderData && orderData.arrival_location_status) || "").trim() === "wrong";
+  }
   function isLeaveAtDoor() {
     return !!order && String(order.handoff_type || "").trim() === "leave_at_door";
   }
@@ -552,7 +557,7 @@
     }
     box.classList.remove("hidden");
     wrap.classList.toggle("two", photos.length >= 2);
-    var locked = !!(order && (String(order.driver_arrived_at || "").trim() || isFinalStatus(order.status)));
+    var locked = !!(order && ((String(order.driver_arrived_at || "").trim() && !isWrongLocationRedo(order)) || isFinalStatus(order.status)));
     var key = photos.length + "|" + locked + "|" + photos.join("|");
     if (key === lastPhotoThumbsKey) return;
     lastPhotoThumbsKey = key;
@@ -588,7 +593,9 @@
     if (!order) return;
     var final = isFinalStatus(order.status);
     var arrivedAt = String(order.driver_arrived_at || "");
-    var arrived = !!arrivedAt;
+    // 🔁 오도착('주문 장소가 아니에요') — 사진이 자동 삭제됐으니 도착 전으로 보고 다시 찍고 도착을 누르게 한다
+    var wrongRedo = isWrongLocationRedo(order);
+    var arrived = !!arrivedAt && !wrongRedo;
     var photos = arrivalPhotoList(order);
     var photoCount = photos.length;
     var hasPhoto = photoCount > 0;
@@ -855,7 +862,7 @@
 
   async function handleArrive() {
     if (!order || busy.arrive || finished || isFinalStatus(order.status)) return;
-    if (order.driver_arrived_at) return;
+    if (order.driver_arrived_at && !isWrongLocationRedo(order)) return;
     // 📷 위치 사진을 먼저 찍어야 도착 알림을 보낸다 (버튼 disabled + 클릭 핸들러에서도 한 번 더 막음)
     if (!hasArrivalPhoto(order)) {
       toastHint("먼저 위치 사진을 찍어 주세요. / Vui lòng chụp ảnh giao hàng trước.");
@@ -952,7 +959,10 @@
 
   async function handleDeletePhoto(idx) {
     if (!order || busy.photo || finished || isFinalStatus(order.status)) return;
-    if (String(order.driver_arrived_at || "").trim()) return;
+    // 🔁 오도착 뒤 재촬영 중에는 도착 기록이 있어도 새 사진을 지우고 다시 찍을 수 있다
+    if (!isWrongLocationRedo(order)) {
+      if (String(order.driver_arrived_at || "").trim()) return;
+    }
     var photos = arrivalPhotoList(order);
     if (idx < 0 || idx >= photos.length) return;
     var ask = "이 사진을 지우고 다시 찍을까요? · Xóa ảnh này để chụp lại?";

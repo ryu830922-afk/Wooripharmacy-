@@ -4107,6 +4107,8 @@
       // 📷 계좌이체 캡쳐본 안내 — 카메라 버튼 위 주황색 화살표 5초 (같은 메시지 id 는 한 번만)
       maybeShowCameraTransferHint(msg.text, msg.id);
       if (isArrivalNotice) scrollToBottom(true);   // 🛵 도착 말풍선 + [확인했습니다] 버튼을 즉시 화면에 보여 준다
+      // 📷 재도착 등으로 새 '배달기사가 도착했습니다' 말풍선이 들어오면 그 말풍선에 새 도착 사진·2버튼을 바로 붙인다
+      if (isArrivalNotice && tracker.order) { syncArrivalChatPhoto(tracker.order); syncArrivalAckButtons(); }
       if (isArrival5mNotice) {
         // 🔔 도착 후 5분 무응답 — 주문 폴링을 기다리지 않고 지금 바로 3초 긴급 도착 알람 + 5분 팝업 (일반 띵은 중복으로 울리지 않는다)
         scrollToBottom(true);
@@ -8683,13 +8685,21 @@
     }
     return preset.desc;
   }
+  // 🔁 도착 회차 키 — 오도착('주문 장소가 아니에요') 뒤 기사가 다시 도착하면 driver_arrived_at·arrival_round 가
+  //    새 값이 되어 팝업·알림·브라우저 알림 tag 가 2회차 도착을 새 알림으로 구분한다
+  function arrivalVersionOf(order) {
+    const o = order || tracker.order || {};
+    const arrivedAt = String(o.driver_arrived_at || "").trim();
+    if (!arrivedAt) return "";
+    return arrivedAt + "#" + String(Number(o.arrival_round || 0));
+  }
   // 🔔 팝업과 같은 제목·본문으로 함께 띄우는 브라우저 알림의 tag — 같은 팝업이 같은 폴링에서 두 번 뜨지 않게 구분한다
   function statusPopupNotificationTag(kind, order) {
     const o = order || tracker.order || {};
     const orderId = String(tracker.orderId || o.order_id || "");
-    if (kind === "arrived") return orderId + ":popup:arrived:" + String(o.driver_arrived_at || "");
+    if (kind === "arrived") return orderId + ":popup:arrived:" + arrivalVersionOf(o);
     if (kind === "manual") return orderId + ":popup:manual:" + String(o.manual_arrival_ping_count || 0);
-    if (kind === "5m" || kind === "7m") return orderId + ":popup:" + kind + ":" + String(o.driver_arrived_at || "");
+    if (kind === "5m" || kind === "7m") return orderId + ":popup:" + kind + ":" + arrivalVersionOf(o);
     if (kind === "10m") return orderId + ":popup:10m";
     if (kind === "completed") return orderId + ":popup:completed";
     return orderId + ":popup:" + kind;
@@ -9113,9 +9123,14 @@
     if (mirror.active || !order) return;   // 👁 미러 모드에서는 사장님 쪽 알림음을 울리지 않는다
     const snapshot = !!isFirstSnapshot;   // 🕒 첫 페이지 로드 직후 첫 관측 — 기존 상태는 기준값으로만 저장하고 팝업·소리를 내지 않는다
     const orderId = String(order.order_id || tracker.orderId || "");
-    const arrivedAt = String(order.driver_arrived_at || "").trim();
+    // 🔁 도착 회차(시각#회차)까지 포함한 키 — 오도착 뒤 재도착하면 새 값이 되어 팝업·알림이 다시 뜬다
+    const arrivedAt = arrivalVersionOf(order);
     if (arrivedAt && arrivedAt !== tracker.lastArrivedAt) {
       tracker.lastArrivedAt = arrivedAt;
+      // 🔁 새 도착 회차(오도착 뒤 재도착) — 지난 회차의 5·7·10분 무응답 알림 키를 지워 새 회차에도 다시 울리게 한다
+      ["5m", "7m", "10m"].forEach((stage) => tracker.notifiedKeys.delete(orderId + ":arrival-auto:" + stage));
+      tracker.notifiedKeys.delete(orderId + ":unanswered5m");
+      tracker.notifiedKeys.delete(orderId + ":popup:10m");
       // 🛵 기사 도착 — 큰 도착 알림음(playArrivalAlert: AudioContext.resume + WAV 백업) + 진동 + 배너 알림 + 화면 중앙 팝업
       const arrivedKey = orderId + ":arrived:" + arrivedAt;
       if (!snapshot && !tracker.notifiedKeys.has(arrivedKey)) {
@@ -9346,6 +9361,9 @@
       return /^data:image\/(jpeg|png|webp|gif);base64,/i.test(raw) ? raw : "";
     };
     const out = [];
+    // 📍 오도착('주문 장소가 아니에요') 상태에서는 틀린 위치의 도착 사진을 손님 화면에 그리지 않는다
+    //    (서버가 사진을 자동 삭제하고, 기사가 새 사진을 찍어 다시 '배달기사 도착했습니다'를 누르면 새 사진만 내려온다)
+    if (String((order && order.arrival_location_status) || "").trim() === "wrong") return out;
     const list = order && Array.isArray(order.driver_arrival_photos) ? order.driver_arrival_photos : [];
     list.forEach((item) => {
       const url = valid(item);
@@ -9426,6 +9444,10 @@
           || bubbleText.indexOf(LEAVE_AT_DOOR_ARRIVED_CHAT_MESSAGE) >= 0) { target = bubbles[i]; break; }
     }
     if (!target) return;
+    // 🔁 이전 회차 말풍선에 남은 사진은 정리한다 — 도착 사진은 최신 '배달기사가 도착했습니다' 말풍선에만 붙인다
+    document.querySelectorAll("#chatList .msg.assistant .bubble .chat-arrival-photos").forEach((node) => {
+      if (node.parentElement !== target) node.remove();
+    });
     let wrap = target.querySelector(".chat-arrival-photos");
     if (!photoUrl) {
       if (wrap) wrap.remove();

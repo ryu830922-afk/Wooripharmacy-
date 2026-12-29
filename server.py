@@ -1756,6 +1756,12 @@ def _public_order(order: dict) -> dict:
     public.pop("preparing_notice_sent", None)
     public.pop("delivering_notice_sent", None)
     public.pop("ready_for_pickup_notice_sent", None)
+    # 📍 오도착('주문 장소가 아니에요') 뒤 재촬영·재도착 전까지는 손님 화면에 틀린 위치 사진을 다시 보여 주지 않는다
+    #    (사진은 wrong 응답 때 DB에서 이미 삭제되고, 기사가 새 사진을 올려 다시 도착을 누르면 상태가 pending 으로 돌아와 새 사진만 보인다)
+    if str(public.get("arrival_location_status") or "").strip() == orders.ARRIVAL_LOCATION_WRONG:
+        public["driver_arrival_photos"] = []
+        public["driver_arrival_photo_data_url"] = ""
+        public["driver_arrival_photo_at"] = ""
     if public.get("status") in ("completed", "cancelled"):
         public["driver_lat"] = None
         public["driver_lng"] = None
@@ -1906,6 +1912,8 @@ def _driver_order(order: dict) -> dict:
         # 📍 손님 도착 위치 확인 — '주문장소가 맞습니다'(confirmed) / '주문 장소가 아니에요'(wrong)
         "arrival_location_status": order.get("arrival_location_status", ""),
         "arrival_location_responded_at": order.get("arrival_location_responded_at", ""),
+        # 🔁 도착 회차 — 기사 도착마다 +1 (오도착 뒤 재도착하면 2, 3…) · 기사 화면 재도착 대기 판단에 쓴다
+        "arrival_round": int(order.get("arrival_round") or 0),
         # 💵 결제 — 계좌이체(bank_transfer)면 CK RỒI(수금 없음), 현금(cash)이면 total_vnd 수금
         "payment_method": _driver_payment_method(order),
         "payment_label": (
@@ -2255,7 +2263,9 @@ async def _send_driver_arrived_notice(order: dict) -> bool:
             session_id,
             "assistant",
             orders.driver_arrived_chat_message(
-                order.get("driver_arrived_at"), handoff_type=order.get("handoff_type")
+                order.get("driver_arrived_at"),
+                handoff_type=order.get("handoff_type"),
+                arrival_round=order.get("arrival_round"),
             ),
         )
         return True
@@ -4837,6 +4847,9 @@ async def api_ack_arrival(request: Request) -> Response:
         "customer_arrival_ack_at": order.get("customer_arrival_ack_at", ""),
         "arrival_location_status": order.get("arrival_location_status", ""),
         "arrival_location_responded_at": order.get("arrival_location_responded_at", ""),
+        # 🗑 '주문 장소가 아니에요' — 틀린 위치의 도착 사진을 자동 삭제했다(사진이 있었으면 True 성격)
+        "arrival_photos_deleted": bool(choice_value == orders.ARRIVAL_LOCATION_WRONG and changed),
+        "arrival_round": int(order.get("arrival_round") or 0),
         "chat_notice_sent": chat_notice_sent,
         "arrival_elapsed_seconds": order.get("arrival_elapsed_seconds"),
         "arrival_unanswered_5m": bool(order.get("arrival_unanswered_5m")),
@@ -5349,6 +5362,7 @@ async def api_driver_arrive(request: Request) -> Response:
             "status": order["status"],
             "status_label": order["status_label"],
             "driver_arrived_at": order.get("driver_arrived_at", ""),
+            "arrival_round": int(order.get("arrival_round") or 0),
             "chat_notice_sent": chat_notice_sent,
             "order": await run_in_threadpool(_driver_order, order),
             "server_time": now_iso(),
