@@ -12,8 +12,8 @@
 - 배달 주문 접수 성공 시 주소·건물명/동호수·좌표를 localStorage(woori_last_delivery_address_v1)에 저장
   · 세션 초기화(resetToFreshSession)·완료/취소 때 지우지 않는다
 - 다음 배달 주문 때 주소 칸이 비어 있으면 자동입력 + 저장 좌표로 배달료 재계산 (포장·방문예약 제외)
-- 주문접수 클릭 → 필수 입력 검증 통과 → 배달비 재계산 → "입력하신 배달주소가 맞나요?" 팝업(네 맞습니다/아니요 주소가 달라요)
-  → [네 맞습니다] 3초 유예 → POST /api/orders, [아니요 주소가 달라요] 주소 입력창 포커스 + 이전 좌표·배달료 무효화
+- 주문접수 클릭 → 필수 입력 검증 통과 → 배달비 재계산 → "입력하신 배달주소가 맞나요?" 팝업(네 맞습니다/아니에요)
+  → [네 맞습니다] 3초 유예 → POST /api/orders, [아니에요] 주소 입력창 포커스 + 이전 좌표·배달료 무효화
   → 다시 입력하고 주문접수하면 같은 팝업이 다시 뜬다(1회 확인 플래그 없음), 미러 보기·포장 주문은 팝업 없음
 - 주소를 바꾸면 그 주소에 묶여 있던 핀 좌표·배달료 캐시를 버리고 새 주소로 배달료·무료구역 안내를 갱신
 - 서버: POST /api/orders 는 바뀐 좌표 기준으로 배달료를 다시 계산해 합계(total_vnd)에 반영
@@ -132,17 +132,67 @@ def test_address_confirm_modal_markup_and_labels(client):
     html = _chat_html(client)
     assert 'const ADDRESS_CONFIRM_TITLE = "입력하신 배달주소가 맞나요?";' in html
     assert 'const ADDRESS_CONFIRM_YES_LABEL = "네 맞습니다";' in html
-    assert 'const ADDRESS_CONFIRM_NO_LABEL = "아니요 주소가 달라요";' in html
+    assert 'const ADDRESS_CONFIRM_NO_LABEL = "아니에요";' in html
+    assert 'const ADDRESS_CONFIRM_NO_LABEL = "아니요 주소가 달라요";' not in html
     assert '<div id="addrConfirmModal" class="addr-confirm-modal hidden" role="dialog" aria-modal="true" aria-labelledby="addrConfirmTitle">' in html
     assert '<h2 id="addrConfirmTitle" class="addr-confirm-title">입력하신 배달주소가 맞나요?</h2>' in html
     assert '<div id="addrConfirmAddress" class="addr-confirm-address"></div>' in html
     assert '<div id="addrConfirmDetail" class="addr-confirm-detail"></div>' in html
     assert '<div id="addrConfirmFee" class="addr-confirm-fee"></div>' in html
     assert '<div id="addrConfirmZone" class="addr-confirm-zone hidden"></div>' in html
-    assert '<button id="addrConfirmNo" class="ghost-btn" type="button">아니요 주소가 달라요</button>' in html
-    assert '<button id="addrConfirmYes" class="primary-btn slim" type="button">네 맞습니다</button>' in html
+    # 연욱님 요청(2026-12-29): 왼쪽 [네 맞습니다] · 오른쪽 [아니에요] 순서 · 문구
+    assert '<button id="addrConfirmYes" class="addr-confirm-btn addr-confirm-yes" type="button">네 맞습니다</button>' in html
+    assert '<button id="addrConfirmNo" class="addr-confirm-btn addr-confirm-no" type="button">아니에요</button>' in html
+    actions = html[html.index('<div class="addr-confirm-actions">'):]
+    actions = actions[:actions.index('</div>')]
+    assert actions.index('addrConfirmYes') < actions.index('addrConfirmNo')   # 왼쪽=네 맞습니다, 오른쪽=아니에요
+    # 공용 ghost-btn·primary-btn.slim 은 flex:1 1 auto·width:100% 규칙으로 50:50 레이아웃을 깨뜨렸다 — 더 이상 붙이지 않는다
+    assert 'id="addrConfirmYes" class="primary-btn' not in html
+    assert 'id="addrConfirmNo" class="ghost-btn' not in html
+    assert 'class="addr-confirm-btn addr-confirm-yes"' in html
+    assert 'class="addr-confirm-btn addr-confirm-no"' in html
     # 팝업이 주문서(#cartDrawer)·지도 모달 위에 뜨도록 z-index
     assert ".addr-confirm-modal { position: fixed; inset: 0; z-index: 88;" in html
+
+
+def test_address_confirm_actions_layout_50_50_grid_and_no_wrap(client):
+    """🎨 주소 확인 팝업 버튼 50:50 — 좁은 휴대폰에서도 글자 세로 찌그러짐·거대 박스가 나지 않는 CSS 회귀 검사."""
+    html = _chat_html(client)
+    css = _block(html, '/* 🚚 주문 접수 전 배달 주소 확인 팝업', '.fee-chat-btn {')
+    # 1) 컨테이너는 1:1 두 칸 그리드
+    assert ".addr-confirm-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: stretch; }" in css
+    # 예전 flex 규칙(특이도 충돌로 primary-btn.slim flex:1 1 auto 가 이겨 50:50 이 깨지던 원인)은 없다
+    assert ".addr-confirm-actions { display: flex; gap: 8px; }" not in html
+    assert ".addr-confirm-actions button { flex: 1 1 0; }" not in html
+    # 2) 버튼 공통 — 줄바꿈 금지 · 한 글자씩 세로로 쪼개지지 않게 · 컴팩트한 높이
+    btn = _block(css, ".addr-confirm-actions .addr-confirm-btn {", ".addr-confirm-actions .addr-confirm-yes {")
+    for rule in [
+        "min-width: 0;",
+        "width: 100%;",
+        "min-height: 48px;",
+        "padding: 12px 14px;",
+        "border-radius: 12px;",
+        "font-size: 15px;",
+        "font-weight: 700;",
+        "white-space: nowrap;",
+        "word-break: keep-all;",
+    ]:
+        assert rule in btn, rule
+    # 3) 왼쪽 = 주 액션(초록/틸 배경 · 흰색 굵은 글씨)
+    yes = _block(css, ".addr-confirm-actions .addr-confirm-yes {", ".addr-confirm-actions .addr-confirm-yes:active")
+    assert "background: #0f766e;" in yes
+    assert "color: #fff;" in yes
+    assert "font-weight: 800;" in yes
+    # 4) 오른쪽 = 보조 액션(연한 배경 · 얇은 테두리 · 진한 글씨)
+    no = _block(css, ".addr-confirm-actions .addr-confirm-no {", ".addr-confirm-actions .addr-confirm-no:active")
+    assert "border: 1px solid #cbd5e1;" in no
+    assert "background: #f8fafc;" in no
+    assert "color: #334155;" in no
+    # 버튼 규칙이 ghost-btn/primary-btn 전역 규칙보다 뒤에 오고, 두 버튼 클래스 모두 전용 클래스로만 스타일된다
+    assert html.index(".ghost-btn {") < html.index(".addr-confirm-actions .addr-confirm-btn {")
+    assert html.index(".primary-btn.slim {") < html.index(".addr-confirm-actions .addr-confirm-btn {")
+    assert "addr-confirm-actions .ghost-btn" not in html
+    assert "addr-confirm-actions .primary-btn" not in html
 
 
 def test_submit_order_shows_address_confirm_after_validation_and_before_countdown(client):
@@ -178,7 +228,7 @@ def test_address_confirm_modal_yes_and_no_behaviour(client):
     assert "if (resolve) resolve(!!confirmed);" in close_fn
     # [네 맞습니다] → true 로 닫아 그대로 주문접수 진행
     assert '$("addrConfirmYes").addEventListener("click", () => { closeAddressConfirmModal(true); });' in html
-    # [아니요 주소가 달라요] → 닫고 · 이전 주소 좌표·배달료 무효화 · 주소 입력창 포커스/스크롤
+    # [아니에요] → 닫고 · 이전 주소 좌표·배달료 무효화 · 주소 입력창 포커스/스크롤
     no_fn = _block(html, "function handleAddressConfirmNo() {", '$("addrConfirmYes").addEventListener')
     assert "closeAddressConfirmModal(false);" in no_fn
     assert "invalidateDeliveryQuoteForAddressEdit();" in no_fn
@@ -278,7 +328,7 @@ def test_order_fee_and_total_follow_changed_address(client, tmp_store):
     # Estella Heights(무료구역 안 · 50만동 미만) → 120,000동 + 80,000동 = 200,000동
     first = client.post("/api/orders", json=_order_payload(delivery_lat=ESTELLA[0], delivery_lng=ESTELLA[1])).json()["order"]
     assert first["delivery_fee_vnd"] == 80_000 and first["total_vnd"] == 200_000
-    # "아니요 주소가 달라요" 뒤 약국 근처(2.5km 이내)로 바꿔 접수 → 배달료 0동 · 합계도 바뀐다
+    # "아니에요" 뒤 약국 근처(2.5km 이내)로 바꿔 접수 → 배달료 0동 · 합계도 바뀐다
     changed = client.post("/api/orders", json=_order_payload(delivery_lat=NEAR_SHOP[0], delivery_lng=NEAR_SHOP[1])).json()["order"]
     assert changed["delivery_fee_vnd"] == 0 and changed["total_vnd"] == 120_000
     assert changed["delivery_lat"] == NEAR_SHOP[0] and changed["delivery_lng"] == NEAR_SHOP[1]

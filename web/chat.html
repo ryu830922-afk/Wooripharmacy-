@@ -987,7 +987,7 @@
   .pin-result .pin-detail { font-size: 12px; font-weight: 600; margin-top: 4px; opacity: .9; }
   .pin-result .pin-zone-notice { font-size: 12.5px; font-weight: 700; margin-top: 4px; line-height: 1.4; }
   .pin-result.ok .pin-zone-notice { color: #166534; }
-  /* 🚚 주문 접수 전 배달 주소 확인 팝업 — 입력하신 배달주소가 맞나요? [네 맞습니다] / [아니요 주소가 달라요] */
+  /* 🚚 주문 접수 전 배달 주소 확인 팝업 — 입력하신 배달주소가 맞나요? 왼쪽 [네 맞습니다](초록) / 오른쪽 [아니에요](회색) 50:50 */
   .addr-confirm-modal { position: fixed; inset: 0; z-index: 88; background: rgba(15,23,42,.58); display: flex; align-items: center; justify-content: center; padding: 16px; }
   .addr-confirm-card { width: min(420px, 100%); max-height: 88dvh; overflow-y: auto; background: var(--card); border-radius: 18px; padding: 18px 16px 16px; box-shadow: 0 20px 50px rgba(15,23,42,.3); }
   .addr-confirm-title { margin: 0 0 10px; font-size: 17px; font-weight: 800; color: #0f172a; line-height: 1.35; }
@@ -996,8 +996,21 @@
   .addr-confirm-detail { font-size: 13px; font-weight: 700; color: #334155; margin-top: 4px; line-height: 1.45; word-break: break-word; }
   .addr-confirm-fee { font-size: 13.5px; font-weight: 800; color: #166534; margin-top: 6px; line-height: 1.45; }
   .addr-confirm-zone { font-size: 12.5px; font-weight: 700; color: #334155; margin-top: 2px; line-height: 1.4; }
-  .addr-confirm-actions { display: flex; gap: 8px; }
-  .addr-confirm-actions button { flex: 1 1 0; }
+  /* 50:50 두 칸 그리드 — 좁은 휴대폰(320~430px)에서도 글자 세로 찌그러짐·거대 박스가 없도록
+     전용 클래스(.addr-confirm-btn)로만 스타일한다. (ghost-btn·primary-btn.slim 은 flex:1 1 auto·width:100% 라
+     특이도에 밀려 50:50 이 깨졌다) */
+  .addr-confirm-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: stretch; }
+  .addr-confirm-actions .addr-confirm-btn {
+    display: flex; align-items: center; justify-content: center;
+    min-width: 0; width: 100%; min-height: 48px;
+    padding: 12px 14px; border-radius: 12px;
+    font-family: inherit; font-size: 15px; font-weight: 700; line-height: 1.25;
+    white-space: nowrap; word-break: keep-all; text-align: center; cursor: pointer;
+  }
+  .addr-confirm-actions .addr-confirm-yes { border: 1px solid #0f766e; background: #0f766e; color: #fff; font-weight: 800; }
+  .addr-confirm-actions .addr-confirm-yes:active { background: #115e59; border-color: #115e59; }
+  .addr-confirm-actions .addr-confirm-no { border: 1px solid #cbd5e1; background: #f8fafc; color: #334155; }
+  .addr-confirm-actions .addr-confirm-no:active { background: #e2e8f0; }
   .fee-chat-btn {
     display: block; width: 100%; margin-top: 8px; border: 1px solid #99d5cc; background: var(--teal-soft);
     color: var(--teal-dark); border-radius: 12px; padding: 10px 12px; font-size: 13.5px; font-weight: 800; text-align: center;
@@ -1957,7 +1970,7 @@
   </div>
 </div>
 
-<!-- 🚚 주문 접수 전 배달 주소 확인 팝업 — [네 맞습니다]면 그대로 주문접수, [아니요 주소가 달라요]면 주소 입력창으로 -->
+<!-- 🚚 주문 접수 전 배달 주소 확인 팝업 — 왼쪽 [네 맞습니다]면 그대로 주문접수, 오른쪽 [아니에요]면 주소 입력창으로 -->
 <div id="addrConfirmModal" class="addr-confirm-modal hidden" role="dialog" aria-modal="true" aria-labelledby="addrConfirmTitle">
   <div class="addr-confirm-card">
     <h2 id="addrConfirmTitle" class="addr-confirm-title">입력하신 배달주소가 맞나요?</h2>
@@ -1968,8 +1981,8 @@
       <div id="addrConfirmZone" class="addr-confirm-zone hidden"></div>
     </div>
     <div class="addr-confirm-actions">
-      <button id="addrConfirmNo" class="ghost-btn" type="button">아니요 주소가 달라요</button>
-      <button id="addrConfirmYes" class="primary-btn slim" type="button">네 맞습니다</button>
+      <button id="addrConfirmYes" class="addr-confirm-btn addr-confirm-yes" type="button">네 맞습니다</button>
+      <button id="addrConfirmNo" class="addr-confirm-btn addr-confirm-no" type="button">아니에요</button>
     </div>
   </div>
 </div>
@@ -2079,7 +2092,7 @@
   const LAST_DELIVERY_ADDRESS_KEY = "woori_last_delivery_address_v1";
   const ADDRESS_CONFIRM_TITLE = "입력하신 배달주소가 맞나요?";
   const ADDRESS_CONFIRM_YES_LABEL = "네 맞습니다";
-  const ADDRESS_CONFIRM_NO_LABEL = "아니요 주소가 달라요";
+  const ADDRESS_CONFIRM_NO_LABEL = "아니에요";
   const ADDRESS_CONFIRM_NO_TOAST = "📍 배달 주소를 다시 입력해 주세요. 주문 접수할 때 한 번 더 확인해요.";
   // ⏱️ 주문 시각(created_at)으로부터 10분 이내 + 접수 대기·준비 중 상태에서만 '추가 약 구매' 가능
   const ADD_MEDICINE_WINDOW_MS = 10 * 60 * 1000;
@@ -6540,7 +6553,7 @@
   let addressTimer = null;
   $("fAddress").addEventListener("input", () => {
     // 🚚 주소를 직접 고치면 그 주소(핀 포함)에 묶여 있던 좌표·배달료를 즉시 버리고 새 주소로 다시 계산한다.
-    //    ("아니요 주소가 달라요" 뒤 다시 입력해도 예전 주소의 배달료·무료구역 안내가 남지 않는다)
+    //    ("아니에요" 뒤 다시 입력해도 예전 주소의 배달료·무료구역 안내가 남지 않는다)
     if (deliveryQuote && !deliveryQuoteMatchesAddress($("fAddress").value.trim())) {
       invalidateDeliveryQuoteForAddressEdit();
     }
@@ -6563,9 +6576,9 @@
     if (ev.key === "Enter" && !ev.isComposing) { ev.preventDefault(); searchPinAddress(ev.target.value); }
   });
 
-  // 🚚 주문 접수 전 배달 주소 확인 팝업 — "입력하신 배달주소가 맞나요?" [네 맞습니다] / [아니요 주소가 달라요]
+  // 🚚 주문 접수 전 배달 주소 확인 팝업 — "입력하신 배달주소가 맞나요?" [네 맞습니다] / [아니에요]
   //    · [네 맞습니다] → true 로 resolve 후 그대로 주문접수(3초 유예 → POST /api/orders) 진행
-  //    · [아니요 주소가 달라요] → false 로 resolve · 이전 주소의 좌표·배달료를 지우고 주소 입력창으로 포커스
+  //    · [아니에요] → false 로 resolve · 이전 주소의 좌표·배달료를 지우고 주소 입력창으로 포커스
   //    · 다시 입력하고 [주문 접수하기]를 누르면 같은 팝업이 다시 뜬다(확인 완료 플래그를 저장하지 않는다)
   let addressConfirmResolver = null;
   function openAddressConfirmModal(address, addressDetail, feeText, zoneNotice) {
@@ -7646,7 +7659,7 @@
     // 🚚 주문 접수 직전 배달 주소 확인 팝업 — "입력하신 배달주소가 맞나요?"
     //    · 배달 주문(delivery)이고 사장님 미러 보기가 아닐 때만 띄운다 (포장·방문예약 제외)
     //    · [네 맞습니다] → 그대로 3초 유예 → POST /api/orders
-    //    · [아니요 주소가 달라요] → 여기서 멈춘다(주소를 다시 입력받는다). 배달료·좌표는 새 주소 기준으로 다시 계산된다.
+    //    · [아니에요] → 여기서 멈춘다(주소를 다시 입력받는다). 배달료·좌표는 새 주소 기준으로 다시 계산된다.
     //    · 확인 완료 플래그를 저장하지 않으므로 다시 입력한 뒤 주문접수할 때도 같은 팝업이 다시 뜬다.
     if (!pickup && !mirror.active) {
       const hasDeliveryQuote = deliveryFields.delivery_lat != null && deliveryFields.delivery_lng != null;
