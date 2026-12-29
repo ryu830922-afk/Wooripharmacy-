@@ -75,6 +75,9 @@ MEDICINE_FOUND_SINGLE_TEMPLATE = "전체메뉴에 카테고리 {category} 클릭
 MEDICINE_FOUND_MULTI_HEADER = "전체메뉴에 아래 카테고리 클릭하시면 해당 증상/약 및 가격 확인이 가능합니다."
 MEDICINE_FOUND_FAMILY_HEADER = "전체메뉴에 아래 카테고리 클릭하시면 {family} 약 및 가격 확인 가능합니다."
 MEDICINE_NOT_FOUND_MESSAGE = "해당 약은 저희 약국에 없습니다."
+# 💊 독감약·코로나약(치료제·처방약) — 우리 약국 미보유·병원 처방 안내 (2026-12-29 연욱님 요청 문구)
+#   "키트가 아니라 독감약 있냐고 물어보면 해당약은 저희약국에 없습니다 병원에서 처방 받으세요"
+PRESCRIPTION_REQUIRED_MESSAGE = "해당 약은 저희 약국에 없습니다. 병원에서 처방 받으세요."
 # 조제약·제조약 문의 — 배달K '증상별15세이상성인조제약' 카테고리 안내 (2026-12-23 사장님 요청 문구)
 COMPOUNDED_GUIDE_TEMPLATE = "전체메뉴에 카테고리 {category}에서 보시고 해당 증상 조제약으로 주문하시면 됩니다."
 COMPOUNDED_CATEGORY_FALLBACK = "증상별15세이상성인조제약"
@@ -268,6 +271,28 @@ _INTENT_WORDS = (
 _KNOWN_UNAVAILABLE_NAMES = (
     "졸피뎀", "스틸녹스", "임노반", "아타라스", "멜라토닌",
     "아스피린", "로아큐탄", "프로페시아", "비아그라", "시알리스",
+)
+
+# 💊 독감약·코로나약(치료제·처방약) 문의 — 배달K 에 없고 병원 처방이 필요한 약 (2026-12-29 연욱님 요청).
+#   띄어쓰기·기호 무시한 문장 안에서 아래 표현이 하나라도 들어 있으면 '병원 처방' 안내를 바로 돌려준다.
+#   ⚠️ '독감'·'코로나' 단독(예: 독감키트·코로나 키트·코로나19)이나 일반 감기약(감기약·몸살약·종합감기약)은 대상이 아니다.
+_PRESCRIPTION_ONLY_PHRASES = (
+    # 독감(인플루엔자) 치료제·처방약
+    "독감약", "독감치료제", "독감처방약", "독감처방제", "독감항바이러스제", "독감항바이러스약",
+    "인플루엔자약", "인플루엔자치료제", "인플루엔자처방약", "인플루엔자항바이러스제", "인플루엔자항바이러스약",
+    "타미플루", "오셀타미비르", "oseltamivir",
+    # 코로나19 치료제·처방약
+    "코로나약", "코로나치료제", "코로나처방약", "코로나처방제", "코로나항바이러스제", "코로나항바이러스약",
+    "코로나19약", "코로나19치료제", "코로나19처방약", "코로나19항바이러스제", "코로나19항바이러스약",
+    "코로나먹는약", "코로나경구약",
+    "팍스로비드", "paxlovid", "라게브리오", "lagevrio", "몰누피라비르", "렘데시비르", "니르마트렐비르",
+)
+# '키트가 아니라 독감약'·'키트 말고 독감약'처럼 키트를 부정하며 처방약을 묻는 문맥만 키트 질문에서 살린다.
+_KIT_NEGATION_PHRASES = (
+    "키트가아니라", "키트가아니고", "키트가아닌", "키트가아님",
+    "키트는아니라", "키트는아니고", "키트는아닌", "키트는아님",
+    "키트아니라", "키트아니고", "키트아닌", "키트아님",
+    "키트말고", "키트대신", "키트빼고", "키트제외",
 )
 
 # ---------------------------------------------------------------------------
@@ -2333,10 +2358,29 @@ def _lookup_did_you_mean(parsed: dict, dk_client: Any) -> dict | None:
     }
 
 
+def _is_prescription_only_inquiry(text: Any) -> bool:
+    """'독감약·코로나약·타미플루·팍스로비드' 같은 병원 처방약 문의인지 판별한다.
+
+    - 띄어쓰기·기호를 무시하고 _PRESCRIPTION_ONLY_PHRASES 가 들어 있으면 True
+    - '키트'가 들어간 질문(독감키트·코로나 키트·독감/코로나 키트·검사키트·자가키트 등)은 False
+      (단, '키트가 아니라 독감약'처럼 키트를 부정하며 약을 묻는 문맥은 True)
+    - '감기약'·'몸살약'·'종합감기약'·'코로나19' 단독은 해당 없음
+    """
+    compact = _normalize_name(text)
+    if not compact:
+        return False
+    if not any(phrase in compact for phrase in _PRESCRIPTION_ONLY_PHRASES):
+        return False
+    if "키트" in compact and not any(neg in compact for neg in _KIT_NEGATION_PHRASES):
+        return False
+    return True
+
+
 def lookup_medicine_message(text: Any, dk_client: Any) -> dict | None:
     """약 이름 조회 — 배달K 실시간 메뉴 기준 카테고리 안내 또는 미보유 안내.
 
     우선순위
+      0) 독감약·코로나약(치료제·처방약) — 키트·카테고리 설명글·오타 제안보다 먼저 '병원 처방' 안내
       1) 맞춤 규칙 (조제약·제조약 / 감기·코감기 / 위통·복통 / 위염·속쓰림·소화불량 / 덱시부프로펜·나프록센·이부프로펜·알러지약)
       2) 배달K 실시간 상품명 검색
       3) 배달K 실시간 카테고리명 매칭 (지사제·감기약·소화제·변비약·파스 등 — 카테고리 이름 일치 우선)
@@ -2345,6 +2389,20 @@ def lookup_medicine_message(text: Any, dk_client: Any) -> dict | None:
       6) 미보유 약 이름 안내 / 그 밖의 문의는 None(호출부가 직원 답변 대기로 넘긴다)
     배달K 조회 오류(DeliveryKError 등)는 호출부에서 잡아 직원 답변 대기로 처리한다.
     """
+    # ⓪ 독감약·코로나약(치료제·처방약) 문의는 키트/카테고리 설명글·오타 제안보다 먼저
+    #    "해당 약은 저희 약국에 없습니다. 병원에서 처방 받으세요."로 안내한다 (2026-12-29 연욱님 요청).
+    #    '독감키트'·'코로나 키트'·'독감/코로나 키트'는 _is_prescription_only_inquiry 가 False 라 기존 키트 안내 유지.
+    if _is_prescription_only_inquiry(text) and not _is_excluded_message(text):
+        return {
+            "found": False,
+            "code": CODE_NOT_FOUND,
+            "reply": PRESCRIPTION_REQUIRED_MESSAGE,
+            "categories": [],
+            "category_products": [],
+            "matched_products": [],
+            "query": str(text or "").strip(),
+        }
+
     # ① 조제약·제조약 문의는 '전체메뉴 > 조제약 카테고리' 위치 안내로 처리한다 (Claude 0회 · 직원 대기 아님).
     compounded_parsed = _parse_compounded_query(text)
     if compounded_parsed is not None:
