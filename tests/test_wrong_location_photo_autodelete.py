@@ -633,13 +633,16 @@ def test_driver_html_allows_rephoto_and_rearrive_after_wrong(client):
 def test_admin_html_renders_photos_from_live_order_data(client):
     html = client.get("/admin").text
     card = _block(html, "function buildOrderCard(order) {", "function buildOrderSteps(order) {")
-    # 카드가 매 폴링마다 /api/admin/orders 응답의 driver_arrival_photos 로 다시 그려지므로
+    # 카드가 /api/admin/orders 응답의 driver_arrival_photos 로 그려지므로
     # 서버에서 사진이 비면 사진 박스가 사라지고 새 사진이 오면 새 사진만 그려진다
     assert "order.driver_arrival_photos" in card
     assert "if (arrivalPhotoList.length) {" in card
     assert "arrivalLocationBadgeInfo(order)" in card
     render = _block(html, "function renderOrders() {", "function buildOrderCard(order) {")
-    assert 'grid.innerHTML = "";' in render
+    # 5초 폴링에서 데이터가 그대로면 카드를 다시 만들지 않고(사진·지도 깜빡임 없음), 바뀐 주문만 다시 그린다
+    assert "orderCardRenderKey(order)" in render
+    assert "card.dataset.renderKey = key;" in render
+    assert "card.dataset.renderKey === key" in render
 
 
 @pytest.mark.parametrize("name", ["chat.html", "admin.html", "driver.html"])
