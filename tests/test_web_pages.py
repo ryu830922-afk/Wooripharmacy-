@@ -116,7 +116,8 @@ def test_chat_pin_confirm_shows_delivery_notice_only_over_2_5km(client):
     )
     # 2.5km 초과(!inFreeRadius)일 때만 채팅창에 배달료 안내 말풍선을 보낸다 — 금액만(거리·산정 사유 없음)
     assert "if (!inFreeRadius && q.summary_message) {" in confirm
-    assert 'const confirmText = "🚚 " + formatCustomerDeliveryFeeText(q.delivery_fee_vnd);' in confirm
+    # 2026-12-29: 금액 뒤에 무료구역 안/밖 안내 한 줄을 붙인다(거리·산정 사유 아님)
+    assert 'const confirmText = "🚚 " + formatCustomerDeliveryFeeText(q.delivery_fee_vnd) + (zoneNotice ? "\\n" + zoneNotice : "");' in confirm
     assert 'addMessage("assistant", confirmText);' in confirm
     assert 'history.push({ role: "assistant", content: confirmText });' in confirm
     assert confirm.count("addMessage(") == 1

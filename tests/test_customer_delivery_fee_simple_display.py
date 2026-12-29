@@ -58,7 +58,8 @@ def test_customer_fee_result_box_shows_only_delivery_fee_amount(client):
     assert 'showFeeResult("warn", "📍 " + (data.reason || "주소로 위치를 찾지 못했어요' in apply
     # 수량 변경 후 재계산 결과 박스도 금액만
     refresh = _block(html, "async function refreshFeeForSubtotal() {", "function clearPinQuote() {")
-    assert 'showFeeResult(free ? "ok" : "", "🚚 " + formatCustomerDeliveryFeeText(data.delivery_fee_vnd), true, q.mode === "pin");' in refresh
+    # 2026-12-29: 금액 옆에 무료구역 안내 한 줄(deliveryFeeFreeZoneNotice)이 붙는다 — 금액 부분은 그대로
+    assert 'showFeeResult(free ? "ok" : "", "🚚 " + formatCustomerDeliveryFeeText(data.delivery_fee_vnd), true, q.mode === "pin", deliveryFeeFreeZoneNotice(deliveryQuote));' in refresh
     # 지도 핀 모달 결과(pin-summary)도 금액만 — 거리·사유 상세줄(pin-detail)은 출력하지 않는다
     apply_pin = _block(html, "function applyPinData(data) {", "async function calculatePinFee(")
     assert 'const summaryText = "🚚 " + formatCustomerDeliveryFeeText(data.delivery_fee_vnd);' in apply_pin
@@ -85,8 +86,10 @@ def test_order_form_and_tracker_show_only_short_delivery_fee(client):
 def test_pin_confirm_bubble_and_toast_show_only_short_delivery_fee(client):
     html = _chat_html(client)
     confirm = _block(html, "function confirmPin() {", "\n  let addressTimer = null;")
-    assert 'showFeeResult(free ? "ok" : "", "🚚 " + formatCustomerDeliveryFeeText(q.delivery_fee_vnd), true, true);' in confirm
-    assert 'const confirmText = "🚚 " + formatCustomerDeliveryFeeText(q.delivery_fee_vnd);' in confirm
+    assert 'showFeeResult(free ? "ok" : "", "🚚 " + formatCustomerDeliveryFeeText(q.delivery_fee_vnd), true, true, deliveryFeeFreeZoneNotice(deliveryQuote));' in confirm
+    # 2026-12-29: 무료구역 안/밖 안내 한 줄(deliveryFeeFreeZoneNotice)이 금액 뒤에 붙는다 — 금액 부분은 그대로
+    assert 'const confirmText = "🚚 " + formatCustomerDeliveryFeeText(q.delivery_fee_vnd) + (zoneNotice ? "\\n" + zoneNotice : "");' in confirm
+    assert 'const zoneNotice = deliveryFeeFreeZoneNotice(deliveryQuote);' in confirm
     assert 'toast(inFreeRadius ? "📍 배달 위치를 저장했어요" : "📍 배달 위치를 저장했어요 · " + formatCustomerDeliveryFeeText(q.delivery_fee_vnd));' in confirm
     assert "q.summary_message || q.reason" not in confirm
     assert '"📍 " + q.summary_message' not in confirm
@@ -145,8 +148,12 @@ def test_ai_prompt_asks_for_amount_only_customer_reply():
     import ai_chat
 
     prompt = ai_chat.build_system_prompt()
-    assert "금액만 짧게" in prompt
-    assert '"배달료 80,000동"' in prompt and '"배달료 무료"' in prompt
+    # 2026-12-29: 금액 + 무료구역 안/밖 안내 한 줄 (거리·산정 사유는 여전히 금지)
+    assert '도구 결과의 delivery_fee_vnd(현재 장바구니 합계 기준)와 무료구역 여부를 다음 규칙대로 짧게 안내하세요.' in prompt
+    assert '"배달료 80,000동 (주문가격 500,000동 이상 배달비 무료지역입니다.)"' in prompt
+    assert '"배달료 80,000동 (주문가격 500,000동 이상 배달비 무료지역이 아닙니다.)"' in prompt
+    assert '"배달료 무료"' in prompt
+    assert "도로거리(km)·2.5km 초과·기본 요금·추가 단가 같은 요금 산정 사유" in prompt
     # 기존 테스트가 기대하는 도구 결과 안내(summary_message)는 남아 있다
     assert "summary_message" in prompt
 
