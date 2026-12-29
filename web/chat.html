@@ -1074,6 +1074,18 @@
   .action-btn:active { transform: scale(.97); background: var(--teal-soft); }
   .action-btn:disabled { opacity: .55; cursor: default; }
   .action-btn.is-clicked { background: var(--teal-soft); border-color: #99d5cc; opacity: .75; }
+  /* 👋 첫 인사말 안 '약국직원연결 버튼' → 검고 진한 인라인 버튼 (누르면 바로 약국 직원 연결) */
+  .welcome-connect-inline {
+    display: inline-flex; align-items: center; justify-content: center;
+    margin: 0 2px; padding: 2px 10px 3px; border: 1px solid #0f172a;
+    border-radius: 999px; background: #111827; color: #fff;
+    font-family: inherit; font-size: 13px; font-weight: 800; line-height: 1.3;
+    white-space: nowrap; vertical-align: middle; cursor: pointer;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, .25);
+  }
+  .welcome-connect-inline:active { transform: scale(.97); background: #0f172a; }
+  .welcome-connect-inline:disabled { opacity: .55; cursor: default; }
+  .welcome-connect-inline.is-clicked { background: #334155; border-color: #334155; opacity: .75; }
   /* 🏥 빠른질문 '병원 안내' — 병원 이름 버튼(누르면 안내 사진을 #photoModal 로 크게 연다) */
   .hospital-guide-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
   .hospital-guide-btn {
@@ -2259,6 +2271,9 @@
   // 👋 인사 안내 말풍선의 [약국직원연결] 버튼 — 누르면 이 텍스트와 action:"connect_staff" 신호를 /api/chat 로 보낸다 (AI 호출 없음)
   const ACTION_BUTTON_CONNECT_STAFF_TEXT = "약국직원연결";
   const ACTION_BUTTON_CONNECT_STAFF_ACTION = "connect_staff";
+  // 👋 첫 인사말 본문의 '약국직원연결 버튼' 문구 자리 표시자 — formatReply(esc)로 이스케이프해 렌더한 뒤
+  //    attachWelcomeInlineConnectButton 이 이 텍스트 노드만 DOM 버튼으로 조립한다 (innerHTML 에 사용자 입력을 넣지 않는다)
+  const WELCOME_CONNECT_BTN_MARKER = "\uE000WELCOME_CONNECT_BTN\uE001";
   // 손님 세션 ID (localStorage 에 생성·유지) — /admin 손님 실시간 채팅 · 직원 직접 답변 모드(AI 일시정지)
   const SESSION_KEY = "woori_chat_session_v1";
   // 🧹 배달 완료된 주문 뒤 /chat 에 다시 들어오면 — 서버 DB 기록은 그대로 두고 브라우저 화면만 새 세션으로 깨끗하게 시작한다.
@@ -4366,6 +4381,105 @@
     if (actionId === ACTION_BUTTON_CONNECT_STAFF_ACTION) {
       sendMessage(ACTION_BUTTON_CONNECT_STAFF_TEXT, { action: ACTION_BUTTON_CONNECT_STAFF_ACTION });
     }
+  }
+
+  // 👋 첫 인사말 본문의 '약국직원연결 버튼' 문구 → 검고 진한 인라인 버튼 자리표시자로 바꾼다.
+  //    ① '약국직원\s*연결\s*버튼' 패턴이 있으면 그 부분만 (줄바꿈·공백 포함 · '약국직원연결을 통해…' 문장은 그대로 둔다)
+  //    ② 그 패턴이 없으면 '약국직원\s*연결' 중 조사(을/이/은/는…)가 바로 붙지 않은 마지막 1개만
+  //    text 는 formatReply(esc)로 이스케이프되어 렌더되고, 자리표시자 텍스트 노드만 DOM 버튼으로 조립한다 (innerHTML 주입 없음)
+  const WELCOME_CONNECT_PRIMARY_RE = /약국직원\s*연결\s*버튼/;
+  const WELCOME_CONNECT_FALLBACK_RE = /약국직원\s*연결/g;
+  const WELCOME_CONNECT_PARTICLE_AFTER_RE = /^[을이은는를과와로도만의에부까처보라나께며란]/;
+  function applyWelcomeConnectMarker(raw) {
+    const source = String(raw === undefined || raw === null ? "" : raw);
+    const primary = source.match(WELCOME_CONNECT_PRIMARY_RE);
+    if (primary && typeof primary.index === "number") {
+      return source.slice(0, primary.index) + WELCOME_CONNECT_BTN_MARKER + source.slice(primary.index + primary[0].length);
+    }
+    let target = null;
+    WELCOME_CONNECT_FALLBACK_RE.lastIndex = 0;
+    let m;
+    while ((m = WELCOME_CONNECT_FALLBACK_RE.exec(source)) !== null) {
+      const after = source.slice(m.index + m[0].length, m.index + m[0].length + 1);
+      if (after && WELCOME_CONNECT_PARTICLE_AFTER_RE.test(after)) continue;
+      target = m;
+    }
+    if (!target) return source;
+    return source.slice(0, target.index) + WELCOME_CONNECT_BTN_MARKER + source.slice(target.index + target[0].length);
+  }
+
+  // 검고 진한 첫 인사말 인라인 버튼 — innerHTML 문자열 주입 없이 document.createElement + createTextNode 로 조립
+  function buildWelcomeConnectButton() {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "welcome-connect-inline";
+    btn.setAttribute("data-action-id", ACTION_BUTTON_CONNECT_STAFF_ACTION);
+    btn.setAttribute("aria-label", "약국직원 연결하기");
+    btn.appendChild(document.createTextNode(ACTION_BUTTON_CONNECT_STAFF_TEXT));
+    if (MIRROR_MODE || mirror.active) {
+      btn.disabled = true;
+      btn.setAttribute("aria-disabled", "true");
+      btn.title = "손님 화면 보기에서는 누를 수 없어요";
+    } else if (customerBlocked) {
+      btn.disabled = true;
+      btn.setAttribute("aria-disabled", "true");
+      btn.title = CUSTOMER_BLOCKED_NOTICE_TEXT;
+    } else {
+      btn.addEventListener("click", () => handleWelcomeInlineConnectClick(btn));
+    }
+    return btn;
+  }
+
+  // 첫 인사말 인라인 검은 버튼 클릭 — 기존 [약국직원연결] 버튼과 똑같이 action:"connect_staff" 신호를 보낸다.
+  // · 미러 모드(사장님 손님 화면 보기)에서는 손님 세션에 쓰기가 생기지 않도록 막는다
+  // · 주문 차단(customerBlocked) · 이미 클릭(clicked) · 전송 중(sending)이면 무시한다
+  function handleWelcomeInlineConnectClick(btn) {
+    if (MIRROR_MODE || mirror.active) return;
+    if (customerBlocked) return;
+    if (!btn || btn.disabled || btn.getAttribute("data-clicked") === "1") return;
+    if (sending) return;
+    const row = btn.closest ? btn.closest(".msg") : null;
+    if (row) {
+      row.querySelectorAll(".welcome-connect-inline").forEach((b) => {
+        b.disabled = true;
+        b.setAttribute("aria-disabled", "true");
+      });
+    } else {
+      btn.disabled = true;
+      btn.setAttribute("aria-disabled", "true");
+    }
+    btn.classList.add("is-clicked");
+    btn.setAttribute("data-clicked", "1");
+    sendMessage(ACTION_BUTTON_CONNECT_STAFF_TEXT, { action: ACTION_BUTTON_CONNECT_STAFF_ACTION });
+  }
+
+  // 첫 인사말 말풍선에서 자리표시자 텍스트 노드를 찾아 검고 진한 인라인 버튼(DOM)으로 바꾼다.
+  function attachWelcomeInlineConnectButton(row) {
+    if (!row || !document.createTreeWalker) return null;
+    const bubble = row.querySelector(".msg-body .bubble") || row.querySelector(".bubble");
+    if (!bubble) return null;
+    const walker = document.createTreeWalker(bubble, NodeFilter.SHOW_TEXT, null);
+    let target = null;
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      if (!node || !node.nodeValue || node.nodeValue.indexOf(WELCOME_CONNECT_BTN_MARKER) < 0) continue;
+      const parent = node.parentElement;
+      if (parent && parent.closest && parent.closest("button, a, .welcome-notice")) continue;
+      target = node;
+      break;
+    }
+    if (!target) return null;
+    const value = target.nodeValue;
+    const idx = value.indexOf(WELCOME_CONNECT_BTN_MARKER);
+    const before = value.slice(0, idx);
+    const after = value.slice(idx + WELCOME_CONNECT_BTN_MARKER.length);
+    const frag = document.createDocumentFragment();
+    if (before) frag.appendChild(document.createTextNode(before));
+    const btn = buildWelcomeConnectButton();
+    frag.appendChild(btn);
+    if (after) frag.appendChild(document.createTextNode(after));
+    if (target.parentNode) target.parentNode.replaceChild(frag, target);
+    return btn;
   }
 
   function buildProductCard(p) {
@@ -11454,7 +11568,10 @@
     text += "\n\n- 최소주문 " + fmtVnd(Math.max(MIN_ORDER_VND, Number(d.min_order_vnd || 0))) + " 이상 (🚚 배달 주문 기준 · 🛍️ 포장·방문예약은 제한 없음)";
     text += "\n- 영업시간: 월~토 08:00~22:00 · 배달 가능 시간: 08:00~21:40 · 일요일 정기휴무";
     if (d.estimated_time_text) text += " · 배달 예상 " + d.estimated_time_text;
-    addMessage("assistant", text, null, welcomeNotice);
+    // 👋 '약국직원연결 버튼' 문구 → 검고 진한 인라인 버튼 (DOM 조립 · innerHTML 주입 없음)
+    text = applyWelcomeConnectMarker(text);
+    const row = addMessage("assistant", text, null, welcomeNotice);
+    attachWelcomeInlineConnectButton(row);
   }
 
   // ---- events ----
