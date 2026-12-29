@@ -311,3 +311,76 @@ def test_chat_api_kit_question_still_returns_kit_category(client, ai_off_default
     assert data["reply"] != PRESCRIPTION_MESSAGE
     assert data["needs_staff"] is False
     assert fake.messages.calls == []
+
+
+# ---------------------------------------------------------------------------
+# ⑤ 독감조제약·코로나조제약·인플루엔자조제약 — 독감/코로나 + 조제약·수식 조합 (2026-12-29 추가 신고)
+#    "독감조제약 있나요?" → 일반 조제약 안내로 잘못 안내되던 문제
+# ---------------------------------------------------------------------------
+
+PRESCRIPTION_COMPOUNDED_QUERIES = [
+    "독감조제약 있나요?",
+    "독감조제약",
+    "독감 조제약 있나요?",
+    "어린이 독감조제약",
+    "아기 독감 조제약",
+    "성인 독감조제약",
+    "독감 먹는약",
+    "코로나조제약",
+    "코로나조제약 있나요?",
+    "어린이 코로나조제약",
+    "인플루엔자조제약",
+    "인플루엔자 조제약",
+    "독감 처방 조제약",
+    "독감 경구약",
+    "독감 항바이러스 조제약",
+]
+
+
+@pytest.mark.parametrize("text", PRESCRIPTION_COMPOUNDED_QUERIES)
+def test_flu_covid_compounded_inquiry_returns_prescription_message_without_deliveryk_call(text):
+    dk = _NoCallDeliveryK()
+    result = medicine_lookup.lookup_medicine_message(text, dk)
+
+    assert result is not None
+    assert result["found"] is False
+    assert result["code"] == medicine_lookup.CODE_NOT_FOUND
+    assert result["reply"] == PRESCRIPTION_MESSAGE
+    assert dk.calls == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["감기조제약", "코감기조제약", "기침조제약", "몸살조제약", "조제약", "어린이 조제약", "성인 조제약"],
+)
+def test_non_flu_compounded_inquiry_keeps_compounded_guide(text):
+    assert medicine_lookup._is_prescription_only_inquiry(text) is False
+    dk = _KitDeliveryK()
+    result = medicine_lookup.lookup_medicine_message(text, dk)
+    assert result is not None
+    assert result["found"] is True
+    assert PRESCRIPTION_MESSAGE not in result["reply"]
+    assert "조제약" in result["reply"]
+
+
+@pytest.mark.parametrize("text", ["독감 검사키트", "독감조제약 키트"])
+def test_flu_compounded_with_positive_kit_stays_kit_question(text):
+    # 키트가 긍정 문맥으로 들어가면 처방 안내가 아니라 기존 키트 흐름 유지
+    assert medicine_lookup._is_prescription_only_inquiry(text) is False
+
+
+@pytest.mark.parametrize("text", ["독감조제약 있나요?", "코로나조제약 있나요?", "독감 조제약", "어린이 독감조제약", "감기조제약"])
+def test_chat_api_flu_compounded_vs_general_compounded(client, ai_off_default, install_fake, monkeypatch, text):
+    fake = install_fake
+    monkeypatch.setattr(server, "client", _KitDeliveryK())
+    sid = "rx-comp-" + str(abs(hash(text)) % 1000000)
+    data = _post(client, text, sid)
+
+    if text == "감기조제약":
+        assert data["code"] == "medicine_lookup_found"
+        assert PRESCRIPTION_MESSAGE not in data["reply"]
+    else:
+        assert data["code"] == "medicine_lookup_not_found"
+        assert data["reply"] == PRESCRIPTION_MESSAGE
+    assert data["needs_staff"] is False
+    assert fake.messages.calls == []

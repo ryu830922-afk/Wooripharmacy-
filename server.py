@@ -3388,11 +3388,13 @@ async def api_chat(request: Request) -> Response:
             if suggestion.get("product_name"):
                 if ai_chat.is_suggestion_confirm_message(last_user):
                     confirmed_reply = medicine_lookup.build_typo_confirmed_reply(suggestion)
+                    # 준비중·품절·판매중지 상품(availability)이면 직원 답변 대기로 올려 사장님이 후속 안내
+                    unavailable = bool(str(suggestion.get("availability") or "").strip())
                     try:
                         saved_user = await run_in_threadpool(
                             chat_session_store.append_message,
                             session_id, "user", user_text,
-                            mark_needs_staff=False, increment_unread=False,
+                            mark_needs_staff=unavailable, increment_unread=unavailable,
                         )
                         saved_reply = await run_in_threadpool(
                             chat_session_store.append_message,
@@ -3400,6 +3402,8 @@ async def api_chat(request: Request) -> Response:
                         )
                     except chat_sessions.ChatSessionError as exc:
                         return JSONResponse({"ok": False, "code": exc.code, "reply": exc.message}, status_code=exc.status_code)
+                    if unavailable:
+                        _notify_admin_new_inquiry(session_id, user_text)
                     category = str(suggestion.get("category_name") or "").strip()
                     return JSONResponse(_typo_followup_response(
                         code=medicine_lookup.CODE_TYPO_CONFIRMED,
@@ -3407,7 +3411,7 @@ async def api_chat(request: Request) -> Response:
                         session_id=session_id,
                         user_message_id=saved_user["id"],
                         assistant_message_id=saved_reply["id"],
-                        needs_staff=False,
+                        needs_staff=unavailable,
                         staff_takeover=False,
                         ai_auto_reply_enabled=ai_auto_reply_enabled,
                         categories=[category] if category else [],

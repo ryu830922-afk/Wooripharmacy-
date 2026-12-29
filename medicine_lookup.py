@@ -333,6 +333,18 @@ _KIT_NEGATION_PHRASES = (
     "키트말고", "키트대신", "키트빼고", "키트제외",
 )
 
+# 💊 '독감조제약'·'코로나조제약'·'어린이 독감조제약'·'독감 먹는약'·'인플루엔자 조제약' 처럼
+#    독감·코로나(인플루엔자) + 수식어(조제·처방·치료·먹는·복용·경구·항바이러스·성인·어린이·유아·아기·소아·키즈) + 약 종류
+#    조합도 병원 처방 안내로 잡는다 (2026-12-29 연욱님 신고: '독감조제약 있나요?' → 일반 조제약 안내로 잘못 안내).
+#    ⚠️ '감기조제약'·'코감기조제약'처럼 독감·코로나가 없는 조제약 문의는 대상이 아니다.
+#    ⚠️ '키트'가 들어간 질문(독감키트·독감 검사키트)은 _is_prescription_only_inquiry에서 먼저 걸러낸다.
+_PRESCRIPTION_ONLY_PATTERN = re.compile(
+    r"(?:독감|인플루엔자|코로나19|코로나)"
+    r"(?:(?:은|는|이|가|을|를|의|에|도|와|과|로|으로|용|대한|관련|같은|치료|처방|조제|먹는|복용|경구|항바이러스|"
+    r"성인|어린이|소아|유아|아기|키즈|어른|청소년|초등학생|초등)*)"
+    r"(?:조제약|처방약|처방제|치료제|항바이러스제|항바이러스약|먹는약|경구약|약)"
+)
+
 # ---------------------------------------------------------------------------
 # 성분·계열 동의어 (예: 이부펜 · 부르펜 · 부루펜 · 이부프로펜 → 이부프로펜 계열)
 # ---------------------------------------------------------------------------
@@ -2295,20 +2307,34 @@ def _is_same_suggestion_name(candidate: dict, chosen: dict) -> bool:
 
 
 def _is_suggestion_on_sale(product: dict) -> bool:
-    """오타 제안 후보로 삼을 '판매 중' 상품인지 (판매중지·품절 상품은 제외)."""
-    if product.get("is_display") is False:
-        return False
+    """오타 제안 후보가 지금 판매 중(주문 가능) 상품인지."""
+    return not _suggestion_availability(product)
+
+
+def _suggestion_availability(product: dict) -> str:
+    """오타 제안 후보 상품의 주문 가능 상태 — 판매 중이면 "", 아니면 '준비중'/'품절'/'판매중지'.
+
+    오타 제안 자체는 배달K에 등록된 전체 상품(숨김·판매 꺼짐·준비중·품절 포함)을 대상으로 하되
+    (2026-12-29 연욱님 요청 — '이소티넌 있나요?' → '혹시 이소티논 말씀하시나요?'),
+    제안을 '네'로 확인했을 때 주문할 수 없는 상품이면 그 상태를 함께 안내한다.
+    """
+    label = str(product.get("is_order_label") or "").strip()
+    if product.get("is_display") is False or product.get("is_order") is False:
+        if label and label != "지금배달가능":
+            return label
+        return "판매중지"
     status = str(product.get("status") or "").strip()
-    if status:
-        return status == "판매중"
+    if status and status != "판매중":
+        return status
     if product.get("in_stock") is False or product.get("is_sold_out") is True:
-        return False
+        return "품절"
     if product.get("is_stock") and product.get("stock") is not None:
         try:
-            return int(product.get("stock") or 0) > 0
+            if int(product.get("stock") or 0) <= 0:
+                return "품절"
         except (TypeError, ValueError):
-            return True
-    return True
+            pass
+    return ""
 
 
 def _suggestion_variants(display: str) -> list[tuple[str, bool]]:
@@ -2330,15 +2356,18 @@ def _suggestion_variants(display: str) -> list[tuple[str, bool]]:
 
 
 def _menu_suggestion_candidates(dk_client: Any) -> list[dict]:
-    """오타 제안 후보 — 판매 중인 배달K 메뉴 상품명과 브랜드 토큰."""
+    """오타 제안 후보 — 배달K에 등록된 전체 상품(숨김·준비중·품절 포함)의 상품명과 브랜드 토큰.
+
+    같은 이름·카테고리에 판매 중 상품과 준비중/품절 상품이 함께 있으면 판매 중 상품을 쓴다.
+    """
     categories = _visible_categories(dk_client)
     category_names = [category["name"] for category in categories]
     name_by_id = {category["id"]: category["name"] for category in categories if category.get("id")}
     products = _collect_menu_products(dk_client, category_names)
     candidates: list[dict] = []
-    seen: set[tuple[str, str]] = set()
+    index_by_key: dict[tuple[str, str], int] = {}
     for index, product in enumerate(products):
-        if not isinstance(product, dict) or not _is_suggestion_on_sale(product):
+        if not isinstance(product, dict):
             continue
         raw_name = str(product.get("name") or "").strip()
         if not raw_name:
@@ -2349,6 +2378,7 @@ def _menu_suggestion_candidates(dk_client: Any) -> list[dict]:
         category = str(product.get("category_name") or "").strip()
         if not category:
             category = name_by_id.get(str(product.get("category_id") or ""), "")
+        availability = _suggestion_availability(product)
         for variant, is_brand in _suggestion_variants(display):
             variant_norm = _normalize_name(variant)
             if len(variant_norm) < SUGGESTION_MIN_LENGTH:
@@ -2356,17 +2386,25 @@ def _menu_suggestion_candidates(dk_client: Any) -> list[dict]:
             if ai_chat.is_generic_medicine_noun(variant_norm):
                 continue  # '감기'·'약' 같은 일반 명사는 약 이름 제안에서 뺀다
             key = (variant_norm, _normalize_name(category))
-            if key in seen:
-                continue
-            seen.add(key)
-            candidates.append({
+            candidate = {
                 "label": variant,
                 "norm": variant_norm,
                 "jamo": _decompose_hangul_jamo(variant_norm),
                 "category": category,
                 "is_brand": is_brand,
                 "order": index,
-            })
+                "product_id": str(product.get("id") or ""),
+                "availability": availability,
+            }
+            existing = index_by_key.get(key)
+            if existing is not None:
+                previous = candidates[existing]
+                if previous["availability"] and not availability:
+                    candidate["order"] = previous["order"]
+                    candidates[existing] = candidate  # 판매 중 상품 후보 우선
+                continue
+            index_by_key[key] = len(candidates)
+            candidates.append(candidate)
     return candidates
 
 
@@ -2403,7 +2441,7 @@ def _find_typo_suggestions(parsed: dict, dk_client: Any) -> list[dict]:
             scored.append({**candidate, "score": round(score, 4)})
     if not scored:
         return []
-    scored.sort(key=lambda c: (-c["score"], len(c["norm"]), c["order"]))
+    scored.sort(key=lambda c: (-c["score"], 0 if not c["availability"] else 1, len(c["norm"]), c["order"]))
     best = scored[0]
     selected = [best]
     for candidate in scored[1:]:
@@ -2414,14 +2452,18 @@ def _find_typo_suggestions(parsed: dict, dk_client: Any) -> list[dict]:
         if any(_is_same_suggestion_name(candidate, chosen) for chosen in selected):
             continue
         selected.append(candidate)
-    return [
-        {
+    suggestions: list[dict] = []
+    for chosen in selected:
+        item = {
             "product_name": chosen["label"],
             "category_name": chosen["category"],
             "score": chosen["score"],
         }
-        for chosen in selected
-    ]
+        if chosen.get("availability"):
+            # 주문할 수 없는 상품(준비중·품절·판매중지)이면 확인('네') 응답에서 그 상태를 안내한다
+            item["availability"] = chosen["availability"]
+        suggestions.append(item)
+    return suggestions
 
 
 def build_did_you_mean_reply(suggestions: list[dict]) -> str:
@@ -2451,11 +2493,20 @@ def _korean_particle(word: str, *, with_final: str, without_final: str) -> str:
 
 
 def build_typo_confirmed_reply(suggestion: dict) -> str:
-    """오타 제안을 '네'로 확인했을 때의 카테고리 안내 문구."""
+    """오타 제안을 '네'로 확인했을 때의 안내 문구.
+
+    - 판매 중 상품: 카테고리 안내
+    - 준비중·품절·판매중지 상품: 지금 주문할 수 없다는 안내와 직원 문의 안내
+    """
     product = str((suggestion or {}).get("product_name") or "").strip()
     category = str((suggestion or {}).get("category_name") or "").strip()
+    availability = str((suggestion or {}).get("availability") or "").strip()
     if not product:
         return ""
+    if availability:
+        subject = _korean_particle(product, with_final="은", without_final="는")
+        state = _korean_particle(availability, with_final="이라", without_final="라")
+        return f"네! {product}{subject} 현재 {availability}{state} 지금 주문하실 수 없어요. 필요하시면 직원에게 문의해 주세요."
     if category:
         particle = _korean_particle(product, with_final="은", without_final="는")
         return f"네! {product}{particle} 전체메뉴보기 → {category} 카테고리에서 확인하실 수 있어요."
@@ -2497,22 +2548,39 @@ def _lookup_did_you_mean(parsed: dict, dk_client: Any) -> dict | None:
     }
 
 
-def _is_prescription_only_inquiry(text: Any) -> bool:
-    """'독감약·코로나약·타미플루·팍스로비드' 같은 병원 처방약 문의인지 판별한다.
+def _is_prescription_excluded_message(text: Any) -> bool:
+    """처방 안내(병원에서 처방 받으세요)보다 먼저 처리해야 하는 서비스 문의인지.
 
-    - 띄어쓰기·기호를 무시하고 _PRESCRIPTION_ONLY_PHRASES 가 들어 있으면 True
+    직원 연결·배달비·병원 추천 문의는 처방 안내로 가로채지 않는다.
+    '독감조제약'·'어린이 독감조제약'처럼 조제약·아이 규칙에 걸리는 문구도 처방 안내가 먼저다(2026-12-29 연욱님 신고).
+    """
+    if ai_chat.is_pharmacist_connect_request(text):
+        return True
+    if ai_chat.is_delivery_fee_question(text):
+        return True
+    if ai_chat.is_hospital_recommendation_question(text):
+        return True
+    return False
+
+
+def _is_prescription_only_inquiry(text: Any) -> bool:
+    """'독감약·코로나약·독감조제약·코로나조제약·인플루엔자조제약·타미플루·팍스로비드' 같은 병원 처방약 문의인지 판별한다.
+
+    - 띄어쓰기·기호를 무시하고 _PRESCRIPTION_ONLY_PHRASES 가 들어 있거나,
+      독감·인플루엔자·코로나 + (조제/처방/치료/먹는/복용/경구/항바이러스/성인/어린이/유아/아기/소아/키즈 등 수식) + 약 종류
+      패턴에 맞으면 True
     - '키트'가 들어간 질문(독감키트·코로나 키트·독감/코로나 키트·검사키트·자가키트 등)은 False
       (단, '키트가 아니라 독감약'처럼 키트를 부정하며 약을 묻는 문맥은 True)
-    - '감기약'·'몸살약'·'종합감기약'·'코로나19' 단독은 해당 없음
+    - '감기약'·'몸살약'·'종합감기약'·'감기조제약'·'코감기조제약'·'코로나19' 단독은 해당 없음
     """
     compact = _normalize_name(text)
     if not compact:
         return False
-    if not any(phrase in compact for phrase in _PRESCRIPTION_ONLY_PHRASES):
-        return False
     if "키트" in compact and not any(neg in compact for neg in _KIT_NEGATION_PHRASES):
         return False
-    return True
+    if any(phrase in compact for phrase in _PRESCRIPTION_ONLY_PHRASES):
+        return True
+    return bool(_PRESCRIPTION_ONLY_PATTERN.search(compact))
 
 
 def lookup_medicine_message(text: Any, dk_client: Any) -> dict | None:
@@ -2531,7 +2599,7 @@ def lookup_medicine_message(text: Any, dk_client: Any) -> dict | None:
     # ⓪ 독감약·코로나약(치료제·처방약) 문의는 키트/카테고리 설명글·오타 제안보다 먼저
     #    "해당 약은 저희 약국에 없습니다. 병원에서 처방 받으세요."로 안내한다 (2026-12-29 연욱님 요청).
     #    '독감키트'·'코로나 키트'·'독감/코로나 키트'는 _is_prescription_only_inquiry 가 False 라 기존 키트 안내 유지.
-    if _is_prescription_only_inquiry(text) and not _is_excluded_message(text):
+    if _is_prescription_only_inquiry(text) and not _is_prescription_excluded_message(text):
         return {
             "found": False,
             "code": CODE_NOT_FOUND,

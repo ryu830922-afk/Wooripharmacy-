@@ -366,7 +366,11 @@ class ChatSessionStore:
         category_name = str(data.get("category_name") or "").strip()
         if not product_name:
             return {}
-        return {"product_name": product_name[:200], "category_name": category_name[:200]}
+        parsed = {"product_name": product_name[:200], "category_name": category_name[:200]}
+        availability = str(data.get("availability") or "").strip()
+        if availability:
+            parsed["availability"] = availability[:40]
+        return parsed
 
     @staticmethod
     def _serialize_suggestion(suggestion: Any) -> str:
@@ -377,11 +381,12 @@ class ChatSessionStore:
         category_name = str(suggestion.get("category_name") or "").strip()
         if not product_name:
             return ""
+        payload = {"product_name": product_name[:200], "category_name": category_name[:200]}
+        availability = str(suggestion.get("availability") or "").strip()
+        if availability:
+            payload["availability"] = availability[:40]
         try:
-            return json.dumps(
-                {"product_name": product_name[:200], "category_name": category_name[:200]},
-                ensure_ascii=False,
-            )
+            return json.dumps(payload, ensure_ascii=False)
         except (TypeError, ValueError):
             return ""
 
