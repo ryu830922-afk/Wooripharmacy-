@@ -3265,12 +3265,17 @@
     if (pendingLeave && pendingLeave.order_id && pendingLatestId === String(pendingLeave.order_id)
         && !isLeaveAtDoorCompletedConfirmed(pendingLatestId)) return false;
     if (data && data.session_finished === true) return true;
-    // ✅ 사장님이 [닫기]로 닫은 주문 전 문의(pre_order_closed)나 주문으로 옮겨간 세션은 새 세션으로 지우지 않고
-    //    “문의가 종료되었습니다.” 안내와 잠긴 입력창을 그대로 보여 준다(기록도 유지).
-    if (data && data.pre_order_closed === true) return false;
     // 🚨 10분 무응답 자동 취소 — 새 세션으로 지우지 않고 10분 자동 취소 안내([약국직원연결] 버튼)와
     //    전체메뉴보기·예약주문 잠금 상태를 그대로 복원한다 (일반 수동 취소는 아래에서 새 세션으로 초기화한다).
+    //    (세션이 30분 무응답 자동 종료로 closed=1 이 되어도 아래 session_closed 보다 먼저 잠금 상태를 유지한다)
     if (data && data.arrival_auto_cancelled === true) return false;
+    // 🧹 세션이 종료(closed=1)된 경우 — 👋 [다음에 주문할게요](leave) · 사장님 [문의 종료] · 30분 무응답 자동 종료.
+    //    주문 전 문의 종료(pre_order_closed)가 함께 남아 있어도 다음 /chat 접속 때 새 세션으로 시작한다.
+    //    (리셋 플래그가 없는 다른 기기·플래그를 저장할 수 없는 인앱 브라우저에서도 이전 화면이 되살아나지 않게 한다)
+    if (data && data.session_closed === true) return true;
+    // ✅ 사장님이 [닫기]로 닫은 주문 전 문의(pre_order_closed · closed=0)나 주문으로 옮겨간 세션은 새 세션으로 지우지 않고
+    //    “문의가 종료되었습니다.” 안내와 잠긴 입력창을 그대로 보여 준다(기록도 유지).
+    if (data && data.pre_order_closed === true) return false;
     // 🧹 완료(completed)뿐 아니라 취소(cancelled · 일반 수동 취소)된 주문으로 끝난 세션도 새 세션으로 시작한다.
     const latestStatus = String((data && data.latest_order_status) || "");
     if (latestStatus === "completed" || latestStatus === "cancelled") return true;
@@ -3821,7 +3826,7 @@
   }
 
   // 👋 [다음에 주문할게요] — 주문 없이 나가면 세션을 종료(closed=1)하고 채팅창에 '주문 종료' 안내를 띄운다.
-  // (나중에 다시 메시지를 보내면 서버가 세션을 다시 열어 새 문의로 이어진다)
+  // 지금 화면에는 '주문 종료' 말풍선을 그대로 보여 주고, 다음 /chat 접속·새로고침 때는 새 세션(이전 대화·잠금 없이)으로 시작하도록 리셋 플래그를 남긴다.
   async function leaveChat() {
     if (mirror.active) return;
     if (leavingChat) return;
@@ -3848,6 +3853,10 @@
         }
       }
     } catch (e) { /* 서버 응답이 없어도 안내 말풍선은 보여준다 */ }
+    // 🧹 [다음에 주문할게요] 후 /chat 을 다시 열면 이전 대화·'문의가 종료되었습니다' 잠금이 남지 않게 새 세션으로 시작한다.
+    //    서버 응답 성공/실패와 무관하게 남긴다(지금 화면의 '주문 종료' 말풍선은 지우지 않음 · 다음 로드에서 초기화).
+    //    미러 모드·10분 무응답 자동 취소 잠금·맡겨주세요 완료 미확인 가드는 setResetSessionOnLoad 내부에서 지킨다.
+    setResetSessionOnLoad();
     addMessage("assistant", message);
     history.push({ role: "assistant", content: message });
     toast("👋 주문 종료 — 이용해 주셔서 감사합니다!");

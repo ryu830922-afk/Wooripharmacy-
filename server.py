@@ -4182,6 +4182,9 @@ async def api_chat_session_messages(request: Request) -> Response:
         "staff_takeover": bool(session and session["staff_takeover"]),
         "pre_order_closed": pre_order_closed_effective,
         "pre_order_closed_session": bool(session and session.get("pre_order_closed")),
+        # 🧹 세션 종료(closed=1) — 👋 [다음에 주문할게요](leave) · 사장님 [문의 종료] · 30분 무응답 자동 종료.
+        #    /chat 새 접속 시 리셋 플래그가 없어도 이전 대화·잠금 화면을 되살리지 않고 새 세션으로 시작하도록 알려 준다.
+        "session_closed": bool(session and session.get("closed")),
         "latest_order_id": str((latest_order or {}).get("order_id") or ""),
         "latest_order_status": latest_status,
         "session_finished": bool(latest_order) and latest_status == "completed",
