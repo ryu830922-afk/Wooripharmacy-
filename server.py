@@ -2745,11 +2745,13 @@ async def api_shop(request: Request) -> Response:
     business_hours["is_delivery_open"] = delivery_open
     try:
         settings = ai_settings_store.get()
+        welcome_greeting = settings.get("welcome_greeting") or ai_settings.DEFAULT_WELCOME_GREETING
         welcome_notice = settings.get("welcome_notice", ai_settings.DEFAULT_WELCOME_NOTICE)
         quick_replies = settings.get("quick_replies") or list(ai_settings.DEFAULT_QUICK_REPLIES)
         ai_auto_reply_enabled = bool(settings.get("ai_auto_reply_enabled", ai_settings.DEFAULT_AI_AUTO_REPLY_ENABLED))
     except Exception:  # noqa: BLE001 - 설정을 못 읽어도 매장 정보는 돌려준다
-        log.exception("AI 설정(welcome_notice·quick_replies)을 읽지 못했습니다")
+        log.exception("AI 설정(welcome_greeting·welcome_notice·quick_replies)을 읽지 못했습니다")
+        welcome_greeting = ai_settings.DEFAULT_WELCOME_GREETING
         welcome_notice = ai_settings.DEFAULT_WELCOME_NOTICE
         quick_replies = list(ai_settings.DEFAULT_QUICK_REPLIES)
         ai_auto_reply_enabled = ai_settings.DEFAULT_AI_AUTO_REPLY_ENABLED
@@ -2772,6 +2774,7 @@ async def api_shop(request: Request) -> Response:
         "holiday_message": business_hours["holiday_message"],
         "custom_holidays": business_hours["custom_holidays"],
         "closed_hours_message": shop_policy.CLOSED_HOURS_MESSAGE,
+        "welcome_greeting": welcome_greeting,
         "welcome_notice": welcome_notice,
         "quick_replies": quick_replies,
         "ai_auto_reply_enabled": ai_auto_reply_enabled,

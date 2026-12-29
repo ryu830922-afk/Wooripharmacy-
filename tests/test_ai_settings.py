@@ -35,6 +35,7 @@ def test_store_defaults_when_nothing_saved(tmp_path):
     try:
         assert store.get() == {
             "custom_instructions": "",
+            "welcome_greeting": ai_settings.DEFAULT_WELCOME_GREETING,
             "welcome_notice": ai_settings.DEFAULT_WELCOME_NOTICE,
             "quick_replies": ai_settings.DEFAULT_QUICK_REPLIES,
             "ai_auto_reply_enabled": False,
@@ -150,6 +151,7 @@ def test_store_update_validation(tmp_path):
         # 실패한 저장은 기존 값을 건드리지 않는다
         assert store.get() == {
             "custom_instructions": "",
+            "welcome_greeting": ai_settings.DEFAULT_WELCOME_GREETING,
             "welcome_notice": ai_settings.DEFAULT_WELCOME_NOTICE,
             "quick_replies": ai_settings.DEFAULT_QUICK_REPLIES,
             "ai_auto_reply_enabled": False,
@@ -207,6 +209,7 @@ def test_ai_settings_get_defaults_after_login(client, tmp_settings, logged_in):
     assert data["ok"] is True
     assert data["settings"] == {
         "custom_instructions": "",
+        "welcome_greeting": ai_settings.DEFAULT_WELCOME_GREETING,
         "welcome_notice": ai_settings.DEFAULT_WELCOME_NOTICE,
         "quick_replies": ai_settings.DEFAULT_QUICK_REPLIES,
         "ai_auto_reply_enabled": False,
@@ -278,6 +281,7 @@ def test_ai_settings_put_validation_errors(client, tmp_settings, logged_in):
     # 실패한 요청들은 아무것도 저장하지 않았다
     assert tmp_settings.get() == {
         "custom_instructions": "",
+        "welcome_greeting": ai_settings.DEFAULT_WELCOME_GREETING,
         "welcome_notice": ai_settings.DEFAULT_WELCOME_NOTICE,
         "quick_replies": ai_settings.DEFAULT_QUICK_REPLIES,
         "ai_auto_reply_enabled": False,

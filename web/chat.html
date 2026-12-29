@@ -1017,6 +1017,15 @@
   .tr-admin-plate-label { font-size: 11.5px; font-weight: 800; color: #92400e; margin-bottom: 2px; }
   .tr-admin-plates .plate-chips { margin: 0; }
   .tr-admin-plates .plate-chip { padding: 7px 11px; font-size: 12.5px; }
+  /* 🛵 사장님 미러 보기 — 기사 위치 공유 링크 복사 버튼 (사장님 전용 박스 안 · 준비 중·배달 출발 배달 주문) */
+  .tr-admin-share { border-top: 1px dashed #f59e0b; padding-top: 7px; }
+  .tr-admin-share.hidden { display: none; }
+  .tr-admin-share-btn {
+    width: 100%; border: none; border-radius: 11px; background: #2563eb; color: #fff;
+    padding: 11px 12px; font-family: inherit; font-size: 13.5px; font-weight: 800; cursor: pointer;
+  }
+  .tr-admin-share-btn:active { transform: scale(.97); }
+  .tr-admin-share-btn:disabled { opacity: .55; }
   .severe-symptom-btn {
     display: block; width: 100%; margin-top: 8px; border: 1px solid #f0b86e; background: var(--amber-soft);
     color: #78350f; border-radius: 12px; padding: 10px 12px; font-size: 13.5px; font-weight: 800; text-align: center;
@@ -1639,6 +1648,9 @@
     <div id="trAdminPlateBox" class="tr-admin-plates hidden" role="group" aria-label="기사 오토바이 번호 변경">
       <div class="tr-admin-plate-label">🛵 기사 오토바이 번호</div>
       <div id="trAdminPlateChips" class="plate-chips tr-admin-plate-chips"></div>
+    </div>
+    <div id="trAdminShareRow" class="tr-admin-share hidden" role="group" aria-label="기사 위치 공유 링크">
+      <button id="trAdminDriverShareBtn" class="tr-admin-share-btn" type="button" title="기사님께 보낼 실시간 위치 공유 링크를 복사합니다 (Zalo로 보내세요)">🛵 기사 위치링크 복사</button>
     </div>
     <div id="trAdminHint" class="tr-admin-hint"></div>
   </div>
@@ -2279,6 +2291,7 @@
   let shopInfo = null;         // {status, hours, delivery, shop, is_open}
   let shopOpen = null;         // 현재 영업 여부 (true 영업 중 / false 영업 종료 / null 아직 모름)
   let deliveryOpen = null;     // 현재 배달 주문 접수 가능 여부 (/api/shop is_delivery_open — true / false / null 아직 모름)
+  let welcomeGreeting = "";    // /api/shop 이 준 첫 인사말 본문 (사장님 설정 · 비어 있으면 기본 인사말)
   let welcomeNotice = "";      // /api/shop 이 준 첫 인사 공지 (사장님 설정)
   let aiAutoReplyEnabled = false; // /api/shop 이 준 전역 AI 자동 답변 스위치 (기본 OFF = 빠른질문만 AI 답변)
   let aiConfigured = true;
@@ -5549,6 +5562,7 @@
   function applyShopInfo(info) {
     if (!info) return;
     shopInfo = info;
+    if (typeof info.welcome_greeting === "string") welcomeGreeting = info.welcome_greeting.trim();
     if (typeof info.welcome_notice === "string") welcomeNotice = info.welcome_notice.trim();
     if (Array.isArray(info.quick_replies)) renderQuickReplies(info.quick_replies);
     if (typeof info.ai_auto_reply_enabled === "boolean") {
@@ -9038,9 +9052,10 @@
       }
       return;
     }
-    // 📦 맡겨주세요(leave_at_door) — 도착 확인 2버튼·상태 배지를 표시하지 않는다
+    // 📦 맡겨주세요(leave_at_door) — 도착 확인 팝업(도착·수동 도착·5분·7분)에서만 2버튼·상태 배지를 숨긴다.
+    //    준비 중·배달 출발 등 도착 전 상태 팝업에서는 초록색 [확인] 버튼(#statusPopupAck)이 그대로 보여야 한다.
     const leaveAtDoor = isLeaveAtDoorOrder(tracker.order);
-    if (leaveAtDoor) {
+    if (leaveAtDoor && ARRIVAL_PHOTO_POPUP_KINDS.indexOf(String(statusPopup.kind || "")) >= 0) {
       if (stateBox) stateBox.classList.add("hidden");
       if (row) row.classList.add("hidden");
       return;
@@ -10630,6 +10645,17 @@
     }
   }
 
+  // 🛵 사장님 미러 보기 — 기사 위치 공유 링크 복사 (/admin 카드와 같은 링크)
+  //    driver_share_path 는 관리자 인증된 미러 API 에서만 내려온다 (손님 /chat 조회·화면에는 절대 노출하지 않는다)
+  function copyMirrorDriverShareLink(order) {
+    if (!adminSession.isAdmin) return false;
+    const path = String((order && order.driver_share_path) || "").trim();
+    if (!path) { toast("기사님 위치 공유 링크가 없어요."); return false; }
+    const url = location.origin + path;
+    copyAndToast(url, "기사님 위치 공유 링크가 복사되었습니다. Zalo로 보내세요!", "링크를 복사하지 못했어요. 길게 눌러 복사해 주세요: " + url);
+    return true;
+  }
+
   function updateAdminControls(order) {
     const box = $("trAdminControls");
     if (!box) return;
@@ -10670,6 +10696,16 @@
       plateBox.classList.toggle("hidden", !showPlates);
       if (showPlates) renderAdminPlateChips(order, plateChips);
       else plateChips.innerHTML = "";
+    }
+    // 🛵 기사 위치 공유 링크 — /admin 카드와 같은 조건(배달 주문의 준비 중·배달 출발)이면서 driver_share_path 가 있을 때만
+    const shareRow = $("trAdminShareRow");
+    const shareBtn = $("trAdminDriverShareBtn");
+    const sharePath = String(order.driver_share_path || "").trim();
+    const showShare = !!adminSession.isAdmin && !isPickup && (status === "preparing" || status === "delivering") && !!sharePath;
+    if (shareRow) shareRow.classList.toggle("hidden", !showShare);
+    if (shareBtn) {
+      shareBtn.classList.toggle("hidden", !showShare);
+      shareBtn.disabled = !showShare || !!adminSession.busy;
     }
   }
 
@@ -10905,6 +10941,9 @@
       "- 전체메뉴에서 필요한 약 주문\n" +
       "- 약국 직원 상담 통해 주문 (상담요청이 많을 시 답변이 다소 늦어질수 있는점 참고 부탁드립니다)\n" +
       "💥배달 완료 후 약 주문내역이 모두 삭제됩니다💥";
+    // 📢 사장님이 /admin ⚙️ AI 답변 설정에 저장한 첫 인사말 본문이 있으면 그 텍스트로 바꾼다
+    //    (최소주문·영업시간·배달 예상 시간 줄과 노란 공지 박스는 기존처럼 그 아래에 붙는다)
+    if (welcomeGreeting) text = welcomeGreeting;
     const d = (shopInfo && shopInfo.delivery) || {};
     // 배달비 항목은 첫 인사 말풍선에서 뺀다 (사장님 요청 · 배달비는 주문서 주소 입력·배달료 확인 버튼에서 안내).
     text += "\n\n- 최소주문 " + fmtVnd(Math.max(MIN_ORDER_VND, Number(d.min_order_vnd || 0))) + " 이상 (🚚 배달 주문 기준 · 🛍️ 포장·방문예약은 제한 없음)";
@@ -11005,6 +11044,9 @@
       runAdminStateAction(btn.getAttribute("data-admin-action") || "", btn);
     });
   }
+  // 🛵 사장님 미러 보기 — 기사 위치 공유 링크 복사 버튼 (사장님 로그인 + driver_share_path 있을 때만 보인다)
+  const mirrorDriverShareBtn = $("trAdminDriverShareBtn");
+  if (mirrorDriverShareBtn) mirrorDriverShareBtn.addEventListener("click", () => { copyMirrorDriverShareLink(tracker.order || null); });
   // 🛡️ 화면 꺼짐 방지 토글 · 👋 도착 확인 · 📋 내 주문 찾기 · 진행 상태 보기(인라인 카드로 스크롤)
   $("wakeLockToggle").addEventListener("click", toggleWakeLock);
   $("trArrivalAckBtn").addEventListener("click", () => { ackDriverArrival("confirmed"); });

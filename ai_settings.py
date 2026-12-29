@@ -4,6 +4,9 @@
 - 주문 저장소(orders.py)와 같은 SQLite 파일을 쓴다. (ORDERS_DB_PATH, 기본값은 이 파일과 같은 폴더의 orders.db)
 - 항목:
     custom_instructions : 사장님이 자유롭게 적는 AI 답변 추가 지침/규칙 (기본 "")
+    welcome_greeting    : /chat 첫 인사 말풍선의 맨 위 본문 (약국 공지 위쪽, 여러 줄 가능, 최대 1,000자).
+                          DB에 저장된 적이 없거나 빈 값이면 DEFAULT_WELCOME_GREETING(기존 첫 인사말)을 쓰고,
+                          최소주문·영업시간·배달 예상 시간 줄과 노란 공지 박스(welcome_notice)는 그 뒤에 그대로 붙는다.
     welcome_notice      : /chat 첫 인사 말풍선에 표시할 추가 공지 (여러 줄 가능, 최대 1,000자).
                           DB에 저장된 적이 없으면 DEFAULT_WELCOME_NOTICE(사장님이 주신 첫 인사 공지)를 쓰고,
                           사장님이 /admin [비우기]로 빈 값을 저장한 경우에만 빈 값으로 표시된다.
@@ -33,6 +36,7 @@ from orders import now_vn
 
 MAX_CUSTOM_INSTRUCTIONS = 2000
 MAX_WELCOME_NOTICE = 1000
+MAX_WELCOME_GREETING = 1000
 MAX_QUICK_REPLIES = 8
 MAX_QUICK_REPLY_LEN = 40
 
@@ -50,6 +54,15 @@ DEFAULT_QUICK_REPLIES: list[str] = [
     "영업 및 배달시간",
     "배달받을 장소 배달료 확인",
 ]
+
+# 사장님이 /admin 에서 수정하기 전까지 쓰는 첫 인사말 본문 기본값 — 기존 /chat addWelcome() 인사말 그대로
+DEFAULT_WELCOME_GREETING = (
+    "안녕하세요! 우리약국(호치민)은 한국인이 운영하고 있는 약국입니다 💊\n\n"
+    "✌️주문방법✌️\n"
+    "- 전체메뉴에서 필요한 약 주문\n"
+    "- 약국 직원 상담 통해 주문 (상담요청이 많을 시 답변이 다소 늦어질수 있는점 참고 부탁드립니다)\n"
+    "💥배달 완료 후 약 주문내역이 모두 삭제됩니다💥"
+)
 
 # 사장님이 주신 첫 인사 공지 기본값 (원문 그대로, 줄바꿈 유지)
 DEFAULT_WELCOME_NOTICE = (
@@ -117,6 +130,22 @@ def _clean_welcome_notice(value: Any) -> str:
     if len(text) > MAX_WELCOME_NOTICE:
         raise AISettingsError(
             f"첫 인사 공지는 {MAX_WELCOME_NOTICE:,}자까지 입력할 수 있습니다. (현재 {len(text):,}자)",
+            code="too_long",
+        )
+    return text
+
+
+def _clean_welcome_greeting(value: Any) -> str:
+    """첫 인사말 본문 정리 — welcome_notice 와 같은 방식(줄바꿈 유지, 줄 안 연속 공백만 정리, 최대 1,000자)."""
+    if value is None:
+        value = ""
+    if not isinstance(value, str):
+        raise AISettingsError("첫 인사말 본문 형식이 올바르지 않습니다.")
+    text = value.replace("\r\n", "\n").replace("\r", "\n")
+    text = "\n".join(re.sub(r"[ \t]+", " ", line).strip() for line in text.split("\n")).strip()
+    if len(text) > MAX_WELCOME_GREETING:
+        raise AISettingsError(
+            f"첫 인사말 본문은 {MAX_WELCOME_GREETING:,}자까지 입력할 수 있습니다. (현재 {len(text):,}자)",
             code="too_long",
         )
     return text
@@ -267,8 +296,11 @@ class AISettingsStore:
             welcome_notice = data["welcome_notice"]
         else:
             welcome_notice = DEFAULT_WELCOME_NOTICE
+        # welcome_greeting: 저장된 적이 없거나 빈 값이면 기본 인사말 본문으로 되돌린다.
+        welcome_greeting = data.get("welcome_greeting", "") or DEFAULT_WELCOME_GREETING
         return {
             "custom_instructions": data.get("custom_instructions", ""),
+            "welcome_greeting": welcome_greeting,
             "welcome_notice": welcome_notice,
             "quick_replies": _parse_quick_replies(data.get("quick_replies")),
             # 키가 없는 기존 DB 도 기본값 False(OFF — 빠른질문만 AI 답변)로 안전하게 동작한다.
@@ -286,7 +318,7 @@ class AISettingsStore:
     def update(self, payload: Any) -> dict[str, Any]:
         """관리자 요청 본문(dict)을 검증해 저장하고, 저장 후 설정을 돌려준다.
 
-        - custom_instructions / welcome_notice / quick_replies / ai_auto_reply_enabled 중
+        - custom_instructions / welcome_greeting / welcome_notice / quick_replies / ai_auto_reply_enabled 중
           넘어온 항목만 바꾼다(부분 수정 가능).
         - 아무 항목도 없으면 AISettingsError(empty_update).
         """
@@ -294,14 +326,15 @@ class AISettingsStore:
             raise AISettingsError("설정 형식이 올바르지 않습니다.")
         if not any(
             key in payload
-            for key in ("custom_instructions", "welcome_notice", "quick_replies", "ai_auto_reply_enabled")
+            for key in ("custom_instructions", "welcome_greeting", "welcome_notice", "quick_replies", "ai_auto_reply_enabled")
         ):
             raise AISettingsError(
-                "저장할 설정 항목이 없습니다. (custom_instructions / welcome_notice / quick_replies / ai_auto_reply_enabled)",
+                "저장할 설정 항목이 없습니다. (custom_instructions / welcome_greeting / welcome_notice / quick_replies / ai_auto_reply_enabled)",
                 code="empty_update",
             )
 
         custom = _UNSET
+        greeting = _UNSET
         notice = _UNSET
         quick = _UNSET
         auto_reply = _UNSET
@@ -314,6 +347,8 @@ class AISettingsStore:
             )
         if "welcome_notice" in payload:
             notice = _clean_welcome_notice(payload.get("welcome_notice"))
+        if "welcome_greeting" in payload:
+            greeting = _clean_welcome_greeting(payload.get("welcome_greeting"))
         if "quick_replies" in payload:
             quick = _clean_quick_replies(payload.get("quick_replies"))
         if "ai_auto_reply_enabled" in payload:
@@ -322,6 +357,8 @@ class AISettingsStore:
         updates: dict[str, str] = {}
         if custom is not _UNSET:
             updates["custom_instructions"] = str(custom)
+        if greeting is not _UNSET:
+            updates["welcome_greeting"] = str(greeting)
         if notice is not _UNSET:
             updates["welcome_notice"] = str(notice)
         if quick is not _UNSET:

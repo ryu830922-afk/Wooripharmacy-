@@ -629,6 +629,17 @@
     </div>
 
     <div class="settings-field">
+      <label for="welcomeGreeting">첫 인사말 본문 (약국 공지 위쪽)</label>
+      <textarea id="welcomeGreeting" rows="8" maxlength="1000" placeholder="예: 안녕하세요! 우리약국(호치민)입니다 💊"></textarea>
+      <div class="settings-help">
+        손님 채팅창 첫 인사 말풍선의 맨 위 본문이에요. 여러 줄로 적으면 줄바꿈이 그대로 보여요.
+        아래 <b>최소주문·영업시간·배달 예상 시간</b> 줄과 노란 <b>📢 약국 공지</b> 박스는 이 본문 뒤에 자동으로 붙어요.
+        비워 두고 저장하거나 [기본값으로 되돌리기]를 누르면 기본 인사말로 돌아갑니다. <b id="welcomeGreetingCount">0 / 1,000자</b>
+      </div>
+      <button id="welcomeGreetingResetBtn" class="act" type="button" style="margin-top:6px">↺ 기본값으로 되돌리기</button>
+    </div>
+
+    <div class="settings-field">
       <label for="welcomeNotice">첫 인사 공지</label>
       <textarea id="welcomeNotice" rows="7" maxlength="1000" placeholder="예: 오늘은 저녁 8시에 조기 마감합니다"></textarea>
       <div class="settings-help">손님 채팅창 첫 인사 말풍선 안에 공지 박스로 표시돼요. 여러 줄로 적으면 줄바꿈이 그대로 보여요. 비워 두면 표시되지 않아요. (최대 1,000자)</div>
@@ -1438,6 +1449,8 @@
     $("loginPassword").value = "";
     // 로그아웃 후에는 AI 설정 입력값도 비워 둔다
     $("customInstructions").value = "";
+    $("welcomeGreeting").value = "";
+    updateWelcomeGreetingCount();
     $("welcomeNotice").value = "";
     $("quickReplies").value = "";
     $("settingsFeedback").classList.add("hidden");
@@ -1572,10 +1585,20 @@
     }
   }
 
+  function updateWelcomeGreetingCount() {
+    const box = $("welcomeGreeting");
+    const counter = $("welcomeGreetingCount");
+    if (!counter) return;
+    const len = box ? String(box.value || "").length : 0;
+    counter.textContent = len.toLocaleString("ko-KR") + " / " + (1000).toLocaleString("ko-KR") + "자";
+  }
+
   function applyAISettings(settings) {
     const s = settings || {};
     renderAiAutoReplyState(!!s.ai_auto_reply_enabled);
     $("customInstructions").value = s.custom_instructions || "";
+    $("welcomeGreeting").value = s.welcome_greeting || "";
+    updateWelcomeGreetingCount();
     $("welcomeNotice").value = s.welcome_notice || "";
     $("quickReplies").value = Array.isArray(s.quick_replies) ? s.quick_replies.join("\n") : "";
     const updated = String(s.updated_at || "");
@@ -1623,6 +1646,7 @@
     setView(state.view === "zones" ? "orders" : "zones");
   });
   $("customInstructions").addEventListener("input", () => { state.settingsDirty = true; });
+  $("welcomeGreeting").addEventListener("input", () => { state.settingsDirty = true; updateWelcomeGreetingCount(); });
   $("welcomeNotice").addEventListener("input", () => { state.settingsDirty = true; });
   $("quickReplies").addEventListener("input", () => { state.settingsDirty = true; });
   // 🤖 전역 AI 자동 답변 스위치 — 바꾸는 즉시 저장한다 (입력 중인 다른 칸 내용은 건드리지 않는다).
@@ -1663,11 +1687,18 @@
       {
         ai_auto_reply_enabled: $("aiAutoReplyEnabled").checked,
         custom_instructions: $("customInstructions").value,
+        welcome_greeting: $("welcomeGreeting").value,
         welcome_notice: $("welcomeNotice").value,
         quick_replies: $("quickReplies").value
       },
-      "✅ 저장했어요. 지금부터 /chat AI 답변·첫 인사 공지·빠른 질문 버튼에 바로 반영됩니다."
+      "✅ 저장했어요. 지금부터 /chat AI 답변·첫 인사말·첫 인사 공지·빠른 질문 버튼에 바로 반영됩니다."
     );
+  });
+  // ↺ 첫 인사말 본문을 기본값으로 되돌리기 — 빈 값을 저장하면 서버가 기본 인사말을 돌려줘 입력 칸에도 바로 채워진다
+  $("welcomeGreetingResetBtn").addEventListener("click", () => {
+    $("welcomeGreeting").value = "";
+    updateWelcomeGreetingCount();
+    saveAISettings({ welcome_greeting: "" }, "↺ 첫 인사말 본문을 기본값으로 되돌렸어요.");
   });
   $("clearSettingsBtn").addEventListener("click", () => {
     if (!confirm("사장님 추가 안내 지침과 첫 인사 공지를 비우고, 빠른 질문 버튼을 기본값으로 되돌릴까요?\n비우면 손님 화면의 공지도 바로 사라집니다.")) return;
