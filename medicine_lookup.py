@@ -149,6 +149,8 @@ SUGGESTION_THRESHOLD_SHORT = 0.75   # 2글자
 SUGGESTION_THRESHOLD_DEFAULT = 0.72  # 3글자 이상
 SUGGESTION_MAX_CANDIDATES = 2
 SUGGESTION_SCORE_GAP = 0.05          # 1순위와 차이가 이 이내인 후보만 함께 보여준다
+# 질문 표현 없이 단어 하나만 보낸 대화 표현('좋아요'·'배고파요' 등)은 오타 약명 제안에서 뺀다.
+_BARE_TYPO_SKIP_ENDINGS = ("요", "다", "까", "죠", "네")
 
 # 배달K 상품 검색은 토큰 퍼지 매칭이라 관련 없는 상품도 섞여 온다.
 # 넉넉히 받아서 상품명에 검색어가 실제로 들어간 것만 골라 쓴다. (최대 30, search_products 상한)
@@ -2297,6 +2299,22 @@ def build_typo_confirmed_reply(suggestion: dict) -> str:
     return f"네! 전체메뉴보기에서 {product}{particle} 확인하실 수 있어요."
 
 
+def _should_try_bare_typo_suggestion(parsed: dict) -> bool:
+    """질문 표현('있나요?' 등) 없이 약 이름만 보낸 입력도 오타 약명 제안을 시도할지 판단한다.
+
+    '라마실'·'카마그라'·'해모캔디'·'테라프루'처럼 약 이름만 던진 오타는 제안하되,
+    '성인'·'증상' 같은 일반 안내어와 '좋아요'·'배고파요' 같은 대화 표현은 오탐 방지를 위해 뺀다.
+    """
+    compact = str(parsed.get("compact") or "")
+    if not compact:
+        return False
+    if compact in _CATEGORY_STOPWORDS or _is_generic_category_term(compact):
+        return False
+    if compact.endswith(_BARE_TYPO_SKIP_ENDINGS):
+        return False
+    return True
+
+
 def _lookup_did_you_mean(parsed: dict, dk_client: Any) -> dict | None:
     """정확히 못 찾은 약 이름이 오타였을 수 있으면 유사 약명 제안 결과를 돌려준다."""
     suggestions = _find_typo_suggestions(parsed, dk_client)
@@ -2321,9 +2339,10 @@ def lookup_medicine_message(text: Any, dk_client: Any) -> dict | None:
     우선순위
       1) 맞춤 규칙 (조제약·제조약 / 감기·코감기 / 위통·복통 / 위염·속쓰림·소화불량 / 덱시부프로펜·나프록센·이부프로펜·알러지약)
       2) 배달K 실시간 상품명 검색
-      3) 배달K 실시간 카테고리명·설명글 문구 매칭 (지사제·감기약·소화제·변비약·파스 / 다래끼·인공눈물 등)
-      4) 배달K 전체메뉴 설명글 인덱스 매칭 (숙취·근육통·위산 등 — 1)의 맞춤 규칙 키워드는 1)에서 먼저 처리)
-      5) 미보유 약 이름 안내 / 그 밖의 문의는 None(호출부가 직원 답변 대기로 넘긴다)
+      3) 배달K 실시간 카테고리명 매칭 (지사제·감기약·소화제·변비약·파스 등 — 카테고리 이름 일치 우선)
+      4) 오타 유사 약명 제안 (질문 표현 유무와 무관하게 설명글 매칭보다 먼저 — '카마그라'→'까마그라')
+      5) 배달K 카테고리 설명글(다래끼·인공눈물 등)·전체메뉴 설명글 인덱스 매칭(숙취·근육통·위산 등 — 1)의 맞춤 규칙 키워드는 1)에서 먼저 처리)
+      6) 미보유 약 이름 안내 / 그 밖의 문의는 None(호출부가 직원 답변 대기로 넘긴다)
     배달K 조회 오류(DeliveryKError 등)는 호출부에서 잡아 직원 답변 대기로 처리한다.
     """
     # ① 조제약·제조약 문의는 '전체메뉴 > 조제약 카테고리' 위치 안내로 처리한다 (Claude 0회 · 직원 대기 아님).
@@ -2404,12 +2423,35 @@ def lookup_medicine_message(text: Any, dk_client: Any) -> dict | None:
                 "query": parsed["query"],
             }
 
-    # ③ 배달K 실시간 카테고리명·설명글 문구 매칭 · ④ 전체메뉴 설명글 인덱스 매칭
+    # ③ 배달K 실시간 카테고리명 매칭 — 카테고리 '이름'이 맞으면 바로 안내한다.
+    #    설명글만 맞은 결과(category_description)는 ④ 오타 제안보다 뒤로 미룬다.
     category_terms = _parse_category_terms(text)
+    category_description_result = None
     if category_terms is not None:
         category_result = _lookup_category_name(category_terms, dk_client)
         if category_result is not None:
-            return category_result
+            if category_result.get("match_source") != "category_description":
+                return category_result
+            category_description_result = category_result
+
+    # ④ 오타 유사 약명 제안 — 전체메뉴 설명글 매칭(⑤)보다 먼저 실행한다.
+    #    '카마그라'처럼 배달K 상품 태그·설명글에만 들어 있는 단어가 설명글 매칭으로 먼저 잡혀
+    #    '혹시 까마그라 말씀하시나요?' 제안이 안 나오던 문제 수정 (2026-12-29 연욱님 신고).
+    #    질문 표현('있나요?' 등) 없이 약 이름만 보낸 짧은 오타('라마실'·'해모캔디')도 여기서 제안한다.
+    if parsed is not None and (
+        parsed["has_marker"]
+        or parsed["dosage_suffix"]
+        or _should_try_bare_typo_suggestion(parsed)
+    ):
+        did_you_mean = _lookup_did_you_mean(parsed, dk_client)
+        if did_you_mean is not None:
+            return did_you_mean
+
+    if category_description_result is not None:
+        return category_description_result
+
+    # ⑤ 배달K 전체메뉴 설명글 인덱스 매칭
+    if category_terms is not None:
         description_result = _lookup_menu_description(category_terms, dk_client)
         if description_result is not None:
             return description_result
@@ -2417,7 +2459,7 @@ def lookup_medicine_message(text: Any, dk_client: Any) -> dict | None:
     if parsed is None:
         return None
 
-    # ⑤ 배달K 에서 찾지 못했다 — 미보유로 단정해도 되는 경우에만 '없습니다'로 답한다.
+    # ⑥ 배달K 에서 찾지 못했다 — 미보유로 단정해도 되는 경우에만 '없습니다'로 답한다.
     #  1) 상품 문의 표현(있나요/있어요/파나요/취급/재고/가격/얼마 등)이 있는 경우
     #  2) 제형 접미사로 끝나는 약 이름(예: '없는신약정')
     #  3) 알려진 미보유 약 이름(졸피뎀 등)
@@ -2425,10 +2467,6 @@ def lookup_medicine_message(text: Any, dk_client: Any) -> dict | None:
     compact = parsed["compact"]
     known_unavailable = any(name in compact for name in _KNOWN_UNAVAILABLE_NAMES)
     if parsed["has_marker"] or parsed["dosage_suffix"] or known_unavailable:
-        # '테라프루 있나요?'처럼 오타일 수 있으면 '해당 약은 없습니다' 전에 비슷한 약명을 제안한다.
-        did_you_mean = _lookup_did_you_mean(parsed, dk_client)
-        if did_you_mean is not None:
-            return did_you_mean
         return {
             "found": False,
             "code": CODE_NOT_FOUND,
