@@ -155,6 +155,22 @@ SUGGESTION_SCORE_GAP = 0.05          # 1순위와 차이가 이 이내인 후보
 # 질문 표현 없이 단어 하나만 보낸 대화 표현('좋아요'·'배고파요' 등)은 오타 약명 제안에서 뺀다.
 _BARE_TYPO_SKIP_ENDINGS = ("요", "다", "까", "죠", "네")
 
+# 접두(앞부분) 오타 비교 — 붙여 쓴 합성 상품명의 앞부분만 짧게 친 경우
+#   ('헤머'↔'해머캔디', '타이레'↔'타이레놀', '케토'↔'케토톱')를 잡는다.
+#   전체 이름끼리 자모 유사도만 보면 '헤머'(ㅎㅔㅁㅓ) vs '해머캔디'(ㅎㅐㅁㅓㅋㅐㄴㄷㅣ)가 0.4615 로
+#   떨어져 임계값(0.75)에 못 미쳐, 있는 약을 '없습니다'로 오판하게 된다.
+#   후보 이름의 앞 len(query) 글자만 떼어 비교하되 오탐을 막기 위해 전체 비교보다 엄격하다.
+SUGGESTION_PREFIX_MIN_QUERY_LENGTH = 2
+SUGGESTION_PREFIX_THRESHOLD_SHORT = 0.75    # 2글자 검색어
+SUGGESTION_PREFIX_THRESHOLD_DEFAULT = 0.78  # 3글자 이상 검색어
+# 2글자 접두 비교에서만 쓰는 첫 글자 초성 허용 범위 — 같은 초성 또는 된소리·거센소리 같은 계열
+_SUGGESTION_CHOSEONG_FAMILIES = (
+    "ㄱㄲㅋ", "ㄷㄸㅌ", "ㅂㅃㅍ", "ㅅㅆ", "ㅈㅉㅊ",
+)
+_SUGGESTION_CHOSEONG_FAMILY = {
+    ch: group for group in _SUGGESTION_CHOSEONG_FAMILIES for ch in group
+}
+
 # 배달K 상품 검색은 토큰 퍼지 매칭이라 관련 없는 상품도 섞여 온다.
 # 넉넉히 받아서 상품명에 검색어가 실제로 들어간 것만 골라 쓴다. (최대 30, search_products 상한)
 SEARCH_LIMIT = 30
@@ -257,6 +273,28 @@ _SYMPTOM_WORDS = (
     "건조", "충혈", "다래끼", "결막염", "눈병", "눈이불편", "눈안이",
     "잇몸", "구내염", "혓바늘", "입병", "종양", "염증", "붓기", "부었",
     "근육통", "관절", "생리통", "치통", "요도", "방광", "질염", "증상",
+)
+
+# 접두 오타 비교를 하지 않는 일반 단어 — 증상·신체 부위·대상·목적어·대화어.
+#   접두 비교는 '무릎'→'무릎보호대', '비만'→'비판텐', '어른'→'어린이용', '다이어트'→'다이어트약 …'
+#   같은 오탐이 나기 쉬워, 약 이름이 아님이 분명한 단어는 접두 비교 자체를 하지 않는다.
+#   (전체 이름 자모 유사도 비교는 기존 그대로 둔다)
+_PREFIX_TYPO_GUARD_WORDS = frozenset(
+    _SYMPTOM_WORDS + (
+        # 신체 부위
+        "머리", "얼굴", "눈", "코", "입", "귀", "목", "어깨", "가슴", "배", "복부", "허리", "등",
+        "팔", "손", "손목", "팔꿈치", "무릎", "발", "발목", "종아리", "허벅지", "관절", "근육", "뼈",
+        "피부", "치아", "잇몸", "혀", "턱", "엉덩이", "목구멍", "눈가",
+        # 대상·연령
+        "성인", "어른", "어린이", "어린이용", "아이", "소아", "유아", "신생아", "청소년", "학생",
+        "남성", "여성", "남자", "여자", "임산부", "임신", "수유", "노인", "어르신", "성인남성", "성인여성",
+        # 목적·증상 표현
+        "탈모", "비만", "다이어트", "금연", "금연패치", "비염", "구역", "체함", "복부팽만", "숙취",
+        # 인사·확인·대화어
+        "네", "예", "아니요", "아니오", "맞아요", "좋아요", "감사", "감사합니다", "고마워요",
+        "안녕", "안녕하세요", "여보세요", "잠시만", "그런데", "근데", "그래서", "하지만", "그리고",
+        "그러나", "뭐", "무엇", "어떻게", "언제", "어디", "오늘", "내일", "지금",
+    )
 )
 
 # 질문 의도 단어 — 추천·설명·비교를 묻는 질문은 약 이름 조회 대상이 아니다.
@@ -2140,6 +2178,8 @@ def _lookup_menu_description(parsed: dict, dk_client: Any) -> dict | None:
 #   정확한 검색·카테고리 매칭으로 못 찾아 '해당 약은 저희 약국에 없습니다.'로 가기 전에
 #   판매 중인 배달K 메뉴 상품명(과 브랜드 토큰)을 한글 자모 분해 후 difflib.SequenceMatcher
 #   비율로 비교해 아주 비슷한 약 이름이 있으면 그 이름을 제안한다.
+#   · 전체 이름 유사도 — 글자 수가 같은 오타 ('테라프루' ↔ '테라플루')
+#   · 접두(앞부분) 유사도 — 붙여 쓴 합성 상품명의 앞부분만 짧게 친 오타 ('헤머' ↔ '해머캔디')
 # ---------------------------------------------------------------------------
 
 def _decompose_hangul_jamo(text: Any) -> str:
@@ -2168,6 +2208,90 @@ def _jamo_similarity(query: str, candidate: str) -> float:
     if not q or not c:
         return 0.0
     return difflib.SequenceMatcher(None, q, c).ratio()
+
+
+def _same_choseong_family(first: str, second: str) -> bool:
+    """두 초성 자모가 같거나 된소리·거센소리 같은 계열인지 (ㄱ/ㄲ/ㅋ, ㄷ/ㄸ/ㅌ, ㅂ/ㅃ/ㅍ, ㅅ/ㅆ, ㅈ/ㅉ/ㅊ)."""
+    if not first or not second:
+        return False
+    if first == second:
+        return True
+    group = _SUGGESTION_CHOSEONG_FAMILY.get(first)
+    return bool(group) and group == _SUGGESTION_CHOSEONG_FAMILY.get(second)
+
+
+def _is_prefix_typo_guarded(query_norm: str) -> bool:
+    """접두 오타 비교를 하면 안 되는 검색어인지 — 증상·신체 부위·대상·일반 명사·알려진 미보유 약·처방약."""
+    if not query_norm:
+        return True
+    if _is_excluded_message(query_norm):
+        return True
+    if query_norm in _PREFIX_TYPO_GUARD_WORDS:
+        return True
+    if query_norm in _CATEGORY_STOPWORDS or _is_generic_category_term(query_norm):
+        return True
+    if any(word in query_norm for word in _NON_MEDICINE_WORDS):
+        return True
+    if any(word in query_norm for word in _SYMPTOM_WORDS):
+        return True
+    if any(name in query_norm for name in _KNOWN_UNAVAILABLE_NAMES):
+        return True
+    if ai_chat.is_generic_medicine_noun(query_norm):
+        return True
+    if _is_prescription_only_inquiry(query_norm):
+        return True
+    return False
+
+
+def _prefix_typo_similarity(
+    query_norm: str, query_jamo: str, candidate: dict, *, guarded: bool | None = None
+) -> float:
+    """후보 이름의 앞 len(query_norm) 글자와 검색어의 자모 유사도 — 접두(앞부분) 오타용.
+
+    붙여 쓴 합성 상품명의 앞부분만 짧게 친 경우(예: '헤머'↔'해머캔디', '타이래'↔'타이레놀', '케토'↔'케토톱')를
+    잡는다. 전체 이름끼리 비교하면 '헤머'(ㅎㅔㅁㅓ) vs '해머캔디'(ㅎㅐㅁㅓㅋㅐㄴㄷㅣ)가 0.4615 로 떨어져
+    임계값(0.75)에 못 미치기 때문이다.
+
+    오탐을 막기 위해 전체 이름 비교보다 엄격한 기준을 쓴다.
+    - 후보 이름이 검색어보다 길 때만 (앞부분을 떼어 낼 수 있을 때)
+    - 2글자 검색어: 첫 글자 초성이 같거나 같은 소리 계열(ㄱ/ㄲ/ㅋ 등)일 때만, 접두 자모 유사도 >= 0.75
+    - 3글자 이상: 접두 자모 유사도 >= 0.78
+    - 증상·신체 부위·대상어·일반 명사·알려진 미보유 약·처방약 문의는 접두 비교를 하지 않는다.
+      (guarded 로 미리 계산한 결과를 넘길 수 있다 — 후보마다 다시 검사하지 않도록)
+    기준에 못 미치면 0.0을 돌려준다.
+    """
+    if len(query_norm) < SUGGESTION_PREFIX_MIN_QUERY_LENGTH:
+        return 0.0
+    candidate_norm = str(candidate.get("norm") or "")
+    if len(candidate_norm) <= len(query_norm):
+        return 0.0
+    if guarded is None:
+        guarded = _is_prefix_typo_guarded(query_norm)
+    if guarded:
+        return 0.0
+    prefix_jamo = _decompose_hangul_jamo(candidate_norm[: len(query_norm)])
+    if len(prefix_jamo) < 2 or len(query_jamo) < 2:
+        return 0.0
+    if len(query_norm) == 2 and not _same_choseong_family(query_jamo[0], prefix_jamo[0]):
+        return 0.0
+    if len(query_norm) == 2:
+        threshold = SUGGESTION_PREFIX_THRESHOLD_SHORT
+    else:
+        threshold = SUGGESTION_PREFIX_THRESHOLD_DEFAULT
+    score = difflib.SequenceMatcher(None, query_jamo, prefix_jamo).ratio()
+    return score if score >= threshold else 0.0
+
+
+def _is_same_suggestion_name(candidate: dict, chosen: dict) -> bool:
+    """이미 고른 제안과 같은 약의 다른 표기인지 — 이름이 같거나 한쪽이 다른 쪽의 앞부분
+
+    (예: '까마그라' ↔ '까마그라 100mg', '해머캔디' ↔ '해머캔디 오리지널')이면 두 번째 후보로 또 보여주지 않는다.
+    """
+    left = str(candidate.get("norm") or "")
+    right = str(chosen.get("norm") or "")
+    if not left or not right:
+        return False
+    return left == right or left.startswith(right) or right.startswith(left)
 
 
 def _is_suggestion_on_sale(product: dict) -> bool:
@@ -2247,19 +2371,34 @@ def _menu_suggestion_candidates(dk_client: Any) -> list[dict]:
 
 
 def _find_typo_suggestions(parsed: dict, dk_client: Any) -> list[dict]:
-    """손님 검색어와 자모 유사도가 높은 판매 중 메뉴 이름 1~2개를 돌려준다. 없으면 빈 목록."""
+    """손님 검색어와 자모 유사도가 높은 판매 중 메뉴 이름 1~2개를 돌려준다. 없으면 빈 목록.
+
+    점수 = max(전체 이름 자모 유사도, 접두(앞부분) 자모 유사도).
+    - 전체 이름 비교: '테라프루'↔'테라플루'처럼 글자 수가 같은 오타
+    - 접두 비교: '헤머'↔'해머캔디', '타이레'↔'타이레놀'처럼 붙여 쓴 합성 상품명의 앞부분만 짧게 친 오타
+      (전체 비교보다 엄격한 기준 — _prefix_typo_similarity 참고)
+    알려진 미보유 약(졸피뎀 등)과 처방약 문의(독감약·코로나약 등)는 오타 제안을 하지 않는다.
+    """
     query_norm = _normalize_name(parsed.get("compact") or parsed.get("query") or "")
     if len(query_norm) < SUGGESTION_MIN_LENGTH:
+        return []
+    # 알려진 미보유 약·처방약 문의는 오타 제안을 건너뛰고 기존 '없습니다/병원 처방' 안내로 넘긴다
+    if any(name in query_norm for name in _KNOWN_UNAVAILABLE_NAMES):
+        return []
+    if _is_prescription_only_inquiry(query_norm):
         return []
     query_jamo = _decompose_hangul_jamo(query_norm)
     if not query_jamo:
         return []
     threshold = SUGGESTION_THRESHOLD_SHORT if len(query_norm) <= 2 else SUGGESTION_THRESHOLD_DEFAULT
+    prefix_guarded = _is_prefix_typo_guarded(query_norm)
     scored: list[dict] = []
     for candidate in _menu_suggestion_candidates(dk_client):
         if candidate["norm"] == query_norm:
             continue  # 정확히 같은 이름은 검색에서 이미 찾았어야 한다
-        score = difflib.SequenceMatcher(None, query_jamo, candidate["jamo"]).ratio()
+        full_score = difflib.SequenceMatcher(None, query_jamo, candidate["jamo"]).ratio()
+        prefix_score = _prefix_typo_similarity(query_norm, query_jamo, candidate, guarded=prefix_guarded)
+        score = max(full_score, prefix_score)
         if score >= threshold:
             scored.append({**candidate, "score": round(score, 4)})
     if not scored:
@@ -2272,7 +2411,7 @@ def _find_typo_suggestions(parsed: dict, dk_client: Any) -> list[dict]:
             break
         if best["score"] - candidate["score"] > SUGGESTION_SCORE_GAP:
             break
-        if any(candidate["label"] == chosen["label"] for chosen in selected):
+        if any(_is_same_suggestion_name(candidate, chosen) for chosen in selected):
             continue
         selected.append(candidate)
     return [
