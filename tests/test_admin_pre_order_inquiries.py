@@ -582,10 +582,10 @@ def test_chat_html_has_pre_order_session_mirror_close_button_and_closed_input_lo
     assert "keep_needs_staff: true" in reply_fn
     assert "/close-inquiry" not in reply_fn
 
-    # 종료된 주문 전 문의 — 종료 안내 + 입력창 잠금 + 서버 409 처리 + [약국직원연결] 재요청
+    # 종료된 주문 전 문의 — 종료 안내(버튼 없음 · 3초 뒤 자동 숨김) + 입력창 잠금 + 서버 409 처리 + [약국직원연결] 재요청
     assert 'id="preOrderClosedNotice"' in html
-    assert "문의가 종료되었습니다." in html
-    assert 'id="preOrderReconnectBtn"' in html
+    assert "✅ 문의가 종료되었습니다. 새 문의는 밑에 약국직원연결 버튼을 눌러 문의해주시면 됩니다." in html
+    assert 'id="preOrderReconnectBtn"' not in html
     assert "function applyPreOrderClosedState(closed)" in html
     assert 'input.placeholder = "문의가 종료되었습니다.";' in html
     assert "if (preOrderInquiryClosed && action !== ACTION_BUTTON_CONNECT_STAFF_ACTION) {" in html

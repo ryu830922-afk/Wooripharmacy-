@@ -1349,10 +1349,6 @@
     background: #fef3c7; color: #92400e; border: 1px solid #f59e0b; line-height: 1.4;
   }
   .reorder-fee-notice.hidden { display: none; }
-  .pre-order-reconnect-btn {
-    border: 1px solid #0f766e; border-radius: 8px; background: #0f766e; color: #fff;
-    font-weight: 800; font-size: 12.5px; padding: 5px 10px; cursor: pointer;
-  }
   /* 미러 모드에서는 손님 전용 주문 UI(전체메뉴·빠른질문·장바구니·사진첨부)를 숨긴다 — 하단 입력창은 사장님 직원 답장용 */
   body.mirror-mode .menu-bar,
   body.mirror-mode #quickChips,
@@ -1415,8 +1411,7 @@
 
   <!-- ✅ 주문 전 문의 종료 안내 — 사장님이 [닫기]로 문의를 닫았거나 주문을 접수해 주문 채팅으로 옮겨간 상태 -->
   <div id="preOrderClosedNotice" class="banner pre-order-closed hidden" role="status">
-    <span>✅ 문의가 종료되었습니다. 새 문의는 <b>[약국직원연결]</b>을 누르거나 <b>📋 전체메뉴보기</b>에서 주문해 주세요.</span>
-    <button id="preOrderReconnectBtn" class="pre-order-reconnect-btn" type="button">약국직원연결</button>
+    <span>✅ 문의가 종료되었습니다. 새 문의는 밑에 약국직원연결 버튼을 눌러 문의해주시면 됩니다.</span>
   </div>
 
   <!-- 🚫 '개인사정으로 인한 주문취소' 자동 주문 차단 손님 — 다시 열어도 모든 버튼 비활성화 -->
@@ -2396,6 +2391,10 @@
   let mirror = { active: false, preOrder: false, orderId: "", sessionId: "", pollBusy: false, sending: false, timer: null, readBusy: false, readKey: "", closing: false };
   // ✅ 주문 전 문의가 사장님에게 닫혀(=pre_order_closed) 이 세션에서는 손님이 새 메시지를 보낼 수 없다 (주문 세션은 제외)
   let preOrderInquiryClosed = false;
+  // ✅ 주문 전 문의 종료 안내 — 손님 화면에서는 3초 뒤 자동으로 사라진다(폴링으로 다시 뜨지 않게 1회만 표시)
+  const PRE_ORDER_CLOSED_NOTICE_MS = 3000;
+  let preOrderClosedNoticeTimer = null;
+  let preOrderClosedNoticeDismissed = false;
   // 🕒 '추가 약 구매' 버튼을 누른 순간 서버 유예(5분)를 요청하는 중인지
   let addStartBusy = false;
   // 🛵 배달 출발 — 도착 예정 시간(분) 확인 모달 상태 (사장님 전용)
@@ -3295,13 +3294,36 @@
   }
 
   // ✅ 주문 전 문의 종료(사장님 [닫기] · 주문 접수로 자동 종료) — 손님은 이 문의에 더 이상 메시지를 보낼 수 없다.
-  //    입력창을 잠그고 종료 안내와 [약국직원연결] 다시 연결 버튼을 보여 준다(새 주문은 📋 전체메뉴보기로 가능).
+  //    입력창을 잠그고 종료 안내를 보여 준 뒤, 손님 화면에서는 3초(PRE_ORDER_CLOSED_NOTICE_MS) 뒤 안내를 자동으로 숨긴다.
+  //    폴링이 같은 종료 상태를 반복해서 내려도 안내가 다시 뜨지 않게 preOrderClosedNoticeDismissed 로 1회만 표시한다.
+  //    종료 안내에는 버튼을 두지 않는다 — 새 문의는 대화 안 인사 말풍선의 [약국직원연결] 버튼으로 연다(새 주문은 📋 전체메뉴보기).
+  //    사장님 미러 보기에서는 종료 사실을 계속 볼 수 있게 안내를 자동으로 숨기지 않는다.
   //    주문이 연결된 채팅(주문접수한 채팅창)은 서버가 pre_order_closed=false 로 내려 입력이 열려 있다.
   function applyPreOrderClosedState(closed) {
     const now = !!closed;
     preOrderInquiryClosed = now;
     const notice = $("preOrderClosedNotice");
-    if (notice) notice.classList.toggle("hidden", !now);
+    if (notice) {
+      if (!now) {
+        if (preOrderClosedNoticeTimer) { clearTimeout(preOrderClosedNoticeTimer); preOrderClosedNoticeTimer = null; }
+        preOrderClosedNoticeDismissed = false;
+        notice.classList.add("hidden");
+      } else if (MIRROR_MODE || mirror.active) {
+        // 👁 사장님 미러 보기 — 종료 사실을 계속 볼 수 있게 숨기지 않는다
+        if (preOrderClosedNoticeTimer) { clearTimeout(preOrderClosedNoticeTimer); preOrderClosedNoticeTimer = null; }
+        notice.classList.remove("hidden");
+      } else if (!preOrderClosedNoticeDismissed) {
+        notice.classList.remove("hidden");
+        if (!preOrderClosedNoticeTimer) {
+          preOrderClosedNoticeTimer = setTimeout(() => {
+            preOrderClosedNoticeTimer = null;
+            preOrderClosedNoticeDismissed = true;
+            const n = $("preOrderClosedNotice");
+            if (n) n.classList.add("hidden");
+          }, PRE_ORDER_CLOSED_NOTICE_MS);
+        }
+      }
+    }
     const input = $("chatInput");
     const send = $("sendBtn");
     if (now) {
@@ -5336,7 +5358,7 @@
     const action = options && options.action ? String(options.action) : "";
     // ✅ 종료된 주문 전 문의(pre_order_closed) — [약국직원연결](action=connect_staff)로 다시 연결하는 것 말고는 메시지를 보낼 수 없다
     if (preOrderInquiryClosed && action !== ACTION_BUTTON_CONNECT_STAFF_ACTION) {
-      toast("문의가 종료되었습니다. 다시 문의하려면 [약국직원연결]을 눌러 주세요.");
+      toast("문의가 종료되었습니다. 새 문의는 밑에 약국직원연결 버튼을 눌러 주세요.");
       applyPreOrderClosedState(true);
       return;
     }
@@ -10983,11 +11005,6 @@
         if (file) { ev.preventDefault(); await handleChatPhotoFile(file); return; }
       }
     }
-  });
-  // ✅ 주문 전 문의 종료 안내의 [약국직원연결] — 명시적으로 다시 직원 연결을 요청해 새 문의를 연다
-  $("preOrderReconnectBtn").addEventListener("click", () => {
-    if (mirror.active) return;
-    sendMessage(ACTION_BUTTON_CONNECT_STAFF_TEXT, { action: ACTION_BUTTON_CONNECT_STAFF_ACTION });
   });
   // 🔒 미러 상단 [닫기] — 사장님이 누를 때만 주문 전 문의를 닫고 창(모달)을 닫는다
   $("mirrorCloseInquiryBtn").addEventListener("click", () => { closePreOrderInquiry(); });
