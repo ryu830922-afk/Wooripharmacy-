@@ -379,9 +379,20 @@ def test_blocked_customer_flow(client, tmp_store, stub_dk):
     # 저장된 항목은 이름·전화번호·이유만 (주소 등 다른 개인정보 없음)
     assert "푸미흥" not in str(listed)
 
-    # 기존 주문 카드에는 customer_blocked 배지용 플래그가 붙는다
-    card = next(o for o in client.get("/api/admin/orders").json()["orders"] if o["order_id"] == order_id)
-    assert card["customer_blocked"] is True
+    # 🚫 차단 시 진행 중이던 주문(pending)은 서버가 자동으로 닫는다 (사유 '주문 차단')
+    assert body["cancelled_orders"] == [{"order_id": order_id, "status": "cancelled", "cancel_reason": "주문 차단"}]
+    stored = tmp_store.get_order(order_id)
+    assert stored["status"] == "cancelled"
+    assert stored["cancel_reason"] == "주문 차단"
+    # 사장님 주문판(전체·접수 대기·준비 중·배달 출발·포장 완료·주문 취소건)에서는 사라지고 건수도 줄어든다
+    board = client.get("/api/admin/orders").json()
+    assert all(o["order_id"] != order_id for o in board["orders"])
+    assert board["counts"]["pending"] == 0
+    assert board["counts"]["cancelled"] == 0
+    # 주문 내역 검색에는 남아 있어 나중에 확인할 수 있다
+    searched = client.get("/api/admin/orders/search", params={"q": "090 123 4567"}).json()["orders"]
+    found = next(o for o in searched if o["order_id"] == order_id)
+    assert found["status"] == "cancelled" and found["cancel_reason"] == "주문 차단"
 
     # 같은 번호(하이픈·+84 변형 포함) 재주문 → 403 customer_blocked
     for phone in ("090 123 4567", "090-123-4567", "+84 90 123 4567", "+84901234567"):
@@ -421,12 +432,16 @@ def test_blocked_customer_flow(client, tmp_store, stub_dk):
     cleared = client.patch(f"/api/admin/blocked-customers/{blocked_id}", json={"reason": ""})
     assert cleared.status_code == 200 and cleared.json()["customer"]["reason"] == ""
 
-    # 차단 해제 → 다시 주문 가능
+    # 차단 해제 → 다시 주문 가능 · 과거 차단으로 닫힌 주문은 부활하지 않는다(주문판에 다시 나오지 않음)
     removed = client.delete(f"/api/admin/blocked-customers/{blocked_id}")
     assert removed.status_code == 200 and removed.json()["removed"] is True
     assert client.get("/api/admin/blocked-customers").json()["count"] == 0
-    card_after = next(o for o in client.get("/api/admin/orders").json()["orders"] if o["order_id"] == order_id)
-    assert card_after["customer_blocked"] is False
+    assert tmp_store.get_order(order_id)["status"] == "cancelled"
+    board_after = client.get("/api/admin/orders").json()
+    assert all(o["order_id"] != order_id for o in board_after["orders"])
+    searched_after = client.get("/api/admin/orders/search", params={"q": "090 123 4567"}).json()["orders"]
+    found_after = next(o for o in searched_after if o["order_id"] == order_id)
+    assert found_after["customer_blocked"] is False
     ok = client.post("/api/orders", json=order_payload(phone="090 123 4567"))
     assert ok.status_code == 201
 

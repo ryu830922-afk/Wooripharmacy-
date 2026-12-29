@@ -3210,7 +3210,9 @@
     reorderAccepted = false;
     reorderInfo = null;
     autoCancelOrderId = "";
+    clearCustomerBlockedCloseTimers();
     customerBlocked = false;
+    customerBlockedCleanScreenShown = false;
     document.body.classList.remove("customer-blocked");
     try { const blockedBanner = $("customerBlockedNotice"); if (blockedBanner) blockedBanner.classList.add("hidden"); } catch (e) { /* ignore */ }
     renderReorderFeeNotice();
@@ -3386,6 +3388,12 @@
   let reorderInfo = null;
   let autoCancelOrderId = "";
   let customerBlocked = false;
+  // 🚫 주문 차단 시 3초 뒤 자동 창 닫기 + 닫기 실패(150ms) 시 깔끔한 차단 화면 전환
+  const CUSTOMER_BLOCKED_CLOSE_DELAY_MS = 3000;
+  const CUSTOMER_BLOCKED_CLOSE_FALLBACK_MS = 150;
+  let customerBlockedCloseTimer = null;
+  let customerBlockedCloseFallbackTimer = null;
+  let customerBlockedCleanScreenShown = false;
   const ARRIVAL_AUTO_CANCEL_LOCK_TIP = "10분 무응답으로 주문이 자동 취소되었어요 — [약국직원연결]로 문의해 주세요";
   const CUSTOMER_BLOCKED_NOTICE_TEXT = "개인사정으로 인한 주문취소시 더이상 우리약국에서 주문할수 없습니다";
   function isArrivalAutoCancelLocked() {
@@ -3448,9 +3456,143 @@
       btn.setAttribute("aria-disabled", show ? "false" : "true");
     });
   }
-  // 🚫 '개인사정으로 인한 주문취소' 자동 주문 차단 — 모든 버튼·입력 비활성화 + 안내 배너
+  function clearCustomerBlockedCloseTimers() {
+    if (customerBlockedCloseTimer) { clearTimeout(customerBlockedCloseTimer); customerBlockedCloseTimer = null; }
+    if (customerBlockedCloseFallbackTimer) { clearTimeout(customerBlockedCloseFallbackTimer); customerBlockedCloseFallbackTimer = null; }
+  }
+  // 🚫 차단 배너를 화면 맨 위(#app 첫 자식)로 올려 명확하게 보여 준다
+  function bringCustomerBlockedBannerToTop() {
+    const banner = $("customerBlockedNotice");
+    const app = $("app");
+    if (!banner) return;
+    banner.textContent = CUSTOMER_BLOCKED_NOTICE_TEXT;
+    banner.classList.remove("hidden");
+    if (app && app.firstChild !== banner) app.insertBefore(banner, app.firstChild);
+  }
+  // 🚫 차단된 손님 — 이전 주문 카드·입금 QR·채팅·장바구니 잔재를 모두 지우고 빨간 차단 배너만 깔끔하게 남긴다
+  //    (3초 뒤 window.close() 가 막혔을 때 · 차단 상태로 /chat 을 다시 열었을 때)
+  function showCustomerBlockedCleanScreen() {
+    if (MIRROR_MODE || mirror.active) return;   // 👁 사장님 미러 보기에서는 손님 화면·기록을 그대로 둔다
+    customerBlockedCleanScreenShown = true;
+    clearCompletedScreenTimer();
+    if (tracker.timer) clearInterval(tracker.timer);
+    tracker.timer = null;
+    stopTrackerAddTimer();
+    destroyTrackerMap();
+    stopUrgentAlarm();
+    tracker.orderId = null;
+    tracker.token = null;
+    tracker.order = null;
+    tracker.lastArrivedAt = "";
+    tracker.lastNotifiedStatus = "";
+    tracker.lastManualPingCount = null;
+    tracker.lastArrivalNotice5m = null; tracker.lastArrivalPing7m = null; tracker.lastArrivalNotice10m = null;
+    tracker.watchStartedAt = 0; tracker.watchStartedServerMs = 0;
+    tracker.firstSnapshot = false;
+    tracker.notifiedKeys = new Set();
+    tracker.finishedNotified = new Set();
+    autoCancelOrderId = "";
+    leavingChat = false;
+    try {
+      localStorage.removeItem(ORDER_KEY);
+      localStorage.removeItem(SCHEDULE_KEY);
+      localStorage.removeItem(CART_KEY);
+      localStorage.removeItem(RESET_SESSION_FLAG_KEY);
+    } catch (e) { /* ignore */ }
+    cart = [];
+    scheduledFor = "";
+    renderScheduleBadges();
+    renderCart();
+    // 주문 진행 카드(QR·진행 바 포함)·이전 채팅 말풍선 제거 — 카드 요소는 남겨 두고 숨긴다
+    const card = $("tracker");
+    const liveCard = $("trTracking");
+    const list = $("chatList");
+    if (list) {
+      Array.from(list.children).forEach((child) => { if (child !== card && child !== liveCard) list.removeChild(child); });
+    }
+    if (liveCard) { dockDriverLiveCardInTracker(liveCard); liveCard.classList.add("hidden"); }
+    if (card) card.classList.add("hidden");
+    hideTrackerCard();
+    removeTransferGuideCard();
+    updateOrderStatusBar(null);
+    updateAdminControls(null);
+    renderedIds.clear();
+    lastMessageId = 0;
+    history = [];
+    // 열려 있는 주문서·메뉴·예약·팝업 닫기
+    ["cartDrawer", "menuModal", "scheduleOrderModal", "statusPopupModal", "photoModal", "optionModal", "childModal"].forEach((id) => {
+      const modal = $(id);
+      if (modal) modal.classList.add("hidden");
+    });
+    const backdrop = $("drawerBackdrop");
+    if (backdrop) backdrop.classList.add("hidden");
+    document.body.style.overflow = "";
+    const typing = $("typing");
+    if (typing) typing.classList.add("hidden");
+    updateWakeLock();
+    // 빨간 차단 배너를 최상단에 두고 모든 버튼·입력창을 다시 비활성화한다
+    bringCustomerBlockedBannerToTop();
+    document.body.classList.add("customer-blocked");
+    document.querySelectorAll("button, input, textarea, select").forEach((node) => {
+      try { node.disabled = true; } catch (e) { /* ignore */ }
+      node.setAttribute("aria-disabled", "true");
+    });
+    const badge = $("menuHintBadge");
+    if (badge) badge.classList.add("hidden");
+    syncQuickOrderButtons();
+    syncAutoCancelActions();
+  }
+  // 🔓 사장님이 /admin 에서 주문 차단을 해제하면 — 닫기 타이머를 취소하고 정상 상태로 복구한다
+  function restoreFromCustomerBlockedState() {
+    clearCustomerBlockedCloseTimers();
+    if (!customerBlocked && !customerBlockedCleanScreenShown) return;
+    const wasCleanScreenShown = customerBlockedCleanScreenShown;
+    customerBlocked = false;
+    customerBlockedCleanScreenShown = false;
+    const banner = $("customerBlockedNotice");
+    if (banner) banner.classList.add("hidden");
+    document.body.classList.remove("customer-blocked");
+    if (wasCleanScreenShown) {
+      // 차단 중 이전 화면을 지워 두었으므로 새 세션·첫 인사로 깨끗하게 다시 시작한다
+      resetToFreshSession();
+      return;
+    }
+    // 잠시 비활성화했던 컨트롤을 정상 규칙(영업시간·진행 중 주문·문의 종료 등)대로 되돌린다
+    document.querySelectorAll("button, input, textarea, select").forEach((node) => {
+      try { node.disabled = false; node.removeAttribute("aria-disabled"); } catch (e) { /* ignore */ }
+    });
+    const badge = $("menuHintBadge");
+    if (badge) applyMenuHintState();
+    syncQuickOrderButtons();
+    syncAutoCancelActions();
+    applyPreOrderClosedState(preOrderInquiryClosed);
+    if (adminSession.isAdmin && tracker.order) updateAdminControls(tracker.order);
+  }
+  // 🪟 주문 차단이 새로 켜진 순간(미러 제외 · 1회만) — 3초 뒤 창을 닫고, 브라우저가 막으면 150ms 뒤 차단 화면으로 전환한다
+  function scheduleCustomerBlockedAutoClose() {
+    if (MIRROR_MODE || mirror.active) return;   // 👁 사장님 미러 보기에서는 창을 자동으로 닫지 않는다
+    if (!customerBlocked) return;
+    if (customerBlockedCloseTimer) return;      // 1회만 타이머 시작
+    customerBlockedCloseTimer = setTimeout(() => {
+      customerBlockedCloseTimer = null;
+      if (!customerBlocked) return;
+      if (MIRROR_MODE || mirror.active) return;
+      try { window.close(); } catch (_) { /* 브라우저가 탭 닫기를 막으면 아래에서 차단 화면으로 전환 */ }
+      if (customerBlockedCloseFallbackTimer) clearTimeout(customerBlockedCloseFallbackTimer);
+      customerBlockedCloseFallbackTimer = setTimeout(() => {
+        customerBlockedCloseFallbackTimer = null;
+        if (!customerBlocked) return;
+        try { if (window.closed) return; } catch (_) { /* ignore */ }
+        showCustomerBlockedCleanScreen();
+      }, CUSTOMER_BLOCKED_CLOSE_FALLBACK_MS);
+    }, CUSTOMER_BLOCKED_CLOSE_DELAY_MS);
+  }
+  // 🚫 '개인사정으로 인한 주문취소' 자동 주문 차단 — 모든 버튼·입력 비활성화 + 안내 배너 + 3초 뒤 자동 창 닫기
   function applyCustomerBlockedState(flag) {
-    if (!flag) return;
+    if (!flag) {
+      restoreFromCustomerBlockedState();   // 🔓 차단 해제 — 타이머 취소·배너 숨김·정상 복구
+      return;
+    }
     if (customerBlocked) return;
     customerBlocked = true;
     const banner = $("customerBlockedNotice");
@@ -3464,6 +3606,8 @@
     if (badge) badge.classList.add("hidden");
     syncQuickOrderButtons();
     syncAutoCancelActions();
+    bringCustomerBlockedBannerToTop();
+    scheduleCustomerBlockedAutoClose();
   }
   // 🔄 [재주문] — 10분 무응답 자동 취소된 주문의 이전 배달료 2배 안내 + 전체메뉴보기·예약주문 열기
   async function handleAutoCancelReorder() {
@@ -3868,6 +4012,11 @@
 
   function handlePolledMessage(msg) {
     if (!msg || typeof msg.id !== "number" || renderedIds.has(msg.id)) return;
+    // 🚫 주문 차단된 손님 화면은 깨끗한 차단 안내만 유지한다 — 폴링으로 받은 메시지를 다시 그리지 않는다
+    if (customerBlocked && !mirror.active) {
+      lastMessageId = Math.max(lastMessageId, msg.id);
+      return;
+    }
     if (msg.role === "staff") {
       rememberServerMessage(msg);
       addMessage("staff", msg.text);
@@ -3949,6 +4098,11 @@
       applyArrivalAutoCancelState(data.arrival_auto_cancelled === true, data.latest_order_id);
       if (data.reorder && data.reorder.active) applyReorderAcceptedState(data.reorder);
       applyCustomerBlockedState(data.customer_blocked === true);
+      if (data.customer_blocked === true) {
+        // 🚫 차단된 손님 — 다시 열어도 이전 주문 카드·입금 QR·채팅을 남기지 않고 전부 비활성화된 차단 안내 상태만 보여 준다
+        showCustomerBlockedCleanScreen();
+        return;
+      }
       // 🧹 진행 중 주문이 없으면(완료·취소된 주문, 또는 주문 없는 이전 대화만 남은 세션) 플래그가 없어도 이전 기록을 다시 그리지 않고 새 세션으로 시작한다.
       //    ?order=...&token=... 링크(skipAutoReset) · 미러 모드(early return) · 진행 중 주문은 그대로 복원한다.
       if (!skipAutoReset && isFinishedChatSession(data, data.messages || [])) {
@@ -9486,6 +9640,7 @@
   }
 
   function startTracker(orderId, token, order) {
+    if (customerBlocked && !mirror.active) return;   // 🚫 주문 차단된 손님은 주문 추적 카드를 띄우지 않는다
     if (tracker.orderId !== orderId) {
       tracker.lastArrivedAt = "";
       tracker.lastNotifiedStatus = "";
@@ -10984,6 +11139,7 @@
   }
 
   function restoreTracker() {
+    if (customerBlocked) return;   // 🚫 주문 차단된 손님은 저장된 이전 주문 카드·QR 을 되살리지 않는다
     try {
       const saved = JSON.parse(localStorage.getItem(ORDER_KEY) || "null");
       if (saved && saved.order_id && saved.token) {
@@ -11627,7 +11783,7 @@
     .then(() => {
       // 🔗 /chat?order=...&token=... 로 들어오면 해당 주문 진행 상태를 인라인 카드로 보여 준다 (주문 링크로 바로 진입)
       if (orderFromUrl) {
-        startTracker(orderFromUrl.order_id, orderFromUrl.token, null);
+        if (!customerBlocked) startTracker(orderFromUrl.order_id, orderFromUrl.token, null);
         try {
           const cleanUrl = new URL(location.href);
           cleanUrl.searchParams.delete("order");
@@ -11635,7 +11791,7 @@
           history.replaceState(null, "", cleanUrl.pathname + (cleanUrl.search || "") + cleanUrl.hash);
         } catch (e) { /* ignore */ }
       } else if (!resetOnLoad) {
-        restoreTracker();
+        if (!customerBlocked) restoreTracker();   // 🚫 주문 차단된 손님은 저장된 이전 주문을 되살리지 않는다
       }
       syncQuickOrderButtons();
       customerDingArmed = true;   // 🔔 첫 로드(초기 복원)가 끝난 뒤부터 새 메시지·상태 변경에 띵 소리

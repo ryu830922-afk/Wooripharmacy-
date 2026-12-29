@@ -17,6 +17,7 @@ import base64
 import binascii
 import hmac
 import json
+import logging
 import math
 import os
 import re
@@ -29,6 +30,8 @@ from typing import Any
 from urllib.parse import urlsplit
 
 VN_TZ = timezone(timedelta(hours=7))
+
+log = logging.getLogger("woori.orders")
 
 STATUS_FLOW: dict[str, dict[str, Any]] = {
     "pending": {"label": "접수 대기", "next": ["preparing", "cancelled"]},
@@ -575,6 +578,21 @@ AUTO_CANCEL_REORDER_FEE_MULTIPLIER = 2
 # 👋 10분 무응답 자동 취소 후 [다음에 주문할게요] — '개인사정으로 인한 주문취소' 자동 주문 차단
 AUTO_CANCEL_DECLINE_BLOCK_MESSAGE = "개인사정으로 인한 주문취소시 더이상 우리약국에서 주문할수 없습니다"
 AUTO_CANCEL_DECLINE_BLOCK_REASON = "개인사정으로 인한 주문취소 (10분 무응답 자동취소)"
+# 🚫 사장님이 /admin 에서 '주문 차단'할 때 그 손님의 진행 중 주문을 자동 취소하며 남기는 취소 사유.
+#    이 사유로 취소된 주문은 '주문 취소건' 탭·건수에 올리지 않고(주문 차단 리스트·주문 내역 검색에만 보관)
+#    사장님 주문판에서 즉시 사라지게 한다.
+BLOCK_CANCEL_REASON = "주문 차단"
+BLOCK_CANCELLABLE_STATUSES = ("pending", "preparing", "delivering", "ready_for_pickup")
+
+
+def is_block_cancelled_order(order: Any) -> bool:
+    """주문 차단으로 자동 종료(취소)된 주문인지 — 주문 취소건 탭·건수에서 제외한다 (검색에는 보관)."""
+    if not isinstance(order, dict):
+        return False
+    return (
+        str(order.get("status") or "") == "cancelled"
+        and str(order.get("cancel_reason") or "").strip() == BLOCK_CANCEL_REASON
+    )
 
 
 def auto_cancel_reorder_chat_message(
@@ -700,6 +718,8 @@ def clean_cancel_reason(raw: Any) -> str:
     text = raw.strip()
     if not text:
         return ""
+    if text == BLOCK_CANCEL_REASON:
+        return text   # 🚫 주문 차단 자동 종료 전용 내부 사유 (손님 화면·주문 취소건 탭에는 올리지 않는다)
     if len(text) > MAX_CANCEL_REASON or text not in CANCEL_REASONS:
         raise OrderError(INVALID_CANCEL_REASON_MESSAGE, code="invalid_cancel_reason", status_code=400)
     return text
@@ -3489,14 +3509,24 @@ class OrderStore:
             return sum(1 for row in rows if completed_local_date(self._row_to_order(conn, row)) == key)
 
     def cancelled_count_for_date(self, date_key: str) -> int:
-        """🗂️ [주문 취소건] 탭·건수용 — 베트남 날짜(YYYY-MM-DD)에 취소된 cancelled 주문 수."""
+        """🗂️ [주문 취소건] 탭·건수용 — 베트남 날짜(YYYY-MM-DD)에 취소된 cancelled 주문 수.
+
+        🚫 '주문 차단'으로 자동 종료된 주문은 주문 취소건 탭·건수에서 뺀다 (주문 차단 리스트·주문 내역 검색에만 보관).
+        """
         key = str(date_key or "").strip()
         if not key:
             return 0
         with self._lock:
             conn = self._db()
             rows = conn.execute("SELECT * FROM orders WHERE status = 'cancelled'").fetchall()
-            return sum(1 for row in rows if cancelled_local_date(self._row_to_order(conn, row)) == key)
+            total = 0
+            for row in rows:
+                order = self._row_to_order(conn, row)
+                if is_block_cancelled_order(order):
+                    continue
+                if cancelled_local_date(order) == key:
+                    total += 1
+            return total
 
     def active_scheduled_count(self) -> int:
         """📅 예약주문건 — scheduled_for 가 있고 아직 완료·취소되지 않은 주문 수."""
@@ -3606,6 +3636,9 @@ class OrderStore:
             if code == current:
                 return self._row_to_order(conn, row), False
             allowed = allowed_next_statuses(current, order_type)
+            # 🚫 주문 차단 자동 종료 — 배달 출발(delivering) 중인 활성 주문도 차단 시 닫는다 (완료·취소 주문은 대상 아님)
+            if code == "cancelled" and cancel_reason == BLOCK_CANCEL_REASON and current in BLOCK_CANCELLABLE_STATUSES:
+                allowed = list(dict.fromkeys(allowed + ["cancelled"]))
             if code not in allowed:
                 raise OrderError(
                     f"'{status_label(current, order_type)}' 주문은 '{status_label(code, order_type)}'(으)로 바꿀 수 없습니다.",
@@ -3852,6 +3885,40 @@ class OrderStore:
 
     def is_customer_blocked(self, phone: Any) -> bool:
         return self.find_blocked_customer(phone) is not None
+
+    def active_orders_for_phone(self, phone: Any) -> list[dict]:
+        """전화번호가 같은 진행 중(활성) 주문 목록 — 주문 차단 시 자동 종료 대상."""
+        key = normalize_phone_key(phone)
+        if not key:
+            return []
+        with self._lock:
+            conn = self._db()
+            rows = conn.execute(
+                "SELECT * FROM orders WHERE status NOT IN ('completed', 'cancelled') ORDER BY seq DESC"
+            ).fetchall()
+            result: list[dict] = []
+            for row in rows:
+                order = self._row_to_order(conn, row)
+                if normalize_phone_key(order.get("phone")) == key:
+                    result.append(order)
+            return result
+
+    def cancel_active_orders_for_phone(self, phone: Any, reason: str = BLOCK_CANCEL_REASON) -> list[dict]:
+        """🚫 주문 차단된 손님의 진행 중 주문(pending·preparing·delivering·ready_for_pickup)을 모두 취소한다.
+
+        취소 사유는 기본 '주문 차단' — 주문 취소건 탭에는 올리지 않고 주문 내역 검색·차단 리스트에만 남긴다.
+        실제로 상태가 바뀐 주문 목록을 돌려준다.
+        """
+        cancelled: list[dict] = []
+        for order in self.active_orders_for_phone(phone):
+            try:
+                updated, changed = self.update_status(order["order_id"], "cancelled", reason=reason)
+            except OrderError as exc:
+                log.warning("차단 손님 주문 자동 취소 실패 %s: %s", order.get("order_id"), exc)
+                continue
+            if changed:
+                cancelled.append(updated)
+        return cancelled
 
     def add_blocked_customer(
         self, name: Any, phone: Any, reason: Any = "", order_id: Any = "", *, now: datetime | None = None

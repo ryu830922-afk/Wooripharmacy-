@@ -3688,13 +3688,23 @@
       if (res.status === 200 && res.data && res.data.ok) {
         applyBlockedList(res.data.blocked_customers);
         const orderId = state.blockModal.orderId;
-        if (orderId) {
+        const cancelledOrders = Array.isArray(res.data.cancelled_orders) ? res.data.cancelled_orders : [];
+        const cancelledIds = new Set(cancelledOrders.map((o) => String((o && o.order_id) || o || "")));
+        if (orderId && !cancelledIds.has(String(orderId))) {
           const idx = state.orders.findIndex((o) => o.order_id === orderId);
           if (idx >= 0) state.orders[idx].customer_blocked = true;
         }
-        toast(res.data.created ? (name + " 손님을 주문 차단했어요") : (name + " 손님 차단 정보를 업데이트했어요"));
+        // 🚫 차단된 손님의 진행 중 주문은 서버가 자동으로 닫았다 — 주문판(전체·접수 대기·준비 중·배달 출발·포장 완료)에서
+        //    즉시 사라지고 건수도 줄도록 목록을 새로 받는다 (주문 차단 리스트·주문 내역 검색에는 보관)
+        const cancelledCount = cancelledIds.size;
+        if (cancelledCount) {
+          state.orders = state.orders.filter((o) => !cancelledIds.has(String(o.order_id)));
+        }
+        const blockedMsg = res.data.created ? (name + " 손님을 주문 차단했어요") : (name + " 손님 차단 정보를 업데이트했어요");
+        toast(blockedMsg + (cancelledCount ? (" · 진행 중 주문 " + cancelledCount + "건을 닫았어요") : ""));
         closeBlockModal();
-        renderOrders();
+        if (cancelledCount) await loadOrders(false);
+        else renderOrders();
       } else {
         toast((res.data && res.data.error) || "주문 차단에 실패했어요.");
       }

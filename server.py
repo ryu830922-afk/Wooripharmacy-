@@ -5548,6 +5548,28 @@ async def admin_orders(request: Request) -> Response:
         items = order_store.list_orders(status=status, limit=limit)
     except orders.OrderError as exc:
         return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
+    # 🚫 이미 차단된 손님의 활성 주문(예: 이전에 차단된 뒤 pending·preparing 으로 남아 있던 주문)은
+    #    조회 시점에 자동으로 닫는다 — 주문판 탭·건수에서 사라지고 '주문 차단 리스트'·주문 내역 검색에만 남는다.
+    try:
+        blocked_norms = await run_in_threadpool(order_store.blocked_phone_norms)
+        if blocked_norms:
+            closed_any = False
+            for o in list(items):
+                if (
+                    str(o.get("status") or "") in orders.BLOCK_CANCELLABLE_STATUSES
+                    and orders.normalize_phone_key(o.get("phone")) in blocked_norms
+                ):
+                    try:
+                        await run_in_threadpool(
+                            order_store.update_status, o["order_id"], "cancelled", reason=orders.BLOCK_CANCEL_REASON
+                        )
+                        closed_any = True
+                    except orders.OrderError:
+                        continue
+            if closed_any:
+                items = await run_in_threadpool(order_store.list_orders, status=status, limit=limit)
+    except Exception as exc:  # noqa: BLE001 - 자동 종료 실패로 주문판을 막지 않는다
+        log.warning("차단 손님 활성 주문 자동 종료 실패(무시): %s", exc)
     # 📦 [배달 종료건] 탭·건수 — 영업시간이 끝나면(베트남 시간 22:00 이후 · 일요일) 탭에서만 비운다.
     #    DB 주문은 절대 삭제하지 않는다 — /previous · /search 에서는 과거 완료 주문 그대로 조회된다.
     #    월~토 22:00 전에는 오늘(date) 날짜에 완료된 completed 주문만 탭·건수에 표시한다.
@@ -5583,17 +5605,27 @@ async def admin_orders(request: Request) -> Response:
     if cancelled_tab.get("show_cancelled") and cancelled_today_key:
         visible_cancelled = [
             o for o in items
-            if o.get("status") == "cancelled" and orders.cancelled_local_date(o) == cancelled_today_key
+            if o.get("status") == "cancelled"
+            and orders.cancelled_local_date(o) == cancelled_today_key
+            and not orders.is_block_cancelled_order(o)
         ]
     else:
         visible_cancelled = []
-    hidden_cancelled = sum(1 for o in items if o.get("status") == "cancelled") - len(visible_cancelled)
+    # 🚫 주문 차단으로 자동 종료된 주문은 주문 취소건 탭·건수에서도 뺀다 (차단 리스트·주문 내역 검색에만 보관)
+    hidden_cancelled = sum(
+        1 for o in items
+        if o.get("status") == "cancelled" and not orders.is_block_cancelled_order(o)
+    ) - len(visible_cancelled)
     if hidden_cancelled:
         visible_cancelled_ids = {o.get("order_id") for o in visible_cancelled}
         items = [
             o for o in items
             if o.get("status") != "cancelled" or o.get("order_id") in visible_cancelled_ids
         ]
+    # 🚫 주문 차단으로 자동 종료된 주문은 주문판 탭·건수 어디에도 남기지 않는다 (주문 차단 리스트·주문 내역 검색에만 보관)
+    block_cancelled_ids = {o.get("order_id") for o in items if orders.is_block_cancelled_order(o)}
+    if block_cancelled_ids:
+        items = [o for o in items if o.get("order_id") not in block_cancelled_ids]
     try:
         counts = order_store.status_counts()
         counts["completed"] = (
@@ -6104,6 +6136,32 @@ async def admin_blocked_customers(request: Request) -> Response:
         )
     except orders.OrderError as exc:
         return JSONResponse({"ok": False, "code": exc.code, "error": exc.message}, status_code=exc.status_code)
+    # 🚫 차단된 손님의 진행 중 주문(pending·preparing·delivering·ready_for_pickup)은 자동으로 취소한다 —
+    #    사장님 주문판(전체·접수 대기·준비 중·배달 출발·포장 완료)에서 즉시 사라지고
+    #    '주문 차단 리스트'·주문 내역 검색에만 남는다 (취소 사유 '주문 차단' → 주문 취소건 탭에도 올리지 않는다).
+    cancelled_orders: list[dict] = []
+    try:
+        cancelled_orders = await run_in_threadpool(
+            order_store.cancel_active_orders_for_phone, item.get("phone_norm") or phone, orders.BLOCK_CANCEL_REASON
+        )
+    except Exception as exc:  # noqa: BLE001 - 주문 자동 종료 실패로 차단 저장을 막지 않는다
+        log.warning("차단 손님 활성 주문 자동 취소 실패(무시): %s", exc)
+    # 💬 연결된 채팅 세션도 차단 상태로 표시 — 손님 /chat 화면이 3초 뒤 닫기·전체 비활성화로 전환된다
+    try:
+        blocked_session_ids = await run_in_threadpool(order_store.session_ids_for_phone, item.get("phone_norm") or phone)
+        for sid in blocked_session_ids:
+            try:
+                await run_in_threadpool(chat_session_store.ensure_session, sid)
+                await run_in_threadpool(
+                    chat_session_store.set_customer_blocked,
+                    sid,
+                    True,
+                    reason=str(item.get("reason") or orders.BLOCK_CANCEL_REASON),
+                )
+            except Exception as exc:  # noqa: BLE001
+                log.warning("차단 세션 표시 실패(무시) %s: %s", sid, exc)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("차단 손님 세션 조회 실패(무시): %s", exc)
     items = await run_in_threadpool(order_store.list_blocked_customers)
     return JSONResponse(
         {
@@ -6112,6 +6170,14 @@ async def admin_blocked_customers(request: Request) -> Response:
             "customer": item,
             "blocked_customers": items,
             "count": len(items),
+            "cancelled_orders": [
+                {
+                    "order_id": str(o.get("order_id") or ""),
+                    "status": str(o.get("status") or ""),
+                    "cancel_reason": str(o.get("cancel_reason") or ""),
+                }
+                for o in cancelled_orders
+            ],
             "server_time": now_iso(),
         }
     )
