@@ -28,6 +28,7 @@ import ai_settings
 import chat_sessions
 import orders as orders_mod
 import server
+import shop_policy
 
 
 # ---------------------------------------------------------------------------
@@ -153,7 +154,7 @@ GENERAL_FREE_TEXTS = [
     "환불해주세요",
     "카드 되나요?",
     "주차 되나요",
-    "영업시간 알려주세요",
+    # ('영업시간 알려주세요' 는 2027-01-02부터 동적 영업시간 자동 답변 → tests/test_store_hours_auto_reply.py)
     # '안녕하세요' 같은 순수 인사 메시지는 2026-12-25부터 안내 문구+[약국직원연결] 버튼(greeting)으로 처리한다
     # (tests/test_greeting_and_staff_connect.py 참고)
 ]
@@ -318,14 +319,16 @@ def test_quick_reply_chips_keep_existing_routes(client, ai_off_default, install_
     for chip in ("영업 및 배달시간", "배달받을 장소 배달료 확인"):
         assert ai_chat.is_quick_reply_request({}, chip, ai_settings.DEFAULT_QUICK_REPLIES) is True
 
-    # '영업 및 배달시간' — 기존처럼 AI 규칙 답변 (직원 대기 아님)
+    # '영업 및 배달시간' — 2027-01-02부터 AI 대신 지금 영업 상태에 맞는 동적 자동 답변 (직원 대기 아님 · AI 호출 0회)
     fake = install_fake([_FakeResponse([_TextBlock("영업시간은 월~토 08:00~22:00입니다.")])])
     hours = _post(client, "영업 및 배달시간", "handoff-chip-hours", source="quick_reply")
-    assert hours["ok"] is True and hours["code"] == "ok"
+    assert hours["ok"] is True and hours["code"] == "store_hours"
+    assert hours["store_hours_state"] == "open"
     assert hours["quick_reply"] is True
     assert hours["needs_staff"] is False
+    assert hours["reply"] == shop_policy.STORE_HOURS_REPLY_OPEN
     assert "08:00~22:00" in hours["reply"]
-    assert len(fake.messages.calls) == 1
+    assert fake.messages.calls == []
     assert stub_dk.calls == []
 
     # '배달받을 장소 배달료 확인' — 기존처럼 배달료 확인 버튼 표시 (직원 대기 아님)

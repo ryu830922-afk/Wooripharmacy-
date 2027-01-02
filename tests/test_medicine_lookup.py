@@ -24,6 +24,7 @@ import pytest
 import ai_chat
 import medicine_lookup
 import server
+import shop_policy
 
 
 def login(client, password="woori7537"):
@@ -381,8 +382,8 @@ GENERAL_INQUIRIES = [
     "주소 바꿀게요",
     "배달비 얼마예요",
     # 인사말이 앞에 붙은 일반 문의도 약 이름으로 오인하지 않고 기존 직원 대기로 간다
+    # ('안녕하세요 영업시간 언제예요?' 는 2027-01-02부터 동적 영업시간 자동 답변 → tests/test_store_hours_auto_reply.py)
     "안녕하세요 배송 언제 와요?",
-    "안녕하세요 영업시간 언제예요?",
     "안녕하세요 주문 취소할래요",
     # '감사합니다' 같은 순수 짧은 확인·감사 메시지는 2026-12-25부터 무응답(ack_only) 처리한다
     # (tests/test_ack_only_no_reply.py 참고)
@@ -471,18 +472,22 @@ def test_off_photo_with_medicine_name_still_goes_to_staff(client, ai_off_default
 # ④ 기존 기능 보존 — 빠른질문 · staff_takeover · AI 자동 답변 ON · 배달K 오류 폴백
 # ---------------------------------------------------------------------------
 
-def test_off_quick_reply_business_hours_still_runs_ai(client, ai_off_default, install_fake, stub_dk):
+def test_off_quick_reply_business_hours_uses_dynamic_store_hours_reply(client, ai_off_default, install_fake, stub_dk):
+    """'영업 및 배달시간' 빠른질문 — 2027-01-02부터 AI 대신 동적 영업시간 자동 답변(영업 중이라면 영업·배달 가능 문구)."""
     fake = install_fake([
         _FakeResponse([_TextBlock("영업시간은 월~토 08:00~22:00, 일요일 정기휴무입니다.")])
     ])
     data = _post(client, "영업 및 배달시간", "med-quick-0001", source="quick_reply")
     assert data["ok"] is True
-    assert data["code"] == "ok"
+    assert data["code"] == "store_hours"
+    assert data["store_hours_state"] == "open"
     assert data["quick_reply"] is True
     assert data["ai_auto_reply_enabled"] is False
-    assert "08:00~22:00" in data["reply"]
-    assert len(fake.messages.calls) == 1
-    # 빠른질문은 약 이름 조회를 거치지 않는다
+    assert data["needs_staff"] is False
+    assert "08:00~22:00" in data["reply"] and "08:00~21:40" in data["reply"]
+    assert data["reply"] == shop_policy.STORE_HOURS_REPLY_OPEN
+    # AI 를 부르지 않고 빠른질문은 약 이름 조회도 거치지 않는다
+    assert fake.messages.calls == []
     assert stub_dk.calls == []
 
 
@@ -1702,7 +1707,7 @@ def test_deliverykclient_categories_maps_api_desc_to_description():
         "설사해요",
         "온몸에 두드러기가 나고 간지러워요",
         "눈이 가려워요",
-        "영업시간 알려주세요",
+        # ('영업시간 알려주세요' 는 2027-01-02부터 동적 영업시간 자동 답변 → tests/test_store_hours_auto_reply.py)
         "카드 되나요?",
         "주차 되나요",
         "직원 상담",

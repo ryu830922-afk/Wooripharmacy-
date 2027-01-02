@@ -106,7 +106,8 @@ def _user_msg(text: str = "안녕하세요") -> dict:
 
 def test_missing_api_key_returns_friendly_json(client, monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    resp = client.post("/api/chat", json=_user_msg("영업해요?"))
+    # ('영업해요?' 는 동적 영업시간 자동 답변으로 가므로 AI 를 부르는 일반 문의로 확인한다)
+    resp = client.post("/api/chat", json=_user_msg("배달 언제 와요?"))
     assert resp.status_code == 200
     data = resp.json()
     assert data["ok"] is False
@@ -386,8 +387,8 @@ def test_max_tool_rounds_falls_back_to_final_answer_without_tools(client, instal
 
 def test_empty_reply_gets_fallback_message(client, install_fake, stub_dk):
     install_fake([FakeResponse([], stop_reason="end_turn")])
-    # '안녕' 같은 순수 인사는 AI 를 부르지 않고 인사 안내(greeting)로 끊기므로 일반 문의로 확인한다
-    data = client.post("/api/chat", json=_user_msg("영업해요?")).json()
+    # '안녕' 같은 순수 인사는 AI 를 부르지 않고 인사 안내(greeting)로, '영업해요?'는 동적 영업시간 답변으로 끊기므로 일반 문의로 확인한다
+    data = client.post("/api/chat", json=_user_msg("배달 언제 와요?")).json()
     assert data["ok"] is True
     assert data["reply"]
 
@@ -398,7 +399,7 @@ def test_empty_reply_gets_fallback_message(client, install_fake, stub_dk):
 
 def test_generic_exception_returns_friendly_api_error(client, install_fake, stub_dk):
     install_fake([RuntimeError("secret stack detail")])
-    resp = client.post("/api/chat", json=_user_msg("영업해요?"))
+    resp = client.post("/api/chat", json=_user_msg("배달 언제 와요?"))
     assert resp.status_code == 200
     data = resp.json()
     assert data["ok"] is False
@@ -412,7 +413,7 @@ def test_anthropic_error_returns_friendly_api_error(client, install_fake, stub_d
         pass
 
     install_fake([Boom("upstream boom")])
-    data = client.post("/api/chat", json=_user_msg("영업해요?")).json()
+    data = client.post("/api/chat", json=_user_msg("배달 언제 와요?")).json()
     assert data["ok"] is False
     assert data["code"] == "api_error"
     assert "upstream boom" not in data["reply"]
@@ -1206,7 +1207,7 @@ def test_chat_sets_show_delivery_fee_button_for_delivery_fee_question_without_ap
     fee_q3 = client.post("/api/chat", json=_user_msg("배달받을 장소 배달료 확인")).json()
     assert fee_q3["show_delivery_fee_button"] is True
 
-    normal = client.post("/api/chat", json=_user_msg("지금 영업해요?")).json()
+    normal = client.post("/api/chat", json=_user_msg("타이레놀 있어요?")).json()
     assert normal["show_delivery_fee_button"] is False
 
 

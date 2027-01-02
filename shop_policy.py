@@ -287,6 +287,147 @@ def is_delivery_open(now: datetime | None = None, holidays=None) -> bool:
     return is_shop_open(now, holidays)
 
 
+# ---------------------------------------------------------------------------
+# 🕗 영업시간 자동 답변 — /chat 에서 '영업하나요'·'몇 시까지 하나요' 같은 질문에
+#    지금 베트남 시간과 임시 휴무일(shop_holidays)을 반영해 바로 답하는 4가지 문구.
+#    (2027-01-02 연욱님 '이대로 적용' 승인 문구 그대로)
+# ---------------------------------------------------------------------------
+STORE_HOURS_STATE_OPEN = "open"                          # 영업·배달 가능 (월~토 08:00~21:40)
+STORE_HOURS_STATE_DELIVERY_CLOSED = "delivery_closed"    # 매장은 영업 중, 배달만 마감 (월~토 21:40~22:00)
+STORE_HOURS_STATE_CLOSED = "closed"                      # 영업시간 외 (월~토 22:00~08:00)
+STORE_HOURS_STATE_HOLIDAY = "holiday"                    # 일요일 정기휴무 또는 임시 휴무일
+WEEKDAY_KO_LABELS = ("월요일", "화요일", "수요일", "목요일", "금요일", "토요일", "일요일")
+# 승인 문구의 배달 예상 시간 안내
+STORE_HOURS_DELIVERY_ETA_TEXT = "26~34분"
+
+STORE_HOURS_REPLY_OPEN = (
+    "네, 지금 영업 중입니다! 😊\n"
+    f"• 영업시간: {BUSINESS_DAYS_LABEL} {BUSINESS_HOURS_LABEL}\n"
+    f"• 배달 가능: {DELIVERY_HOURS_LABEL} (예상 {STORE_HOURS_DELIVERY_ETA_TEXT})\n"
+    f"• {WEEKLY_HOLIDAY_LABEL}\n"
+    "\n"
+    "아래 [전체메뉴보기]에서 바로 주문하실 수 있어요."
+)
+STORE_HOURS_REPLY_CLOSED = (
+    "지금은 영업시간이 아닙니다.\n"
+    f"• 영업시간: {BUSINESS_DAYS_LABEL} {BUSINESS_HOURS_LABEL}\n"
+    f"• 배달 가능: {DELIVERY_HOURS_LABEL} · {WEEKLY_HOLIDAY_LABEL}\n"
+    "\n"
+    "병원이나 응급상황이시면 아래 [병원 안내]·[응급상황] 버튼을 눌러 주세요."
+)
+# 배달만 마감(21:40~22:00) — 바로 다음 영업일이 내일(월~금)일 때의 승인 문구
+STORE_HOURS_REPLY_DELIVERY_CLOSED = (
+    f"매장은 {BUSINESS_HOURS_END_TEXT}까지 열려 있지만, 오늘 배달 주문은 마감({DELIVERY_HOURS_END_TEXT})되었습니다.\n"
+    "방문 구매는 가능하며, 배달은 내일(일요일 제외) 08:00부터 다시 받습니다."
+)
+STORE_HOURS_REPLY_HOLIDAY_TEMPLATE = (
+    "오늘은 휴무일({label})입니다.\n"
+    "다음 영업일({next_day} 08:00)에 다시 문 엽니다!"
+)
+STORE_HOURS_EMPTY_HOLIDAY_REASON_LABEL = "임시 휴무"
+
+
+def _holiday_for_date(items: list[dict], date_key: str) -> dict | None:
+    for item in items:
+        if item["date"] == date_key:
+            return item
+    return None
+
+
+def next_business_day(now: datetime | None = None, holidays=None):
+    """오늘 다음의 첫 영업일(일요일 정기휴무·임시 휴무일 제외)의 날짜(date).
+
+    임시 휴무일이 연달아 있으면 그만큼 건너뛴다.
+    """
+    local = _to_vn_datetime(now)
+    items = normalize_holidays(holidays) if holidays is not None else load_custom_holidays()
+    holiday_dates = {item["date"] for item in items}
+    day = local.date()
+    for _ in range(370):
+        day = day + timedelta(days=1)
+        if day.weekday() == WEEKLY_HOLIDAY_WEEKDAY:
+            continue
+        if day.isoformat() in holiday_dates:
+            continue
+        return day
+    return day  # pragma: no cover - 1년 넘게 휴무일이 채워진 비정상 데이터 방어
+
+
+def _store_hours_day_label(from_date, target_date) -> str:
+    """다음 영업일 표기 — 가까우면 '월요일', 7일 이상 뒤면 'M월 D일(월요일)'."""
+    weekday_label = WEEKDAY_KO_LABELS[target_date.weekday()]
+    if (target_date - from_date).days <= 6:
+        return weekday_label
+    return f"{target_date.month}월 {target_date.day}일({weekday_label})"
+
+
+def _store_hours_delivery_closed_reply(local: datetime, items: list[dict]) -> str:
+    next_day = next_business_day(local, items)
+    days_ahead = (next_day - local.date()).days
+    if days_ahead == 1:
+        # 내일이 바로 영업일(월~금, 임시 휴무일 아님) → 승인 문구 그대로
+        return STORE_HOURS_REPLY_DELIVERY_CLOSED
+    next_label = _store_hours_day_label(local.date(), next_day)
+    return (
+        f"매장은 {BUSINESS_HOURS_END_TEXT}까지 열려 있지만, 오늘 배달 주문은 마감({DELIVERY_HOURS_END_TEXT})되었습니다.\n"
+        f"방문 구매는 가능하며, 배달은 {next_label} 08:00부터 다시 받습니다."
+    )
+
+
+def store_hours_auto_reply(now: datetime | None = None, holidays=None) -> dict:
+    """🕗 지금 영업 상태(4가지)와 영업시간 문의 자동 답변 문구를 돌려준다.
+
+    - state: open / delivery_closed / closed / holiday
+    - reply: /chat 에 그대로 보낼 승인 문구
+    - 임시 휴무일(shop_holidays)이 일요일과 겹치면 임시 휴무 사유를 먼저 보여준다.
+    """
+    local = _to_vn_datetime(now)
+    items = normalize_holidays(holidays) if holidays is not None else load_custom_holidays()
+    date_key = local.date().isoformat()
+    holiday = _holiday_for_date(items, date_key)
+    weekly = local.weekday() == WEEKLY_HOLIDAY_WEEKDAY
+    is_custom = holiday is not None
+    holiday_reason = str(holiday.get("reason") or "").strip() if holiday else ""
+    local_time = local.time()
+
+    if is_custom or weekly:
+        state = STORE_HOURS_STATE_HOLIDAY
+        if is_custom:
+            label = holiday_reason or STORE_HOURS_EMPTY_HOLIDAY_REASON_LABEL
+        else:
+            label = WEEKLY_HOLIDAY_LABEL
+        next_day = next_business_day(local, items)
+        reply = STORE_HOURS_REPLY_HOLIDAY_TEMPLATE.format(
+            label=label,
+            next_day=_store_hours_day_label(local.date(), next_day),
+        )
+    elif DELIVERY_HOURS_START <= local_time < DELIVERY_HOURS_END:
+        state = STORE_HOURS_STATE_OPEN
+        next_day = local.date()
+        reply = STORE_HOURS_REPLY_OPEN
+    elif BUSINESS_HOURS_START <= local_time < BUSINESS_HOURS_END:
+        state = STORE_HOURS_STATE_DELIVERY_CLOSED
+        next_day = next_business_day(local, items)
+        reply = _store_hours_delivery_closed_reply(local, items)
+    else:
+        state = STORE_HOURS_STATE_CLOSED
+        next_day = next_business_day(local, items)
+        reply = STORE_HOURS_REPLY_CLOSED
+
+    return {
+        "state": state,
+        "reply": reply,
+        "date": date_key,
+        "local_time": local.isoformat(timespec="seconds"),
+        "is_open": state == STORE_HOURS_STATE_OPEN,
+        "is_delivery_open": state == STORE_HOURS_STATE_OPEN,
+        "is_weekly_holiday": weekly,
+        "is_custom_holiday": is_custom,
+        "holiday_reason": holiday_reason,
+        "next_open_date": next_day.isoformat(),
+    }
+
+
 # 📦 /admin [배달 종료건] 탭·건수 — 영업시간이 끝나면 탭에서만 비우고 DB 는 그대로 보관한다.
 COMPLETED_TAB_HIDDEN_AFTER_CLOSE_REASON = "영업 종료(22:00) 후"
 COMPLETED_TAB_HIDDEN_SUNDAY_REASON = "일요일 정기휴무"

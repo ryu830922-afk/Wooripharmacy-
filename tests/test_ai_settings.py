@@ -388,8 +388,8 @@ def test_build_system_prompt_adds_owner_section_with_precedence():
 
 
 def test_api_chat_reads_saved_instructions_on_every_call(client, logged_in, fake_anthropic):
-    # 저장 전: 시스템 프롬프트에 사장님 섹션이 없다
-    first = client.post("/api/chat", json={"messages": [{"role": "user", "content": "영업해요?"}]})
+    # 저장 전: 시스템 프롬프트에 사장님 섹션이 없다 ('영업해요?'는 동적 영업시간 답변으로 가므로 일반 문의로 확인)
+    first = client.post("/api/chat", json={"messages": [{"role": "user", "content": "오늘 날씨 어때요?"}]})
     assert first.status_code == 200 and first.json()["ok"] is True
     assert ai_chat.OWNER_INSTRUCTIONS_HEADER not in fake_anthropic.messages.calls[0]["system"]
 
@@ -409,15 +409,15 @@ def test_api_chat_reads_saved_instructions_on_every_call(client, logged_in, fake
 
     # 지침을 고치면 다음 요청에는 새 지침만 남는다
     client.put("/api/admin/ai-settings", json={"custom_instructions": "오늘은 오후 2시에 조기 마감합니다"})
-    third = client.post("/api/chat", json={"messages": [{"role": "user", "content": "오늘 몇 시까지 해요?"}]})
+    third = client.post("/api/chat", json={"messages": [{"role": "user", "content": "오늘 배달 언제 와요?"}]})
     assert third.status_code == 200
     latest = fake_anthropic.messages.calls[2]["system"]
     assert "오늘은 오후 2시에 조기 마감합니다" in latest
     assert "이지엔6를 먼저 추천" not in latest
 
-    # 비우면 사장님 섹션이 다시 사라진다 ('안녕하세요'는 인사 안내로 끊기므로 일반 문의로 확인)
+    # 비우면 사장님 섹션이 다시 사라진다 ('안녕하세요'는 인사 안내, 영업시간 질문은 동적 답변으로 끊기므로 일반 문의로 확인)
     client.put("/api/admin/ai-settings", json={"custom_instructions": ""})
-    client.post("/api/chat", json={"messages": [{"role": "user", "content": "영업시간 알려주세요"}]})
+    client.post("/api/chat", json={"messages": [{"role": "user", "content": "카드 되나요?"}]})
     assert ai_chat.OWNER_INSTRUCTIONS_HEADER not in fake_anthropic.messages.calls[3]["system"]
 
 

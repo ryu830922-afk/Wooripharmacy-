@@ -3637,6 +3637,35 @@ async def api_chat(request: Request) -> Response:
                     "needs_staff": True,
                     "server_time": now_iso(),
                 })
+            if (not image_base64) and ai_chat.is_store_hours_question(last_user):
+                # 🕗 영업 여부·영업시간·배달 가능 시간 문의 — AI 미호출 · 직원 연결(needs_staff) 없이
+                #    지금 베트남 시간과 임시 휴무일(shop_holidays)을 반영한 동적 자동 답변을 바로 보낸다.
+                #    (사장님 직접 답변 모드 staff_takeover 는 위에서 이미 먼저 처리된다)
+                hours = await run_in_threadpool(shop_policy.store_hours_auto_reply)
+                saved_hours_user = await run_in_threadpool(
+                    chat_session_store.append_message,
+                    session_id,
+                    "user",
+                    user_text,
+                    mark_needs_staff=False,
+                    increment_unread=False,
+                )
+                saved_hours_reply = await run_in_threadpool(
+                    chat_session_store.append_message,
+                    session_id,
+                    "assistant",
+                    hours["reply"],
+                )
+                return JSONResponse(_store_hours_response(
+                    hours,
+                    session_id=session_id,
+                    user_message_id=saved_hours_user["id"],
+                    assistant_message_id=saved_hours_reply["id"],
+                    needs_staff=bool(session.get("needs_staff")),
+                    staff_takeover=False,
+                    ai_auto_reply_enabled=ai_auto_reply_enabled,
+                    quick_reply=is_quick_reply,
+                ))
             if free_text_goes_to_staff:
                 # ③ 전역 AI 자동 답변 OFF — 자유 질문·사진은 Claude AI 를 호출하지 않는다(크레딧 0).
                 #    단, 사진 없는 텍스트가 '약 이름' 질문이면 배달K 실시간 메뉴로
@@ -3747,6 +3776,19 @@ async def api_chat(request: Request) -> Response:
             )
         except chat_sessions.ChatSessionError as exc:
             return JSONResponse({"ok": False, "code": exc.code, "reply": exc.message}, status_code=exc.status_code)
+    elif (not image_base64) and ai_chat.is_store_hours_question(last_user):
+        # 🕗 session_id 없는 영업시간 문의 — 같은 동적 자동 답변만 돌려준다(저장할 세션 없음)
+        hours = await run_in_threadpool(shop_policy.store_hours_auto_reply)
+        return JSONResponse(_store_hours_response(
+            hours,
+            session_id=None,
+            user_message_id=None,
+            assistant_message_id=None,
+            needs_staff=False,
+            staff_takeover=False,
+            ai_auto_reply_enabled=ai_auto_reply_enabled,
+            quick_reply=is_quick_reply,
+        ))
     elif free_text_goes_to_staff:
         # session_id 가 없는 자유 질문 요청 — AI 를 부르지 않고 같은 고정 안내만 돌려준다.
         # 사진 없는 약 이름 질문은 배달K 실시간 메뉴로 안내한다(저장할 세션이 없어 응답만 돌려준다).
@@ -4072,6 +4114,46 @@ def _greeting_response(
         "assistant_message_id": assistant_message_id,
         "needs_staff": needs_staff,
         "action_buttons": [dict(b) for b in buttons],
+        "server_time": now_iso(),
+    }
+
+
+def _store_hours_response(
+    hours: dict,
+    *,
+    session_id: str | None,
+    user_message_id: int | None,
+    assistant_message_id: int | None,
+    needs_staff: bool,
+    staff_takeover: bool,
+    ai_auto_reply_enabled: bool,
+    quick_reply: bool,
+) -> dict:
+    """🕗 영업시간·영업 여부·배달 가능 시간 자동 답변 — AI 미호출 · 새 직원 알람(needs_staff) 없음.
+
+    지금 베트남 시간과 임시 휴무일(shop_holidays)을 반영한 shop_policy.store_hours_auto_reply 문구를 그대로 보낸다.
+    """
+    return {
+        "ok": True,
+        "code": "store_hours",
+        "reply": hours.get("reply") or "",
+        "products": [],
+        "shop": None,
+        "tools_used": [],
+        "configured": chat_service.is_configured(),
+        "model": chat_service.model,
+        "staff_takeover": staff_takeover,
+        "skip_ai_reply": False,
+        "ai_auto_reply_enabled": ai_auto_reply_enabled,
+        "quick_reply": quick_reply,
+        "show_delivery_fee_button": False,
+        "show_severe_symptom_button": False,
+        "show_child_info_button": False,
+        "session_id": session_id,
+        "user_message_id": user_message_id,
+        "assistant_message_id": assistant_message_id,
+        "needs_staff": needs_staff,
+        "store_hours_state": hours.get("state") or "",
         "server_time": now_iso(),
     }
 

@@ -16,6 +16,7 @@ import ai_chat
 import ai_settings
 import orders as orders_mod
 import server
+import shop_policy
 
 
 def login(client, password="woori7537"):
@@ -322,22 +323,25 @@ def test_off_photo_with_quick_reply_flag_is_still_treated_as_free_text(client, a
 # ③ OFF(기본) 빠른질문 → 기존 규칙·AI 정상 답변
 # ---------------------------------------------------------------------------
 
-def test_off_quick_reply_business_hours_runs_ai(client, ai_off_default, install_fake, stub_dk):
+def test_off_quick_reply_business_hours_uses_dynamic_store_hours_reply(client, ai_off_default, install_fake, stub_dk):
+    """'영업 및 배달시간' 빠른질문 — AI 호출 없이 지금 영업 상태에 맞는 동적 자동 답변(2027-01-02 승인)."""
     fake = install_fake([
         _FakeResponse([_TextBlock("영업시간은 월~토 08:00~22:00, 배달 가능 시간은 08:00~21:40, 일요일 정기휴무입니다.")])
     ])
     sid = "auto-off-quick-0001"
-    # /chat 빠른질문 칩 클릭처럼 source="quick_reply" 표시를 보낸다
+    # /chat 빠른질문 칩 클릭처럼 source="quick_reply" 표시를 보낸다 (기본 vn_now = 월요일 12:00 영업·배달 중)
     data = client.post(
         "/api/chat", json=_user_msg("영업 및 배달시간", session_id=sid, source="quick_reply")
     ).json()
     assert data["ok"] is True
-    assert data["code"] == "ok"
+    assert data["code"] == "store_hours"
+    assert data["store_hours_state"] == "open"
     assert data["ai_auto_reply_enabled"] is False
     assert data["quick_reply"] is True
     assert data["skip_ai_reply"] is False
-    assert "08:00~22:00" in data["reply"]
-    assert len(fake.messages.calls) == 1
+    assert data["reply"] == shop_policy.STORE_HOURS_REPLY_OPEN
+    assert "08:00~22:00" in data["reply"] and "08:00~21:40" in data["reply"]
+    assert fake.messages.calls == []
     assert data["needs_staff"] is False
     assert server.chat_session_store.get_session(sid)["needs_staff"] is False
 
@@ -349,10 +353,12 @@ def test_off_default_quick_reply_text_without_source_flag_is_recognized(client, 
     ])
     data = client.post("/api/chat", json=_user_msg("영업 및 배달시간")).json()
     assert data["ok"] is True
-    assert data["code"] == "ok"
+    assert data["code"] == "store_hours"
     assert data["quick_reply"] is True
+    assert data["reply"] == shop_policy.STORE_HOURS_REPLY_OPEN
     assert "08:00~22:00" in data["reply"]
-    assert len(fake.messages.calls) == 1
+    # 영업시간 질문은 AI 를 부르지 않고 동적 자동 답변으로 바로 답한다
+    assert fake.messages.calls == []
 
 
 def test_off_removed_quick_reply_text_goes_to_staff_when_no_source_flag(client, ai_off_default, install_fake, stub_dk):
@@ -415,12 +421,21 @@ def test_off_custom_quick_reply_from_admin_runs_ai(client, ai_off_default, insta
     assert data2["ok"] is True and data2["quick_reply"] is True
     assert len(fake2.messages.calls) == 1
 
-    # 현재 quick_replies 목록에 없는 예전 문구는 빠른질문으로 인정하지 않는다 (OFF 자유 질문 → 직원 대기)
+    # 현재 quick_replies 목록에 없는 예전 문구는 빠른질문으로 인정하지 않는다 (OFF 자유 질문 흐름)
+    # — 단 '영업 및 배달시간'은 영업시간 동적 자동 답변으로 가 AI 를 부르지 않는다.
     fake3 = install_fake([])
     data3 = client.post("/api/chat", json=_user_msg("영업 및 배달시간")).json()
-    assert data3["ok"] is True and data3["code"] == "staff_reply_off"
+    assert data3["ok"] is True and data3["code"] == "store_hours"
     assert data3["quick_reply"] is False
+    assert data3["needs_staff"] is False
     assert fake3.messages.calls == []
+
+    # 빠른질문 목록에서 빠진 다른 문구('약추천 (증상말씀해주세요)')는 기존처럼 OFF 자유 질문 → 직원 답변 대기
+    fake4 = install_fake([])
+    data4 = client.post("/api/chat", json=_user_msg("약추천 (증상말씀해주세요)")).json()
+    assert data4["ok"] is True and data4["code"] == "staff_reply_off"
+    assert data4["quick_reply"] is False
+    assert fake4.messages.calls == []
 
 
 def test_off_quick_reply_staff_consult_existing_flow(client, ai_off_default, stub_dk):
